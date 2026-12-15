@@ -1,0 +1,27 @@
+# OS files
+.DS_Store
+Thumbs.db
+
+# Local configuration and environment
+.env
+.env.*
+local.properties
+keystore.properties
+
+# Signing material
+*.jks
+*.keystore
+
+# Build output and caches
+.gradle/
+build/
+.kotlin/
+captures/
+.externalNativeBuild/
+.cxx/
+DerivedData/
+xcuserdata/
+Pods/
+
+# Logs
+*.log
