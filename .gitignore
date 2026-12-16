@@ -2,9 +2,14 @@
 .DS_Store
 Thumbs.db
 
+# IDE state
+.idea/
+*.iml
+
 # Local configuration and environment
 .env
 .env.*
+!.env.example
 local.properties
 keystore.properties
 
@@ -25,3 +30,4 @@ Pods/
 
 # Logs
 *.log
+*.hprof
