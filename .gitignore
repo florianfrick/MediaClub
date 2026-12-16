@@ -32,6 +32,9 @@ captures/
 DerivedData/
 xcuserdata/
 Pods/
+node_modules/
+infra/cdk.out/
+infra/*.tsbuildinfo
 
 # Logs
 *.log

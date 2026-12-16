@@ -32,36 +32,93 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.flo.mediaclub.auth.AuthConfig
+import com.flo.mediaclub.auth.AuthManager
+import com.flo.mediaclub.auth.AuthUiState
 import com.flo.mediaclub.data.ClubRepository
+import com.flo.mediaclub.data.DevApiAuth
 import com.flo.mediaclub.data.HttpClubRepository
 import com.flo.mediaclub.data.InMemoryClubRepository
 import com.flo.mediaclub.ui.ItemDetailScreen
 import com.flo.mediaclub.ui.LibraryScreen
+import com.flo.mediaclub.ui.SignInScreen
 import com.flo.mediaclub.ui.theme.MediaClubTheme
 
-// Debug-only local backend: 10.0.2.2 is the host loopback from the emulator.
-private const val DEBUG_API_BASE_URL = "http://10.0.2.2:8080"
-private const val DEV_CLUB_ID = "book-club"
-private const val DEV_USER_ID = "alex"
-
 class MainActivity : ComponentActivity() {
+    private var authManager: AuthManager? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // Debug builds default to the local dev stub; release is always Cognito.
+        val useDevAuth = BuildConfig.AUTH_MODE == "dev"
+        if (!useDevAuth) {
+            authManager = AuthManager(applicationContext, AuthConfig.fromBuildConfig())
+        }
         setContent {
             MediaClubTheme {
                 LocalNetworkGate {
-                    val repository = remember {
-                        HttpClubRepository(
-                            baseUrl = DEBUG_API_BASE_URL,
-                            clubId = DEV_CLUB_ID,
-                            userId = DEV_USER_ID,
-                        )
+                    if (useDevAuth) {
+                        val repository = remember {
+                            HttpClubRepository(
+                                baseUrl = BuildConfig.API_BASE_URL,
+                                clubId = BuildConfig.CLUB_ID,
+                                auth = DevApiAuth(BuildConfig.DEV_USER_ID),
+                            )
+                        }
+                        MediaClub(repository = repository)
+                    } else {
+                        authManager?.let { manager ->
+                            CognitoGate(authManager = manager, activity = this@MainActivity)
+                        }
                     }
-                    MediaClub(repository = repository)
                 }
             }
         }
+    }
+
+    override fun onDestroy() {
+        authManager?.dispose()
+        authManager = null
+        super.onDestroy()
+    }
+}
+
+@Composable
+private fun CognitoGate(
+    authManager: AuthManager,
+    activity: MainActivity,
+) {
+    val launcher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        authManager.handleAuthorizationResult(result.data)
+    }
+
+    when (val state = authManager.uiState) {
+        AuthUiState.SignedIn -> {
+            val repository = remember {
+                HttpClubRepository(
+                    baseUrl = BuildConfig.API_BASE_URL,
+                    clubId = BuildConfig.CLUB_ID,
+                    auth = authManager,
+                )
+            }
+            MediaClub(
+                repository = repository,
+                onSignOut = { authManager.signOut(activity) },
+            )
+        }
+        else -> SignInScreen(
+            state = state,
+            onSignIn = {
+                val intent = authManager.createAuthorizationIntent()
+                if (intent != null) {
+                    runCatching { launcher.launch(intent) }
+                        .onFailure { authManager.reportLaunchFailure() }
+                }
+            },
+        )
     }
 }
 
@@ -133,7 +190,11 @@ private fun LocalNetworkGate(content: @Composable () -> Unit) {
 }
 
 @Composable
-fun MediaClub(repository: ClubRepository, modifier: Modifier = Modifier) {
+fun MediaClub(
+    repository: ClubRepository,
+    modifier: Modifier = Modifier,
+    onSignOut: (() -> Unit)? = null,
+) {
     var selectedBookId by rememberSaveable { mutableStateOf("") }
 
     BackHandler(enabled = selectedBookId.isNotEmpty()) {
@@ -145,6 +206,7 @@ fun MediaClub(repository: ClubRepository, modifier: Modifier = Modifier) {
             LibraryScreen(
                 repository = repository,
                 onBookClick = { selectedBookId = it },
+                onSignOut = onSignOut,
             )
         } else {
             ItemDetailScreen(

@@ -39,7 +39,7 @@ class ClubApiTest {
 
     @Test
     fun `library returns club members current member and seeded books`() {
-        val response = api.handle(getLibrary("alex"))
+        val response = api.send(getLibrary("alex"))
 
         assertEquals(200, response.status)
         val library = decodeLibrary(response)
@@ -91,7 +91,7 @@ class ClubApiTest {
 
     @Test
     fun `adding a book starts a thirty day activity window`() {
-        val response = api.handle(
+        val response = api.send(
             ApiRequest(
                 method = "POST",
                 path = "/clubs/book-club/books",
@@ -113,7 +113,7 @@ class ClubApiTest {
         assertEquals(30, added.activity.windowDays)
         assertTrue(added.participation.isEmpty())
 
-        val fetched = decodeLibrary(api.handle(getLibrary("alex")))
+        val fetched = decodeLibrary(api.send(getLibrary("alex")))
         assertEquals(4, fetched.books.size)
         assertNotNull(fetched.books.firstOrNull { it.id == added.id })
     }
@@ -121,7 +121,7 @@ class ClubApiTest {
     @Test
     fun `editing progress refreshes the activity window to seven days`() {
         clock.now = start.plus(Duration.ofDays(20))
-        val response = api.handle(
+        val response = api.send(
             ApiRequest(
                 method = "PUT",
                 path = "/clubs/book-club/books/book-1/progress",
@@ -145,7 +145,7 @@ class ClubApiTest {
     @Test
     fun `marking complete fills progress appends a date and refreshes the window`() {
         clock.now = start.plus(Duration.ofDays(5))
-        val response = api.handle(
+        val response = api.send(
             ApiRequest(
                 method = "POST",
                 path = "/clubs/book-club/books/book-1/complete",
@@ -176,7 +176,7 @@ class ClubApiTest {
     fun `editing below one hundred percent clears completion and keeps read history`() {
         val completedAt = start.plus(Duration.ofDays(1))
         clock.now = completedAt
-        api.handle(
+        api.send(
             ApiRequest(
                 method = "POST",
                 path = "/clubs/book-club/books/book-1/complete",
@@ -186,7 +186,7 @@ class ClubApiTest {
 
         val editAt = completedAt.plus(Duration.ofDays(1))
         clock.now = editAt
-        val response = api.handle(
+        val response = api.send(
             ApiRequest(
                 method = "PUT",
                 path = "/clubs/book-club/books/book-1/progress",
@@ -210,7 +210,7 @@ class ClubApiTest {
     @Test
     fun `editing to full after completion keeps it complete`() {
         clock.now = start.plus(Duration.ofDays(1))
-        api.handle(
+        api.send(
             ApiRequest(
                 method = "POST",
                 path = "/clubs/book-club/books/book-1/complete",
@@ -218,7 +218,7 @@ class ClubApiTest {
             ),
         )
 
-        val response = api.handle(
+        val response = api.send(
             ApiRequest(
                 method = "PUT",
                 path = "/clubs/book-club/books/book-1/progress",
@@ -239,10 +239,10 @@ class ClubApiTest {
     fun `marking an already completed book again is a conflict`() {
         clock.now = start.plus(Duration.ofDays(1))
         val path = "/clubs/book-club/books/book-1/complete"
-        val first = api.handle(ApiRequest("POST", path, headers("alex")))
+        val first = api.send(ApiRequest("POST", path, headers("alex")))
         assertEquals(200, first.status)
 
-        val second = api.handle(ApiRequest("POST", path, headers("alex")))
+        val second = api.send(ApiRequest("POST", path, headers("alex")))
 
         assertEquals(409, second.status)
         assertTrue(decodeError(second).isNotBlank())
@@ -259,7 +259,7 @@ class ClubApiTest {
             """{"title":""",
         )
         badBooks.forEach { body ->
-            val response = api.handle(
+            val response = api.send(
                 ApiRequest("POST", "/clubs/book-club/books", headers("alex"), body),
             )
             assertEquals("body=$body", 400, response.status)
@@ -275,7 +275,7 @@ class ClubApiTest {
             """not json""",
         )
         badProgress.forEach { body ->
-            val response = api.handle(
+            val response = api.send(
                 ApiRequest(
                     "PUT",
                     "/clubs/book-club/books/book-1/progress",
@@ -287,12 +287,12 @@ class ClubApiTest {
             assertTrue(decodeError(response).isNotBlank())
         }
 
-        val missingBody = api.handle(
+        val missingBody = api.send(
             ApiRequest("POST", "/clubs/book-club/books", headers("alex"), null),
         )
         assertEquals(400, missingBody.status)
 
-        val missingProgressBody = api.handle(
+        val missingProgressBody = api.send(
             ApiRequest("PUT", "/clubs/book-club/books/book-1/progress", headers("alex"), null),
         )
         assertEquals(400, missingProgressBody.status)
@@ -300,12 +300,12 @@ class ClubApiTest {
 
     @Test
     fun `missing header unknown club unknown book and unknown member are rejected`() {
-        assertEquals(401, api.handle(getLibrary("alex", withHeader = false)).status)
-        assertEquals(401, api.handle(getLibrary("   ")).status)
-        assertEquals(404, api.handle(getLibrary("alex", clubId = "missing-club")).status)
-        assertEquals(403, api.handle(getLibrary("zoe")).status)
+        assertEquals(401, api.send(getLibrary("alex", withHeader = false)).status)
+        assertEquals(401, api.send(getLibrary("   ")).status)
+        assertEquals(404, api.send(getLibrary("alex", clubId = "missing-club")).status)
+        assertEquals(403, api.send(getLibrary("zoe")).status)
 
-        val unknownBookProgress = api.handle(
+        val unknownBookProgress = api.send(
             ApiRequest(
                 "PUT",
                 "/clubs/book-club/books/nope/progress",
@@ -315,20 +315,20 @@ class ClubApiTest {
         )
         assertEquals(404, unknownBookProgress.status)
 
-        val unknownBookComplete = api.handle(
+        val unknownBookComplete = api.send(
             ApiRequest("POST", "/clubs/book-club/books/nope/complete", headers("alex")),
         )
         assertEquals(404, unknownBookComplete.status)
 
         assertEquals(
             404,
-            api.handle(ApiRequest("GET", "/clubs/book-club/unknown", headers("alex"))).status,
+            api.send(ApiRequest("GET", "/clubs/book-club/unknown", headers("alex"))).status,
         )
     }
 
     @Test
     fun `only the owning member writes their participation`() {
-        val response = api.handle(
+        val response = api.send(
             ApiRequest(
                 "PUT",
                 "/clubs/book-club/books/book-1/progress",
@@ -343,7 +343,7 @@ class ClubApiTest {
         assertEquals(ProgressDto("PAGES", 250, 304), book.participation.getValue("maya").progress)
         assertEquals(ProgressDto("PAGES", 152, 304), book.participation.getValue("alex").progress)
 
-        val spoofed = api.handle(
+        val spoofed = api.send(
             ApiRequest(
                 "PUT",
                 "/clubs/book-club/books/book-1/progress",
@@ -355,6 +355,51 @@ class ClubApiTest {
         val after = store.loadClub("book-club")!!
         val alex = after.participations.first { it.bookId == "book-1" && it.memberId == "alex" }
         assertEquals(152, (alex.participation.progress as com.flo.mediaclub.domain.Progress.Tracked).current)
+    }
+
+    @Test
+    fun `local dev header resolves identity through the local transport only`() {
+        val request = getLibrary("alex")
+        val response = api.send(request)
+        assertEquals(200, response.status)
+        assertEquals("alex", decodeLibrary(response).currentMemberId)
+
+        val headerOnly = api.handle(request)
+        assertEquals(401, headerOnly.status)
+        assertTrue(decodeError(headerOnly).contains("Authentication"))
+    }
+
+    @Test
+    fun `deployed mode rejects dev header and trusts only resolved identity`() {
+        val devHeader = headers("alex")
+        val rejected = api.handle(
+            ApiRequest(
+                method = "GET",
+                path = "/clubs/book-club/library",
+                headers = devHeader,
+            ),
+        )
+        assertEquals(401, rejected.status)
+
+        val resolved = api.handle(
+            ApiRequest(
+                method = "GET",
+                path = "/clubs/book-club/library",
+                headers = devHeader,
+                authenticatedUserId = "maya",
+            ),
+        )
+        assertEquals(200, resolved.status)
+        assertEquals("maya", decodeLibrary(resolved).currentMemberId)
+
+        val blankIdentity = api.handle(
+            ApiRequest(
+                method = "GET",
+                path = "/clubs/book-club/library",
+                authenticatedUserId = "   ",
+            ),
+        )
+        assertEquals(401, blankIdentity.status)
     }
 
     @Test
@@ -394,7 +439,7 @@ class ClubApiTest {
         }
         val racingApi = ClubApi(racing, clock)
 
-        val response = racingApi.handle(
+        val response = racingApi.send(
             ApiRequest(
                 "PUT",
                 "/clubs/book-club/books/book-1/progress",
@@ -407,6 +452,10 @@ class ClubApiTest {
         assertTrue(decodeError(response).contains("concurrently"))
     }
 
+    /** Mimics the local HTTP transport: resolves the dev-only identity header. */
+    private fun ClubApi.send(request: ApiRequest): ApiResponse =
+        handle(request.copy(authenticatedUserId = DevIdentity.fromHeaders(request.headers)))
+
     private fun getLibrary(
         userId: String,
         clubId: String = "book-club",
@@ -418,7 +467,7 @@ class ClubApiTest {
     )
 
     private fun headers(userId: String): Map<String, String> = mapOf(
-        ClubApi.HEADER_USER_ID to userId,
+        DevIdentity.HEADER_USER_ID to userId,
     )
 
     private fun decodeLibrary(response: ApiResponse): LibraryResponse =

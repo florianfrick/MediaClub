@@ -38,11 +38,13 @@ fun main() {
 private fun handleExchange(exchange: HttpExchange, api: ClubApi) {
     try {
         val requestBody = exchange.requestBody.use { it.readBytes().toString(Charsets.UTF_8) }
+        val headers = exchange.requestHeaders.entries.associate { it.key to it.value.joinToString(",") }
         val request = ApiRequest(
             method = exchange.requestMethod,
             path = exchange.requestURI.rawPath ?: exchange.requestURI.path,
-            headers = exchange.requestHeaders.entries.associate { it.key to it.value.joinToString(",") },
+            headers = headers,
             body = requestBody.takeIf { it.isNotEmpty() },
+            authenticatedUserId = DevIdentity.fromHeaders(headers),
         )
         val response = api.handle(request)
         val bytes = response.body.toByteArray(Charsets.UTF_8)

@@ -48,6 +48,7 @@ import java.time.Instant
 fun LibraryScreen(
     repository: ClubRepository,
     onBookClick: (String) -> Unit,
+    onSignOut: (() -> Unit)? = null,
 ) {
     var showAddDialog by remember { mutableStateOf(false) }
     val now = Instant.now()
@@ -56,6 +57,13 @@ fun LibraryScreen(
         topBar = {
             TopAppBar(
                 title = { Text("Club Library") },
+                actions = {
+                    if (onSignOut != null) {
+                        TextButton(onClick = onSignOut) {
+                            Text("Sign out")
+                        }
+                    }
+                },
             )
         },
         floatingActionButton = {

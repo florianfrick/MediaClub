@@ -21,10 +21,17 @@ Run from the repository root:
 | Android debug APK | `.\gradlew.bat :app:assembleDebug`                   |
 | Domain tests      | `.\gradlew.bat :core:domain:test`                    |
 | Backend tests     | `.\gradlew.bat :backend:test`                        |
+| Lambda artifact   | `.\gradlew.bat :backend:buildLambdaArtifact`         |
 | Seed dev club     | `.\gradlew.bat :backend:seedDevClub`                 |
 | Local backend     | `.\gradlew.bat :backend:run`                         |
 | Android lint      | `.\gradlew.bat :app:lint`                            |
+| Infra tests       | `npm --prefix infra test`                            |
+| CDK synth         | `cd infra && npx cdk synth -c googleClientId=... -c appleClientId=... -c appleTeamId=... -c appleKeyId=...` |
 | Screenshot        | `adb exec-out screencap -p > screenshots/shot.png`   |
+
+The CDK app reads required non-secret IdP IDs from context or env (see
+`README.md`); secrets come from SSM SecureString references. Do not run
+`cdk deploy` unless the user explicitly confirms.
 
 Always run the build and the tests you touched before reporting. Paste the  
 output rather than summarizing it as passing.
@@ -46,15 +53,17 @@ output rather than summarizing it as passing.
 
 - `core/domain` is a plain Kotlin/JVM module with no Android imports and no I/O.  
   All rules belong here as pure functions with JUnit tests.
-- `app` is the Android app: Compose UI, navigation, wiring. It depends on  
-  `:core:domain`.
-- `backend` is the Kotlin/JVM local API and API Gateway HTTP API v2 Lambda  
-  handler. It depends on `:core:domain` and uses DynamoDB Local in dev  
-  (`DYNAMODB_ENDPOINT`, default `http://localhost:8000`).
-- `ios/` is a placeholder; `infra/` does not exist yet. Create it only when a  
-  task asks.
-- Gradle module paths: `:core:domain`, `:app`, and `:backend`. The version  
-  catalog is `gradle/libs.versions.toml`; never hardcode a dependency version in  
+- `app` is the Android app: Compose UI, navigation, wiring, Cognito Managed
+  Login via Custom Tabs/AppAuth. It depends on `:core:domain`.
+- `backend` is the Kotlin/JVM local API and API Gateway HTTP API v2 Lambda
+  handler. It depends on `:core:domain` and uses DynamoDB Local in dev
+  (`DYNAMODB_ENDPOINT`, default `http://localhost:8000`). In the deployed path
+  the Lambda resolves identity from the Cognito JWT `sub`; only the local
+  server resolves `X-Dev-User-Id`.
+- `infra/` is the AWS CDK v2 TypeScript stack (DynamoDB, Lambda, HTTP API,
+  Cognito, SSM references). `ios/` is a placeholder.
+- Gradle module paths: `:core:domain`, `:app`, and `:backend`. The version
+  catalog is `gradle/libs.versions.toml`; never hardcode a dependency version in
   a module.
 
 ## Hard rules
@@ -62,8 +71,9 @@ output rather than summarizing it as passing.
 - Do not change behavior that `docs/DESIGN.md` does not describe.
 - Do not add dependencies, DI frameworks, or new Gradle modules without asking.
 - One vertical slice per change. Keep diffs small enough to review.
-- Never commit secrets. `HARDCOVER_API_TOKEN` comes from `.env` and the cloud  
-  secret store in production.
+- Never commit secrets. `HARDCOVER_API_TOKEN` comes from `.env` and the cloud
+  secret store (SSM SecureString) in production. Never trust `X-Dev-User-Id` in
+  the deployed Lambda; only the local server resolves it as a dev stub.
 - Members own their data; a club gains read access, never a copy. Only the owning  
   member writes their progress, ratings, and answers. See *Data Model* in the  
   design and `core/domain/Access.kt`.

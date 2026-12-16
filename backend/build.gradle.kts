@@ -32,7 +32,26 @@ dependencies {
 
 tasks.register<JavaExec>("seedDevClub") {
     group = "application"
-    description = "Seed the dev club book-club into DynamoDB Local"
+    description = "Seed the dev club book-club into DynamoDB Local (or AWS with DEV_SEED_TARGET=aws)"
     mainClass.set("com.flo.mediaclub.backend.SeedDevClubKt")
     classpath = sourceSets["main"].runtimeClasspath
+}
+
+/**
+ * Packages the backend runtime classes and every runtime dependency jar into
+ * the zip consumed by the CDK Lambda asset, without adding a third-party
+ * Gradle plugin. Lambda's Java runtime loads classes from the root and jars
+ * from `lib/`.
+ */
+tasks.register<Zip>("buildLambdaArtifact") {
+    group = "build"
+    description = "Builds the Lambda deployment zip at build/lambda/mediaclub-backend.zip"
+    archiveFileName.set("mediaclub-backend.zip")
+    destinationDirectory.set(layout.buildDirectory.dir("lambda"))
+    isReproducibleFileOrder = true
+    isPreserveFileTimestamps = false
+    from(sourceSets["main"].output)
+    into("lib") {
+        from(configurations.runtimeClasspath)
+    }
 }

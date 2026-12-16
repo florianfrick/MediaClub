@@ -12,13 +12,33 @@ import java.time.Clock
 import java.time.Instant
 import java.util.UUID
 
-/** Transport-neutral request consumed by [ClubApi]. */
+/**
+ * Transport-neutral request consumed by [ClubApi].
+ *
+ * Identity is resolved by the transport and carried in [authenticatedUserId].
+ * The local HTTP server resolves the dev-only `X-Dev-User-Id` header; the
+ * Lambda adapter resolves the verified Cognito JWT `sub` claim from the API
+ * Gateway authorizer context. [ClubApi] never reads identity from [headers].
+ */
 data class ApiRequest(
     val method: String,
     val path: String,
     val headers: Map<String, String> = emptyMap(),
     val body: String? = null,
+    val authenticatedUserId: String? = null,
 )
+
+/** Dev-only identity stub, used exclusively by the local HTTP server. */
+object DevIdentity {
+    const val HEADER_USER_ID = "X-Dev-User-Id"
+
+    fun fromHeaders(headers: Map<String, String>): String? =
+        headers.entries
+            .firstOrNull { it.key.equals(HEADER_USER_ID, ignoreCase = true) }
+            ?.value
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+}
 
 /** Transport-neutral response produced by [ClubApi]. */
 data class ApiResponse(
@@ -45,7 +65,8 @@ class ClubApi(
         val segments = request.path.trim('/').split('/').filter { it.isNotEmpty() }
         val route = Route.match(request.method, segments) ?: return error(404, "Not found")
 
-        val userId = request.header(HEADER_USER_ID) ?: return error(401, "Missing $HEADER_USER_ID header")
+        val userId = request.authenticatedUserId?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return error(401, "Authentication required")
         val clubId = route.clubId
         val records = store.loadClub(clubId) ?: return error(404, "Club not found")
         if (records.members.none { it.id == userId }) {
@@ -231,13 +252,6 @@ class ClubApi(
     private fun ClubRecords.participationRecord(bookId: String, memberId: String): ParticipationRecord? =
         participations.firstOrNull { it.bookId == bookId && it.memberId == memberId }
 
-    private fun ApiRequest.header(name: String): String? =
-        headers.entries
-            .firstOrNull { it.key.equals(name, ignoreCase = true) }
-            ?.value
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
-
     private sealed interface Route {
         val clubId: String
 
@@ -262,6 +276,7 @@ class ClubApi(
     }
 
     companion object {
-        const val HEADER_USER_ID = "X-Dev-User-Id"
+        @Deprecated("Use DevIdentity.HEADER_USER_ID", ReplaceWith("DevIdentity.HEADER_USER_ID"))
+        const val HEADER_USER_ID = DevIdentity.HEADER_USER_ID
     }
 }

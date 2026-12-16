@@ -14,10 +14,10 @@ changing behavior.
 | `docs/DESIGN.md` | Product and domain rules; the source of truth |
 | `docs/decisions/` | Short records for choices the design does not cover |
 | `core/domain/` | Pure Kotlin rules, shared by every client and the backend |
-| `app/` | Android app: Compose UI |
+| `app/` | Android app: Compose UI, Cognito sign-in via Custom Tabs/AppAuth |
 | `backend/` | Kotlin/JVM local API, API Gateway HTTP API v2 Lambda handler, DynamoDB store |
+| `infra/` | AWS CDK v2 TypeScript stack: DynamoDB, Lambda, HTTP API, Cognito, SSM references |
 | `ios/` | iOS app: Swift, later |
-| `infra/` | Cloud resources: auth, database, deployment (CDK, later) |
 | `design/assets/` | SVG icon masters; Android vector drawables are in `app/src/main/res/drawable` |
 
 ## Build
@@ -27,18 +27,22 @@ Run from the repository root:
 ```
 .\gradlew.bat build                  # Windows: build, lint, and test everything
 .\gradlew.bat :app:assembleDebug
-.\gradlew.bat :core:domain:test
 .\gradlew.bat :backend:test
+.\gradlew.bat :backend:buildLambdaArtifact   # backend/build/lambda/mediaclub-backend.zip
+.\gradlew.bat :core:domain:test
+npm --prefix infra test              # CDK assertion tests
 ./gradlew build                      # macOS and Linux
 ```
 
-Needs a JDK (21 or newer) and an Android SDK with platform 37.
+Needs a JDK (21 or newer) and an Android SDK with platform 37. The CDK app also
+needs Node.js 18+ and `npm install` in `infra/`.
 
 ## Local backend (books-only slice)
 
-The backend is local-only in this slice: no `infra/`, no AWS deployment, and no
-Cognito/auth yet. Identity is a dev stub: every request must send
-`X-Dev-User-Id` (the app sends `alex`).
+Local development still uses DynamoDB Local and the dev-only identity stub:
+every local request sends `X-Dev-User-Id` (the debug app sends `alex`). The
+deployed Lambda never trusts that header; it uses the verified Cognito JWT
+`sub` claim.
 
 1. Start DynamoDB Local:
 
@@ -62,14 +66,15 @@ Cognito/auth yet. Identity is a dev stub: every request must send
    ```
 
    Environment overrides: `DYNAMODB_ENDPOINT` (default `http://localhost:8000`),
-   `AWS_REGION` (default `us-east-1`), `TABLE_NAME` (default `MediaClub`),
-   `PORT` (default `8080`). Local dev uses dummy AWS credentials.
+   `AWS_REGION` / `MEDIACLUB_REGION` (default `us-east-1`), `TABLE_NAME`
+   (default `MediaClub`), `PORT` (default `8080`). Local dev uses dummy AWS
+   credentials.
 
-4. Install and launch the debug app. It talks to `http://10.0.2.2:8080` (host
-   loopback from the emulator), so the local server must be running. Debug
-   builds allow cleartext only to that host via a debug network security config
-   and request Android 17's `ACCESS_LOCAL_NETWORK` runtime permission on first
-   launch.
+4. Install and launch the debug app. Debug builds default to the local dev path
+   (`http://10.0.2.2:8080`, `X-Dev-User-Id: alex`, no sign-in), so the local
+   server must be running. Debug builds allow cleartext only to `10.0.2.2` and
+   `localhost` via a debug network security config and request Android 17's
+   `ACCESS_LOCAL_NETWORK` runtime permission on first launch.
 
 API (JSON, ISO-8601 UTC timestamps):
 
@@ -86,6 +91,111 @@ completion-date row on complete) in one DynamoDB transaction with version
 checks. Manual books store title/author/totals on the club item with no media
 row (see `docs/decisions/0004-manual-book-storage.md`).
 
+## Cloud deployment (AWS CDK v2)
+
+`infra/` provisions one `MediaClubStack` (region `us-east-1` by default,
+overridable with CDK context `region` or `CDK_REGION`/`AWS_REGION`/
+`CDK_DEFAULT_REGION`): the on-demand DynamoDB table `MediaClub` (`PK`/`SK`
+strings), the Kotlin Lambda (`com.flo.mediaclub.backend.ApiGatewayHandler`,
+Java 21), an API Gateway HTTP API v2 with the four routes above behind a
+Cognito JWT authorizer (payload format 2.0), and a Cognito Essentials user pool
+with Google/Apple OIDC federation, Managed Login domain, and a public Android
+app client (authorization code + PKCE, no secret, scopes `openid email
+profile`, callback `com.flo.mediaclub://callback`). `HARDCOVER_API_TOKEN` is
+referenced only as an SSM SecureString parameter name and IAM read grant.
+
+### Before deploying
+
+1. Create the Google OAuth web client and Apple Services ID / key, then store
+   secrets in SSM Parameter Store as `SecureString` (default parameter names,
+   overridable via context/env):
+
+   - `/mediaclub/google/client-secret` — Google OAuth client secret
+   - `/mediaclub/apple/private-key` — Apple `.p8` private key contents
+   - `/mediaclub/hardcover-api-token` — `HARDCOVER_API_TOKEN` (referenced only;
+     not needed by the books-only slice yet)
+
+   Register the app redirect URL `com.flo.mediaclub://callback` with Google and
+   Apple, and in the Cognito app client's hosted domain settings if prompted.
+
+2. Build the Lambda artifact before synth/deploy:
+
+   ```
+   .\gradlew.bat :backend:buildLambdaArtifact
+   ```
+
+3. Install dependencies and run the CDK tests:
+
+   ```
+   cd infra
+   npm install
+   npm test
+   ```
+
+4. Synthesize (non-secret IDs come from CDK context `-c key=value` or env vars;
+   never commit them). Required: `googleClientId`, `appleClientId` (Apple
+   Services ID), `appleTeamId`, `appleKeyId`. Optional: `region`,
+   `cognitoDomainPrefix` (globally unique, default `mediaclub-auth`),
+   `callbackUrl`, `logoutUrl`, `tableName`, and the SSM parameter name
+   overrides `googleClientSecretParam`, `applePrivateKeyParam`,
+   `hardcoverApiTokenParam`.
+
+   ```
+   npx cdk synth \
+     -c googleClientId=<google-web-client-id> \
+     -c appleClientId=<apple-services-id> \
+     -c appleTeamId=<apple-team-id> \
+     -c appleKeyId=<apple-key-id> \
+     -c cognitoDomainPrefix=<globally-unique-prefix>
+   ```
+
+   Stack outputs include `ApiBaseUrl`, `UserPoolId`, `UserPoolClientId`,
+   `CognitoDomain`, `CognitoDomainPrefix`, `LambdaFunctionName`, `TableName`,
+   and `Region`.
+
+5. Deploy only when you explicitly intend to create AWS resources:
+
+   ```
+   npx cdk bootstrap   # first time in the account/region only
+   npx cdk deploy <same -c options>
+   ```
+
+### Android against deployed auth
+
+Release builds are Cognito-only, require HTTPS, disable cleartext, and never
+send `X-Dev-User-Id`. Configure them with Gradle properties or environment
+variables (no secrets):
+
+```
+.\gradlew.bat :app:assembleRelease \
+  -Pmediaclub.apiBaseUrl=https://<api-id>.execute-api.us-east-1.amazonaws.com \
+  -Pmediaclub.cognitoDomain=https://<prefix>.auth.us-east-1.amazoncognito.com \
+  -Pmediaclub.cognitoClientId=<app-client-id>
+```
+
+Debug builds can opt into Cognito while keeping the local server URL, for
+example `-Pmediaclub.authMode=cognito -Pmediaclub.cognitoDomain=...
+-Pmediaclub.cognitoClientId=... -Pmediaclub.debugApiBaseUrl=https://...` (or
+`http://10.0.2.2:8080` for a local backend). The default debug build remains
+the local dev path. Other properties/env vars: `mediaclub.cognitoRedirectUri`
+(`MEDIACLUB_COGNITO_REDIRECT_URI`, default `com.flo.mediaclub://callback`),
+`mediaclub.clubId` (`MEDIACLUB_CLUB_ID`, default `book-club`),
+`mediaclub.devUserId` (`MEDIACLUB_DEV_USER_ID`, default `alex`),
+`mediaclub.debugApiBaseUrl` (`MEDIACLUB_DEBUG_API_BASE_URL`, default
+`http://10.0.2.2:8080`).
+
+### Deployed smoke-test seed
+
+The local seed keeps members `alex`, `maya`, `sam`. For a deployed smoke test,
+map them to the `sub` of your Cognito test users and seed the deployed table
+(this is an explicit dev-only seeder; never used at runtime):
+
+```
+DEV_SEED_TARGET=aws TABLE_NAME=MediaClub AWS_REGION=us-east-1 \
+DEV_SEED_MEMBER_IDS="alex=<sub>,maya=<sub>,sam=<sub>" \
+.\gradlew.bat :backend:seedDevClub
+```
+
 ## Contributing
 
 Read [AGENTS.md](AGENTS.md) before touching code, whether you are a person or an
@@ -93,9 +203,8 @@ agent. Build and test commands live there.
 
 ## Status
 
-The books-only slice works end to end: the Android app persists the Club
-Library, item detail, manual add book, progress updates, completion, and
-new-read edits through the local backend API and DynamoDB Local. Auth/Cognito,
-Hardcover metadata, other media types, ratings, answers, questions, meetings,
-hide/skip, and voting UI are not implemented yet. Cloud infrastructure is a
-later slice per `docs/decisions/0003-iac-cdk.md`.
+The books-only slice works end to end locally (Android app, local API, DynamoDB
+Local, dev identity stub) and has a CDK stack for the deployed path with
+Cognito Managed Login (Google/Apple federation) and Bearer-authenticated API
+calls. Hardcover metadata, club creation/invites, other media types, ratings,
+answers, questions, meetings, hide/skip, and voting UI are not implemented yet.

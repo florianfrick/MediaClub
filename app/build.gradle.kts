@@ -3,6 +3,33 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+fun configuredValue(gradleProperty: String, envName: String, default: String): String =
+    providers.gradleProperty(gradleProperty).orNull?.trim()?.takeIf { it.isNotEmpty() }
+        ?: providers.environmentVariable(envName).orNull?.trim()?.takeIf { it.isNotEmpty() }
+        ?: default
+
+fun String.asBuildConfigString(): String =
+    "\"" + replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
+// Non-secret client configuration comes from Gradle properties or environment,
+// never from committed secrets. Cognito secrets stay in SSM for the backend.
+val cognitoDomain = configuredValue("mediaclub.cognitoDomain", "MEDIACLUB_COGNITO_DOMAIN", "")
+val cognitoClientId = configuredValue("mediaclub.cognitoClientId", "MEDIACLUB_COGNITO_CLIENT_ID", "")
+val cognitoRedirectUri = configuredValue(
+    "mediaclub.cognitoRedirectUri",
+    "MEDIACLUB_COGNITO_REDIRECT_URI",
+    "com.flo.mediaclub://callback",
+)
+val clubId = configuredValue("mediaclub.clubId", "MEDIACLUB_CLUB_ID", "book-club")
+val debugApiBaseUrl = configuredValue(
+    "mediaclub.debugApiBaseUrl",
+    "MEDIACLUB_DEBUG_API_BASE_URL",
+    "http://10.0.2.2:8080",
+)
+val debugAuthMode = configuredValue("mediaclub.authMode", "MEDIACLUB_AUTH_MODE", "dev")
+val devUserId = configuredValue("mediaclub.devUserId", "MEDIACLUB_DEV_USER_ID", "alex")
+val releaseApiBaseUrl = configuredValue("mediaclub.apiBaseUrl", "MEDIACLUB_API_BASE_URL", "")
+
 android {
     namespace = "com.flo.mediaclub"
     compileSdk {
@@ -20,7 +47,30 @@ android {
     }
 
     buildTypes {
+        debug {
+            val authMode = if (debugAuthMode.equals("cognito", ignoreCase = true)) "cognito" else "dev"
+            buildConfigField("String", "API_BASE_URL", debugApiBaseUrl.asBuildConfigString())
+            buildConfigField("String", "AUTH_MODE", authMode.asBuildConfigString())
+            buildConfigField("String", "COGNITO_DOMAIN", cognitoDomain.asBuildConfigString())
+            buildConfigField("String", "COGNITO_CLIENT_ID", cognitoClientId.asBuildConfigString())
+            buildConfigField("String", "COGNITO_REDIRECT_URI", cognitoRedirectUri.asBuildConfigString())
+            buildConfigField("String", "CLUB_ID", clubId.asBuildConfigString())
+            buildConfigField("String", "DEV_USER_ID", devUserId.asBuildConfigString())
+        }
         release {
+            if (releaseApiBaseUrl.isNotEmpty() && !releaseApiBaseUrl.startsWith("https://")) {
+                throw GradleException(
+                    "Release API base URL must use HTTPS (mediaclub.apiBaseUrl / MEDIACLUB_API_BASE_URL).",
+                )
+            }
+            buildConfigField("String", "API_BASE_URL", releaseApiBaseUrl.asBuildConfigString())
+            // Release is Cognito-only: never sends X-Dev-User-Id or cleartext traffic.
+            buildConfigField("String", "AUTH_MODE", "\"cognito\"")
+            buildConfigField("String", "COGNITO_DOMAIN", cognitoDomain.asBuildConfigString())
+            buildConfigField("String", "COGNITO_CLIENT_ID", cognitoClientId.asBuildConfigString())
+            buildConfigField("String", "COGNITO_REDIRECT_URI", cognitoRedirectUri.asBuildConfigString())
+            buildConfigField("String", "CLUB_ID", clubId.asBuildConfigString())
+            buildConfigField("String", "DEV_USER_ID", "\"\"")
             optimization {
                 enable = true
                 packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
@@ -33,6 +83,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
 }
@@ -47,6 +98,8 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.browser)
+    implementation(libs.appauth)
     implementation(libs.kotlinx.coroutines.android)
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))

@@ -13,11 +13,55 @@ object DevSeed {
     const val CLUB_ID = "book-club"
     const val CLUB_NAME = "Book Club"
     const val CURRENT_MEMBER_ID = "alex"
+    val SEED_MEMBER_KEYS = listOf("alex", "maya", "sam")
 
-    fun seed(store: ClubStore, now: Instant) {
-        val alex = MemberRecord("alex", "Alex")
-        val maya = MemberRecord("maya", "Maya")
-        val sam = MemberRecord("sam", "Sam")
+    /**
+     * Parses the dev-only `DEV_SEED_MEMBER_IDS` value, a comma-separated list
+     * of `<seedMemberKey>=<cognitoSubOrUserId>` pairs (for example
+     * `alex=11111111-2222-3333-4444-555555555555,maya=...`). Used to map seeded
+     * members onto configured Cognito test users for deployed smoke testing.
+     */
+    fun parseMemberIdMap(raw: String?): Map<String, String> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        val result = mutableMapOf<String, String>()
+        raw.split(',').forEach { entry ->
+            val trimmed = entry.trim()
+            if (trimmed.isEmpty()) return@forEach
+            val separator = trimmed.indexOf('=')
+            require(separator > 0 && separator < trimmed.length - 1) {
+                "DEV_SEED_MEMBER_IDS entries must look like alex=<user-id>"
+            }
+            val key = trimmed.substring(0, separator).trim()
+            val value = trimmed.substring(separator + 1).trim()
+            require(key in SEED_MEMBER_KEYS) {
+                "Unknown seeded member '$key'; expected one of $SEED_MEMBER_KEYS"
+            }
+            require(value.isNotEmpty()) { "Mapped user id for '$key' must not be blank" }
+            require(result.put(key, value) == null) { "Duplicate mapping for '$key'" }
+        }
+        val mappedValues = result.values.toList()
+        require(mappedValues.size == mappedValues.toSet().size) {
+            "DEV_SEED_MEMBER_IDS must map members to distinct user ids"
+        }
+        return result
+    }
+
+    fun seed(
+        store: ClubStore,
+        now: Instant,
+        memberIdMap: Map<String, String> = emptyMap(),
+    ) {
+        val mapped = SEED_MEMBER_KEYS.associateWith { key ->
+            memberIdMap[key]?.trim()?.takeIf { it.isNotEmpty() } ?: key
+        }
+        val distinctIds = mapped.values.toList()
+        require(distinctIds.size == distinctIds.toSet().size) {
+            "Seeded members must map to distinct user ids"
+        }
+
+        val alex = MemberRecord(mapped.getValue("alex"), "Alex")
+        val maya = MemberRecord(mapped.getValue("maya"), "Maya")
+        val sam = MemberRecord(mapped.getValue("sam"), "Sam")
 
         val books = listOf(
             BookRecord(
@@ -58,7 +102,7 @@ object DevSeed {
         val participations = listOf(
             ParticipationRecord(
                 bookId = "book-1",
-                memberId = "alex",
+                memberId = mapped.getValue("alex"),
                 participation = Participation(
                     progress = Progress.Tracked(ProgressMethod.PAGES, 152, 304),
                 ),
@@ -66,7 +110,7 @@ object DevSeed {
             ),
             ParticipationRecord(
                 bookId = "book-1",
-                memberId = "maya",
+                memberId = mapped.getValue("maya"),
                 participation = Participation(
                     progress = Progress.Tracked(ProgressMethod.CHAPTERS, 5, 20),
                 ),
@@ -74,7 +118,7 @@ object DevSeed {
             ),
             ParticipationRecord(
                 bookId = "book-2",
-                memberId = "alex",
+                memberId = mapped.getValue("alex"),
                 participation = Participation(
                     progress = Progress.Tracked(ProgressMethod.PAGES, 272, 272),
                     completed = true,
@@ -85,7 +129,7 @@ object DevSeed {
             ),
             ParticipationRecord(
                 bookId = "book-2",
-                memberId = "maya",
+                memberId = mapped.getValue("maya"),
                 participation = Participation(
                     progress = Progress.Tracked(ProgressMethod.PAGES, 204, 272),
                 ),
@@ -93,7 +137,7 @@ object DevSeed {
             ),
             ParticipationRecord(
                 bookId = "book-2",
-                memberId = "sam",
+                memberId = mapped.getValue("sam"),
                 participation = Participation(
                     progress = Progress.Tracked(ProgressMethod.CHAPTERS, 40, 44),
                 ),
@@ -101,7 +145,7 @@ object DevSeed {
             ),
             ParticipationRecord(
                 bookId = "book-3",
-                memberId = "sam",
+                memberId = mapped.getValue("sam"),
                 participation = Participation(
                     progress = Progress.Tracked(ProgressMethod.PAGES, 100, 496),
                 ),

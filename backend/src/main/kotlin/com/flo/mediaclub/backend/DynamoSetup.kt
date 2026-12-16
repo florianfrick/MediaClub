@@ -16,15 +16,19 @@ import software.amazon.awssdk.services.dynamodb.model.ScalarAttributeType
 import software.amazon.awssdk.services.dynamodb.model.TableStatus
 import java.net.URI
 
-/** DynamoDB Local connection setup. Local-only: dummy credentials and endpoint override. */
+/** DynamoDB connection setup. Local mode overrides endpoint and uses dummy credentials. */
 object DynamoSetup {
-    fun createClient(config: BackendConfig): DynamoDbClient = DynamoDbClient.builder()
-        .endpointOverride(URI.create(config.dynamoEndpoint))
-        .region(Region.of(config.region))
-        .credentialsProvider(
-            StaticCredentialsProvider.create(AwsBasicCredentials.create("local", "local")),
-        )
-        .build()
+    fun createClient(config: BackendConfig): DynamoDbClient {
+        val builder = DynamoDbClient.builder().region(Region.of(config.region))
+        val endpoint = config.dynamoEndpoint
+        if (endpoint != null) {
+            builder.endpointOverride(URI.create(endpoint))
+                .credentialsProvider(
+                    StaticCredentialsProvider.create(AwsBasicCredentials.create("local", "local")),
+                )
+        }
+        return builder.build()
+    }
 
     /** Creates the on-demand single table with PK/SK string keys if it is missing. */
     fun ensureTable(client: DynamoDbClient, tableName: String) {
