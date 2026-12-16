@@ -1,5 +1,6 @@
 package com.flo.mediaclub.domain
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -58,5 +59,33 @@ class ActivityTest {
                 ActivityWindow.NEW_ITEM,
             ),
         )
+    }
+
+    @Test
+    fun `a new item activity starts with the month-long window`() {
+        val activity = ItemActivity(added)
+
+        assertEquals(ActivityWindow.NEW_ITEM, activity.window)
+        assertTrue(activity.isOngoing(added.plus(Duration.ofDays(29))))
+        assertFalse(activity.isOngoing(added.plus(ActivityWindow.NEW_ITEM)))
+    }
+
+    @Test
+    fun `refreshing moves the timestamp and switches to the activity window`() {
+        val actedAt = added.plus(Duration.ofDays(40))
+
+        val refreshed = ItemActivity(added).refreshed(actedAt)
+
+        assertEquals(actedAt, refreshed.lastActivityAt)
+        assertEquals(ActivityWindow.AFTER_ACTIVITY, refreshed.window)
+    }
+
+    @Test
+    fun `refreshing revives a stale item`() {
+        val stale = ItemActivity(added)
+        val actedAt = added.plus(Duration.ofDays(45))
+
+        assertFalse(stale.isOngoing(actedAt))
+        assertTrue(stale.refreshed(actedAt).isOngoing(actedAt))
     }
 }

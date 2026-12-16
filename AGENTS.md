@@ -1,40 +1,53 @@
 # AGENTS.md
 
-Instructions for coding agents working in this repository. Read this file and
+Instructions for coding agents working in this repository. Read this file and  
 `docs/DESIGN.md` before making any change.
 
 ## Source of truth
 
 - `docs/DESIGN.md` is the specification. Do not edit it while implementing.
-- If code and design disagree, the design wins. Stop and report the conflict
+- If code and design disagree, the design wins. Stop and report the conflict  
   instead of guessing.
-- If a decision is missing from the design, record it in `docs/decisions/` and
+- If a decision is missing from the design, record it in `docs/decisions/` and  
   ask before building on it. This includes choosing between tools and technologies (such as backend services).
 
 ## Commands
 
 Run from the repository root:
 
-| Task | Command |
-| --- | --- |
+| Task              | Command                                              |
+| ----------------- | ---------------------------------------------------- |
 | Build, lint, test | `.\gradlew.bat build` (Windows) or `./gradlew build` |
-| Android debug APK | `.\gradlew.bat :app:assembleDebug` |
-| Domain tests | `.\gradlew.bat :core:domain:test` |
-| Android lint | `.\gradlew.bat :app:lint` |
-| Screenshot | `cmd /c "adb exec-out screencap -p > shot.png"` |
+| Android debug APK | `.\gradlew.bat :app:assembleDebug`                   |
+| Domain tests      | `.\gradlew.bat :core:domain:test`                    |
+| Android lint      | `.\gradlew.bat :app:lint`                            |
+| Screenshot        | `adb exec-out screencap -p > screenshots/shot.png`   |
 
-Always run the build and the tests you touched before reporting. Paste the
+Always run the build and the tests you touched before reporting. Paste the  
 output rather than summarizing it as passing.
+
+## Android Emulator
+
+- `ANDROID_HOME` and `platform-tools` are on `PATH`; `adb` should work from a  
+  fresh terminal. If `adb devices` lists a device, don't reconfigure or start a new one.
+- Install and launch the debug build explicitly:  
+  `adb install -r app/build/outputs/apk/debug/app-debug.apk`  
+  `adb shell am start -W -n com.flo.mediaclub/.MainActivity`  
+  (`monkey` can launch Compose's `PreviewActivity` instead of `MainActivity`.)
+- Tap with `adb shell input tap <x> <y>` using physical pixels (check  
+  `adb shell wm size`); go back with `adb shell input keyevent 4`.
+- Store screenshots in the git-ignored `screenshots/` folder and inspect them  
+  before reporting.
 
 ## Layout
 
-- `core/domain` is a plain Kotlin/JVM module with no Android imports and no I/O.
+- `core/domain` is a plain Kotlin/JVM module with no Android imports and no I/O.  
   All rules belong here as pure functions with JUnit tests.
-- `app` is the Android app: Compose UI, navigation, wiring. It depends on
+- `app` is the Android app: Compose UI, navigation, wiring. It depends on  
   `:core:domain`.
-- `ios/` is a placeholder; `backend/` and `infra/` do not exist yet. Create
+- `ios/` is a placeholder; `backend/` and `infra/` do not exist yet. Create  
   them only when a task asks.
-- Gradle module paths: `:core:domain` and `:app`. The version catalog is
+- Gradle module paths: `:core:domain` and `:app`. The version catalog is  
   `gradle/libs.versions.toml`; never hardcode a dependency version in a module.
 
 ## Hard rules
@@ -42,10 +55,10 @@ output rather than summarizing it as passing.
 - Do not change behavior that `docs/DESIGN.md` does not describe.
 - Do not add dependencies, DI frameworks, or new Gradle modules without asking.
 - One vertical slice per change. Keep diffs small enough to review.
-- Never commit secrets. `HARDCOVER_API_TOKEN` comes from `.env` and the cloud
+- Never commit secrets. `HARDCOVER_API_TOKEN` comes from `.env` and the cloud  
   secret store in production.
-- Members own their data; a club gains read access, never a copy. Only the owning
-  member writes their progress, ratings, and answers. See *Data Model* in the
+- Members own their data; a club gains read access, never a copy. Only the owning  
+  member writes their progress, ratings, and answers. See *Data Model* in the  
   design and `core/domain/Access.kt`.
 
 ## Style

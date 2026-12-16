@@ -1,0 +1,424 @@
+package com.flo.mediaclub.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.flo.mediaclub.R
+import com.flo.mediaclub.data.ClubBook
+import com.flo.mediaclub.data.InMemoryClubRepository
+import com.flo.mediaclub.data.Member
+import com.flo.mediaclub.domain.Participation
+import com.flo.mediaclub.domain.Progress
+import com.flo.mediaclub.domain.ProgressMethod
+import java.time.Instant
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ItemDetailScreen(
+    repository: InMemoryClubRepository,
+    bookId: String,
+    onBack: () -> Unit,
+) {
+    val book = repository.books.firstOrNull { it.id == bookId } ?: return
+    var selectedMemberId by rememberSaveable(bookId) {
+        mutableStateOf(repository.currentMemberId)
+    }
+    var showProgressDialog by remember { mutableStateOf(false) }
+    val now = Instant.now()
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        text = book.title,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = ImageVector.vectorResource(R.drawable.arrow_back),
+                            contentDescription = "Back",
+                        )
+                    }
+                },
+            )
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = book.title,
+                    style = MaterialTheme.typography.headlineSmall,
+                )
+                Text(
+                    text = book.author,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val totals = book.totalsLabel()
+                    if (totals.isNotEmpty()) {
+                        Text(
+                            text = totals,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (book.activity.isOngoing(now)) {
+                        OngoingBadge()
+                    }
+                }
+            }
+
+            HorizontalDivider()
+
+            Text(
+                text = "Members",
+                style = MaterialTheme.typography.titleMedium,
+            )
+            repository.members.forEach { member ->
+                MemberRow(
+                    member = member,
+                    isCurrentMember = member.id == repository.currentMemberId,
+                    percent = book.participationOf(member.id).displayPercent,
+                    selected = member.id == selectedMemberId,
+                    onClick = { selectedMemberId = member.id },
+                )
+            }
+
+            HorizontalDivider()
+
+            val selectedMember = repository.members.firstOrNull { it.id == selectedMemberId }
+                ?: repository.members.first()
+            SelectedMemberDetails(
+                member = selectedMember,
+                isCurrentMember = selectedMember.id == repository.currentMemberId,
+                participation = book.participationOf(selectedMember.id),
+                onEditProgress = { showProgressDialog = true },
+                onMarkComplete = { repository.markComplete(book.id) },
+            )
+        }
+    }
+
+    if (showProgressDialog) {
+        ProgressDialog(
+            book = book,
+            participation = book.participationOf(repository.currentMemberId),
+            onDismiss = { showProgressDialog = false },
+            onSave = { progress ->
+                repository.updateProgress(book.id, progress)
+                showProgressDialog = false
+            },
+        )
+    }
+}
+
+@Composable
+private fun MemberRow(
+    member: Member,
+    isCurrentMember: Boolean,
+    percent: Int?,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+        colors = CardDefaults.cardColors(
+            containerColor = if (selected) {
+                MaterialTheme.colorScheme.secondaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant
+            },
+        ),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = if (isCurrentMember) "${member.name} (you)" else member.name,
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            if (percent != null) {
+                Text(
+                    text = "$percent%",
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SelectedMemberDetails(
+    member: Member,
+    isCurrentMember: Boolean,
+    participation: Participation,
+    onEditProgress: () -> Unit,
+    onMarkComplete: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = if (isCurrentMember) "${member.name} (you)" else member.name,
+            style = MaterialTheme.typography.titleMedium,
+        )
+
+        when (val progress = participation.progress) {
+            Progress.Untracked -> {
+                Text(
+                    text = "No progress tracked",
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                Text(
+                    text = "Method: none",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            is Progress.Tracked -> {
+                Text(
+                    text = "${progress.current} / ${progress.total} ${unitLabel(progress.method)}",
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                Text(
+                    text = "Method: ${methodLabel(progress.method)}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        participation.displayPercent?.let { percent ->
+            Text(
+                text = "Shown to the club as $percent%",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        if (participation.completed) {
+            val lastCompletion = participation.completionDates.lastOrNull()
+            Text(
+                text = if (lastCompletion != null) {
+                    "Completed ${formatDate(lastCompletion)}"
+                } else {
+                    "Completed"
+                },
+                style = MaterialTheme.typography.bodyLarge,
+            )
+        }
+
+        if (isCurrentMember) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Button(onClick = onEditProgress) {
+                    Text(
+                        if (participation.progress is Progress.Untracked && !participation.completed) {
+                            "Track progress"
+                        } else {
+                            "Update progress"
+                        },
+                    )
+                }
+                if (!participation.completed) {
+                    FilledTonalButton(onClick = onMarkComplete) {
+                        Text("Mark complete")
+                    }
+                }
+            }
+            if (participation.completed) {
+                Text(
+                    text = "Editing progress below 100% starts a new read and keeps your rating and read history.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProgressDialog(
+    book: ClubBook,
+    participation: Participation,
+    onDismiss: () -> Unit,
+    onSave: (Progress) -> Unit,
+) {
+    val existing = participation.progress as? Progress.Tracked
+    var method by remember { mutableStateOf(existing?.method ?: ProgressMethod.PAGES) }
+    var currentText by remember { mutableStateOf(existing?.current?.toString() ?: "0") }
+    var totalText by remember {
+        mutableStateOf(
+            existing?.total?.toString() ?: book.defaultTotal(method)?.toString().orEmpty(),
+        )
+    }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Update progress") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Method",
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    MethodOption(
+                        label = "Pages",
+                        selected = method == ProgressMethod.PAGES,
+                        onSelect = {
+                            if (method != ProgressMethod.PAGES) {
+                                method = ProgressMethod.PAGES
+                                totalText = book.defaultTotal(ProgressMethod.PAGES)?.toString().orEmpty()
+                            }
+                        },
+                    )
+                    MethodOption(
+                        label = "Chapters",
+                        selected = method == ProgressMethod.CHAPTERS,
+                        onSelect = {
+                            if (method != ProgressMethod.CHAPTERS) {
+                                method = ProgressMethod.CHAPTERS
+                                totalText = book.defaultTotal(ProgressMethod.CHAPTERS)?.toString().orEmpty()
+                            }
+                        },
+                    )
+                }
+                OutlinedTextField(
+                    value = currentText,
+                    onValueChange = { currentText = it.filter { ch -> ch.isDigit() } },
+                    label = { Text("Current ${unitLabel(method)}") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = totalText,
+                    onValueChange = { totalText = it.filter { ch -> ch.isDigit() } },
+                    label = { Text("Total ${unitLabel(method)}") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (participation.completed) {
+                    Text(
+                        text = "Saving below 100% starts a new read. Your rating and read history stay.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                error?.let { message ->
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val current = currentText.toIntOrNull()
+                    val total = totalText.toIntOrNull()
+                    error = when {
+                        current == null -> "Enter your current ${unitLabel(method)}."
+                        total == null || total <= 0 -> "Total must be a positive number."
+                        current > total -> "Current cannot exceed total."
+                        else -> null
+                    }
+                    if (error == null && current != null && total != null) {
+                        onSave(Progress.Tracked(method, current, total))
+                    }
+                },
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
+}
+
+@Composable
+private fun MethodOption(
+    label: String,
+    selected: Boolean,
+    onSelect: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .selectable(selected = selected, onClick = onSelect, role = Role.RadioButton)
+            .padding(end = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = null)
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+    }
+}

@@ -2,23 +2,23 @@ package com.flo.mediaclub
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
+import com.flo.mediaclub.data.InMemoryClubRepository
+import com.flo.mediaclub.ui.ItemDetailScreen
+import com.flo.mediaclub.ui.LibraryScreen
 import com.flo.mediaclub.ui.theme.MediaClubTheme
-import androidx.compose.ui.graphics.vector.rememberVectorPainter
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.res.vectorResource
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -34,42 +34,27 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun MediaClub(modifier: Modifier = Modifier) {
-    Scaffold(
-        topBar = { AppTopBar() },
-        bottomBar = { AppBottomBar() },
-        floatingActionButton = { AppFloatingButton() },
-        modifier = modifier
-    ) { innerPadding ->
-        HomeBody(Modifier.padding(innerPadding))
-    }
-}
+    val repository = remember { InMemoryClubRepository.seeded() }
+    var selectedBookId by rememberSaveable { mutableStateOf("") }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun AppTopBar(modifier: Modifier = Modifier) {
-    TopAppBar(
-        title = {
-            Text("Media Club")
+    BackHandler(enabled = selectedBookId.isNotEmpty()) {
+        selectedBookId = ""
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        if (selectedBookId.isEmpty()) {
+            LibraryScreen(
+                repository = repository,
+                onBookClick = { selectedBookId = it },
+            )
+        } else {
+            ItemDetailScreen(
+                repository = repository,
+                bookId = selectedBookId,
+                onBack = { selectedBookId = "" },
+            )
         }
-    )
-}
-
-@Composable
-fun AppBottomBar(modifier: Modifier = Modifier) {
-
-}
-
-@Composable
-fun AppFloatingButton(modifier: Modifier = Modifier) {
-    FloatingActionButton( onClick = {  } ) {
-        Icon(imageVector = ImageVector.vectorResource(id=R.drawable.account), "Account")
     }
-}
-
-
-@Composable
-fun HomeBody(modifier: Modifier = Modifier) {
-
 }
 
 @Preview(showBackground = true)

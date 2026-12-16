@@ -15,7 +15,7 @@
   eligible voters have all said yes, the proposal passes; otherwise it stays
   open.
 - An empty eligible set stays pending: it is neither approved nor rejected
-  (open question 66 in `docs/DESIGN.md`).
+  (now documented in `docs/DESIGN.md` under *Voting lifecycle*).
 - Target eligibility follows `docs/DESIGN.md`: the target never votes on their
   own kick, and an active non-kicked target's own yes is required to revoke the
   club's access to their data.

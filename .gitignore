@@ -6,12 +6,17 @@ Thumbs.db
 .idea/
 *.iml
 
+# Agent workspace state
+.workbuddy-ai/
+
 # Local configuration and environment
 .env
 .env.*
 !.env.example
 local.properties
 keystore.properties
+# Generated Gradle daemon JVM selection (machine-specific toolchain)
+gradle/gradle-daemon-jvm.properties
 
 # Signing material
 *.jks
@@ -31,3 +36,6 @@ Pods/
 # Logs
 *.log
 *.hprof
+
+# Local screenshots
+screenshots/
