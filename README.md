@@ -14,18 +14,22 @@ changing behavior.
 | `docs/DESIGN.md` | Product and domain rules; the source of truth |
 | `docs/decisions/` | Short records for choices the design does not cover |
 | `docs/schema.sql` | Database DDL, added when the backend starts |
-| `android/` | Android app: Kotlin, Compose |
+| `core/domain/` | Pure Kotlin rules, shared by every client and the backend |
+| `android/app/` | Android app: Compose UI |
 | `ios/` | iOS app: Swift, later |
 | `backend/` | Serverless API, later |
-| `infra/` | AWS resources: Cognito, database, deployment |
+| `infra/` | Cloud resources: auth, database, deployment |
 | `design/assets/` | SVG icon masters; Android vector drawables are in `android/app/src/main/res/drawable` |
 
 ## Build
 
+Run from the repository root:
+
 ```
-cd android
-.\gradlew.bat :app:assembleDebug   # Windows
-./gradlew :app:assembleDebug       # macOS and Linux
+.\gradlew.bat build                  # Windows: build, lint, and test everything
+.\gradlew.bat :android:app:assembleDebug
+.\gradlew.bat :core:domain:test
+./gradlew build                      # macOS and Linux
 ```
 
 Needs a JDK (21 or newer) and an Android SDK with platform 37.
@@ -37,5 +41,5 @@ agent. Build and test commands live there.
 
 ## Status
 
-Design is settled. The Android scaffold builds and shows an empty shell. No
-backend, auth, or data yet.
+The domain rules are being implemented as tested pure Kotlin. The Android app
+builds and shows an empty shell. No backend, auth, or persistence yet.
