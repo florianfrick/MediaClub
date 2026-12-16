@@ -30,6 +30,26 @@ val debugAuthMode = configuredValue("mediaclub.authMode", "MEDIACLUB_AUTH_MODE",
 val devUserId = configuredValue("mediaclub.devUserId", "MEDIACLUB_DEV_USER_ID", "alex")
 val releaseApiBaseUrl = configuredValue("mediaclub.apiBaseUrl", "MEDIACLUB_API_BASE_URL", "")
 
+fun releaseConfigErrors(): List<String> {
+    val errors = mutableListOf<String>()
+    when {
+        releaseApiBaseUrl.isBlank() ->
+            errors += "mediaclub.apiBaseUrl / MEDIACLUB_API_BASE_URL is required for release builds."
+        !releaseApiBaseUrl.startsWith("https://") ->
+            errors += "Release API base URL must use HTTPS (mediaclub.apiBaseUrl / MEDIACLUB_API_BASE_URL)."
+    }
+    when {
+        cognitoDomain.isBlank() ->
+            errors += "mediaclub.cognitoDomain / MEDIACLUB_COGNITO_DOMAIN is required for release builds."
+        !cognitoDomain.startsWith("https://") ->
+            errors += "Cognito domain must use HTTPS (mediaclub.cognitoDomain / MEDIACLUB_COGNITO_DOMAIN)."
+    }
+    if (cognitoClientId.isBlank()) {
+        errors += "mediaclub.cognitoClientId / MEDIACLUB_COGNITO_CLIENT_ID is required for release builds."
+    }
+    return errors
+}
+
 android {
     namespace = "com.flo.mediaclub"
     compileSdk {
@@ -85,7 +105,20 @@ android {
         compose = true
         buildConfig = true
     }
+}
 
+tasks.register("verifyReleaseConfig") {
+    group = "verification"
+    description = "Fails when required release API/Cognito configuration is missing or not HTTPS"
+    // Capture plain strings so the task action is configuration-cache compatible.
+    val errors = releaseConfigErrors()
+    doLast {
+        if (errors.isNotEmpty()) {
+            throw GradleException(
+                "Release build configuration is incomplete:\n - " + errors.joinToString("\n - "),
+            )
+        }
+    }
 }
 
 dependencies {

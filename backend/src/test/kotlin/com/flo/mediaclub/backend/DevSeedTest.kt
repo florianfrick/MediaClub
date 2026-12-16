@@ -74,4 +74,17 @@ class DevSeedTest {
     fun `rejects malformed entries`() {
         DevSeed.parseMemberIdMap("alex")
     }
+
+    @Test
+    fun `parses seed target and defaults to local`() {
+        assertEquals(SeedTarget.LOCAL, parseSeedTarget(null))
+        assertEquals(SeedTarget.LOCAL, parseSeedTarget("  "))
+        assertEquals(SeedTarget.LOCAL, parseSeedTarget("local"))
+        assertEquals(SeedTarget.AWS, parseSeedTarget(" AWS "))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun `rejects unknown seed target instead of falling back to local`() {
+        parseSeedTarget("awss")
+    }
 }

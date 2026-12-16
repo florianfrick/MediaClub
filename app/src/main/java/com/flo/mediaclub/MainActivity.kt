@@ -51,7 +51,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         // Debug builds default to the local dev stub; release is always Cognito.
-        val useDevAuth = BuildConfig.AUTH_MODE == "dev"
+        // Gate on DEBUG as well so a release build can never use the dev header.
+        val useDevAuth = BuildConfig.DEBUG && BuildConfig.AUTH_MODE == "dev"
         if (!useDevAuth) {
             authManager = AuthManager(applicationContext, AuthConfig.fromBuildConfig())
         }

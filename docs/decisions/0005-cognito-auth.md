@@ -28,7 +28,9 @@ Use Amazon Cognito as the only real identity provider for the deployed path:
 - **Dev seed mapping:** the local seed keeps `alex`, `maya`, `sam`. An explicit
   `DEV_SEED_MEMBER_IDS=alex=<sub>,maya=<sub>,sam=<sub>` option remaps seeded
   members to configured Cognito test users for deployed smoke testing. It is
-  only read by the dev seeder, never by the API or app.
+  only read by the dev seeder, never by the API or app. `DEV_SEED_TARGET`
+  accepts only `local` (default) or `aws` and fails fast on anything else; the
+  `aws` target ignores `DYNAMODB_ENDPOINT`.
 
 ## Why
 

@@ -19,6 +19,7 @@ Run from the repository root:
 | ----------------- | ---------------------------------------------------- |
 | Build, lint, test | `.\gradlew.bat build` (Windows) or `./gradlew build` |
 | Android debug APK | `.\gradlew.bat :app:assembleDebug`                   |
+| Release config    | `.\gradlew.bat :app:verifyReleaseConfig -Pmediaclub.apiBaseUrl=https://... -Pmediaclub.cognitoDomain=https://... -Pmediaclub.cognitoClientId=...` |
 | Domain tests      | `.\gradlew.bat :core:domain:test`                    |
 | Backend tests     | `.\gradlew.bat :backend:test`                        |
 | Lambda artifact   | `.\gradlew.bat :backend:buildLambdaArtifact`         |

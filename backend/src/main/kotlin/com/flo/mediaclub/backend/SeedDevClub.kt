@@ -7,16 +7,34 @@ import kotlin.system.exitProcess
  * Explicit dev-only seed entry point: `.\gradlew.bat :backend:seedDevClub`.
  *
  * Local target (default): seeds DynamoDB Local and creates the table if needed.
- * `DEV_SEED_TARGET=aws`: seeds the deployed table (no endpoint override, uses
- * the default AWS credential chain, expects the CDK-created table to exist).
+ * `DEV_SEED_TARGET`: `local` (default) or `aws`; any other value fails fast.
+ * `DEV_SEED_TARGET=aws`: seeds the deployed table (no endpoint override, ignores
+ * any ambient `DYNAMODB_ENDPOINT`, uses the default AWS credential chain, and
+ * expects the CDK-created table to exist).
  * `DEV_SEED_MEMBER_IDS`: optional `alex=<sub>,maya=<sub>,sam=<sub>` mapping so
  * seeded members line up with configured Cognito test users for deployed smoke
  * testing. Never used by the app or API at runtime.
  */
+internal enum class SeedTarget { LOCAL, AWS }
+
+internal fun parseSeedTarget(raw: String?): SeedTarget =
+    when (raw?.trim()?.lowercase().orEmpty().ifEmpty { "local" }) {
+        "local" -> SeedTarget.LOCAL
+        "aws" -> SeedTarget.AWS
+        else -> throw IllegalArgumentException(
+            "Invalid DEV_SEED_TARGET '$raw': expected 'local' or 'aws'.",
+        )
+    }
+
 fun main() {
     val env = System.getenv()
-    val target = env["DEV_SEED_TARGET"]?.trim()?.lowercase().orEmpty().ifEmpty { "local" }
-    val config = BackendConfig.fromEnv(env, localDefaults = target != "aws")
+    val target = try {
+        parseSeedTarget(env["DEV_SEED_TARGET"])
+    } catch (e: IllegalArgumentException) {
+        System.err.println(e.message)
+        exitProcess(1)
+    }
+    val config = BackendConfig.fromEnv(env, localDefaults = target == SeedTarget.LOCAL)
     val memberIdMap = try {
         DevSeed.parseMemberIdMap(env["DEV_SEED_MEMBER_IDS"])
     } catch (e: IllegalArgumentException) {
@@ -25,7 +43,7 @@ fun main() {
     }
     val client = DynamoSetup.createClient(config)
     try {
-        if (target != "aws") {
+        if (target == SeedTarget.LOCAL) {
             DynamoSetup.ensureTable(client, config.tableName)
         }
         val store = DynamoClubStore(client, config.tableName)

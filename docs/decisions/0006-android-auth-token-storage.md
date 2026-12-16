@@ -9,7 +9,9 @@
 - Persist the AppAuth `AuthState` JSON (access, refresh, and ID tokens plus the
   last authorization/token responses) in app-private `SharedPreferences`
   (`mediaclub_auth`). This is the AppAuth state store choice; tokens are not
-  copied into the Android Keystore.
+  copied into the Android Keystore. `mediaclub_auth.xml` is excluded from
+  Android Auto Backup and device-to-device transfer via `backup_rules.xml` and
+  `data_extraction_rules.xml`, so token copies do not leave the device.
 - Access tokens are sent as `Authorization: Bearer <token>`. On a 401 the
   repository forces one refresh through AppAuth and retries once; if the retry
   still fails or refresh fails, local state is cleared and the UI returns to
@@ -22,7 +24,11 @@
   `X-Dev-User-Id: alex`) and can opt into Cognito with
   `-Pmediaclub.authMode=cognito` plus Cognito properties. Release builds are
   always Cognito, reject non-HTTPS API URLs, disable cleartext traffic, and
-  never send a dev header.
+  never send a dev header. Release also requires non-empty HTTPS API and
+  Cognito values: `:app:verifyReleaseConfig` fails fast when they are missing,
+  while the release variant still compiles without environment-specific values
+  so a fresh checkout can run `.\gradlew.bat build`; an unconfigured release app
+  shows an explicit configuration error at sign-in.
 
 ## Why
 
@@ -39,3 +45,4 @@ Keystore-backed store later is an internal swap behind `TokenStore`.
 - Committing client secrets or environment-specific API/Cognito values.
 - Sending `X-Dev-User-Id` or cleartext traffic in release builds.
 - Storing tokens in world-readable storage or logs.
+- Backing up or transferring auth tokens off the device.

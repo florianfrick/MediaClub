@@ -1,3 +1,5 @@
+import * as fs from "fs";
+import * as path from "path";
 import * as cdk from "aws-cdk-lib";
 import { Match, Template } from "aws-cdk-lib/assertions";
 import { MediaClubStack } from "../lib/mediaclub-stack";
@@ -153,6 +155,16 @@ describe("MediaClubStack", () => {
       expect.arrayContaining(["Google", "SignInWithApple"]),
     );
     expect(client.SupportedIdentityProviders).toHaveLength(2);
+  });
+
+  test("Lambda asset is staged unpacked, not a zip-of-zip", () => {
+    const assetPath = path.join(__dirname, "..", "..", "backend", "build", "lambda");
+    expect(fs.existsSync(path.join(assetPath, "com", "flo", "mediaclub", "backend", "ApiGatewayHandler.class"))).toBe(
+      true,
+    );
+    expect(fs.readdirSync(assetPath).filter((entry) => entry.toLowerCase().endsWith(".zip"))).toEqual([]);
+    const libDir = path.join(assetPath, "lib");
+    expect(fs.readdirSync(libDir).some((entry) => entry.endsWith(".jar"))).toBe(true);
   });
 
   test("stack outputs expose API and Cognito configuration for the app", () => {

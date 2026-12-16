@@ -16,17 +16,20 @@ data class BackendConfig(
 
         /**
          * Local server and dev seeder default to DynamoDB Local. The deployed
-         * Lambda passes [localDefaults] = false so `DYNAMODB_ENDPOINT` is never
-         * defaulted in the cloud path; if it is absent the client talks to the
-         * real regional DynamoDB endpoint with the Lambda execution role.
+         * Lambda and the AWS seed target pass [localDefaults] = false so
+         * `DYNAMODB_ENDPOINT` is ignored entirely; the client always talks to
+         * the real regional DynamoDB endpoint with the default credential chain.
          */
         fun fromEnv(
             env: Map<String, String> = System.getenv(),
             localDefaults: Boolean = true,
         ): BackendConfig = BackendConfig(
             port = env["PORT"]?.toIntOrNull() ?: 8080,
-            dynamoEndpoint = env["DYNAMODB_ENDPOINT"]?.takeIf { it.isNotBlank() }
-                ?: if (localDefaults) DEFAULT_ENDPOINT else null,
+            dynamoEndpoint = if (localDefaults) {
+                env["DYNAMODB_ENDPOINT"]?.takeIf { it.isNotBlank() } ?: DEFAULT_ENDPOINT
+            } else {
+                null
+            },
             region = (env["MEDIACLUB_REGION"] ?: env["AWS_REGION"] ?: env["AWS_DEFAULT_REGION"])
                 ?.takeIf { it.isNotBlank() } ?: "us-east-1",
             tableName = env["TABLE_NAME"]?.takeIf { it.isNotBlank() } ?: "MediaClub",

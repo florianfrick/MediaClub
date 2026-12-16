@@ -14,6 +14,10 @@ interface ClubRepository {
     val isLoading: Boolean
     val errorMessage: String?
 
+    /** True only for the local dev-identity stub, so UI can label it as demo. */
+    val isDemoSession: Boolean
+        get() = false
+
     fun refresh()
 
     fun addBook(title: String, author: String, totalPages: Int?, totalChapters: Int?)

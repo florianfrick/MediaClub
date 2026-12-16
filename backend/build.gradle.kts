@@ -38,18 +38,17 @@ tasks.register<JavaExec>("seedDevClub") {
 }
 
 /**
- * Packages the backend runtime classes and every runtime dependency jar into
- * the zip consumed by the CDK Lambda asset, without adding a third-party
- * Gradle plugin. Lambda's Java runtime loads classes from the root and jars
- * from `lib/`.
+ * Stages the unpacked Lambda deployment contents at `build/lambda/`: backend
+ * runtime classes at the root and every runtime dependency jar (including
+ * `:core:domain`) under `lib/`. CDK's `Code.fromAsset` then zips this directory
+ * once for the Lambda deployment package, without adding a third-party Gradle
+ * plugin. Do not point the CDK asset at a pre-built zip inside this directory,
+ * or the Lambda package becomes a zip-of-zip.
  */
-tasks.register<Zip>("buildLambdaArtifact") {
+tasks.register<Sync>("buildLambdaArtifact") {
     group = "build"
-    description = "Builds the Lambda deployment zip at build/lambda/mediaclub-backend.zip"
-    archiveFileName.set("mediaclub-backend.zip")
-    destinationDirectory.set(layout.buildDirectory.dir("lambda"))
-    isReproducibleFileOrder = true
-    isPreserveFileTimestamps = false
+    description = "Stages Lambda classes and dependency jars at build/lambda/ for the CDK asset"
+    into(layout.buildDirectory.dir("lambda"))
     from(sourceSets["main"].output)
     into("lib") {
         from(configurations.runtimeClasspath)

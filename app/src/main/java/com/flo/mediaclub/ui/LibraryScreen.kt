@@ -88,11 +88,15 @@ fun LibraryScreen(
                         text = "Books",
                         style = MaterialTheme.typography.titleMedium,
                     )
-                    Text(
-                        text = "Signed in as ${repository.currentMember.name} (demo)",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    if (repository.currentMemberId.isNotBlank()) {
+                        val memberName = repository.currentMember.name
+                        val suffix = if (repository.isDemoSession) " (demo)" else ""
+                        Text(
+                            text = "Signed in as $memberName$suffix",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
             if (repository.isLoading && repository.books.isEmpty()) {

@@ -1,3 +1,4 @@
+import * as fs from "fs";
 import * as path from "path";
 import * as cdk from "aws-cdk-lib";
 import * as apigwv2 from "aws-cdk-lib/aws-apigatewayv2";
@@ -16,8 +17,47 @@ export const DEFAULT_HARDCOVER_API_TOKEN_PARAM = "/mediaclub/hardcover-api-token
 export const DEFAULT_COGNITO_DOMAIN_PREFIX = "mediaclub-auth";
 export const LAMBDA_HANDLER = "com.flo.mediaclub.backend.ApiGatewayHandler";
 
-export interface MediaClubStackProps extends cdk.StackProps {
-  /** Google OAuth web client id (not a secret; from CDK context/env). */
+/**
+ * Guards against the Lambda asset becoming a zip-of-zip: CDK's fromAsset zips
+ * a directory's contents, so the staged directory must have compiled classes
+ * at its root and dependency jars under lib/, with no nested zip files.
+ */
+function assertLambdaAssetLayout(assetPath: string): void {
+  if (!fs.existsSync(assetPath) || !fs.statSync(assetPath).isDirectory()) {
+    throw new Error(
+      `Lambda asset directory not found at ${assetPath}. ` +
+        "Run `:backend:buildLambdaArtifact` before synth/deploy.",
+    );
+  }
+  const handlerClass = `${LAMBDA_HANDLER.replace(/\./g, "/")}.class`;
+  if (!fs.existsSync(path.join(assetPath, handlerClass))) {
+    throw new Error(
+      `Lambda asset at ${assetPath} is missing ${handlerClass} at its root. ` +
+        "Run `:backend:buildLambdaArtifact` to stage unpacked classes; do not nest a zip.",
+    );
+  }
+  const libDir = path.join(assetPath, "lib");
+  const libJars = fs.existsSync(libDir)
+    ? fs.readdirSync(libDir).filter((entry) => entry.toLowerCase().endsWith(".jar"))
+    : [];
+  if (libJars.length === 0) {
+    throw new Error(
+      `Lambda asset at ${assetPath} has no dependency jars under lib/. ` +
+        "Run `:backend:buildLambdaArtifact`.",
+    );
+  }
+  const nestedZips = fs
+    .readdirSync(assetPath)
+    .filter((entry) => entry.toLowerCase().endsWith(".zip"));
+  if (nestedZips.length > 0) {
+    throw new Error(
+      `Lambda asset at ${assetPath} contains nested zip file(s): ${nestedZips.join(", ")}. ` +
+        "Stage unpacked classes and jars so CDK creates a single Lambda zip.",
+    );
+  }
+}
+
+export interface MediaClubStackProps extends cdk.StackProps {  /** Google OAuth web client id (not a secret; from CDK context/env). */
   readonly googleClientId: string;
   /** Apple Services ID used for Sign in with Apple (not a secret; from CDK context/env). */
   readonly appleClientId: string;
@@ -65,6 +105,7 @@ export class MediaClubStack extends cdk.Stack {
     const domainPrefix = props.cognitoDomainPrefix ?? DEFAULT_COGNITO_DOMAIN_PREFIX;
     const lambdaAssetPath =
       props.lambdaAssetPath ?? path.join(__dirname, "..", "..", "backend", "build", "lambda");
+    assertLambdaAssetLayout(lambdaAssetPath);
 
     this.table = new dynamodb.Table(this, "ClubTable", {
       tableName: props.tableName ?? "MediaClub",
@@ -106,6 +147,8 @@ export class MediaClubStack extends cdk.Stack {
       },
     });
     this.table.grantReadWriteData(this.apiFunction);
+    // Only the parameter name is referenced in this slice; runtime token reads
+    // will also need kms:Decrypt for the parameter's key if it is customer-managed.
     hardcoverParam.grantRead(this.apiFunction);
 
     this.userPool = new cognito.UserPool(this, "UserPool", {

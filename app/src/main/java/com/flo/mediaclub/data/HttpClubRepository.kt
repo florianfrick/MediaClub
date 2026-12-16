@@ -42,6 +42,9 @@ class HttpClubRepository(
     override var currentMemberId by mutableStateOf(auth.devUserId.orEmpty())
         private set
 
+    override val isDemoSession: Boolean
+        get() = auth.devUserId != null
+
     override var members by mutableStateOf<List<Member>>(emptyList())
         private set
 

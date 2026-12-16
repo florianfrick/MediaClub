@@ -28,7 +28,7 @@ Run from the repository root:
 .\gradlew.bat build                  # Windows: build, lint, and test everything
 .\gradlew.bat :app:assembleDebug
 .\gradlew.bat :backend:test
-.\gradlew.bat :backend:buildLambdaArtifact   # backend/build/lambda/mediaclub-backend.zip
+.\gradlew.bat :backend:buildLambdaArtifact   # stages backend/build/lambda/ for the CDK asset
 .\gradlew.bat :core:domain:test
 npm --prefix infra test              # CDK assertion tests
 ./gradlew build                      # macOS and Linux
@@ -118,7 +118,7 @@ referenced only as an SSM SecureString parameter name and IAM read grant.
    Register the app redirect URL `com.flo.mediaclub://callback` with Google and
    Apple, and in the Cognito app client's hosted domain settings if prompted.
 
-2. Build the Lambda artifact before synth/deploy:
+2. Stage the unpacked Lambda artifact before synth/deploy (classes at root, dependency jars in `lib/`; the CDK stack rejects a nested zip):
 
    ```
    .\gradlew.bat :backend:buildLambdaArtifact
@@ -173,6 +173,14 @@ variables (no secrets):
   -Pmediaclub.cognitoClientId=<app-client-id>
 ```
 
+Before shipping a release, run the same properties through
+`.\gradlew.bat :app:verifyReleaseConfig`; it fails if the API URL or Cognito
+values are missing or not HTTPS. A plain `.\gradlew.bat build` still compiles
+the unconfigured release variant so a fresh checkout builds without
+environment-specific values; an unconfigured release app shows an explicit
+configuration error at sign-in. Auth tokens in `mediaclub_auth` are excluded
+from Android Auto Backup and device transfer.
+
 Debug builds can opt into Cognito while keeping the local server URL, for
 example `-Pmediaclub.authMode=cognito -Pmediaclub.cognitoDomain=...
 -Pmediaclub.cognitoClientId=... -Pmediaclub.debugApiBaseUrl=https://...` (or
@@ -195,6 +203,11 @@ DEV_SEED_TARGET=aws TABLE_NAME=MediaClub AWS_REGION=us-east-1 \
 DEV_SEED_MEMBER_IDS="alex=<sub>,maya=<sub>,sam=<sub>" \
 .\gradlew.bat :backend:seedDevClub
 ```
+
+`DEV_SEED_TARGET` accepts only `local` (default) or `aws` and fails fast on
+anything else. The `aws` target ignores any exported `DYNAMODB_ENDPOINT` and
+uses the default AWS credential chain, so the deployed table is seeded even if
+a local endpoint variable is still set in the shell.
 
 ## Contributing
 
