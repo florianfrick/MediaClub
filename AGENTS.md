@@ -18,9 +18,9 @@ Run from the repository root:
 | Task | Command |
 | --- | --- |
 | Build, lint, test | `.\gradlew.bat build` (Windows) or `./gradlew build` |
-| Android debug APK | `.\gradlew.bat :android:app:assembleDebug` |
+| Android debug APK | `.\gradlew.bat :app:assembleDebug` |
 | Domain tests | `.\gradlew.bat :core:domain:test` |
-| Android lint | `.\gradlew.bat :android:app:lint` |
+| Android lint | `.\gradlew.bat :app:lint` |
 | Screenshot | `cmd /c "adb exec-out screencap -p > shot.png"` |
 
 Always run the build and the tests you touched before reporting. Paste the
@@ -30,11 +30,11 @@ output rather than summarizing it as passing.
 
 - `core/domain` is a plain Kotlin/JVM module with no Android imports and no I/O.
   All rules belong here as pure functions with JUnit tests.
-- `android/app` is the Android app: Compose UI, navigation, wiring. It depends on
+- `app` is the Android app: Compose UI, navigation, wiring. It depends on
   `:core:domain`.
-- `ios/`, `backend/`, and `infra/` do not exist yet. Create them only when a task
-  asks.
-- Gradle module paths: `:core:domain` and `:android:app`. The version catalog is
+- `ios/` is a placeholder; `backend/` and `infra/` do not exist yet. Create
+  them only when a task asks.
+- Gradle module paths: `:core:domain` and `:app`. The version catalog is
   `gradle/libs.versions.toml`; never hardcode a dependency version in a module.
 
 ## Hard rules

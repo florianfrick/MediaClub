@@ -15,11 +15,11 @@ changing behavior.
 | `docs/decisions/` | Short records for choices the design does not cover |
 | `docs/schema.sql` | Database DDL, added when the backend starts |
 | `core/domain/` | Pure Kotlin rules, shared by every client and the backend |
-| `android/app/` | Android app: Compose UI |
+| `app/` | Android app: Compose UI |
 | `ios/` | iOS app: Swift, later |
 | `backend/` | Serverless API, later |
 | `infra/` | Cloud resources: auth, database, deployment |
-| `design/assets/` | SVG icon masters; Android vector drawables are in `android/app/src/main/res/drawable` |
+| `design/assets/` | SVG icon masters; Android vector drawables are in `app/src/main/res/drawable` |
 
 ## Build
 
@@ -27,7 +27,7 @@ Run from the repository root:
 
 ```
 .\gradlew.bat build                  # Windows: build, lint, and test everything
-.\gradlew.bat :android:app:assembleDebug
+.\gradlew.bat :app:assembleDebug
 .\gradlew.bat :core:domain:test
 ./gradlew build                      # macOS and Linux
 ```

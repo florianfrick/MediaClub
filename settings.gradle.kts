@@ -26,5 +26,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "MediaClub"
 
-include(":android:app")
+include(":app")
 include(":core:domain")
