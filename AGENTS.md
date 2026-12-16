@@ -9,7 +9,7 @@ Instructions for coding agents working in this repository. Read this file and
 - If code and design disagree, the design wins. Stop and report the conflict
   instead of guessing.
 - If a decision is missing from the design, record it in `docs/decisions/` and
-  ask before building on it.
+  ask before building on it. This includes choosing between tools and technologies (such as backend services).
 
 ## Commands
 

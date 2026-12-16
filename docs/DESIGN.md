@@ -71,7 +71,7 @@
 - Be responsible / offload responsibility with any sensitive user data (e.g. passwords) and follow best practices.
 - CI/CD, Docker, emulators, and automated tests. Vertical slices.
 - Kotlin/Compose for Android and Swift for iOS; both are target clients, Android first.
-- AWS backend.
+- Cloud storage, probably postgreSQL.
 - Auth: Amazon Cognito with Google and Apple federation; no custom password storage. Offer Apple sign-in on iOS alongside Google.
 - Book metadata: Hardcover API initially, including audiobook duration; add fallbacks only when needed. Keep the token server-side in AWS SSM Parameter Store (SecureString), never in clients.
 - Minimize app cost (free tier or serverless services when possible; assume very low traffic).
