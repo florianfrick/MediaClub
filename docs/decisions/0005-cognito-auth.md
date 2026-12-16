@@ -11,8 +11,11 @@ Use Amazon Cognito as the only real identity provider for the deployed path:
   no passwords, so Lite provides no useful cost advantage for this feature set.
 - **Federation:** Google and Apple OIDC identity providers. Client IDs and
   non-secret Apple identifiers come from CDK context/env; the Google client
-  secret and Apple private key are referenced as SSM `SecureString` dynamic
-  references, never committed or written to the template.
+  secret and Apple private key are read from SSM `SecureString` parameters by a
+  deploy-time CloudFormation custom resource, never committed or written to the
+  template. See `0008-deploy-time-idp-secrets.md` (supersedes the earlier
+  dynamic-reference mechanism, which CloudFormation does not support in
+  `ProviderDetails`).
 - **Android client:** public app client (no secret) with authorization-code +
   PKCE only, scopes `openid email profile`, redirect/logout URI
   `com.flo.mediaclub://callback`. Managed Login is served from a Cognito domain.

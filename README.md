@@ -99,7 +99,9 @@ overridable with CDK context `region` or `CDK_REGION`/`AWS_REGION`/
 strings), the Kotlin Lambda (`com.flo.mediaclub.backend.ApiGatewayHandler`,
 Java 21), an API Gateway HTTP API v2 with the four routes above behind a
 Cognito JWT authorizer (payload format 2.0), and a Cognito Essentials user pool
-with Google/Apple OIDC federation, Managed Login domain, and a public Android
+with Google/Apple OIDC federation (configured at deploy time by a custom
+resource that reads the two SSM `SecureString` secrets; see
+`docs/decisions/0008-deploy-time-idp-secrets.md`), Managed Login domain, and a public Android
 app client (authorization code + PKCE, no secret, scopes `openid email
 profile`, callback `com.flo.mediaclub://callback`). `HARDCOVER_API_TOKEN` is
 referenced only as an SSM SecureString parameter name and IAM read grant.

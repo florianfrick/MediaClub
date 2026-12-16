@@ -109,7 +109,7 @@ describe("MediaClubStack", () => {
     template.resourceCountIs("AWS::ApiGatewayV2::Route", 4);
   });
 
-  test("Cognito user pool is Essentials with Google/Apple OIDC providers and managed login", () => {
+  test("Cognito user pool is Essentials with managed login and deploy-time IdP custom resources", () => {
     const { template } = synthStack();
     template.hasResourceProperties("AWS::Cognito::UserPool", {
       UserPoolName: "mediaclub-users",
@@ -121,22 +121,114 @@ describe("MediaClubStack", () => {
       ManagedLoginVersion: 2,
     });
 
-    const providers = template.findResources("AWS::Cognito::UserPoolIdentityProvider");
-    const providerProps = Object.values(providers).map((p: any) => p.Properties);
-    const google = providerProps.find((p: any) => p.ProviderType === "Google");
-    const apple = providerProps.find((p: any) => p.ProviderType === "SignInWithApple");
-    expect(google).toBeDefined();
-    expect(apple).toBeDefined();
-    expect(google.ProviderDetails.client_id).toBe("google-client-id.apps.googleusercontent.com");
-    expect(JSON.stringify(google.ProviderDetails.client_secret)).toContain(
-      "resolve:ssm-secure:/mediaclub/google/client-secret",
+    template.resourceCountIs("AWS::Cognito::UserPoolIdentityProvider", 0);
+    const providers = template.findResources("Custom::CognitoIdentityProvider");
+    const resources = Object.values(providers) as any[];
+    expect(resources).toHaveLength(2);
+    const google = resources.find((r) => r.Properties.ProviderType === "Google")!.Properties;
+    const apple = resources.find((r) => r.Properties.ProviderType === "SignInWithApple")!.Properties;
+
+    expect(google.ProviderName).toBe("Google");
+    expect(google.ClientId).toBe("google-client-id.apps.googleusercontent.com");
+    expect(google.SecretParameterName).toBe("/mediaclub/google/client-secret");
+    expect(google.SecretParameterVersion).toBe("1");
+    expect(google.Scopes).toBe("openid email profile");
+    expect(google.AttributeMapping).toEqual({
+      email: "email",
+      given_name: "given_name",
+      family_name: "family_name",
+    });
+    expect(google.UserPoolId).toBeDefined();
+    expect(google.ServiceToken).toBeDefined();
+
+    expect(apple.ProviderName).toBe("SignInWithApple");
+    expect(apple.ClientId).toBe("com.flo.mediaclub.service");
+    expect(apple.TeamId).toBe("TEAM123456");
+    expect(apple.KeyId).toBe("KEY1234567");
+    expect(apple.SecretParameterName).toBe("/mediaclub/apple/private-key");
+    expect(apple.SecretParameterVersion).toBe("1");
+    expect(apple.Scopes).toBe("email name");
+    expect(apple.AttributeMapping).toEqual({
+      email: "email",
+      given_name: "firstName",
+      family_name: "lastName",
+    });
+
+    for (const props of [google, apple]) {
+      const keys = Object.keys(props);
+      expect(keys).not.toContain("ClientSecret");
+      expect(keys).not.toContain("PrivateKey");
+      expect(keys).not.toContain("client_secret");
+      expect(keys).not.toContain("private_key");
+    }
+
+    const templateJson = JSON.stringify(template.toJSON());
+    expect(templateJson).not.toContain("resolve:ssm-secure");
+    expect(templateJson).not.toContain("{{resolve:");
+  });
+
+  test("IdP custom resources share one inline Node Lambda with a scoped IAM role", () => {
+    const { template } = synthStack();
+    const functions = template.findResources("AWS::Lambda::Function");
+    expect(Object.keys(functions)).toHaveLength(2);
+    const idpFnEntry = Object.entries(functions).find(
+      ([, f]: [string, any]) => f.Properties.FunctionName === "mediaclub-idp-config",
+    ) as [string, any];
+    expect(idpFnEntry).toBeDefined();
+    const [idpFnLogicalId, idpFn] = idpFnEntry;
+    expect(idpFn).toBeDefined();
+    expect(idpFn.Properties.Runtime).toBe("nodejs22.x");
+    expect(idpFn.Properties.Handler).toBe("index.handler");
+    expect(idpFn.Properties.Code.ZipFile).toContain("WithDecryption");
+    expect(idpFn.Properties.Code.ZipFile).toContain("CreateIdentityProviderCommand");
+    expect(idpFn.Properties.Code.ZipFile).not.toContain("resolve:ssm-secure");
+
+    const providers = template.findResources("Custom::CognitoIdentityProvider");
+    const tokens = Object.values(providers).map((r: any) => r.Properties.ServiceToken);
+    expect(tokens).toHaveLength(2);
+    expect(tokens[0]).toEqual(tokens[1]);
+    expect(tokens[0]).toEqual({ "Fn::GetAtt": [idpFnLogicalId, "Arn"] });
+
+    const policies = template.findResources("AWS::IAM::Policy");
+    const statements = Object.values(policies).flatMap(
+      (policy: any) => policy.Properties.PolicyDocument.Statement,
     );
-    expect(apple.ProviderDetails.client_id).toBe("com.flo.mediaclub.service");
-    expect(apple.ProviderDetails.team_id).toBe("TEAM123456");
-    expect(apple.ProviderDetails.key_id).toBe("KEY1234567");
-    expect(JSON.stringify(apple.ProviderDetails.private_key)).toContain(
-      "resolve:ssm-secure:/mediaclub/apple/private-key",
+
+    const ssmStatement = statements.find(
+      (statement: any) =>
+        JSON.stringify(statement.Action).includes("ssm:GetParameter") &&
+        JSON.stringify(statement).includes("mediaclub/google/client-secret"),
     );
+    expect(ssmStatement).toBeDefined();
+    const ssmJson = JSON.stringify(ssmStatement);
+    expect(ssmJson).toContain("mediaclub/apple/private-key");
+    expect(ssmJson).not.toContain("hardcover");
+    expect(ssmStatement.Resource).not.toBe("*");
+
+    const kmsStatement = statements.find((statement: any) =>
+      JSON.stringify(statement.Action).includes("kms:Decrypt"),
+    );
+    expect(kmsStatement).toBeDefined();
+    expect(JSON.stringify(kmsStatement.Condition)).toContain("kms:ViaService");
+    expect(JSON.stringify(kmsStatement.Condition)).toContain("ssm.us-east-1.amazonaws.com");
+
+    const cognitoStatement = statements.find((statement: any) =>
+      JSON.stringify(statement.Action).includes("cognito-idp:CreateIdentityProvider"),
+    );
+    expect(cognitoStatement).toBeDefined();
+    const actions = (
+      Array.isArray(cognitoStatement.Action)
+        ? cognitoStatement.Action
+        : [cognitoStatement.Action]
+    ).slice().sort();
+    expect(actions).toEqual([
+      "cognito-idp:CreateIdentityProvider",
+      "cognito-idp:DeleteIdentityProvider",
+      "cognito-idp:UpdateIdentityProvider",
+    ]);
+    expect(cognitoStatement.Resource).not.toBe("*");
+    const poolLogicalId = Object.keys(template.findResources("AWS::Cognito::UserPool"))[0];
+    expect(cognitoStatement.Resource).toEqual({ "Fn::GetAtt": [poolLogicalId, "Arn"] });
   });
 
   test("Android app client is public PKCE authorization-code with openid email profile", () => {
@@ -155,6 +247,15 @@ describe("MediaClubStack", () => {
       expect.arrayContaining(["Google", "SignInWithApple"]),
     );
     expect(client.SupportedIdentityProviders).toHaveLength(2);
+
+    const clientResource = Object.values(clients)[0] as any;
+    const providerLogicalIds = Object.keys(
+      template.findResources("Custom::CognitoIdentityProvider"),
+    );
+    const dependsOn = Array.isArray(clientResource.DependsOn)
+      ? clientResource.DependsOn
+      : [clientResource.DependsOn];
+    expect(dependsOn).toEqual(expect.arrayContaining(providerLogicalIds));
   });
 
   test("Lambda asset is staged unpacked, not a zip-of-zip", () => {

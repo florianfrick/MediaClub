@@ -6,6 +6,7 @@ import * as authorizers from "aws-cdk-lib/aws-apigatewayv2-authorizers";
 import * as integrations from "aws-cdk-lib/aws-apigatewayv2-integrations";
 import * as cognito from "aws-cdk-lib/aws-cognito";
 import * as dynamodb from "aws-cdk-lib/aws-dynamodb";
+import * as iam from "aws-cdk-lib/aws-iam";
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import * as ssm from "aws-cdk-lib/aws-ssm";
 import { Construct } from "constructs";
@@ -65,8 +66,12 @@ export interface MediaClubStackProps extends cdk.StackProps {  /** Google OAuth 
   readonly appleKeyId: string;
   /** SSM SecureString parameter holding the Google OAuth client secret. */
   readonly googleClientSecretParamName?: string;
+  /** SSM SecureString version of the Google client secret to configure. */
+  readonly googleClientSecretVersion?: string;
   /** SSM SecureString parameter holding the Apple private key (.p8 contents). */
   readonly applePrivateKeyParamName?: string;
+  /** SSM SecureString version of the Apple private key to configure. */
+  readonly applePrivateKeyVersion?: string;
   /** SSM SecureString parameter name for HARDCOVER_API_TOKEN (referenced, never resolved). */
   readonly hardcoverApiTokenParamName?: string;
   readonly cognitoDomainPrefix?: string;
@@ -98,8 +103,10 @@ export class MediaClubStack extends cdk.Stack {
     const logoutUrl = props.logoutUrl ?? callbackUrl;
     const googleSecretParam =
       props.googleClientSecretParamName ?? DEFAULT_GOOGLE_CLIENT_SECRET_PARAM;
+    const googleSecretVersion = props.googleClientSecretVersion ?? "1";
     const applePrivateKeyParam =
       props.applePrivateKeyParamName ?? DEFAULT_APPLE_PRIVATE_KEY_PARAM;
+    const applePrivateKeyVersion = props.applePrivateKeyVersion ?? "1";
     const hardcoverTokenParam =
       props.hardcoverApiTokenParamName ?? DEFAULT_HARDCOVER_API_TOKEN_PARAM;
     const domainPrefix = props.cognitoDomainPrefix ?? DEFAULT_COGNITO_DOMAIN_PREFIX;
@@ -123,14 +130,6 @@ export class MediaClubStack extends cdk.Stack {
       "HardcoverApiTokenParam",
       { parameterName: hardcoverTokenParam, version: 1 },
     );
-
-    // CloudFormation resolves SSM SecureString dynamic references inside the
-    // identity provider's ProviderDetails resource properties at deploy time.
-    cdk.Validations.of(this).acknowledge({
-      id: "CloudFormation-Validate::E1027",
-      reason:
-        "Google client secret and Apple private key are SSM SecureString dynamic references in identity provider properties.",
-    });
 
     this.apiFunction = new lambda.Function(this, "ApiHandler", {
       functionName: "mediaclub-api",
@@ -171,29 +170,103 @@ export class MediaClubStack extends cdk.Stack {
       managedLoginVersion: cognito.ManagedLoginVersion.NEWER_MANAGED_LOGIN,
     });
 
-    new cognito.UserPoolIdentityProviderGoogle(this, "GoogleIdp", {
-      userPool: this.userPool,
-      clientId: props.googleClientId,
-      clientSecretValue: cdk.SecretValue.ssmSecure(googleSecretParam, "1"),
-      scopes: ["openid", "email", "profile"],
-      attributeMapping: {
-        email: cognito.ProviderAttribute.GOOGLE_EMAIL,
-        givenName: cognito.ProviderAttribute.GOOGLE_GIVEN_NAME,
-        familyName: cognito.ProviderAttribute.GOOGLE_FAMILY_NAME,
+    // CloudFormation cannot resolve SSM SecureString dynamic references inside
+    // AWS::Cognito::UserPoolIdentityProvider ProviderDetails. One inline Node
+    // Lambda backs two custom resources (Google and Apple); it reads the two
+    // SecureString parameters with decryption and calls the Cognito identity
+    // provider APIs at deploy time. The template carries parameter names only.
+    // See docs/decisions/0008-deploy-time-idp-secrets.md.
+    const idpConfigRole = new iam.Role(this, "IdpConfigRole", {
+      assumedBy: new iam.ServicePrincipal("lambda.amazonaws.com"),
+      description:
+        "Deploy-time custom resource role: reads IdP secrets from SSM and configures Cognito identity providers",
+    });
+    idpConfigRole.addManagedPolicy(
+      iam.ManagedPolicy.fromAwsManagedPolicyName("service-role/AWSLambdaBasicExecutionRole"),
+    );
+    idpConfigRole.addToPolicy(
+      new iam.PolicyStatement({
+        actions: ["ssm:GetParameter"],
+        resources: [googleSecretParam, applePrivateKeyParam].map((parameterName) =>
+          this.formatArn({
+            service: "ssm",
+            resource: "parameter",
+            resourceName: parameterName.replace(/^\//, ""),
+          }),
+        ),
+      }),
+    );
+    idpConfigRole.addToPolicy(
+      new iam.PolicyStatement({
+        actions: ["kms:Decrypt"],
+        resources: ["*"],
+        conditions: {
+          StringEquals: { "kms:ViaService": `ssm.${this.region}.amazonaws.com` },
+        },
+      }),
+    );
+    idpConfigRole.addToPolicy(
+      new iam.PolicyStatement({
+        actions: [
+          "cognito-idp:CreateIdentityProvider",
+          "cognito-idp:UpdateIdentityProvider",
+          "cognito-idp:DeleteIdentityProvider",
+        ],
+        resources: [this.userPool.userPoolArn],
+      }),
+    );
+
+    const idpConfigFunction = new lambda.Function(this, "IdpConfigFunction", {
+      functionName: "mediaclub-idp-config",
+      description:
+        "CloudFormation custom resource: reads IdP secrets from SSM and configures Cognito identity providers",
+      runtime: lambda.Runtime.NODEJS_22_X,
+      handler: "index.handler",
+      code: lambda.Code.fromInline(
+        fs.readFileSync(path.join(__dirname, "idp-config-handler.js"), "utf8"),
+      ),
+      memorySize: 128,
+      timeout: cdk.Duration.seconds(30),
+      role: idpConfigRole,
+    });
+
+    const googleIdp = new cdk.CfnResource(this, "GoogleIdp", {
+      type: "Custom::CognitoIdentityProvider",
+      properties: {
+        ServiceToken: idpConfigFunction.functionArn,
+        ProviderName: "Google",
+        ProviderType: "Google",
+        UserPoolId: this.userPool.userPoolId,
+        ClientId: props.googleClientId,
+        SecretParameterName: googleSecretParam,
+        SecretParameterVersion: googleSecretVersion,
+        Scopes: "openid email profile",
+        AttributeMapping: {
+          email: "email",
+          given_name: "given_name",
+          family_name: "family_name",
+        },
       },
     });
 
-    new cognito.UserPoolIdentityProviderApple(this, "AppleIdp", {
-      userPool: this.userPool,
-      clientId: props.appleClientId,
-      teamId: props.appleTeamId,
-      keyId: props.appleKeyId,
-      privateKeyValue: cdk.SecretValue.ssmSecure(applePrivateKeyParam, "1"),
-      scopes: ["email", "name"],
-      attributeMapping: {
-        email: cognito.ProviderAttribute.APPLE_EMAIL,
-        givenName: cognito.ProviderAttribute.APPLE_FIRST_NAME,
-        familyName: cognito.ProviderAttribute.APPLE_LAST_NAME,
+    const appleIdp = new cdk.CfnResource(this, "AppleIdp", {
+      type: "Custom::CognitoIdentityProvider",
+      properties: {
+        ServiceToken: idpConfigFunction.functionArn,
+        ProviderName: "SignInWithApple",
+        ProviderType: "SignInWithApple",
+        UserPoolId: this.userPool.userPoolId,
+        ClientId: props.appleClientId,
+        TeamId: props.appleTeamId,
+        KeyId: props.appleKeyId,
+        SecretParameterName: applePrivateKeyParam,
+        SecretParameterVersion: applePrivateKeyVersion,
+        Scopes: "email name",
+        AttributeMapping: {
+          email: "email",
+          given_name: "firstName",
+          family_name: "lastName",
+        },
       },
     });
 
@@ -220,6 +293,9 @@ export class MediaClubStack extends cdk.Stack {
       preventUserExistenceErrors: true,
       enableTokenRevocation: true,
     });
+    // The app client lists the provider names, so the providers must exist
+    // before the client is created/updated.
+    this.userPoolClient.node.addDependency(googleIdp, appleIdp);
 
     this.httpApi = new apigwv2.HttpApi(this, "HttpApi", {
       apiName: "mediaclub-api",
