@@ -15,6 +15,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -43,7 +44,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.flo.mediaclub.R
 import com.flo.mediaclub.data.ClubBook
-import com.flo.mediaclub.data.InMemoryClubRepository
+import com.flo.mediaclub.data.ClubRepository
 import com.flo.mediaclub.data.Member
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Progress
@@ -53,11 +54,15 @@ import java.time.Instant
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ItemDetailScreen(
-    repository: InMemoryClubRepository,
+    repository: ClubRepository,
     bookId: String,
     onBack: () -> Unit,
 ) {
-    val book = repository.books.firstOrNull { it.id == bookId } ?: return
+    val book = repository.books.firstOrNull { it.id == bookId }
+    if (book == null) {
+        DetailUnavailable(repository = repository, onBack = onBack)
+        return
+    }
     var selectedMemberId by rememberSaveable(bookId) {
         mutableStateOf(repository.currentMemberId)
     }
@@ -140,6 +145,24 @@ fun ItemDetailScreen(
 
             HorizontalDivider()
 
+            repository.errorMessage?.let { message ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { repository.refresh() }) {
+                        Text("Retry")
+                    }
+                }
+            }
+
             val selectedMember = repository.members.firstOrNull { it.id == selectedMemberId }
                 ?: repository.members.first()
             SelectedMemberDetails(
@@ -162,6 +185,51 @@ fun ItemDetailScreen(
                 showProgressDialog = false
             },
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DetailUnavailable(
+    repository: ClubRepository,
+    onBack: () -> Unit,
+) {
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Book") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = ImageVector.vectorResource(R.drawable.arrow_back),
+                            contentDescription = "Back",
+                        )
+                    }
+                },
+            )
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            if (repository.isLoading) {
+                CircularProgressIndicator()
+            } else {
+                Text(
+                    text = repository.errorMessage ?: "Book not found.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                TextButton(onClick = { repository.refresh() }) {
+                    Text("Retry")
+                }
+            }
+        }
     }
 }
 

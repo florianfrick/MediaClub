@@ -1,0 +1,24 @@
+package com.flo.mediaclub.data
+
+import com.flo.mediaclub.domain.Progress
+
+/**
+ * Club data boundary used by the screens. The app uses [HttpClubRepository];
+ * [InMemoryClubRepository] stays available for previews and tests.
+ */
+interface ClubRepository {
+    val currentMemberId: String
+    val members: List<Member>
+    val books: List<ClubBook>
+    val currentMember: Member
+    val isLoading: Boolean
+    val errorMessage: String?
+
+    fun refresh()
+
+    fun addBook(title: String, author: String, totalPages: Int?, totalChapters: Int?)
+
+    fun updateProgress(bookId: String, progress: Progress)
+
+    fun markComplete(bookId: String)
+}

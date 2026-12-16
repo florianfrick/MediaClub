@@ -24,3 +24,4 @@ rootProject.name = "MediaClub"
 
 include(":app")
 include(":core:domain")
+include(":backend")

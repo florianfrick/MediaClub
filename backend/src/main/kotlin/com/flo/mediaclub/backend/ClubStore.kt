@@ -1,0 +1,77 @@
+package com.flo.mediaclub.backend
+
+import com.flo.mediaclub.domain.ItemActivity
+import com.flo.mediaclub.domain.Participation
+import java.time.Instant
+
+data class ClubRecord(
+    val id: String,
+    val name: String,
+)
+
+data class MemberRecord(
+    val id: String,
+    val name: String,
+)
+
+data class BookRecord(
+    val id: String,
+    val title: String,
+    val author: String,
+    val totalPages: Int?,
+    val totalChapters: Int?,
+    val activity: ItemActivity,
+    val createdAt: Instant,
+)
+
+data class ParticipationRecord(
+    val bookId: String,
+    val memberId: String,
+    val participation: Participation,
+    val version: Int,
+)
+
+data class ClubRecords(
+    val club: ClubRecord,
+    val members: List<MemberRecord>,
+    val books: List<BookRecord>,
+    val participations: List<ParticipationRecord>,
+)
+
+/** Raised when a conditional participation write loses an optimistic-concurrency race. */
+class VersionConflictException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
+
+/**
+ * Storage boundary shared by the API handler and the dev seeder. Both the
+ * DynamoDB implementation and the test in-memory implementation enforce the
+ * same version and transaction semantics.
+ */
+interface ClubStore {
+    /** Loads a club and all of its library rows, or null when the club does not exist. */
+    fun loadClub(clubId: String): ClubRecords?
+
+    fun addBook(clubId: String, book: BookRecord)
+
+    /**
+     * Atomically writes [participation] (expecting [expectedVersion], zero when
+     * the member has no row yet), refreshes the book's activity window, and
+     * appends a completion-date row when [newCompletionDate] is not null.
+     */
+    fun updateParticipation(
+        clubId: String,
+        bookId: String,
+        memberId: String,
+        expectedVersion: Int,
+        participation: Participation,
+        activity: ItemActivity,
+        newCompletionDate: Instant?,
+    )
+
+    /** Explicit dev-only seed. Replaces the club's existing rows. */
+    fun seedClub(
+        club: ClubRecord,
+        members: List<MemberRecord>,
+        books: List<BookRecord>,
+        participations: List<ParticipationRecord>,
+    )
+}

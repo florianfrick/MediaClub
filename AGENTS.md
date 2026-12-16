@@ -20,6 +20,9 @@ Run from the repository root:
 | Build, lint, test | `.\gradlew.bat build` (Windows) or `./gradlew build` |
 | Android debug APK | `.\gradlew.bat :app:assembleDebug`                   |
 | Domain tests      | `.\gradlew.bat :core:domain:test`                    |
+| Backend tests     | `.\gradlew.bat :backend:test`                        |
+| Seed dev club     | `.\gradlew.bat :backend:seedDevClub`                 |
+| Local backend     | `.\gradlew.bat :backend:run`                         |
 | Android lint      | `.\gradlew.bat :app:lint`                            |
 | Screenshot        | `adb exec-out screencap -p > screenshots/shot.png`   |
 
@@ -45,10 +48,14 @@ output rather than summarizing it as passing.
   All rules belong here as pure functions with JUnit tests.
 - `app` is the Android app: Compose UI, navigation, wiring. It depends on  
   `:core:domain`.
-- `ios/` is a placeholder; `backend/` and `infra/` do not exist yet. Create  
-  them only when a task asks.
-- Gradle module paths: `:core:domain` and `:app`. The version catalog is  
-  `gradle/libs.versions.toml`; never hardcode a dependency version in a module.
+- `backend` is the Kotlin/JVM local API and API Gateway HTTP API v2 Lambda  
+  handler. It depends on `:core:domain` and uses DynamoDB Local in dev  
+  (`DYNAMODB_ENDPOINT`, default `http://localhost:8000`).
+- `ios/` is a placeholder; `infra/` does not exist yet. Create it only when a  
+  task asks.
+- Gradle module paths: `:core:domain`, `:app`, and `:backend`. The version  
+  catalog is `gradle/libs.versions.toml`; never hardcode a dependency version in  
+  a module.
 
 ## Hard rules
 

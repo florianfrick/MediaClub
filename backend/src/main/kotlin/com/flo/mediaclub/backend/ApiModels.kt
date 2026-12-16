@@ -1,0 +1,75 @@
+package com.flo.mediaclub.backend
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class ClubDto(
+    val id: String,
+    val name: String,
+)
+
+@Serializable
+data class MemberDto(
+    val id: String,
+    val name: String,
+)
+
+@Serializable
+data class ActivityDto(
+    val lastActivityAt: String,
+    val windowDays: Int,
+)
+
+@Serializable
+data class ProgressDto(
+    val method: String,
+    val current: Int,
+    val total: Int,
+)
+
+@Serializable
+data class ParticipationDto(
+    val progress: ProgressDto? = null,
+    val completed: Boolean,
+    val hasCompletedBefore: Boolean,
+    val completionDates: List<String>,
+)
+
+@Serializable
+data class BookDto(
+    val id: String,
+    val title: String,
+    val author: String,
+    val totalPages: Int? = null,
+    val totalChapters: Int? = null,
+    val activity: ActivityDto,
+    val participation: Map<String, ParticipationDto>,
+)
+
+@Serializable
+data class LibraryResponse(
+    val club: ClubDto,
+    val members: List<MemberDto>,
+    val currentMemberId: String,
+    val books: List<BookDto>,
+)
+
+@Serializable
+data class AddBookRequest(
+    val title: String? = null,
+    val author: String? = null,
+    val totalPages: Int? = null,
+    val totalChapters: Int? = null,
+)
+
+@Serializable
+data class ProgressRequest(
+    val method: String? = null,
+    val current: Int? = null,
+    val total: Int? = null,
+)
+
+@Serializable
+data class ErrorResponse(
+    val error: String,
+)
