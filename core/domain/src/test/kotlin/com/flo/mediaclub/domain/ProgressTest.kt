@@ -66,4 +66,16 @@ class ProgressTest {
     fun `restart leaves untracked progress untracked`() {
         assertEquals(Progress.Untracked, Progress.Untracked.restarted())
     }
+
+    @Test
+    fun `finishing keeps method and total`() {
+        val finished = Progress.Tracked(ProgressMethod.CHAPTERS, 4, 12).finished()
+
+        assertEquals(Progress.Tracked(ProgressMethod.CHAPTERS, 12, 12), finished)
+    }
+
+    @Test
+    fun `finishing leaves untracked progress untracked`() {
+        assertEquals(Progress.Untracked, Progress.Untracked.finished())
+    }
 }

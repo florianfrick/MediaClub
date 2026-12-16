@@ -1,11 +1,17 @@
 package com.flo.mediaclub.domain
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.Instant
 
 class CompletionTest {
+    private val firstRead = Instant.parse("2026-01-10T20:00:00Z")
+    private val secondRead = Instant.parse("2026-02-10T20:00:00Z")
+    private val thirdRead = Instant.parse("2026-03-10T20:00:00Z")
+
     private val halfway = Participation(
         progress = Progress.Tracked(ProgressMethod.PAGES, 200, 400),
     )
@@ -16,6 +22,7 @@ class CompletionTest {
         hasCompletedBefore = true,
         rating = 5,
         answers = mapOf("q1" to "yes"),
+        completionDates = listOf(firstRead, secondRead),
     )
 
     @Test
@@ -41,90 +48,118 @@ class CompletionTest {
     }
 
     @Test
-    fun `marking complete keeps the position the member reached`() {
-        val complete = Completion.markComplete(halfway, rating = 4)
+    fun `marking complete fills progress to the member's total`() {
+        val complete = Completion.markComplete(halfway, thirdRead, rating = 4)
 
+        assertEquals(Progress.Tracked(ProgressMethod.PAGES, 400, 400), complete.progress)
+        assertEquals(100, complete.displayPercent)
         assertTrue(complete.completed)
         assertTrue(complete.hasCompletedBefore)
-        assertEquals(halfway.progress, complete.progress)
         assertEquals(4, complete.rating)
     }
 
     @Test
+    fun `marking complete leaves untracked progress untracked`() {
+        val complete = Completion.markComplete(Participation(), thirdRead)
+
+        assertEquals(Progress.Untracked, complete.progress)
+        assertTrue(complete.completed)
+    }
+
+    @Test
+    fun `marking complete appends the read date`() {
+        val complete = Completion.markComplete(halfway, thirdRead)
+
+        assertEquals(listOf(thirdRead), complete.completionDates)
+    }
+
+    @Test
+    fun `another read adds a second date`() {
+        val another = Completion.markComplete(finished, thirdRead)
+
+        assertEquals(listOf(firstRead, secondRead, thirdRead), another.completionDates)
+    }
+
+    @Test
     fun `marking complete stores the answers given with it`() {
-        val complete = Completion.markComplete(finished, rating = 3, answers = mapOf("q2" to "no"))
+        val complete = Completion.markComplete(finished, thirdRead, answers = mapOf("q2" to "no"))
 
         assertEquals(mapOf("q2" to "no"), complete.answers)
     }
 
     @Test
+    fun `reaching the last page is not completion`() {
+        val atEnd = Participation(progress = Progress.Tracked(ProgressMethod.PAGES, 400, 400))
+
+        assertFalse(atEnd.completed)
+        assertEquals(100, atEnd.displayPercent)
+        assertTrue(atEnd.completionDates.isEmpty())
+    }
+
+    @Test
     fun `editing an incomplete item applies directly`() {
-        val edit = Completion.editProgress(halfway, Progress.Tracked(ProgressMethod.PAGES, 250, 400))
+        val edited = Completion.editProgress(halfway, Progress.Tracked(ProgressMethod.PAGES, 250, 400))
 
-        assertEquals(
-            ProgressEdit.Applied(halfway.copy(progress = Progress.Tracked(ProgressMethod.PAGES, 250, 400))),
-            edit,
-        )
+        assertEquals(halfway.copy(progress = Progress.Tracked(ProgressMethod.PAGES, 250, 400)), edited)
     }
 
     @Test
-    fun `moving a completed item to the last page needs no decision`() {
-        val edit = Completion.editProgress(finished, Progress.Tracked(ProgressMethod.PAGES, 400, 400))
+    fun `moving a completed item to the last page keeps it complete`() {
+        val edited = Completion.editProgress(finished, Progress.Tracked(ProgressMethod.PAGES, 400, 400))
 
-        assertTrue(edit is ProgressEdit.Applied)
+        assertTrue(edited.completed)
     }
 
     @Test
-    fun `lowering a completed item asks whether it is an undo or a reread`() {
-        val edit = Completion.editProgress(finished, Progress.Tracked(ProgressMethod.PAGES, 120, 400))
+    fun `dropping below the end starts a new read and keeps ratings`() {
+        val reread = Completion.editProgress(finished, Progress.Tracked(ProgressMethod.PAGES, 120, 400))
 
-        assertTrue(edit is ProgressEdit.NeedsDecision)
+        assertFalse(reread.completed)
+        assertEquals(Progress.Tracked(ProgressMethod.PAGES, 120, 400), reread.progress)
+        assertEquals(5, reread.rating)
+        assertEquals(mapOf("q1" to "yes"), reread.answers)
+        assertEquals(finished.completionDates, reread.completionDates)
     }
 
     @Test
-    fun `the undo choice keeps the typed position and clears completion data`() {
-        val edit = Completion.editProgress(
-            finished,
-            Progress.Tracked(ProgressMethod.PAGES, 120, 400),
-        ) as ProgressEdit.NeedsDecision
-
-        assertEquals(Progress.Tracked(ProgressMethod.PAGES, 120, 400), edit.undo.progress)
-        assertEquals(false, edit.undo.completed)
-        assertNull(edit.undo.rating)
-        assertTrue(edit.undo.answers.isEmpty())
-        assertTrue(edit.undo.hasCompletedBefore)
-    }
-
-    @Test
-    fun `the reread choice keeps rating and answers and restarts at zero`() {
-        val edit = Completion.editProgress(
-            finished,
-            Progress.Tracked(ProgressMethod.PAGES, 120, 400),
-        ) as ProgressEdit.NeedsDecision
-
-        assertEquals(Progress.Tracked(ProgressMethod.PAGES, 0, 400), edit.reread.progress)
-        assertEquals(false, edit.reread.completed)
-        assertEquals(5, edit.reread.rating)
-        assertEquals(mapOf("q1" to "yes"), edit.reread.answers)
-        assertTrue(edit.reread.hasCompletedBefore)
-    }
-
-    @Test
-    fun `undoing a completion clears its rating and answers`() {
-        val undone = Completion.undoCompletion(finished)
-
-        assertEquals(false, undone.completed)
-        assertNull(undone.rating)
-        assertTrue(undone.answers.isEmpty())
-    }
-
-    @Test
-    fun `a reread starts a new read with the previous rating intact`() {
+    fun `starting a reread goes back to the beginning`() {
         val reread = Completion.startReread(finished)
 
-        assertEquals(false, reread.completed)
-        assertEquals(0, (reread.progress as Progress.Tracked).current)
-        assertEquals(400, (reread.progress as Progress.Tracked).total)
+        assertFalse(reread.completed)
+        assertEquals(Progress.Tracked(ProgressMethod.PAGES, 0, 400), reread.progress)
         assertEquals(5, reread.rating)
+        assertEquals(finished.completionDates, reread.completionDates)
+    }
+
+    @Test
+    fun `removing an older read leaves the current completion alone`() {
+        val edited = Completion.removeCompletion(finished, firstRead)
+
+        assertEquals(listOf(secondRead), edited.completionDates)
+        assertTrue(edited.completed)
+        assertTrue(edited.hasCompletedBefore)
+    }
+
+    @Test
+    fun `removing the most recent read clears the current completion`() {
+        val edited = Completion.removeCompletion(finished, secondRead)
+
+        assertFalse(edited.completed)
+        assertEquals(listOf(firstRead), edited.completionDates)
+        assertTrue(edited.hasCompletedBefore)
+    }
+
+    @Test
+    fun `removing a read keeps the member's progress`() {
+        val edited = Completion.removeCompletion(finished, secondRead)
+
+        assertEquals(finished.progress, edited.progress)
+    }
+
+    @Test
+    fun `removing a date that is not in the history changes nothing`() {
+        val edited = Completion.removeCompletion(finished, thirdRead)
+
+        assertEquals(finished, edited)
     }
 }

@@ -1,12 +1,14 @@
 package com.flo.mediaclub.domain
 
+import java.time.Instant
+
 /** A member's answers to club questions, keyed by question id. */
 typealias Answers = Map<String, String>
 
 /**
  * One member's participation in one item. There is exactly one of these per
  * member and item, so ratings and answers are current values rather than a
- * history of every read; the read history lives in completion dates.
+ * history of every read; read history lives in [completionDates].
  */
 data class Participation(
     val progress: Progress = Progress.Untracked,
@@ -14,6 +16,8 @@ data class Participation(
     val hasCompletedBefore: Boolean = false,
     val rating: Int? = null,
     val answers: Answers = emptyMap(),
+    /** One entry per finished read, oldest first. */
+    val completionDates: List<Instant> = emptyList(),
 ) {
     /**
      * What other members see. Completion counts as 100%; an untracked member
@@ -27,60 +31,55 @@ data class Participation(
         }
 }
 
-/** The result of changing progress, which may require the member to decide. */
-sealed interface ProgressEdit {
-    data class Applied(val participation: Participation) : ProgressEdit
-
-    /**
-     * The new progress is below 100% while the item is marked complete, so the
-     * member must choose: [undo] clears the completion's rating and answers,
-     * [reread] keeps them and restarts the item at zero.
-     */
-    data class NeedsDecision(
-        val undo: Participation,
-        val reread: Participation,
-    ) : ProgressEdit
-}
-
 object Completion {
     /**
-     * Marks the item complete. Progress itself is left alone, so undoing later
-     * returns the member to the position they actually reached.
+     * Marks the item complete: progress jumps to the member's total and the
+     * date is appended to their read history. Untracked members have nothing to
+     * fill, so their progress stays untracked and only the flag changes.
      */
     fun markComplete(
         participation: Participation,
+        completedAt: Instant,
         rating: Int? = participation.rating,
         answers: Answers = participation.answers,
     ): Participation = participation.copy(
+        progress = participation.progress.finished(),
         completed = true,
         hasCompletedBefore = true,
         rating = rating,
         answers = answers,
+        completionDates = participation.completionDates + completedAt,
     )
 
     /**
-     * Applies new progress. Below 100% on a completed item returns a decision
-     * instead of guessing which one the member meant.
+     * Applies new progress. Dropping below the end of a completed item starts a
+     * new read: completion clears, the rating and answers stay, and the read
+     * history keeps its dates.
      */
-    fun editProgress(participation: Participation, progress: Progress): ProgressEdit {
-        if (!participation.completed || progress.isFull) {
-            return ProgressEdit.Applied(participation.copy(progress = progress))
+    fun editProgress(participation: Participation, progress: Progress): Participation =
+        if (participation.completed && !progress.isFull) {
+            participation.copy(progress = progress, completed = false)
+        } else {
+            participation.copy(progress = progress)
         }
-        return ProgressEdit.NeedsDecision(
-            undo = undoCompletion(participation).copy(progress = progress),
-            reread = startReread(participation),
-        )
-    }
 
-    /**
-     * Undoes the completion: rating and answers are cleared, as if it had not
-     * happened. `hasCompletedBefore` keeps its value, because it records that
-     * the member has read or watched the item at some point.
-     */
-    fun undoCompletion(participation: Participation): Participation =
-        participation.copy(completed = false, rating = null, answers = emptyMap())
-
-    /** Starts a new read: keeps the rating and answers, restarts progress at zero. */
+    /** Starts a fresh read at the beginning, keeping the rating and answers. */
     fun startReread(participation: Participation): Participation =
         participation.copy(completed = false, progress = participation.progress.restarted())
+
+    /**
+     * Removes one read from the history. Removing the most recent date also
+     * clears the current completion, because that read no longer counts.
+     * `hasCompletedBefore` is unaffected: it records that the member has read
+     * the item at some point.
+     */
+    fun removeCompletion(participation: Participation, completedAt: Instant): Participation {
+        val clearsCurrent = participation.completed &&
+            participation.completionDates.lastOrNull() == completedAt
+
+        return participation.copy(
+            completionDates = participation.completionDates - completedAt,
+            completed = if (clearsCurrent) false else participation.completed,
+        )
+    }
 }

@@ -43,3 +43,9 @@ fun Progress.restarted(): Progress = when (this) {
     Progress.Untracked -> Progress.Untracked
     is Progress.Tracked -> copy(current = 0)
 }
+
+/** Jumped to the last page or chapter, keeping the member's method and total. */
+fun Progress.finished(): Progress = when (this) {
+    Progress.Untracked -> Progress.Untracked
+    is Progress.Tracked -> copy(current = total)
+}
