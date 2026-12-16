@@ -1,32 +1,101 @@
-# Media Club (books)
+# Media Club
 
 - Florian Frick
-- Last updated: 2026-10-12
+- Last updated: Dec. 15, 2026
 
 ### Overview / Goal
-- Minimal app to learn Kotlin and for personal use. Users create or join a book club to schedule meetings, track progress, and rate media.
+- Users create or join a club that supports multiple kinds of media (books, movies, TV shows) all at once. Members can schedule meetings, track progress, rate media, and add/answer optional custom questions.
 
 ### Functional Requirements
-- Account creation (via google ideally), login, signout
-- Club creation, deletion, join, leave, generate invite link. Create a new or select an existing google spreadsheet as the single source of truth.
-- Within a club, schedule meetings (including regularly reocurring ones), rsvp yes/no
-- Within a club, add an active next book, track progress (percent or pages), or rate
+- Account creation, login, signout.
+- Club creation, privacy settings (e.g. public view), deletion, join, leave, kick, and invite links. There is no club-owner role; all members can generate invite links and add items.
+- Public club views are read-only; public viewers must receive an invite from a member to join.
+- Destructive actions live in club settings and require unanimous agreement from the relevant active members. Kicking a member and deleting a member's club-visible data are separate club-wide votes.
+- Add media to a club. Multiple items can be active at once; completion is tracked per member.
+- Track progress per member with a member-selected method. Progress tracking is optional; members can complete and rate without it. Members can adjust their own totals; other members see normalized percentages, and selecting a member shows their raw values. No club aggregate is computed.
+  - Books: pages, chapters, percent, or audio position (first slice: pages and chapters).
+  - Movies: watched/unwatched.
+  - Shows: season and episode.
+- Members can hide an item from their own Ongoing view or mark it skipped. Hiding is private and affects only that member's Ongoing view. Skipping keeps the item in Ongoing but shows "Intending to skip" to the club instead of progress. Both can be undone.
+- Rate completed media and answer optional custom questions. Questions can be club-wide, media-type-specific, or item-specific.
+- See ongoing items and recent activity from active members (7d).
+- View the full Club Library with filters and sorts, separated by type by default.
+- Schedule, edit, skip, or cancel meetings. Meetings are not limited to one per club or per media type; they can be one-off, tied to a goal date, or recurring (e.g. intermediate check-ins for a book). A meeting can optionally link to a media item, and a skip can be undone.
+- Configure recurring meeting picker rotation: set the order at creation, change it later, and exclude members. The picker is the member whose turn it is to choose the media; skipping an occurrence does not advance the rotation.
+- RSVP is strictly yes/no and optional; no response is normal and expected.
+- For a specific media item, update your own progress and view the club's progress and ratings.
+
+### Domain Rules
+- **Completion:** Completion belongs to a member's participation, not to the media item. Each member has one row per item, so ratings and answers are current values rather than a history of every read. Marking complete sets progress to 100% and stamps the completion; a `has_completed_before` flag records that they finished the item at some point, including before joining or in an earlier read. Lowering progress below 100% prompts whether they are undoing the completion (clearing the rating and answers) or rereading (keeping them, restarting progress at 0, and leaving the flag set). A member who completed an item before joining is set to 100% with the flag on.
+- **Activity:** A newly added item gets a 30-day activity window. Progress updates, completions (including ratings/answers), and creating a meeting linked to an item reset that item's window to 7 days and revive stale items. Unlinked meetings reset nothing. If a linked meeting is later unlinked, its original reset stands.
+- **Ongoing vs. Club Library:** Ongoing and Club Library are filters, not stored status flags. The Club Library is the full club item list, like a full spreadsheet, and includes retained data from inactive and former members. Ongoing is the subset whose activity window is still open. The window is a timestamp on the item that member actions refresh and time otherwise expires, so it needs no scheduled cleanup and does not depend on whether the acting member is still active. Inactive and former members are not shown as participants in Ongoing, but their past actions can keep an item there until its window runs out. An item can appear in both views. Skipped items appear in Club Library like an empty spreadsheet cell.
+- **Media identity:** Use one canonical title-level item per title. Avoid separate editions/versions where possible.
+- **Progress:** Each member can adjust their own totals and choose their own progress method; methods can differ between members. Other members see normalized percentages; selecting a member shows that member's raw values. There is no club aggregate. Completion counts as 100%; starting a reread puts the member at 0% for the new read. The first slice supports pages and chapters.
+- **Hide vs. skip:** Hiding is private and removes the item only from that member's Ongoing view. Skipping is visible to the club, keeps the item in Ongoing, displays "Intending to skip" instead of progress, and can be undone. Skipping applies to books and shows, not movies.
+- **Permissions:** No club-owner role. All members can create invite links and add items. Destructive actions are hidden in settings and require unanimous agreement from members relevant to the action. For club-wide actions, relevant means members active within 90 days. For an item or question, relevant means members active within 90 days who also added, tracked, or rated it and are still in the club. Kicking a member and deleting their club-visible data are separate club-wide votes and do not use item relevance. Only active members vote. The target does not vote on their own kick or on deletion of their club-visible data. Exception: if the target is a non-kicked active member, their own yes vote is also required to delete their club-visible data.
+- **Active member:** A member is active if they performed any write action within the last 90 days, such as progress, completion, rating, answer, meeting, RSVP, invite, hide, skip, or vote.
+- **Member-owned data:** Progress, completions, ratings, and answers belong to the member, not the club. Leaving or being kicked marks the membership inactive but does not delete their data. Former members' data remains visible in the Club Library by default, but is not shown as participation in Ongoing. Rejoining reactivates the existing membership, so the member's data and club items are the same rows, never duplicated. A member can delete their own data without a vote, hiding it from both club and personal views. A club can separately vote to delete a member's club-visible data; the target keeps a personal copy. Both deletions are recorded once on the membership, so every member-owned row disappears or reappears together. Data that an earlier vote hid is restored on rejoin; self-deletion stays permanent. If no other member has club-visible data or activity on an item after such deletion, the item becomes inactive/removed from the Club Library; otherwise it remains. A former member can later view their own retained data.
+- **Public access:** Public clubs are view-only; joining requires an invite. Public invite requests are not in the MVP.
+- **Time:** The backend stores timestamps in UTC. Recurring meetings store their IANA timezone and local wall-clock time, so a 7:30pm America/Denver meeting stays at 7:30pm local across daylight saving changes. Clients display times in the device's local timezone.
+
+### Data Model
+- `users`, `clubs`, `memberships` with active/left/kicked status, a last-write timestamp, and the member-level deletion timestamps `club_data_hidden_at` and `member_deleted_at`. A membership is unique per club and user, and rejoining reactivates the existing row rather than creating a new one.
+- `media` for canonical titles, provider IDs, and metadata, unique per provider ID; `club_items` for a club's item instance, creator, optional target date, last-activity timestamp, and archived timestamp, unique per club and media.
+- `member_item_data`, one row per member and item, for progress, totals, unit, method, hidden/skipped state, the current completion timestamp, the `has_completed_before` flag, and the member's rating.
+- `answers` for member answers to club questions, attached to the same member and item as the rating, so undoing a completion clears both.
+- `questions`, `meetings`, `meeting_series`, and `rsvps`. Each meeting occurrence stores its assigned picker and starts from a UTC timestamp, so rotation or exclusion changes never rewrite history.
+- `activity_events` for member activity and item activity windows.
+- `proposals` and `votes` for unanimous actions, with the eligible voter set recorded at proposal creation.
+- Deletion is member-level, not row-level: club-data deletion sets `club_data_hidden_at`, self-deletion sets `member_deleted_at`, and every member-owned row becomes visible or invisible through its membership. Archive a club item when no other member has club-visible data or activity on it.
+
+### User Stories
+- A member downloads the Android app, creates a club, generates an invite link, and texts it to friends. Friends can follow the link and view the club if it is public, but must receive an invite from a member to join.
+- A book club decides on a new book. A member searches for the title and adds it to the club. All members can see it, set their own pages/chapters totals and progress, see per-member percentages (raw values when selecting a member), and mark their own participation complete, then rate it and answer the club's questions.
+- A club runs a recurring movie night. The app assigns a picker in the configured rotation. Each occurrence can optionally link to a movie. A skipped occurrence can be undone and does not advance the rotation. Members can RSVP yes/no but are not required to.
 
 ### Nonfunctional Requirements
-- A book club member should be able to use the app *instead* of google sheets directly without disrupting anyone else, even if they don't use the app.
-- No friction or duplicates if multiple people add items at the same time.
-- Minimize app cost (free tier or serverless services)
+- No friction or duplicates if multiple club members add the same canonical item at the same time.
+- It should be easy to add app features and database fields during development. For example, maybe every completed movie should prompt a one-word review, which then has to be stored.
+- Member-owned data must survive leaving and rejoining a club, so membership rows are retained rather than deleted or duplicated.
 
-### Architecture
-- Kotlin/Compose & Swift
-- AWS backend if necessary
-- 
+### Open Questions
+- Should a club item carry its own target date, separate from meetings, so one member adding a book can set a deadline for everyone?
+- Does deleting a member's data include items they added, or only their participation data?
+- What happens to linked meetings when an item is archived/removed?
+- How should untracked individual progress display: blank or 0%?
+- Can an inactive, non-kicked member's data be deleted without their vote, or is their consent still required?
+- Do hide and skip count as another member "doing something" for item archival?
+- How is unanimous approval collected if there are no active members, or if a member leaves mid-vote?
+- What exactly is visible in a public club?
+- Which metadata and artwork provider should be used for movies and TV? Books use Hardcover initially.
+
+### Development Goals
+- Be responsible / offload responsibility with any sensitive user data (e.g. passwords) and follow best practices.
+- CI/CD, Docker, emulators, and automated tests. Vertical slices.
+- Kotlin/Compose for Android and Swift for iOS; both are target clients, Android first.
+- AWS backend.
+- Auth: Amazon Cognito with Google and Apple federation; no custom password storage. Offer Apple sign-in on iOS alongside Google.
+- Book metadata: Hardcover API initially, including audiobook duration; add fallbacks only when needed. Keep the token server-side in AWS SSM Parameter Store (SecureString), never in clients.
+- Minimize app cost (free tier or serverless services when possible; assume very low traffic).
+- Document non-obvious choices and intent, not syntax.
 
 ### Milestones
-- Start with android
-- 
+- Start with an Android, books-only vertical slice using pages and chapters; add iOS, remaining progress methods, movies, and shows afterward.
+
+### Notifications (future)
+- Invite received/accepted.
+- Meeting scheduled, changed, cancelled, and upcoming reminders.
+- "Your turn to pick" reminder.
+- New media or activity in a club.
+- Completion, rating, and custom-question prompts.
+- Weekly digest.
+- Notification channels and preferences are TBD.
 
 ## Future
-- Movies
-- TV shows
-- Analyze ratings
+- Public invite requests, limited to one email request per day.
+- Personal view of retained data after leaving a club.
+- AI-powered tests of multiple users simulating activity at the same time.
+- Backfill a club's data from Google Sheets.
+- When "global" custom questions are added, give members the optional ability to backfill answers for all completed items, one at a time.
+- Personal tracking and retained personal data outside of a club.
+- Create fun "Spotify Wrapped"-style features/analysis of a club and an individual based on ratings/answers, with graphs, natural language, outliers, averages, etc.
