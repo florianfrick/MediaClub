@@ -40,7 +40,7 @@
 
 ### Data Model
 - `users`, `clubs`, `memberships` with active/left/kicked status, a last-write timestamp, and the member-level deletion timestamps `club_data_hidden_at` and `member_deleted_at`. A membership is unique per club and user, and rejoining reactivates the existing row rather than creating a new one.
-- `media` for canonical titles, provider IDs, and metadata, unique per provider ID; `club_items` for a club's item instance, creator, optional target date, last-activity timestamp, and archived timestamp, unique per club and media.
+- `media` for canonical titles, provider IDs, and metadata, unique per provider ID; `club_items` for a club's item instance, creator, last-activity timestamp, and archived timestamp, unique per club and media.
 - `member_item_data`, one row per member and item, for progress, totals, unit, method, hidden/skipped state, the current completion timestamp, the `has_completed_before` flag, and the member's rating.
 - `answers` for member answers to club questions, attached to the same member and item as the rating, so undoing a completion clears both.
 - `questions`, `meetings`, `meeting_series`, and `rsvps`. Each meeting occurrence stores its assigned picker and starts from a UTC timestamp, so rotation or exclusion changes never rewrite history.
