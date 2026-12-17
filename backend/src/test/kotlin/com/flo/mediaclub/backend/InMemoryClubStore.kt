@@ -24,6 +24,7 @@ class InMemoryClubStore : ClubStore {
     private val meetings = mutableMapOf<String, MutableMap<String, MeetingRecord>>()
     private val rsvps = mutableMapOf<String, MutableMap<Pair<String, String>, Rsvp>>()
     private val series = mutableMapOf<String, MutableMap<String, SeriesRecord>>()
+    private val proposals = mutableMapOf<String, MutableMap<String, ProposalRecord>>()
 
     private data class ParticipationRow(
         val participation: Participation,
@@ -35,6 +36,7 @@ class InMemoryClubStore : ClubStore {
         val clubParticipations = participations[clubId].orEmpty()
         val clubCompletionDates = completionDates[clubId].orEmpty()
         val resolvedBooks = bookItems[clubId].orEmpty().values
+            .filter { it.archivedAt == null }
             .mapNotNull { item ->
                 val found = media[item.mediaId] ?: return@mapNotNull null
                 BookRecord(
@@ -76,6 +78,8 @@ class InMemoryClubStore : ClubStore {
             }.sortedWith(compareBy({ it.meetingId }, { it.memberId })),
             series = series[clubId].orEmpty().values
                 .sortedWith(compareBy({ it.series.createdAt }, { it.series.id })),
+            proposals = proposals[clubId].orEmpty().values
+                .sortedWith(compareBy({ it.createdAt }, { it.id })),
         )
     }
 
@@ -158,7 +162,12 @@ class InMemoryClubStore : ClubStore {
         }
     }
 
-    override fun leaveClub(clubId: String, memberId: String, now: Instant) {
+    override fun leaveClub(
+        clubId: String,
+        memberId: String,
+        now: Instant,
+        proposalUpdates: List<ProposalUpdate>,
+    ) {
         synchronized(lock) {
             val clubMembers = members[clubId] ?: throw MembershipConflictException("Club $clubId not found")
             val member = clubMembers[memberId]
@@ -174,6 +183,11 @@ class InMemoryClubStore : ClubStore {
             )
             clubMembers[memberId] = updated
             membershipIndex.getOrPut(memberId) { mutableMapOf() }[clubId] = updated.membership
+            try {
+                proposalUpdates.forEach { applyProposalUpdate(clubId, it, now) }
+            } catch (e: ProposalConflictException) {
+                throw MembershipConflictException("Proposal changed concurrently", e)
+            }
         }
     }
 
@@ -221,6 +235,7 @@ class InMemoryClubStore : ClubStore {
         meetings: List<MeetingRecord>,
         rsvps: List<RsvpRecord>,
         series: List<SeriesRecord>,
+        proposals: List<ProposalRecord>,
     ) {
         synchronized(lock) {
             val clubId = club.id
@@ -231,6 +246,7 @@ class InMemoryClubStore : ClubStore {
                 (record.meetingId to record.memberId) to record.response
             }.toMutableMap()
             this.series[clubId] = series.associateBy { it.series.id }.toMutableMap()
+            this.proposals[clubId] = proposals.associateBy { it.id }.toMutableMap()
             this.bookItems[clubId] = books.associate { book ->
                 val providerId = book.mediaId.substringAfter(':')
                 media[book.mediaId] = MediaRecord(
@@ -462,6 +478,72 @@ class InMemoryClubStore : ClubStore {
                 )
             }
         }
+    }
+
+    override fun createProposal(
+        clubId: String,
+        proposal: ProposalRecord,
+        memberId: String,
+        now: Instant,
+    ) {
+        synchronized(lock) {
+            if (clubId !in clubs) throw ProposalConflictException("Club $clubId not found")
+            val clubProposals = proposals.getOrPut(clubId) { mutableMapOf() }
+            if (proposal.id in clubProposals) {
+                throw ProposalConflictException("Proposal ${proposal.id} already exists")
+            }
+            try {
+                recordMemberWrite(clubId, memberId, now)
+            } catch (e: MeetingConflictException) {
+                throw ProposalConflictException(e.message ?: "Member is not active", e)
+            }
+            clubProposals[proposal.id] = proposal.copy(version = 1)
+        }
+    }
+
+    override fun updateProposal(
+        clubId: String,
+        update: ProposalUpdate,
+        memberId: String?,
+        now: Instant,
+    ) {
+        synchronized(lock) {
+            try {
+                if (memberId != null) recordMemberWrite(clubId, memberId, now)
+                applyProposalUpdate(clubId, update, now)
+            } catch (e: MeetingConflictException) {
+                throw ProposalConflictException(e.message ?: "Member is not active", e)
+            }
+        }
+    }
+
+    private fun applyProposalUpdate(clubId: String, update: ProposalUpdate, now: Instant) {
+        val clubProposals = proposals[clubId]
+            ?: throw ProposalConflictException("Club $clubId not found")
+        val existing = clubProposals[update.proposal.id]
+            ?: throw ProposalConflictException("Proposal ${update.proposal.id} not found")
+        if (existing.version != update.expectedVersion) {
+            throw ProposalConflictException(
+                "Expected proposal version ${update.expectedVersion} but found ${existing.version}",
+            )
+        }
+        update.deleteItem?.let { effect ->
+            if (effect.archiveBook) {
+                val clubBooks = bookItems[clubId]
+                    ?: throw ProposalConflictException("Club $clubId not found")
+                val book = clubBooks[effect.bookId]
+                    ?: throw ProposalConflictException("Book ${effect.bookId} not found")
+                if (book.archivedAt != null) {
+                    throw ProposalConflictException("Book ${effect.bookId} is already archived")
+                }
+                clubBooks[effect.bookId] = book.copy(archivedAt = effect.archivedAt)
+            }
+            val clubMeetings = meetings[clubId]
+            effect.meetingIds.forEach { clubMeetings?.remove(it) }
+            val clubRsvps = rsvps[clubId]
+            effect.rsvpKeys.forEach { clubRsvps?.remove(it) }
+        }
+        clubProposals[update.proposal.id] = update.proposal.copy(version = update.expectedVersion + 1)
     }
 
     private fun recordMemberWrite(clubId: String, memberId: String, now: Instant) {

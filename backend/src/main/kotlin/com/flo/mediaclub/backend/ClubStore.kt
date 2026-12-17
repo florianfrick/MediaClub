@@ -7,7 +7,9 @@ import com.flo.mediaclub.domain.Meeting
 import com.flo.mediaclub.domain.MeetingSeries
 import com.flo.mediaclub.domain.Membership
 import com.flo.mediaclub.domain.Participation
+import com.flo.mediaclub.domain.Proposal
 import com.flo.mediaclub.domain.Rsvp
+import com.flo.mediaclub.domain.Vote
 import java.time.Instant
 
 data class ClubRecord(
@@ -49,6 +51,8 @@ data class BookItemRecord(
     val totalChapters: Int?,
     val activity: ItemActivity,
     val createdAt: Instant,
+    /** Set when a DELETE_ITEM vote archives the item; archived rows stay retained. */
+    val archivedAt: Instant? = null,
 )
 
 /** Resolved club item: club-owned item fields joined with shared media metadata. */
@@ -104,6 +108,45 @@ data class RsvpRecord(
     val response: Rsvp,
 )
 
+/** Club-owned governance proposal row with its current votes and optimistic version. */
+data class ProposalRecord(
+    val id: String,
+    val proposal: Proposal,
+    val createdBy: String,
+    val createdAt: Instant,
+    val updatedAt: Instant,
+    val version: Int,
+)
+
+/** One vote-row write; a null vote deletes the member's vote row (withdraw). */
+data class VoteChange(
+    val memberId: String,
+    val vote: Vote?,
+)
+
+/**
+ * The cascade applied when a DELETE_ITEM proposal is approved: archive the
+ * club item and hard-delete its linked stored meetings and their RSVPs.
+ * Member-owned participations and the shared media row stay untouched.
+ */
+data class DeleteItemEffect(
+    val bookId: String,
+    val archivedAt: Instant,
+    /** False when the item was already archived; skips the conditional archive write. */
+    val archiveBook: Boolean,
+    val meetingIds: List<String>,
+    val rsvpKeys: List<Pair<String, String>>,
+)
+
+/** A proposal row update paired with the version the caller read. */
+data class ProposalUpdate(
+    val proposal: ProposalRecord,
+    val expectedVersion: Int,
+    val voteChanges: List<VoteChange> = emptyList(),
+    val removedVoterIds: List<String> = emptyList(),
+    val deleteItem: DeleteItemEffect? = null,
+)
+
 data class ClubRecords(
     val club: ClubRecord,
     val members: List<MemberRecord>,
@@ -112,6 +155,7 @@ data class ClubRecords(
     val meetings: List<MeetingRecord> = emptyList(),
     val rsvps: List<RsvpRecord> = emptyList(),
     val series: List<SeriesRecord> = emptyList(),
+    val proposals: List<ProposalRecord> = emptyList(),
 )
 
 /** Raised when a conditional participation write loses an optimistic-concurrency race. */
@@ -128,6 +172,9 @@ class MembershipConflictException(message: String, cause: Throwable? = null) : R
 
 /** Raised when a meeting or RSVP write loses a version or membership-status race. */
 class MeetingConflictException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
+
+/** Raised when a proposal or vote write loses a version or membership-status race. */
+class ProposalConflictException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
 
 /**
  * Storage boundary shared by the API handler and the dev seeder. Both the
@@ -181,10 +228,17 @@ interface ClubStore {
 
     /**
      * Atomically marks the member's membership `LEFT` with [now] as its last
-     * write and mirrors `LEFT` to the `USER#` index row. Throws
-     * [MembershipConflictException] when the member is not active or vanished.
+     * write, mirrors `LEFT` to the `USER#` index row, and applies any pending
+     * proposal updates caused by removing this voter. Throws
+     * [MembershipConflictException] when the member is not active, vanished, or
+     * a proposal/effect write conflicted.
      */
-    fun leaveClub(clubId: String, memberId: String, now: Instant)
+    fun leaveClub(
+        clubId: String,
+        memberId: String,
+        now: Instant,
+        proposalUpdates: List<ProposalUpdate> = emptyList(),
+    )
 
     /**
      * Atomically writes [participation] (expecting [expectedVersion], zero when
@@ -254,6 +308,33 @@ interface ClubStore {
         meetings: List<MeetingRecord> = emptyList(),
         rsvps: List<RsvpRecord> = emptyList(),
         series: List<SeriesRecord> = emptyList(),
+        proposals: List<ProposalRecord> = emptyList(),
+    )
+
+    /**
+     * Atomically writes a new proposal row and records [now] as the caller's
+     * membership last write. Throws [ProposalConflictException] when the id
+     * conflicts or the member is not active.
+     */
+    fun createProposal(
+        clubId: String,
+        proposal: ProposalRecord,
+        memberId: String,
+        now: Instant,
+    )
+
+    /**
+     * Atomically replaces a proposal (expecting [ProposalUpdate.expectedVersion]),
+     * applies its vote row changes, removed-voter vote deletes, and optional
+     * DELETE_ITEM cascade, and records [now] as [memberId]'s last write when
+     * non-null (null is used for inactivity pruning). Throws
+     * [ProposalConflictException] on any version, membership, or effect conflict.
+     */
+    fun updateProposal(
+        clubId: String,
+        update: ProposalUpdate,
+        memberId: String?,
+        now: Instant,
     )
 
     /**

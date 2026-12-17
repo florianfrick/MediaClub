@@ -201,6 +201,34 @@ data class LeaveResponse(
 )
 
 @Serializable
+data class ProposalDto(
+    val id: String,
+    val kind: String,
+    val bookId: String? = null,
+    val outcome: String,
+    val eligibleVoterIds: List<String>,
+    val votes: Map<String, String>,
+    val cancelledBy: String? = null,
+    val createdBy: String,
+    val createdAt: String,
+    val updatedAt: String,
+)
+
+@Serializable
+data class ProposalsResponse(
+    val club: ClubDto,
+    val members: List<MemberDto>,
+    val currentMemberId: String,
+    val proposals: List<ProposalDto>,
+)
+
+@Serializable
+data class CreateProposalRequest(
+    val kind: String? = null,
+    val bookId: String? = null,
+)
+
+@Serializable
 data class ErrorResponse(
     val error: String,
 )

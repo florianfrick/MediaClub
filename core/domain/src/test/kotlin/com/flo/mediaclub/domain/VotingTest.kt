@@ -5,6 +5,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.Duration
+import java.time.Instant
 
 class VotingTest {
     private val club = setOf("ana", "ben", "cleo")
@@ -350,5 +352,112 @@ class VotingTest {
         assertThrows(IllegalArgumentException::class.java) {
             Proposal.create(ProposalKind.DELETE_CLUB, club, targetId = target)
         }
+    }
+
+    @Test
+    fun `a delete item proposal carries its book id`() {
+        val proposal = Proposal.create(
+            ProposalKind.DELETE_ITEM,
+            setOf("ana", "ben"),
+            bookId = "book-1",
+        )
+
+        assertEquals("book-1", proposal.bookId)
+        assertEquals(Outcome.PENDING, proposal.outcome)
+    }
+
+    @Test
+    fun `a delete item proposal requires a book id`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            Proposal.create(ProposalKind.DELETE_ITEM, setOf("ana"))
+        }
+    }
+
+    @Test
+    fun `a non-item proposal rejects a book id`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            Proposal.create(ProposalKind.DELETE_CLUB, setOf("ana"), bookId = "book-1")
+        }
+    }
+
+    @Test
+    fun `removing several voters at once recomputes the outcome`() {
+        val approved = clubWide()
+            .castVote("ana", Vote.YES)
+            .removeVoters(setOf("ben", "cleo"))
+
+        assertEquals(Outcome.APPROVED, approved.outcome)
+        assertEquals(setOf("ana"), approved.eligibleVoterIds)
+        assertTrue(approved.votes.keys == setOf("ana"))
+    }
+
+    @Test
+    fun `removing voters from a decided proposal is rejected`() {
+        val rejected = clubWide().castVote("ana", Vote.NO).cancel("ana")
+
+        assertThrows(IllegalArgumentException::class.java) {
+            rejected.removeVoters(setOf("ben"))
+        }
+    }
+
+    @Test
+    fun `active member requires active status and a write within ninety days`() {
+        val now = Instant.parse("2026-03-01T18:00:00Z")
+        val recent = Membership(lastWriteAt = now.minus(Duration.ofDays(89)))
+        val edge = Membership(lastWriteAt = now.minus(VotingRules.ACTIVE_WINDOW))
+        val left = Membership(
+            status = MembershipStatus.LEFT,
+            lastWriteAt = now.minus(Duration.ofDays(1)),
+        )
+        val neverWrote = Membership(lastWriteAt = null)
+
+        assertTrue(VotingRules.isActive(recent, now))
+        assertFalse(VotingRules.isActive(edge, now))
+        assertFalse(VotingRules.isActive(left, now))
+        assertFalse(VotingRules.isActive(neverWrote, now))
+    }
+
+    @Test
+    fun `relevant participation means tracked completed or rated`() {
+        assertTrue(
+            VotingRules.isRelevantParticipation(
+                Participation(progress = Progress.Tracked(ProgressMethod.PAGES, 10, 100)),
+            ),
+        )
+        assertTrue(VotingRules.isRelevantParticipation(Participation(completed = true)))
+        assertTrue(
+            VotingRules.isRelevantParticipation(
+                Participation(rating = Rating.of(8.5)),
+            ),
+        )
+        assertFalse(VotingRules.isRelevantParticipation(Participation()))
+        assertFalse(VotingRules.isRelevantParticipation(Participation(hidden = true, skipped = true)))
+        assertFalse(VotingRules.isRelevantParticipation(null))
+    }
+
+    @Test
+    fun `item eligible voters are active engaged members only`() {
+        val now = Instant.parse("2026-03-01T18:00:00Z")
+        val members = listOf(
+            "ana" to Membership(lastWriteAt = now.minus(Duration.ofDays(1))),
+            "ben" to Membership(lastWriteAt = now.minus(Duration.ofDays(1))),
+            "cleo" to Membership(
+                status = MembershipStatus.LEFT,
+                lastWriteAt = now.minus(Duration.ofDays(1)),
+            ),
+            "dave" to Membership(lastWriteAt = now.minus(Duration.ofDays(100))),
+            "eve" to Membership(lastWriteAt = now.minus(Duration.ofDays(1))),
+        )
+        val participations = mapOf(
+            "ana" to Participation(progress = Progress.Tracked(ProgressMethod.PAGES, 10, 100)),
+            "ben" to Participation(hidden = true),
+            "cleo" to Participation(completed = true),
+            "dave" to Participation(completed = true),
+            "eve" to Participation(rating = Rating.of(9.0)),
+        )
+
+        val eligible = VotingRules.itemEligibleVoterIds(members, participations, now)
+
+        assertEquals(setOf("ana", "eve"), eligible)
     }
 }

@@ -457,6 +457,18 @@ export class MediaClubStack extends cdk.Stack {
         path: "/clubs/{clubId}/series/{seriesId}",
         id: "DeleteSeries",
       },
+      { method: apigwv2.HttpMethod.GET, path: "/clubs/{clubId}/proposals", id: "ListProposals" },
+      { method: apigwv2.HttpMethod.POST, path: "/clubs/{clubId}/proposals", id: "CreateProposal" },
+      {
+        method: apigwv2.HttpMethod.PUT,
+        path: "/clubs/{clubId}/proposals/{proposalId}/vote",
+        id: "SetProposalVote",
+      },
+      {
+        method: apigwv2.HttpMethod.POST,
+        path: "/clubs/{clubId}/proposals/{proposalId}/cancel",
+        id: "CancelProposal",
+      },
     ];
     for (const route of routes) {
       this.httpApi.addRoutes({

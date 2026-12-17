@@ -1,5 +1,8 @@
 package com.flo.mediaclub.domain
 
+import java.time.Duration
+import java.time.Instant
+
 /** What a club vote decides. */
 enum class ProposalKind {
     KICK_MEMBER,
@@ -37,6 +40,8 @@ data class Proposal(
     val votes: Map<String, Vote> = emptyMap(),
     /** The member a kick or data revocation is about; null for other kinds. */
     val targetId: String? = null,
+    /** The item a DELETE_ITEM proposal is about; null for other kinds. */
+    val bookId: String? = null,
     /** The member who cancelled the vote, once it has been rejected. */
     val cancelledBy: String? = null,
 ) {
@@ -44,6 +49,10 @@ data class Proposal(
         require(kind.hasTarget == (targetId != null)) {
             "$kind ${if (kind.hasTarget) "requires a target" else "does not take a target"}"
         }
+        require((kind == ProposalKind.DELETE_ITEM) == (bookId != null)) {
+            "$kind ${if (kind == ProposalKind.DELETE_ITEM) "requires a book id" else "does not take a book id"}"
+        }
+        require(bookId == null || bookId.isNotBlank()) { "bookId must not be blank" }
         val ineligible = votes.keys - eligibleVoterIds
         require(ineligible.isEmpty()) {
             "votes from members who cannot vote: $ineligible"
@@ -118,19 +127,23 @@ data class Proposal(
     }
 
     /**
-     * Drops a voter who left the club or stopped being active, along with their
-     * vote. The outcome is derived, so if the remaining voters have all said
+     * Drops voters who left the club or stopped being active, along with their
+     * votes. The outcome is derived, so if the remaining voters have all said
      * yes, the proposal passes.
      */
-    fun removeVoter(voterId: String): Proposal {
+    fun removeVoters(voterIds: Set<String>): Proposal {
         require(outcome == Outcome.PENDING) {
             "the proposal is already ${outcome.name.lowercase()}"
         }
+        if (voterIds.isEmpty()) return this
         return copy(
-            eligibleVoterIds = eligibleVoterIds - voterId,
-            votes = votes - voterId,
+            eligibleVoterIds = eligibleVoterIds - voterIds,
+            votes = votes - voterIds,
         )
     }
+
+    /** Drops one voter; see [removeVoters]. */
+    fun removeVoter(voterId: String): Proposal = removeVoters(setOf(voterId))
 
     companion object {
         /**
@@ -151,6 +164,7 @@ data class Proposal(
             relevantMemberIds: Set<String>,
             targetId: String? = null,
             targetIsActive: Boolean = false,
+            bookId: String? = null,
         ): Proposal {
             val eligible = when {
                 kind == ProposalKind.KICK_MEMBER && targetId != null ->
@@ -166,7 +180,50 @@ data class Proposal(
                 kind = kind,
                 eligibleVoterIds = eligible,
                 targetId = targetId,
+                bookId = bookId,
             )
         }
     }
+}
+
+/**
+ * Who counts as an active member and which members are engaged with an item.
+ * See `docs/DESIGN.md` (*Permissions*, *Active member*) and
+ * `docs/decisions/0018-proposals-and-delete-item.md`.
+ */
+object VotingRules {
+    /** A member who performed no write within this window is inactive. */
+    val ACTIVE_WINDOW: Duration = Duration.ofDays(90)
+
+    /** Active means an `ACTIVE` membership with a write within 90 days. */
+    fun isActive(membership: Membership, now: Instant): Boolean =
+        membership.status == MembershipStatus.ACTIVE &&
+            membership.lastWriteAt?.let { now.isBefore(it.plus(ACTIVE_WINDOW)) } == true
+
+    /**
+     * A member counts as engaged with an item when they tracked progress,
+     * completed it, or rated it. Hide/skip-only rows do not count.
+     */
+    fun isRelevantParticipation(participation: Participation?): Boolean =
+        participation != null && (
+            participation.progress is Progress.Tracked ||
+                participation.completed ||
+                participation.rating != null
+            )
+
+    /**
+     * Computes the eligible voters for an item proposal: active members who
+     * also have a relevant participation in [bookId].
+     */
+    fun itemEligibleVoterIds(
+        members: List<Pair<String, Membership>>,
+        participationByMember: Map<String, Participation>,
+        now: Instant,
+    ): Set<String> = members
+        .filter { (memberId, membership) ->
+            isActive(membership, now) &&
+                isRelevantParticipation(participationByMember[memberId])
+        }
+        .map { it.first }
+        .toSet()
 }

@@ -48,6 +48,10 @@ rules are in `docs/DESIGN.md`; non-obvious choices are recorded in
 | POST | `/clubs/{clubId}/series` | 201 | `MeetingsResponse` |
 | PUT | `/clubs/{clubId}/series/{seriesId}` | 200 | `MeetingsResponse` |
 | DELETE | `/clubs/{clubId}/series/{seriesId}` | 200 | `MeetingsResponse` |
+| GET | `/clubs/{clubId}/proposals` | 200 | `ProposalsResponse` |
+| POST | `/clubs/{clubId}/proposals` | 201 | `ProposalsResponse` |
+| PUT | `/clubs/{clubId}/proposals/{proposalId}/vote` | 200 | `ProposalsResponse` |
+| POST | `/clubs/{clubId}/proposals/{proposalId}/cancel` | 200 | `ProposalsResponse` |
 
 ## Payloads
 
@@ -125,6 +129,26 @@ MeetingsResponse = {
     }
   ],
   "series": [Series]
+}
+
+Proposal = {
+  "id": "proposal-<uuid>",
+  "kind": "DELETE_ITEM",
+  "bookId": "book-hardcover-44767458" | null,
+  "outcome": "PENDING" | "APPROVED" | "REJECTED",
+  "eligibleVoterIds": ["<userId>", ...],
+  "votes": { "<memberId>": "YES" | "NO" },
+  "cancelledBy": "<userId>" | null,
+  "createdBy": "<userId>",
+  "createdAt": "<instant>",
+  "updatedAt": "<instant>"
+}
+
+ProposalsResponse = {
+  "club": Club,
+  "members": [ { "id": "<userId>", "name": "..." } ],
+  "currentMemberId": "<userId>",
+  "proposals": [Proposal]
 }
 ```
 
@@ -394,3 +418,46 @@ Body: `{ "dayOfWeek"?: "...", "localTime"?: "HH:mm", "rotation"?: ["<memberId>"]
   and their RSVPs; past occurrences stay until cleaned up. No item activity is
   refreshed. `403` non-member/inactive; `404` unknown club/series; `409`
   concurrent change. Returns `200` `MeetingsResponse`.
+
+### GET /clubs/{clubId}/proposals
+
+Returns `ProposalsResponse` for club members (including former members with a
+membership row, like the library). Pending proposals prune voters who left or
+have been inactive for more than 90 days; the outcome is recomputed and an
+approved `DELETE_ITEM` cascade is applied. `403` non-member; `404` unknown club.
+
+### POST /clubs/{clubId}/proposals
+
+Body: `{ "kind": "DELETE_ITEM", "bookId": "<bookId>" }`
+
+- Only `DELETE_ITEM` is supported in this bundle (`400` for missing/unknown
+  `kind`, unknown keys, or blank `bookId`; `404` unknown book).
+- Eligible voters are `ACTIVE` members with a write within 90 days whose
+  participation is tracked, completed, or rated. The eligible set is fixed at
+  creation and never grows; empty sets stay pending.
+- A pending `DELETE_ITEM` proposal for the same book is `409`. Requires an
+  `ACTIVE` membership (`403` otherwise) and records the caller's `lastWriteAt`.
+  Returns `201` `ProposalsResponse`.
+
+### PUT /clubs/{clubId}/proposals/{proposalId}/vote
+
+Body: `{ "vote": "YES" | "NO" | null }`
+
+- Casts/changes the caller's vote, or withdraws it with `null`. Identity comes
+  from the caller; unknown keys or other values are `400`.
+- Only eligible active members may vote (`403` otherwise); withdrawing without
+  a vote and voting on a decided proposal are `409`; unknown proposal is `404`.
+- Inactive/left voters are pruned before the vote; if the remaining eligible
+  voters have all said yes the proposal is approved and the `DELETE_ITEM` effect
+  is applied in the same transaction (see
+  `docs/decisions/0018-proposals-and-delete-item.md`). Records the caller's
+  `lastWriteAt`. Returns `200` `ProposalsResponse`.
+
+### POST /clubs/{clubId}/proposals/{proposalId}/cancel
+
+No body.
+
+- Only an eligible active member who has not voted `YES` (blocking the vote)
+  may cancel (`403` ineligible; `409` if they voted yes or the proposal is
+  decided; `404` unknown club/proposal). Records `cancelledBy` and the caller's
+  `lastWriteAt`. Returns `200` `ProposalsResponse`.

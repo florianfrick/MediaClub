@@ -6,7 +6,14 @@ import com.flo.mediaclub.domain.MeetingSeries
 import com.flo.mediaclub.domain.MeetingStatus
 import com.flo.mediaclub.domain.Membership
 import com.flo.mediaclub.domain.MembershipStatus
+import com.flo.mediaclub.domain.Outcome
+import com.flo.mediaclub.domain.Participation
+import com.flo.mediaclub.domain.Progress
+import com.flo.mediaclub.domain.ProgressMethod
+import com.flo.mediaclub.domain.Proposal
+import com.flo.mediaclub.domain.ProposalKind
 import com.flo.mediaclub.domain.Rsvp
+import com.flo.mediaclub.domain.Vote
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -468,6 +475,162 @@ class DynamoClubStoreTest {
         assertFalse(fake.items.containsKey("CLUB#test|SERIES#series-1"))
     }
 
+    @Test
+    fun `proposal rows round trip and approval archives the item cascading linked meetings`() {
+        val fake = FakeDynamoClient()
+        fake.putRaw(clubRow("test"))
+        fake.putRaw(
+            mapOf(
+                "PK" to s("CLUB#test"),
+                "SK" to s("MEMBER#alex"),
+                "entity" to s("MEMBER"),
+                "memberId" to s("alex"),
+                "name" to s("Alex"),
+                "membershipStatus" to s("ACTIVE"),
+                "lastWriteAt" to s(start.minusSeconds(60).toString()),
+            ),
+        )
+        fake.putRaw(bookRow("test", "book-1", mediaId = "hardcover:1"))
+        fake.putRaw(mediaRow("hardcover:1"))
+        fake.putRaw(
+            mapOf(
+                "PK" to s("CLUB#test"),
+                "SK" to s("PARTICIPATION#book-1#alex"),
+                "entity" to s("PARTICIPATION"),
+                "bookId" to s("book-1"),
+                "memberId" to s("alex"),
+                "progressMethod" to s(ProgressMethod.PAGES.name),
+                "current" to n(10),
+                "total" to n(100),
+                "completed" to AttributeValue.builder().bool(false).build(),
+                "hasCompletedBefore" to AttributeValue.builder().bool(false).build(),
+                "version" to n(1),
+            ),
+        )
+        fake.putRaw(
+            mapOf(
+                "PK" to s("CLUB#test"),
+                "SK" to s("MEETING#meeting-linked"),
+                "entity" to s("MEETING"),
+                "meetingId" to s("meeting-linked"),
+                "startsAt" to s(start.plusSeconds(3600).toString()),
+                "bookId" to s("book-1"),
+                "status" to s("ACTIVE"),
+                "createdAt" to s(start.toString()),
+                "updatedAt" to s(start.toString()),
+                "version" to n(1),
+            ),
+        )
+        fake.putRaw(
+            mapOf(
+                "PK" to s("CLUB#test"),
+                "SK" to s("MEETING#meeting-other"),
+                "entity" to s("MEETING"),
+                "meetingId" to s("meeting-other"),
+                "startsAt" to s(start.plusSeconds(7200).toString()),
+                "status" to s("ACTIVE"),
+                "createdAt" to s(start.toString()),
+                "updatedAt" to s(start.toString()),
+                "version" to n(1),
+            ),
+        )
+        fake.putRaw(
+            mapOf(
+                "PK" to s("CLUB#test"),
+                "SK" to s("RSVP#meeting-linked#alex"),
+                "entity" to s("RSVP"),
+                "meetingId" to s("meeting-linked"),
+                "memberId" to s("alex"),
+                "response" to s("YES"),
+            ),
+        )
+        val store = DynamoClubStore(fake.client, tableName)
+        val now = start.plusSeconds(300)
+        val proposal = Proposal.create(
+            ProposalKind.DELETE_ITEM,
+            setOf("alex"),
+            bookId = "book-1",
+        )
+        val record = ProposalRecord(
+            id = "proposal-1",
+            proposal = proposal,
+            createdBy = "alex",
+            createdAt = now,
+            updatedAt = now,
+            version = 1,
+        )
+
+        store.createProposal("test", record, "alex", now)
+        val proposalRow = fake.items["CLUB#test|PROPOSAL#proposal-1"]!!
+        assertEquals("DELETE_ITEM", proposalRow["kind"]?.s())
+        assertEquals("book-1", proposalRow["bookId"]?.s())
+        assertEquals(listOf("alex"), proposalRow["eligibleVoterIds"]?.l()?.map { it.s() })
+        assertEquals("1", proposalRow["version"]?.n())
+        assertEquals(now.toString(), fake.items["CLUB#test|MEMBER#alex"]!!["lastWriteAt"]?.s())
+        assertFalse(fake.items.containsKey("CLUB#test|VOTE#proposal-1#alex"))
+
+        val loaded = store.loadClub("test")!!
+        assertEquals(listOf("proposal-1"), loaded.proposals.map { it.id })
+        assertEquals(Outcome.PENDING, loaded.proposals.single().proposal.outcome)
+
+        val approved = proposal.castVote("alex", Vote.YES)
+        val effect = DeleteItemEffect(
+            bookId = "book-1",
+            archivedAt = now.plusSeconds(60),
+            archiveBook = true,
+            meetingIds = listOf("meeting-linked"),
+            rsvpKeys = listOf("meeting-linked" to "alex"),
+        )
+        store.updateProposal(
+            "test",
+            ProposalUpdate(
+                proposal = record.copy(
+                    proposal = approved,
+                    updatedAt = now.plusSeconds(60),
+                    version = 2,
+                ),
+                expectedVersion = 1,
+                voteChanges = listOf(VoteChange("alex", Vote.YES)),
+                deleteItem = effect,
+            ),
+            memberId = "alex",
+            now = now.plusSeconds(60),
+        )
+
+        val updatedRow = fake.items["CLUB#test|PROPOSAL#proposal-1"]!!
+        assertEquals("2", updatedRow["version"]?.n())
+        assertEquals("YES", fake.items["CLUB#test|VOTE#proposal-1#alex"]!!["vote"]?.s())
+        val archivedRow = fake.items["CLUB#test|BOOK#book-1"]!!
+        assertEquals(now.plusSeconds(60).toString(), archivedRow["archivedAt"]?.s())
+        assertFalse(fake.items.containsKey("CLUB#test|MEETING#meeting-linked"))
+        assertFalse(fake.items.containsKey("CLUB#test|RSVP#meeting-linked#alex"))
+        assertTrue(fake.items.containsKey("CLUB#test|MEETING#meeting-other"))
+        assertTrue(fake.items.containsKey("CLUB#test|PARTICIPATION#book-1#alex"))
+        assertTrue(fake.items.containsKey("MEDIA#hardcover:1|META"))
+        assertEquals(now.plusSeconds(60).toString(), fake.items["CLUB#test|MEMBER#alex"]!!["lastWriteAt"]?.s())
+
+        val after = store.loadClub("test")!!
+        assertTrue(after.books.isEmpty())
+        assertEquals(Outcome.APPROVED, after.proposals.single().proposal.outcome)
+        assertEquals(mapOf("alex" to Vote.YES), after.proposals.single().proposal.votes)
+        assertEquals(2, after.proposals.single().version)
+        assertEquals(listOf("meeting-other"), after.meetings.map { it.meeting.id })
+        assertTrue(after.rsvps.isEmpty())
+        assertEquals(1, after.participations.size)
+
+        assertThrows(ProposalConflictException::class.java) {
+            store.updateProposal(
+                "test",
+                ProposalUpdate(
+                    proposal = record.copy(proposal = approved, version = 2),
+                    expectedVersion = 1,
+                ),
+                memberId = "alex",
+                now = now.plusSeconds(120),
+            )
+        }
+    }
+
     private fun clubRow(clubId: String): Map<String, AttributeValue> = mapOf(
         "PK" to s("CLUB#$clubId"),
         "SK" to s("META"),
@@ -612,6 +775,14 @@ class DynamoClubStoreTest {
                 when {
                     part == "attribute_exists(PK)" -> existing != null
                     part == "attribute_not_exists(PK)" -> existing == null
+                    part.startsWith("attribute_exists(") -> {
+                        val attr = part.removePrefix("attribute_exists(").removeSuffix(")")
+                        existing?.containsKey(attr) == true
+                    }
+                    part.startsWith("attribute_not_exists(") -> {
+                        val attr = part.removePrefix("attribute_not_exists(").removeSuffix(")")
+                        existing?.containsKey(attr) != true
+                    }
                     part.contains(" = ") -> {
                         val (rawName, placeholder) = part.split(" = ").map { it.trim() }
                         val name = names?.get(rawName) ?: rawName
