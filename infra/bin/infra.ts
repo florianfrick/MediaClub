@@ -29,9 +29,6 @@ const appleKeyId = contextOrEnv("appleKeyId", ["APPLE_KEY_ID"]);
 
 const missing: string[] = [];
 if (!googleClientId) missing.push("googleClientId (env GOOGLE_CLIENT_ID)");
-if (!appleClientId) missing.push("appleClientId (env APPLE_CLIENT_ID)");
-if (!appleTeamId) missing.push("appleTeamId (env APPLE_TEAM_ID)");
-if (!appleKeyId) missing.push("appleKeyId (env APPLE_KEY_ID)");
 if (missing.length > 0) {
   throw new Error(
     "Missing federated IdP configuration: " +
@@ -41,12 +38,29 @@ if (missing.length > 0) {
   );
 }
 
+// Apple federation is all-or-nothing: pass all three Apple values to enable
+// Sign in with Apple, or omit all three for a Google-only deployment.
+const appleValues = [
+  ["appleClientId", appleClientId],
+  ["appleTeamId", appleTeamId],
+  ["appleKeyId", appleKeyId],
+] as const;
+const missingApple = appleValues.filter(([, value]) => !value).map(([key]) => key);
+if (missingApple.length > 0 && missingApple.length < appleValues.length) {
+  throw new Error(
+    "Incomplete Apple IdP configuration: missing " +
+      missingApple.join(", ") +
+      ". Pass all of appleClientId, appleTeamId, and appleKeyId, or omit all three " +
+      "for a Google-only deployment.",
+  );
+}
+
 new MediaClubStack(app, "MediaClubStack", {
   env: { account, region },
   googleClientId: googleClientId!,
-  appleClientId: appleClientId!,
-  appleTeamId: appleTeamId!,
-  appleKeyId: appleKeyId!,
+  appleClientId,
+  appleTeamId,
+  appleKeyId,
   googleClientSecretParamName: contextOrEnv("googleClientSecretParam", [
     "GOOGLE_CLIENT_SECRET_PARAM",
   ]),

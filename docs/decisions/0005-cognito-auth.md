@@ -15,7 +15,8 @@ Use Amazon Cognito as the only real identity provider for the deployed path:
   deploy-time CloudFormation custom resource, never committed or written to the
   template. See `0008-deploy-time-idp-secrets.md` (supersedes the earlier
   dynamic-reference mechanism, which CloudFormation does not support in
-  `ProviderDetails`).
+  `ProviderDetails`). Apple federation is optional at deploy time: omitting the
+  three Apple values deploys Google-only (`0009-optional-apple-idp.md`).
 - **Android client:** public app client (no secret) with authorization-code +
   PKCE only, scopes `openid email profile`, redirect/logout URI
   `com.flo.mediaclub://callback`. Managed Login is served from a Cognito domain.

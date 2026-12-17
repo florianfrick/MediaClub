@@ -27,7 +27,7 @@ Run from the repository root:
 | Local backend     | `.\gradlew.bat :backend:run`                         |
 | Android lint      | `.\gradlew.bat :app:lint`                            |
 | Infra tests       | `npm --prefix infra test`                            |
-| CDK synth         | `cd infra && npx cdk synth -c googleClientId=... -c appleClientId=... -c appleTeamId=... -c appleKeyId=...` |
+| CDK synth         | `cd infra && npx cdk synth -c googleClientId=... [-c appleClientId=... -c appleTeamId=... -c appleKeyId=...]` |
 | Screenshot        | `adb exec-out screencap -p > screenshots/shot.png`   |
 
 The CDK app reads required non-secret IdP IDs from context or env (see

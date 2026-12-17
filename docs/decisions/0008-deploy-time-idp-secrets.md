@@ -18,7 +18,9 @@ Lambda (`mediaclub-idp-config`) and a scoped IAM role, instead of the native
   idempotent (`DuplicateProviderException` falls through to update).
 - The handler returns the provider name pair as `PhysicalResourceId`, never
   returns a secret in response `Data`, and never logs a secret.
-- The role allows `ssm:GetParameter` on the two parameter ARNs only,
+- The role allows `ssm:GetParameter` on the two parameter ARNs only (or only
+  the Google parameter when Apple federation is omitted; see
+  `0009-optional-apple-idp.md`),
   `kms:Decrypt` with the `ssm.<region>.amazonaws.com` via-service condition,
   and `cognito-idp:{Create,Update,Delete}IdentityProvider` on the user pool
   ARN only.

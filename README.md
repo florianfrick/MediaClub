@@ -99,8 +99,9 @@ overridable with CDK context `region` or `CDK_REGION`/`AWS_REGION`/
 strings), the Kotlin Lambda (`com.flo.mediaclub.backend.ApiGatewayHandler`,
 Java 21), an API Gateway HTTP API v2 with the four routes above behind a
 Cognito JWT authorizer (payload format 2.0), and a Cognito Essentials user pool
-with Google/Apple OIDC federation (configured at deploy time by a custom
-resource that reads the two SSM `SecureString` secrets; see
+with Google/Apple OIDC federation (Apple is optional at deploy time, see
+`docs/decisions/0009-optional-apple-idp.md`; providers are configured at deploy
+time by a custom resource that reads the SSM `SecureString` secrets; see
 `docs/decisions/0008-deploy-time-idp-secrets.md`), Managed Login domain, and a public Android
 app client (authorization code + PKCE, no secret, scopes `openid email
 profile`, callback `com.flo.mediaclub://callback`). `HARDCOVER_API_TOKEN` is
@@ -108,12 +109,14 @@ referenced only as an SSM SecureString parameter name and IAM read grant.
 
 ### Before deploying
 
-1. Create the Google OAuth web client and Apple Services ID / key, then store
-   secrets in SSM Parameter Store as `SecureString` (default parameter names,
-   overridable via context/env):
+1. Create the Google OAuth web client and (only if you deploy with Apple
+   federation) the Apple Services ID / key, then store secrets in SSM Parameter
+   Store as `SecureString` (default parameter names, overridable via
+   context/env):
 
    - `/mediaclub/google/client-secret` — Google OAuth client secret
-   - `/mediaclub/apple/private-key` — Apple `.p8` private key contents
+   - `/mediaclub/apple/private-key` — Apple `.p8` private key contents (required
+     only when the Apple IDs are configured)
    - `/mediaclub/hardcover-api-token` — `HARDCOVER_API_TOKEN` (referenced only;
      not needed by the books-only slice yet)
 
@@ -135,11 +138,13 @@ referenced only as an SSM SecureString parameter name and IAM read grant.
    ```
 
 4. Synthesize (non-secret IDs come from CDK context `-c key=value` or env vars;
-   never commit them). Required: `googleClientId`, `appleClientId` (Apple
-   Services ID), `appleTeamId`, `appleKeyId`. Optional: `region`,
-   `cognitoDomainPrefix` (globally unique, default `mediaclub-auth`),
-   `callbackUrl`, `logoutUrl`, `tableName`, and the SSM parameter name
-   overrides `googleClientSecretParam`, `applePrivateKeyParam`,
+   never commit them). Required: `googleClientId`. Optional: the Apple trio
+   `appleClientId` (Apple Services ID), `appleTeamId`, `appleKeyId` — pass all
+   three to enable Sign in with Apple, or omit all three for a Google-only
+   deployment (see `docs/decisions/0009-optional-apple-idp.md`). Other optional
+   keys: `region`, `cognitoDomainPrefix` (globally unique, default
+   `mediaclub-auth`), `callbackUrl`, `logoutUrl`, `tableName`, and the SSM
+   parameter name overrides `googleClientSecretParam`, `applePrivateKeyParam`,
    `hardcoverApiTokenParam`.
 
    ```

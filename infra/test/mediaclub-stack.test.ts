@@ -4,14 +4,20 @@ import * as cdk from "aws-cdk-lib";
 import { Match, Template } from "aws-cdk-lib/assertions";
 import { MediaClubStack } from "../lib/mediaclub-stack";
 
-function synthStack(): { stack: MediaClubStack; template: Template } {
+function synthStack(options: { apple?: boolean } = {}): { stack: MediaClubStack; template: Template } {
   const app = new cdk.App();
+  const appleProps =
+    options.apple === false
+      ? {}
+      : {
+          appleClientId: "com.flo.mediaclub.service",
+          appleTeamId: "TEAM123456",
+          appleKeyId: "KEY1234567",
+        };
   const stack = new MediaClubStack(app, "TestMediaClubStack", {
     env: { account: "123456789012", region: "us-east-1" },
     googleClientId: "google-client-id.apps.googleusercontent.com",
-    appleClientId: "com.flo.mediaclub.service",
-    appleTeamId: "TEAM123456",
-    appleKeyId: "KEY1234567",
+    ...appleProps,
     cognitoDomainPrefix: "mediaclub-test-domain",
     callbackUrl: "com.flo.mediaclub://callback",
     tableName: "MediaClub",
@@ -229,6 +235,56 @@ describe("MediaClubStack", () => {
     expect(cognitoStatement.Resource).not.toBe("*");
     const poolLogicalId = Object.keys(template.findResources("AWS::Cognito::UserPool"))[0];
     expect(cognitoStatement.Resource).toEqual({ "Fn::GetAtt": [poolLogicalId, "Arn"] });
+  });
+
+  test("Google-only deployment omits Apple IdP and scopes SSM access to the Google secret", () => {
+    const { template } = synthStack({ apple: false });
+
+    const providers = template.findResources("Custom::CognitoIdentityProvider");
+    const resources = Object.values(providers) as any[];
+    expect(resources).toHaveLength(1);
+    expect(resources[0].Properties.ProviderType).toBe("Google");
+    expect(resources[0].Properties.ProviderName).toBe("Google");
+    expect(Object.keys(providers)).not.toContain("AppleIdp");
+
+    const templateJson = JSON.stringify(template.toJSON());
+    expect(templateJson).not.toContain("mediaclub/apple/private-key");
+
+    const clients = template.findResources("AWS::Cognito::UserPoolClient");
+    const client = Object.values(clients)[0].Properties;
+    expect(client.SupportedIdentityProviders).toEqual(["Google"]);
+
+    const clientResource = Object.values(clients)[0] as any;
+    const providerLogicalId = Object.keys(providers)[0];
+    const dependsOn = Array.isArray(clientResource.DependsOn)
+      ? clientResource.DependsOn
+      : [clientResource.DependsOn];
+    expect(dependsOn).toContain(providerLogicalId);
+
+    const policies = template.findResources("AWS::IAM::Policy");
+    const statements = Object.values(policies).flatMap(
+      (policy: any) => policy.Properties.PolicyDocument.Statement,
+    );
+    const ssmStatement = statements.find(
+      (statement: any) =>
+        JSON.stringify(statement.Action).includes("ssm:GetParameter") &&
+        JSON.stringify(statement).includes("mediaclub/google/client-secret"),
+    );
+    expect(ssmStatement).toBeDefined();
+    expect(JSON.stringify(ssmStatement)).not.toContain("mediaclub/apple/private-key");
+  });
+
+  test("Apple IdP configuration must be all-or-nothing", () => {
+    const app = new cdk.App();
+    expect(
+      () =>
+        new MediaClubStack(app, "PartialAppleStack", {
+          env: { account: "123456789012", region: "us-east-1" },
+          googleClientId: "google-client-id.apps.googleusercontent.com",
+          appleClientId: "com.flo.mediaclub.service",
+          cognitoDomainPrefix: "mediaclub-test-domain",
+        }),
+    ).toThrow(/all-or-nothing/);
   });
 
   test("Android app client is public PKCE authorization-code with openid email profile", () => {

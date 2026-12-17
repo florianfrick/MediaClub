@@ -58,12 +58,17 @@ function assertLambdaAssetLayout(assetPath: string): void {
   }
 }
 
-export interface MediaClubStackProps extends cdk.StackProps {  /** Google OAuth web client id (not a secret; from CDK context/env). */
+export interface MediaClubStackProps extends cdk.StackProps {
+  /** Google OAuth web client id (not a secret; from CDK context/env). */
   readonly googleClientId: string;
-  /** Apple Services ID used for Sign in with Apple (not a secret; from CDK context/env). */
-  readonly appleClientId: string;
-  readonly appleTeamId: string;
-  readonly appleKeyId: string;
+  /**
+   * Apple Services ID used for Sign in with Apple (not a secret; from CDK
+   * context/env). Optional as a group with appleTeamId and appleKeyId: omit all
+   * three for a Google-only deployment (see docs/decisions/0009-optional-apple-idp.md).
+   */
+  readonly appleClientId?: string;
+  readonly appleTeamId?: string;
+  readonly appleKeyId?: string;
   /** SSM SecureString parameter holding the Google OAuth client secret. */
   readonly googleClientSecretParamName?: string;
   /** SSM SecureString version of the Google client secret to configure. */
@@ -85,8 +90,9 @@ export interface MediaClubStackProps extends cdk.StackProps {  /** Google OAuth 
 /**
  * One stack for the books-only deployed slice: DynamoDB on-demand table,
  * Kotlin Lambda behind an API Gateway HTTP API with a Cognito JWT authorizer,
- * and a Cognito Essentials user pool with Google/Apple federation and managed
- * login. Secrets are SSM SecureString references only.
+ * and a Cognito Essentials user pool with Google federation (Apple federation
+ * when the Apple IDs are configured) and managed login. Secrets are SSM
+ * SecureString references only.
  */
 export class MediaClubStack extends cdk.Stack {
   public readonly table: dynamodb.Table;
@@ -98,6 +104,15 @@ export class MediaClubStack extends cdk.Stack {
 
   constructor(scope: Construct, id: string, props: MediaClubStackProps) {
     super(scope, id, props);
+
+    const appleValues = [props.appleClientId, props.appleTeamId, props.appleKeyId];
+    const appleConfigured = appleValues.every((value) => value !== undefined);
+    if (!appleConfigured && appleValues.some((value) => value !== undefined)) {
+      throw new Error(
+        "Apple IdP configuration is all-or-nothing: pass appleClientId, appleTeamId, " +
+          "and appleKeyId, or omit all three for a Google-only deployment.",
+      );
+    }
 
     const callbackUrl = props.callbackUrl ?? DEFAULT_CALLBACK_URL;
     const logoutUrl = props.logoutUrl ?? callbackUrl;
@@ -172,10 +187,10 @@ export class MediaClubStack extends cdk.Stack {
 
     // CloudFormation cannot resolve SSM SecureString dynamic references inside
     // AWS::Cognito::UserPoolIdentityProvider ProviderDetails. One inline Node
-    // Lambda backs two custom resources (Google and Apple); it reads the two
-    // SecureString parameters with decryption and calls the Cognito identity
-    // provider APIs at deploy time. The template carries parameter names only.
-    // See docs/decisions/0008-deploy-time-idp-secrets.md.
+    // Lambda backs the IdP custom resources (Google, and Apple when configured);
+    // it reads the configured SecureString parameters with decryption and calls
+    // the Cognito identity provider APIs at deploy time. The template carries
+    // parameter names only. See docs/decisions/0008-deploy-time-idp-secrets.md.
     const idpConfigRole = new iam.Role(this, "IdpConfigRole", {
       assumedBy: new iam.ServicePrincipal("lambda.amazonaws.com"),
       description:
@@ -187,7 +202,10 @@ export class MediaClubStack extends cdk.Stack {
     idpConfigRole.addToPolicy(
       new iam.PolicyStatement({
         actions: ["ssm:GetParameter"],
-        resources: [googleSecretParam, applePrivateKeyParam].map((parameterName) =>
+        resources: (appleConfigured
+          ? [googleSecretParam, applePrivateKeyParam]
+          : [googleSecretParam]
+        ).map((parameterName) =>
           this.formatArn({
             service: "ssm",
             resource: "parameter",
@@ -249,26 +267,28 @@ export class MediaClubStack extends cdk.Stack {
       },
     });
 
-    const appleIdp = new cdk.CfnResource(this, "AppleIdp", {
-      type: "Custom::CognitoIdentityProvider",
-      properties: {
-        ServiceToken: idpConfigFunction.functionArn,
-        ProviderName: "SignInWithApple",
-        ProviderType: "SignInWithApple",
-        UserPoolId: this.userPool.userPoolId,
-        ClientId: props.appleClientId,
-        TeamId: props.appleTeamId,
-        KeyId: props.appleKeyId,
-        SecretParameterName: applePrivateKeyParam,
-        SecretParameterVersion: applePrivateKeyVersion,
-        Scopes: "email name",
-        AttributeMapping: {
-          email: "email",
-          given_name: "firstName",
-          family_name: "lastName",
-        },
-      },
-    });
+    const appleIdp = appleConfigured
+      ? new cdk.CfnResource(this, "AppleIdp", {
+          type: "Custom::CognitoIdentityProvider",
+          properties: {
+            ServiceToken: idpConfigFunction.functionArn,
+            ProviderName: "SignInWithApple",
+            ProviderType: "SignInWithApple",
+            UserPoolId: this.userPool.userPoolId,
+            ClientId: props.appleClientId,
+            TeamId: props.appleTeamId,
+            KeyId: props.appleKeyId,
+            SecretParameterName: applePrivateKeyParam,
+            SecretParameterVersion: applePrivateKeyVersion,
+            Scopes: "email name",
+            AttributeMapping: {
+              email: "email",
+              given_name: "firstName",
+              family_name: "lastName",
+            },
+          },
+        })
+      : undefined;
 
     this.userPoolClient = new cognito.UserPoolClient(this, "AndroidAppClient", {
       userPool: this.userPool,
@@ -277,7 +297,7 @@ export class MediaClubStack extends cdk.Stack {
       generateSecret: false,
       supportedIdentityProviders: [
         cognito.UserPoolClientIdentityProvider.GOOGLE,
-        cognito.UserPoolClientIdentityProvider.APPLE,
+        ...(appleIdp ? [cognito.UserPoolClientIdentityProvider.APPLE] : []),
       ],
       oAuth: {
         flows: { authorizationCodeGrant: true },
@@ -295,7 +315,10 @@ export class MediaClubStack extends cdk.Stack {
     });
     // The app client lists the provider names, so the providers must exist
     // before the client is created/updated.
-    this.userPoolClient.node.addDependency(googleIdp, appleIdp);
+    this.userPoolClient.node.addDependency(googleIdp);
+    if (appleIdp) {
+      this.userPoolClient.node.addDependency(appleIdp);
+    }
 
     this.httpApi = new apigwv2.HttpApi(this, "HttpApi", {
       apiName: "mediaclub-api",
