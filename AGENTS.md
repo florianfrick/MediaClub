@@ -6,6 +6,9 @@ Instructions for coding agents working in this repository. Read this file and
 ## Source of truth
 
 - `docs/DESIGN.md` is the specification. Do not edit it while implementing.
+- `docs/API.md` is the HTTP API contract (routes, payloads, status codes).
+  Update it with any route or payload change, alongside `ClubApi` in
+  `backend/` and the route list in `infra/lib/mediaclub-stack.ts`.
 - If code and design disagree, the design wins. Stop and report the conflict  
   instead of guessing.
 - If a decision is missing from the design, record it in `docs/decisions/` and  
@@ -101,8 +104,9 @@ structural or hard-to-reverse work on its own.
 
 ## Local vs deployed
 
-Local DynamoDB Local + the dev identity stub is the fast inner loop for
-development and integration checks; it is disposable and seed-driven. The
+Local DynamoDB Local + the dev identity stub is an optional fast inner loop for
+manual development and integration checks; it is disposable and seed-driven.
+Automated tests and CI use in-memory fakes and do not need Docker. The
 deployed AWS stack is the target and the source of truth for shared data.
 A slice is not finished until it also passes the deployed path: build and
 install the cloud-configured debug APK and smoke-test it on the emulator

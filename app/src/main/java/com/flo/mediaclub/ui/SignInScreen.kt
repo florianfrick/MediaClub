@@ -64,7 +64,7 @@ fun SignInScreen(
                         Text("Sign in")
                     }
                     Text(
-                        text = "Continue with Google or Apple in the browser.",
+                        text = "Use Google, Apple, or email and password in the browser.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,

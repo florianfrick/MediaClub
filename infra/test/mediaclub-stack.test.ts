@@ -127,6 +127,30 @@ describe("MediaClubStack", () => {
       UserPoolTier: "ESSENTIALS",
     });
 
+    template.hasResourceProperties("AWS::Cognito::UserPool", {
+      AliasAttributes: ["email", "preferred_username"],
+      AutoVerifiedAttributes: ["email"],
+      UsernameConfiguration: { CaseSensitive: false },
+      Policies: {
+        PasswordPolicy: {
+          MinimumLength: 8,
+          RequireLowercase: true,
+          RequireUppercase: true,
+          RequireNumbers: true,
+          RequireSymbols: false,
+        },
+      },
+    });
+    const pools = template.findResources("AWS::Cognito::UserPool");
+    const pool = Object.values(pools)[0].Properties;
+    expect(pool.UsernameAttributes).toBeUndefined();
+    expect(pool.AdminCreateUserConfig?.AllowAdminCreateUserOnly).toBe(false);
+    const schema = pool.Schema as Array<{ Name: string; Required?: boolean; Mutable?: boolean }>;
+    const email = schema.find((attribute) => attribute.Name === "email");
+    const preferredUsername = schema.find((attribute) => attribute.Name === "preferred_username");
+    expect(email).toEqual(expect.objectContaining({ Required: true, Mutable: true }));
+    expect(preferredUsername).toEqual(expect.objectContaining({ Required: false, Mutable: true }));
+
     template.hasResourceProperties("AWS::Cognito::UserPoolDomain", {
       Domain: "mediaclub-test-domain",
       ManagedLoginVersion: 2,
@@ -257,7 +281,7 @@ describe("MediaClubStack", () => {
 
     const clients = template.findResources("AWS::Cognito::UserPoolClient");
     const client = Object.values(clients)[0].Properties;
-    expect(client.SupportedIdentityProviders).toEqual(["Google"]);
+    expect(client.SupportedIdentityProviders).toEqual(["COGNITO", "Google"]);
 
     const clientResource = Object.values(clients)[0] as any;
     const providerLogicalId = Object.keys(providers)[0];
@@ -300,14 +324,19 @@ describe("MediaClubStack", () => {
     expect(client.GenerateSecret).toBeFalsy();
     expect(client.AllowedOAuthFlowsUserPoolClient).toBe(true);
     expect(client.AllowedOAuthFlows).toEqual(["code"]);
-    expect(client.AllowedOAuthScopes).toEqual(["openid", "email", "profile"]);
+    expect(client.AllowedOAuthScopes).toEqual([
+      "openid",
+      "email",
+      "profile",
+      "aws.cognito.signin.user.admin",
+    ]);
     expect(client.CallbackURLs).toEqual(["com.flo.mediaclub://callback"]);
     expect(client.LogoutURLs).toEqual(["com.flo.mediaclub://callback"]);
     expect(client.DefaultRedirectURI).toBe("com.flo.mediaclub://callback");
     expect(client.SupportedIdentityProviders).toEqual(
-      expect.arrayContaining(["Google", "SignInWithApple"]),
+      expect.arrayContaining(["COGNITO", "Google", "SignInWithApple"]),
     );
-    expect(client.SupportedIdentityProviders).toHaveLength(2);
+    expect(client.SupportedIdentityProviders).toHaveLength(3);
 
     const clientResource = Object.values(clients)[0] as any;
     const providerLogicalIds = Object.keys(
@@ -317,6 +346,24 @@ describe("MediaClubStack", () => {
       ? clientResource.DependsOn
       : [clientResource.DependsOn];
     expect(dependsOn).toEqual(expect.arrayContaining(providerLogicalIds));
+  });
+
+  test("Managed Login branding is assigned to the Android app client", () => {
+    const { template } = synthStack();
+    template.hasResourceProperties("AWS::Cognito::ManagedLoginBranding", {
+      UseCognitoProvidedValues: true,
+      UserPoolId: Match.anyValue(),
+      ClientId: Match.anyValue(),
+    });
+    const branding = Object.values(
+      template.findResources("AWS::Cognito::ManagedLoginBranding"),
+    )[0] as any;
+    const clientLogicalId = Object.keys(
+      template.findResources("AWS::Cognito::UserPoolClient"),
+    )[0];
+    const poolLogicalId = Object.keys(template.findResources("AWS::Cognito::UserPool"))[0];
+    expect(JSON.stringify(branding.Properties.ClientId)).toContain(clientLogicalId);
+    expect(JSON.stringify(branding.Properties.UserPoolId)).toContain(poolLogicalId);
   });
 
   test("Lambda asset is staged unpacked, not a zip-of-zip", () => {

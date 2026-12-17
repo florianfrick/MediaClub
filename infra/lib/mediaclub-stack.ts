@@ -90,9 +90,9 @@ export interface MediaClubStackProps extends cdk.StackProps {
 /**
  * One stack for the books-only deployed slice: DynamoDB on-demand table,
  * Kotlin Lambda behind an API Gateway HTTP API with a Cognito JWT authorizer,
- * and a Cognito Essentials user pool with Google federation (Apple federation
- * when the Apple IDs are configured) and managed login. Secrets are SSM
- * SecureString references only.
+ * and a Cognito Essentials user pool with email/password sign-in (username and
+ * email aliases), Google federation (Apple federation when the Apple IDs are
+ * configured), and managed login. Secrets are SSM SecureString references only.
  */
 export class MediaClubStack extends cdk.Stack {
   public readonly table: dynamodb.Table;
@@ -165,16 +165,36 @@ export class MediaClubStack extends cdk.Stack {
     // will also need kms:Decrypt for the parameter's key if it is customer-managed.
     hardcoverParam.grantRead(this.apiFunction);
 
-    this.userPool = new cognito.UserPool(this, "UserPool", {
+    // Construct id "UserPoolV2" (not "UserPool") is deliberate: it changes the
+    // CloudFormation logical id so the alias-mode pool replaces the old
+    // email-username pool. CloudFormation otherwise tries an in-place update,
+    // which Cognito rejects for AliasAttributes. The old pool is removed from
+    // the stack and kept by RemovalPolicy.RETAIN. See
+    // docs/decisions/0012-username-and-email-signin.md.
+    this.userPool = new cognito.UserPool(this, "UserPoolV2", {
       userPoolName: "mediaclub-users",
       // Essentials is required for managed login and OIDC federation; Lite
       // lacks managed login branding and advanced federation features.
       featurePlan: cognito.FeaturePlan.ESSENTIALS,
       selfSignUpEnabled: true,
-      signInAliases: { email: true },
+      // Alias mode: username stays the immutable internal id, while email and
+      // preferred_username are sign-in aliases. Users sign in with either their
+      // email or their chosen username. Alias attributes are immutable after
+      // pool creation. See docs/decisions/0012-username-and-email-signin.md.
+      signInAliases: { username: true, email: true, preferredUsername: true },
+      // Usernames and email aliases are matched case-insensitively.
+      signInCaseSensitive: false,
       autoVerify: { email: true },
       standardAttributes: {
         email: { required: true, mutable: true },
+        preferredUsername: { required: false, mutable: true },
+      },
+      passwordPolicy: {
+        minLength: 8,
+        requireLowercase: true,
+        requireUppercase: true,
+        requireDigits: true,
+        requireSymbols: false,
       },
       accountRecovery: cognito.AccountRecovery.EMAIL_ONLY,
       removalPolicy: cdk.RemovalPolicy.RETAIN,
@@ -296,6 +316,8 @@ export class MediaClubStack extends cdk.Stack {
       // Public native client: authorization code + PKCE, no client secret.
       generateSecret: false,
       supportedIdentityProviders: [
+        // COGNITO is the user pool's own email/password sign-up and sign-in.
+        cognito.UserPoolClientIdentityProvider.COGNITO,
         cognito.UserPoolClientIdentityProvider.GOOGLE,
         ...(appleIdp ? [cognito.UserPoolClientIdentityProvider.APPLE] : []),
       ],
@@ -305,6 +327,9 @@ export class MediaClubStack extends cdk.Stack {
           cognito.OAuthScope.OPENID,
           cognito.OAuthScope.EMAIL,
           cognito.OAuthScope.PROFILE,
+          // Needed so the app's access token can call UpdateUserAttributes to
+          // save preferred_username after the first sign-in.
+          cognito.OAuthScope.COGNITO_ADMIN,
         ],
         callbackUrls: [callbackUrl],
         logoutUrls: [logoutUrl],
@@ -319,6 +344,15 @@ export class MediaClubStack extends cdk.Stack {
     if (appleIdp) {
       this.userPoolClient.node.addDependency(appleIdp);
     }
+
+    // Managed Login v2 requires a branding style assigned to the app client;
+    // without one the hosted page answers "Login pages unavailable". New app
+    // clients do not inherit the default style, so attach it explicitly.
+    new cognito.CfnManagedLoginBranding(this, "ManagedLoginBranding", {
+      userPoolId: this.userPool.userPoolId,
+      clientId: this.userPoolClient.userPoolClientId,
+      useCognitoProvidedValues: true,
+    });
 
     this.httpApi = new apigwv2.HttpApi(this, "HttpApi", {
       apiName: "mediaclub-api",

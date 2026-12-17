@@ -49,6 +49,7 @@ import com.flo.mediaclub.ui.ClubsScreen
 import com.flo.mediaclub.ui.ItemDetailScreen
 import com.flo.mediaclub.ui.LibraryScreen
 import com.flo.mediaclub.ui.SignInScreen
+import com.flo.mediaclub.ui.UsernameScreen
 import com.flo.mediaclub.ui.theme.MediaClubTheme
 
 class MainActivity : ComponentActivity() {
@@ -157,6 +158,10 @@ private fun CognitoGate(
                 onInviteCodeConsumed = onInviteCodeConsumed,
             )
         }
+        AuthUiState.NeedsUsername -> UsernameScreen(
+            onSubmit = { username -> authManager.setUsername(username) },
+            onSignOut = { authManager.signOut(activity) },
+        )
         else -> SignInScreen(
             state = state,
             onSignIn = {

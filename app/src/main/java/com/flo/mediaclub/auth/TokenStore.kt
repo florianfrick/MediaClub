@@ -14,25 +14,45 @@ interface TokenStore {
     fun clear()
 }
 
-class SharedPrefsTokenStore(context: Context) : TokenStore {
+/**
+ * Stores tokens together with the app client id that issued them. A stored
+ * session for a different client (for example after the user pool was
+ * replaced) is discarded instead of being sent to the new API.
+ */
+class SharedPrefsTokenStore(
+    context: Context,
+    private val clientId: String,
+) : TokenStore {
     private val prefs = context.applicationContext
         .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     override fun read(): AuthState? {
+        val storedClientId = prefs.getString(KEY_CLIENT_ID, null)
+        if (storedClientId != clientId) {
+            if (prefs.contains(KEY_AUTH_STATE) || storedClientId != null) clear()
+            return null
+        }
         val json = prefs.getString(KEY_AUTH_STATE, null) ?: return null
         return runCatching { AuthState.jsonDeserialize(json) }.getOrNull()
     }
 
     override fun write(state: AuthState) {
-        prefs.edit().putString(KEY_AUTH_STATE, state.jsonSerializeString()).apply()
+        prefs.edit()
+            .putString(KEY_AUTH_STATE, state.jsonSerializeString())
+            .putString(KEY_CLIENT_ID, clientId)
+            .apply()
     }
 
     override fun clear() {
-        prefs.edit().remove(KEY_AUTH_STATE).apply()
+        prefs.edit()
+            .remove(KEY_AUTH_STATE)
+            .remove(KEY_CLIENT_ID)
+            .apply()
     }
 
     companion object {
         const val PREFS_NAME = "mediaclub_auth"
         const val KEY_AUTH_STATE = "appauth_state"
+        const val KEY_CLIENT_ID = "client_id"
     }
 }

@@ -12,9 +12,10 @@ schedules meetings.
 | Path | Contents |
 | --- | --- |
 | `docs/DESIGN.md` | Product and domain rules; source of truth |
+| `docs/API.md` | HTTP API contract: routes, payloads, errors |
 | `docs/decisions/` | Short records for choices the design leaves open |
 | `core/domain/` | Pure Kotlin rules shared by backend and app (JUnit tested) |
-| `app/` | Android app: Compose UI, Cognito sign-in via Custom Tabs/AppAuth |
+| `app/` | Android app: Compose UI, Cognito sign-in (Google, Apple, email/password, username) via Custom Tabs/AppAuth |
 | `backend/` | Kotlin/JVM local API + API Gateway HTTP API v2 Lambda + DynamoDB store |
 | `infra/` | AWS CDK v2 TypeScript stack |
 | `ios/` | iOS placeholder |
@@ -37,7 +38,12 @@ npm --prefix infra test                # CDK assertion tests (needs npm install 
 Requires JDK 21+, Android SDK platform 37, Node.js 18+, and `adb` from the SDK
 `platform-tools`.
 
-## Local test loop
+## Local test loop (optional)
+
+This is a fast manual loop for iterating on the backend/UI without deploying or
+signing in. Automated tests (`./gradlew build`, CI) use in-memory fakes and
+JUnit and do **not** need Docker or DynamoDB Local; the deployed stack is the
+target for slice verification.
 
 Local dev uses DynamoDB Local + the dev-only `X-Dev-User-Id` stub (`alex`,
 `maya`, `sam`). The deployed Lambda never trusts that header; it uses the
@@ -71,48 +77,44 @@ Cognito JWT `sub`.
 Local dev tricks: rebuild with `-Pmediaclub.devUserId=maya` to act as another
 member; debug builds allow cleartext only to `10.0.2.2`/`localhost`.
 
+### On another machine
+
+The repo is not fully self-contained for cloud testing, because machine-local
+and account-specific values are deliberately not committed:
+
+- **Toolchain (all paths):** JDK 21+, Android SDK platform 37, Node.js 18+,
+  `adb`, and (for the local loop) Docker. `local.properties` with `sdk.dir` is
+  machine-local.
+- **Infra deps:** run `npm install` in `infra/` (`node_modules/` is ignored).
+- **Cloud deploy/verify:** AWS credentials for the target account/region, the
+  non-secret Google OAuth web client id (`-c googleClientId=...`), and the
+  Cognito domain prefix (`flo-mediaclub`). SSM secrets already live in the
+  account; stack outputs (`UserPoolClientId`, `ApiBaseUrl`, etc.) come from
+  `aws cloudformation describe-stacks --stack-name MediaClubStack` or the deploy
+  output.
+- **Emulator cloud testing:** a Chrome-capable emulator (Custom Tabs). Google
+  sign-in needs a Google account in the browser; email/password testing needs a
+  user in the pool (create one in the console, or via
+  `aws cognito-idp admin-create-user` + `admin-set-user-password`).
+- **Local loop only:** no AWS credentials are needed — just Docker, the repo,
+  and the toolchain above.
+
 ## API
 
-JSON, ISO-8601 UTC timestamps. Errors: `{ "error": "..." }` with
-400/401/403/404/409/410. All routes require auth (dev header locally, Cognito
-Bearer token in the cloud).
-
-| Method | Path | Result |
-| --- | --- | --- |
-| GET | `/clubs` | 200, `{ clubs }` — clubs with an active membership |
-| POST | `/clubs` | 201, `{ id, name, privacy }` |
-| POST | `/clubs/join` | 200/201, joined `{ id, name, privacy }` |
-| GET | `/clubs/{clubId}/library` | `{ club, members, currentMemberId, books }` |
-| POST | `/clubs/{clubId}/books` | 201, updated library snapshot |
-| PUT | `/clubs/{clubId}/books/{bookId}/progress` | 200, updated library snapshot |
-| POST | `/clubs/{clubId}/books/{bookId}/complete` | 200, updated library snapshot |
-| POST | `/clubs/{clubId}/invites` | 201, `{ code, link, expiresAt }` (active members) |
-| POST | `/clubs/{clubId}/leave` | 200, `{ clubId, status }` (self only) |
-
-Key rules (details in `docs/decisions/`):
-
-- `POST /clubs` takes `{ name, memberName? }`; name trimmed 1–80 chars, privacy
-  defaults `PRIVATE`, server generates `club-<uuid>`; creator + membership +
-  my-clubs index written atomically. See `0010-club-creation.md`.
-- `memberName` (optional, 1–80 chars) is stored on the membership row and
-  avoids showing raw Cognito subs. Invite creation refreshes the caller's name.
-- Invites are reusable 8-char codes valid 14 days at
-  `PK=INVITE#<code>, SK=META`, link `com.flo.mediaclub://join?code=<code>`.
-- `POST /clubs/join` takes `{ code, memberName? }`: creates or reactivates the
-  same membership row + `USER#` index row, preserves revocation flags, active
-  member is idempotent. `leave` marks `LEFT`, mirrors the index, retains data.
-  See `0011-invites-join-leave.md`.
-- No owner role; no GSIs/new AWS resources without asking. Books store manual
-  metadata on the club item (`0004-manual-book-storage.md`).
+JSON over HTTPS; all routes require auth (Cognito Bearer token in the cloud,
+dev header locally). See [docs/API.md](docs/API.md) for routes, payloads,
+status codes, and rules.
 
 ## Cloud deployment & verification plan
 
 One stack: `MediaClubStack` (default `us-east-1`) with DynamoDB `MediaClub`
 (`PK`/`SK`), Java 21 Lambda `mediaclub-api`, HTTP API v2 with Cognito JWT
 authorizer, Cognito Essentials pool + Google/Apple OIDC (Apple optional,
-all-or-nothing: `0009-optional-apple-idp.md`), Managed Login, and public PKCE
-Android client (`com.flo.mediaclub://callback`). IdP secrets live in SSM
-`SecureString` and are configured by a deploy-time custom resource
+all-or-nothing: `0009-optional-apple-idp.md`), Managed Login with direct
+email/password sign-in and username/email aliases
+(`0012-username-and-email-signin.md`), and public PKCE Android client
+(`com.flo.mediaclub://callback`). IdP secrets live in SSM `SecureString` and
+are configured by a deploy-time custom resource
 (`0008-deploy-time-idp-secrets.md`).
 
 ### Prerequisites (once)
@@ -136,6 +138,13 @@ Android client (`com.flo.mediaclub://callback`). IdP secrets live in SSM
    Add `-c appleClientId=... -c appleTeamId=... -c appleKeyId=...` only to
    enable Apple. Optional keys: `region`, `callbackUrl`, `logoutUrl`,
    `tableName`, SSM param name overrides.
+   The pool's sign-in aliases and required schema attributes are immutable, so
+   changing them replaces the user pool. Its RETAIN policy keeps the old pool
+   and old domain prefix, so deploy the replacement with a **new**
+   `cognitoDomainPrefix` (e.g. `flo-mediaclub-v2`) and delete the old pool by
+   hand afterwards; existing `sub`-keyed rows are not migrated. The pool
+   construct id is `UserPoolV2` so CloudFormation creates a new pool resource
+   instead of attempting an in-place `AliasAttributes` update.
 4. **Ask the user before deploying** (`AGENTS.md` rule). Then:
    ```
    npx cdk deploy MediaClubStack --require-approval never \
@@ -210,10 +219,11 @@ copy code/link and share.
 ## Status
 
 Books-only slice works end to end locally and on the deployed stack: sign in
-(Cognito Google federation), create/pick clubs, create reusable invites, join
-by code or deep link, leave/rejoin without duplicate rows, member display
-names, add books, track progress, mark complete. Not yet implemented: Hardcover
-metadata, movies/shows, ratings, answers, questions, meetings, hide/skip,
-voting UI, public club views.
+(Cognito Google federation, direct email/password signup/sign-in, and a chosen
+username that works as a sign-in alias for email/password accounts), create/pick
+clubs, create reusable invites, join by code or deep link, leave/rejoin without
+duplicate rows, member display names (username preferred), add books, track
+progress, mark complete. Not yet implemented: Hardcover metadata, movies/shows,
+ratings, answers, questions, meetings, hide/skip, voting UI, public club views.
 
 Read [AGENTS.md](AGENTS.md) before touching code.

@@ -140,7 +140,6 @@ async function respond(event, status, reason, physicalResourceId) {
 
 exports.handler = async (event) => {
   const props = event.ResourceProperties || {};
-  const oldProps = event.OldResourceProperties || {};
   const physicalId = event.PhysicalResourceId || physicalIdFor(props);
 
   console.log(
@@ -159,18 +158,12 @@ exports.handler = async (event) => {
       return;
     }
 
-    const replaced =
-      event.RequestType === "Update" &&
-      (oldProps.UserPoolId !== props.UserPoolId ||
-        oldProps.ProviderName !== props.ProviderName ||
-        oldProps.ProviderType !== props.ProviderType);
-
-    if (replaced) {
-      await deleteProvider(oldProps.UserPoolId, oldProps.ProviderName);
-    }
-
+    // Create and Update both just upsert the provider on the current pool. When
+    // the user pool itself is replaced, CloudFormation creates/deletes the pool
+    // separately; the old pool's provider is not ours to delete, and the role
+    // is only granted access to the current pool.
     await upsertProvider(props);
-    await respond(event, "SUCCESS", "Configured", physicalIdFor(props));
+    await respond(event, "SUCCESS", "Configured", physicalId);
   } catch (err) {
     console.error(
       JSON.stringify({

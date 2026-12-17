@@ -17,8 +17,15 @@ Use Amazon Cognito as the only real identity provider for the deployed path:
   dynamic-reference mechanism, which CloudFormation does not support in
   `ProviderDetails`). Apple federation is optional at deploy time: omitting the
   three Apple values deploys Google-only (`0009-optional-apple-idp.md`).
+- **Email/password and usernames:** the pool uses alias-mode sign-in
+  (`AliasAttributes: [email, preferred_username]`) and the app client enables
+  the `COGNITO` provider, so Managed Login also offers direct email/password
+  sign-up and sign-in. Members choose a username (`preferred_username`) after
+  their first sign-in; it is a sign-in alias and the preferred club display
+  name. See `0012-username-and-email-signin.md`.
 - **Android client:** public app client (no secret) with authorization-code +
-  PKCE only, scopes `openid email profile`, redirect/logout URI
+  PKCE only, scopes `openid email profile aws.cognito.signin.user.admin`
+  (the admin scope lets the app save `preferred_username`), redirect/logout URI
   `com.flo.mediaclub://callback`. Managed Login is served from a Cognito domain.
 - **API authorization:** API Gateway HTTP API v2 routes use a Cognito JWT
   authorizer (`Authorization: Bearer <access token>`).
