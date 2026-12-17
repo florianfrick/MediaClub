@@ -1,6 +1,7 @@
 package com.flo.mediaclub.backend
 
 import com.flo.mediaclub.domain.ClubPrivacy
+import com.flo.mediaclub.domain.Invite
 import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.Membership
 import com.flo.mediaclub.domain.Participation
@@ -48,6 +49,12 @@ class VersionConflictException(message: String, cause: Throwable? = null) : Runt
 /** Raised when a conditional club-creation write finds an existing club or membership row. */
 class ClubConflictException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
 
+/** Raised when an invite code collides with an existing invite or its creator row vanished. */
+class InviteConflictException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
+
+/** Raised when a conditional join/reactivation/leave write loses a membership race. */
+class MembershipConflictException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
+
 /**
  * Storage boundary shared by the API handler and the dev seeder. Both the
  * DynamoDB implementation and the test in-memory implementation enforce the
@@ -67,6 +74,33 @@ interface ClubStore {
     fun createClub(club: ClubRecord, creator: MemberRecord)
 
     fun addBook(clubId: String, book: BookRecord)
+
+    /**
+     * Atomically writes [invite] with a conditional put (throwing
+     * [InviteConflictException] when the code already exists) and records
+     * [invite.createdAt] as the creator's last write. When [memberName] is
+     * non-null the creator's stored display name is refreshed too.
+     */
+    fun createInvite(invite: Invite, memberName: String? = null)
+
+    /** Looks up an invite by its normalized code, or null when unknown. */
+    fun findInvite(code: String): Invite?
+
+    /**
+     * Atomically writes [member]'s membership row and the `USER#` index row.
+     * When [isNewMember] is true both rows must not exist yet; otherwise the
+     * existing membership row is replaced with the reactivated one (preserving
+     * any revocation flags on [member.membership]) and the index row is
+     * updated. Throws [MembershipConflictException] on a concurrent race.
+     */
+    fun joinClub(clubId: String, member: MemberRecord, isNewMember: Boolean)
+
+    /**
+     * Atomically marks the member's membership `LEFT` with [now] as its last
+     * write and mirrors `LEFT` to the `USER#` index row. Throws
+     * [MembershipConflictException] when the member is not active or vanished.
+     */
+    fun leaveClub(clubId: String, memberId: String, now: Instant)
 
     /**
      * Atomically writes [participation] (expecting [expectedVersion], zero when

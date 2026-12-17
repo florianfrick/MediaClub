@@ -1,6 +1,7 @@
 package com.flo.mediaclub
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -51,10 +53,12 @@ import com.flo.mediaclub.ui.theme.MediaClubTheme
 
 class MainActivity : ComponentActivity() {
     private var authManager: AuthManager? = null
+    private var pendingInviteCode by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        pendingInviteCode = inviteCodeFromIntent(intent)
         // Debug builds default to the local dev stub; release is always Cognito.
         // Gate on DEBUG as well so a release build can never use the dev header.
         val useDevAuth = BuildConfig.DEBUG && BuildConfig.AUTH_MODE == "dev"
@@ -81,15 +85,34 @@ class MainActivity : ComponentActivity() {
                                     auth = auth,
                                 )
                             },
+                            pendingInviteCode = pendingInviteCode,
+                            onInviteCodeConsumed = { pendingInviteCode = null },
                         )
                     } else {
                         authManager?.let { manager ->
-                            CognitoGate(authManager = manager, activity = this@MainActivity)
+                            CognitoGate(
+                                authManager = manager,
+                                activity = this@MainActivity,
+                                pendingInviteCode = pendingInviteCode,
+                                onInviteCodeConsumed = { pendingInviteCode = null },
+                            )
                         }
                     }
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        pendingInviteCode = inviteCodeFromIntent(intent)
+    }
+
+    private fun inviteCodeFromIntent(intent: Intent?): String? {
+        val data = intent?.data ?: return null
+        if (data.scheme != "com.flo.mediaclub" || data.host != "join") return null
+        return data.getQueryParameter("code")?.trim()?.takeIf { it.isNotEmpty() }
     }
 
     override fun onDestroy() {
@@ -103,6 +126,8 @@ class MainActivity : ComponentActivity() {
 private fun CognitoGate(
     authManager: AuthManager,
     activity: MainActivity,
+    pendingInviteCode: String?,
+    onInviteCodeConsumed: () -> Unit,
 ) {
     val launcher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -128,6 +153,8 @@ private fun CognitoGate(
                     )
                 },
                 onSignOut = { authManager.signOut(activity) },
+                pendingInviteCode = pendingInviteCode,
+                onInviteCodeConsumed = onInviteCodeConsumed,
             )
         }
         else -> SignInScreen(
@@ -216,14 +243,45 @@ fun MediaClub(
     clubRepositoryFactory: (String) -> ClubRepository,
     modifier: Modifier = Modifier,
     onSignOut: (() -> Unit)? = null,
+    pendingInviteCode: String? = null,
+    onInviteCodeConsumed: (() -> Unit)? = null,
 ) {
     var openedClubId by rememberSaveable { mutableStateOf("") }
     var selectedBookId by rememberSaveable { mutableStateOf("") }
+    var departedClubId by rememberSaveable { mutableStateOf("") }
+    var showingClubList by rememberSaveable { mutableStateOf(false) }
+    var joiningInvite by remember { mutableStateOf(false) }
+    var joinInviteError by remember { mutableStateOf<String?>(null) }
 
     // With a single club, open it directly (keeps the local dev book-club flow).
     // With several clubs, show the picker; with none, show the create empty state.
-    val activeClubId = openedClubId.ifEmpty {
-        clubsRepository.clubs.singleOrNull()?.id.orEmpty()
+    // A club just left is excluded so the picker shows while my-clubs refreshes.
+    val activeClubId = if (showingClubList) {
+        ""
+    } else {
+        openedClubId.ifEmpty {
+            clubsRepository.clubs.singleOrNull()
+                ?.takeIf { it.id != departedClubId }
+                ?.id.orEmpty()
+        }
+    }
+
+    LaunchedEffect(pendingInviteCode) {
+        val code = pendingInviteCode ?: return@LaunchedEffect
+        joiningInvite = true
+        joinInviteError = null
+        clubsRepository.joinClub(code) { result ->
+            joiningInvite = false
+            result.onSuccess { club ->
+                departedClubId = ""
+                showingClubList = false
+                openedClubId = club.id
+                selectedBookId = ""
+            }.onFailure { error ->
+                joinInviteError = error.message ?: "Could not join the club."
+            }
+            onInviteCodeConsumed?.invoke()
+        }
     }
 
     BackHandler(enabled = selectedBookId.isNotEmpty()) {
@@ -234,7 +292,11 @@ fun MediaClub(
         if (activeClubId.isEmpty()) {
             ClubsScreen(
                 repository = clubsRepository,
-                onOpenClub = { openedClubId = it },
+                onOpenClub = {
+                    departedClubId = ""
+                    showingClubList = false
+                    openedClubId = it
+                },
                 onSignOut = onSignOut,
             )
         } else {
@@ -244,6 +306,18 @@ fun MediaClub(
                     repository = repository,
                     onBookClick = { selectedBookId = it },
                     onSignOut = onSignOut,
+                    onLeft = {
+                        departedClubId = activeClubId
+                        showingClubList = false
+                        openedClubId = ""
+                        selectedBookId = ""
+                        clubsRepository.refresh()
+                    },
+                    onBackToClubs = {
+                        showingClubList = true
+                        openedClubId = ""
+                        selectedBookId = ""
+                    },
                 )
             } else {
                 ItemDetailScreen(
@@ -253,6 +327,28 @@ fun MediaClub(
                 )
             }
         }
+    }
+
+    if (joiningInvite) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Joining club") },
+            text = { Text("Redeeming your invite code...") },
+            confirmButton = {},
+        )
+    }
+
+    joinInviteError?.let { message ->
+        AlertDialog(
+            onDismissRequest = { joinInviteError = null },
+            title = { Text("Could not join") },
+            text = { Text(message) },
+            confirmButton = {
+                TextButton(onClick = { joinInviteError = null }) {
+                    Text("OK")
+                }
+            },
+        )
     }
 }
 

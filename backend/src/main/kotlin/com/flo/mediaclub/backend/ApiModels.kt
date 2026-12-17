@@ -17,6 +17,7 @@ data class ClubsResponse(
 @Serializable
 data class CreateClubRequest(
     val name: String? = null,
+    val memberName: String? = null,
 )
 
 @Serializable
@@ -78,6 +79,30 @@ data class ProgressRequest(
     val method: String? = null,
     val current: Int? = null,
     val total: Int? = null,
+)
+
+@Serializable
+data class InviteRequest(
+    val memberName: String? = null,
+)
+
+@Serializable
+data class InviteResponse(
+    val code: String,
+    val link: String,
+    val expiresAt: String,
+)
+
+@Serializable
+data class JoinRequest(
+    val code: String? = null,
+    val memberName: String? = null,
+)
+
+@Serializable
+data class LeaveResponse(
+    val clubId: String,
+    val status: String,
 )
 
 @Serializable

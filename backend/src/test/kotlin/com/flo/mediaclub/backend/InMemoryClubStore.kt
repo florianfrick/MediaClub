@@ -1,6 +1,8 @@
 package com.flo.mediaclub.backend
 
+import com.flo.mediaclub.domain.Invite
 import com.flo.mediaclub.domain.ItemActivity
+import com.flo.mediaclub.domain.Membership
 import com.flo.mediaclub.domain.MembershipStatus
 import com.flo.mediaclub.domain.Participation
 import java.time.Instant
@@ -13,6 +15,8 @@ class InMemoryClubStore : ClubStore {
     private val books = mutableMapOf<String, MutableMap<String, BookRecord>>()
     private val participations = mutableMapOf<String, MutableMap<Pair<String, String>, ParticipationRow>>()
     private val completionDates = mutableMapOf<String, MutableMap<Pair<String, String>, MutableList<Instant>>>()
+    private val invites = mutableMapOf<String, Invite>()
+    private val membershipIndex = mutableMapOf<String, MutableMap<String, Membership>>()
 
     private data class ParticipationRow(
         val participation: Participation,
@@ -42,10 +46,11 @@ class InMemoryClubStore : ClubStore {
     }
 
     override fun listActiveClubs(userId: String): List<ClubRecord> = synchronized(lock) {
+        val clubIds = membershipIndex[userId].orEmpty()
+            .filterValues { it.status == MembershipStatus.ACTIVE }
+            .keys
         clubs.values
-            .filter { club ->
-                members[club.id]?.get(userId)?.membership?.status == MembershipStatus.ACTIVE
-            }
+            .filter { it.id in clubIds }
             .sortedWith(compareBy({ it.name }, { it.id }))
     }
 
@@ -58,6 +63,7 @@ class InMemoryClubStore : ClubStore {
             }
             clubs[club.id] = club
             clubMembers[creator.id] = creator
+            membershipIndex.getOrPut(creator.id) { mutableMapOf() }[club.id] = creator.membership
             books.putIfAbsent(club.id, mutableMapOf())
             participations.putIfAbsent(club.id, mutableMapOf())
             completionDates.putIfAbsent(club.id, mutableMapOf())
@@ -69,6 +75,59 @@ class InMemoryClubStore : ClubStore {
             val clubBooks = books.getOrPut(clubId) { mutableMapOf() }
             check(book.id !in clubBooks) { "Book ${book.id} already exists" }
             clubBooks[book.id] = book
+        }
+    }
+
+    override fun createInvite(invite: Invite, memberName: String?) {
+        synchronized(lock) {
+            if (invite.code in invites) {
+                throw InviteConflictException("Invite code ${invite.code} already exists")
+            }
+            val clubMembers = members[invite.clubId]
+            val creator = clubMembers?.get(invite.createdBy)
+                ?: throw InviteConflictException("Creator ${invite.createdBy} not found")
+            clubMembers[invite.createdBy] = creator.copy(
+                name = memberName ?: creator.name,
+                membership = creator.membership.copy(lastWriteAt = invite.createdAt),
+            )
+            invites[invite.code] = invite
+        }
+    }
+
+    override fun findInvite(code: String): Invite? = synchronized(lock) { invites[code] }
+
+    override fun joinClub(clubId: String, member: MemberRecord, isNewMember: Boolean) {
+        synchronized(lock) {
+            if (clubId !in clubs) throw MembershipConflictException("Club $clubId not found")
+            val clubMembers = members.getOrPut(clubId) { mutableMapOf() }
+            val exists = member.id in clubMembers
+            if (isNewMember && exists) {
+                throw MembershipConflictException("Member ${member.id} already exists")
+            }
+            if (!isNewMember && !exists) {
+                throw MembershipConflictException("Member ${member.id} does not exist")
+            }
+            clubMembers[member.id] = member
+            membershipIndex.getOrPut(member.id) { mutableMapOf() }[clubId] = member.membership
+        }
+    }
+
+    override fun leaveClub(clubId: String, memberId: String, now: Instant) {
+        synchronized(lock) {
+            val clubMembers = members[clubId] ?: throw MembershipConflictException("Club $clubId not found")
+            val member = clubMembers[memberId]
+                ?: throw MembershipConflictException("Member $memberId not found")
+            if (member.membership.status != MembershipStatus.ACTIVE) {
+                throw MembershipConflictException("Member $memberId is not active")
+            }
+            val updated = member.copy(
+                membership = member.membership.copy(
+                    status = MembershipStatus.LEFT,
+                    lastWriteAt = now,
+                ),
+            )
+            clubMembers[memberId] = updated
+            membershipIndex.getOrPut(memberId) { mutableMapOf() }[clubId] = updated.membership
         }
     }
 
@@ -132,6 +191,10 @@ class InMemoryClubStore : ClubStore {
                         record.participation.completionDates.toMutableList()
                 }
                 .toMutableMap()
+            membershipIndex.values.forEach { entries -> entries.remove(clubId) }
+            members.forEach { member ->
+                membershipIndex.getOrPut(member.id) { mutableMapOf() }[clubId] = member.membership
+            }
         }
     }
 }

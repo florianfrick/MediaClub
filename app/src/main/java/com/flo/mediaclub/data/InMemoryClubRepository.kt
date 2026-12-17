@@ -71,6 +71,23 @@ class InMemoryClubRepository(
         }
     }
 
+    override fun createInvite(onResult: (Result<InviteInfo>) -> Unit) {
+        val code = "ABCD2345"
+        onResult(
+            Result.success(
+                InviteInfo(
+                    code = code,
+                    link = "com.flo.mediaclub://join?code=$code",
+                    expiresAt = Instant.now().plus(Duration.ofDays(14)).toString(),
+                ),
+            ),
+        )
+    }
+
+    override fun leaveClub(onResult: (Result<Unit>) -> Unit) {
+        onResult(Result.success(Unit))
+    }
+
     private fun updateCurrentMember(
         bookId: String,
         now: Instant,

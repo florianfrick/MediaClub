@@ -17,6 +17,8 @@ import net.openid.appauth.AuthorizationResponse
 import net.openid.appauth.AuthorizationService
 import net.openid.appauth.AuthorizationServiceConfiguration
 import net.openid.appauth.ResponseTypeValues
+import org.json.JSONObject
+import java.util.Base64
 import kotlin.coroutines.resume
 
 sealed interface AuthUiState {
@@ -51,6 +53,32 @@ class AuthManager(
         private set
 
     override val devUserId: String? = null
+
+    /**
+     * Reads a display name from the Google-mapped ID token claims: full name,
+     * then given/family name, then the email local part. The API access token
+     * only carries the subject, so the client supplies the name on create/join.
+     */
+    override fun displayName(): String? = displayNameFromIdToken(authState?.idToken)
+
+    private fun displayNameFromIdToken(idToken: String?): String? {
+        val payload = idToken?.split('.')?.getOrNull(1) ?: return null
+        return runCatching {
+            val claims = JSONObject(
+                String(Base64.getUrlDecoder().decode(payload), Charsets.UTF_8),
+            )
+            val fullName = claims.optString("name").trim()
+            if (fullName.isNotEmpty()) return@runCatching fullName
+            val composed = listOf(
+                claims.optString("given_name").trim(),
+                claims.optString("family_name").trim(),
+            ).filter { it.isNotEmpty() }.joinToString(" ")
+            if (composed.isNotEmpty()) return@runCatching composed
+            val email = claims.optString("email").trim()
+            if (email.isNotEmpty()) return@runCatching email.substringBefore('@')
+            null
+        }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+    }
 
     private fun initialState(): AuthUiState = when {
         !config.isConfigured -> AuthUiState.Error(

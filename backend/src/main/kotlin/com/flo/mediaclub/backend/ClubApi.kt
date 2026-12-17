@@ -2,13 +2,19 @@ package com.flo.mediaclub.backend
 
 import com.flo.mediaclub.domain.ClubCreation
 import com.flo.mediaclub.domain.Completion
+import com.flo.mediaclub.domain.Invite
+import com.flo.mediaclub.domain.Invites
 import com.flo.mediaclub.domain.ItemActivity
+import com.flo.mediaclub.domain.MemberNames
+import com.flo.mediaclub.domain.MembershipRules
+import com.flo.mediaclub.domain.MembershipStatus
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.security.SecureRandom
 import java.time.Clock
 import java.time.Instant
 import java.util.UUID
@@ -61,6 +67,7 @@ class ClubApi(
         explicitNulls = true
         ignoreUnknownKeys = false
     }
+    private val random = SecureRandom()
 
     fun handle(request: ApiRequest): ApiResponse {
         val segments = request.path.trim('/').split('/').filter { it.isNotEmpty() }
@@ -84,6 +91,9 @@ class ClubApi(
             is Route.Complete -> withClub(route.clubId, userId) { records ->
                 complete(records, route.bookId, userId)
             }
+            is Route.CreateInvite -> createInvite(request, route.clubId, userId)
+            is Route.JoinClub -> joinClub(request, userId)
+            is Route.LeaveClub -> leaveClub(route.clubId, userId)
         }
     }
 
@@ -123,6 +133,10 @@ class ClubApi(
         } catch (e: IllegalArgumentException) {
             return error(400, e.message ?: "Invalid club name")
         }
+        val memberName = when (val name = resolveMemberName(payload.memberName, userId)) {
+            is NameResult.Invalid -> return error(400, name.message)
+            is NameResult.Valid -> name.value
+        }
 
         val club = ClubRecord(
             id = bootstrap.club.id,
@@ -131,7 +145,7 @@ class ClubApi(
         )
         val creator = MemberRecord(
             id = userId,
-            name = userId,
+            name = memberName,
             membership = bootstrap.creatorMembership,
         )
         try {
@@ -143,6 +157,158 @@ class ClubApi(
     }
 
     private fun ClubRecord.toDto(): ClubDto = ClubDto(id, name, privacy.name)
+
+    private sealed interface NameResult {
+        data class Valid(val value: String) : NameResult
+        data class Invalid(val message: String) : NameResult
+    }
+
+    /**
+     * Resolves an optional client-supplied display name. Missing means the
+     * legacy fallback (the user id, or the existing stored name when
+     * reactivating); an explicit blank or over-long value is rejected.
+     */
+    private fun resolveMemberName(raw: String?, fallback: String): NameResult {
+        if (raw == null) return NameResult.Valid(fallback)
+        return try {
+            val normalized = MemberNames.normalize(raw)
+                ?: return NameResult.Invalid("Display name is required")
+            NameResult.Valid(normalized)
+        } catch (e: IllegalArgumentException) {
+            NameResult.Invalid(e.message ?: "Invalid display name")
+        }
+    }
+
+    private fun createInvite(request: ApiRequest, clubId: String, userId: String): ApiResponse {
+        val records = store.loadClub(clubId) ?: return error(404, "Club not found")
+        val member = records.members.firstOrNull { it.id == userId }
+            ?: return error(403, "Unknown member: $userId")
+        if (!MembershipRules.isActive(member.membership)) {
+            return error(403, "Only active members can create invites")
+        }
+
+        val payload = if (request.body.isNullOrBlank()) {
+            InviteRequest()
+        } else {
+            try {
+                json.decodeFromString(InviteRequest.serializer(), request.body)
+            } catch (e: SerializationException) {
+                return error(400, "Invalid invite payload")
+            }
+        }
+        val memberName = if (payload.memberName == null) {
+            null
+        } else {
+            when (val name = resolveMemberName(payload.memberName, member.name)) {
+                is NameResult.Invalid -> return error(400, name.message)
+                is NameResult.Valid -> name.value
+            }
+        }
+
+        val now = Instant.now(clock)
+        var invite: Invite? = null
+        var attempts = 0
+        while (invite == null && attempts < MAX_INVITE_ATTEMPTS) {
+            attempts += 1
+            val candidate = Invites.create(
+                code = generateInviteCode(),
+                clubId = clubId,
+                createdBy = userId,
+                now = now,
+            )
+            try {
+                store.createInvite(candidate, memberName)
+                invite = candidate
+            } catch (e: InviteConflictException) {
+                // A code collision (or a vanished creator row) retries a few times.
+            }
+        }
+        val created = invite ?: return error(409, "Could not create an invite; retry")
+        val response = InviteResponse(
+            code = created.code,
+            link = Invites.link(created.code),
+            expiresAt = created.expiresAt.toString(),
+        )
+        return ok(json.encodeToString(InviteResponse.serializer(), response), status = 201)
+    }
+
+    private fun generateInviteCode(): String =
+        (1..Invites.CODE_LENGTH)
+            .map { Invites.ALPHABET[random.nextInt(Invites.ALPHABET.length)] }
+            .joinToString("")
+
+    private fun joinClub(request: ApiRequest, userId: String): ApiResponse {
+        val body = request.body?.takeIf { it.isNotBlank() } ?: return error(400, "Request body is required")
+        val payload = try {
+            json.decodeFromString(JoinRequest.serializer(), body)
+        } catch (e: SerializationException) {
+            return error(400, "Invalid join payload")
+        }
+        val rawCode = payload.code ?: return error(400, "Invite code is required")
+        val code = try {
+            Invites.normalizeCode(rawCode)
+        } catch (e: IllegalArgumentException) {
+            return error(400, e.message ?: "Invalid invite code")
+        }
+        val suppliedName = if (payload.memberName == null) {
+            null
+        } else {
+            when (val name = resolveMemberName(payload.memberName, userId)) {
+                is NameResult.Invalid -> return error(400, name.message)
+                is NameResult.Valid -> name.value
+            }
+        }
+
+        val now = Instant.now(clock)
+        val invite = store.findInvite(code) ?: return error(404, "Invite not found")
+        if (Invites.isExpired(invite, now)) return error(410, "Invite has expired")
+        val records = store.loadClub(invite.clubId) ?: return error(404, "Club not found")
+
+        val existing = records.members.firstOrNull { it.id == userId }
+        if (existing != null && MembershipRules.isActive(existing.membership)) {
+            return ok(json.encodeToString(ClubDto.serializer(), records.club.toDto()))
+        }
+
+        val memberName = suppliedName
+            ?: existing?.name?.takeIf { it.isNotBlank() }
+            ?: userId
+        val member = MemberRecord(
+            id = userId,
+            name = memberName,
+            membership = MembershipRules.join(existing?.membership, now),
+        )
+        try {
+            store.joinClub(invite.clubId, member, isNewMember = existing == null)
+        } catch (e: MembershipConflictException) {
+            return error(409, "Membership changed concurrently; retry")
+        }
+        val status = if (existing == null) 201 else 200
+        return ok(json.encodeToString(ClubDto.serializer(), records.club.toDto()), status = status)
+    }
+
+    private fun leaveClub(clubId: String, userId: String): ApiResponse {
+        val records = store.loadClub(clubId) ?: return error(404, "Club not found")
+        val existing = records.members.firstOrNull { it.id == userId }
+            ?: return error(403, "Unknown member: $userId")
+        return when (existing.membership.status) {
+            MembershipStatus.ACTIVE -> {
+                val now = Instant.now(clock)
+                try {
+                    store.leaveClub(clubId, userId, now)
+                } catch (e: MembershipConflictException) {
+                    return error(409, "Membership changed concurrently; retry")
+                }
+                val response = LeaveResponse(clubId = clubId, status = MembershipStatus.LEFT.name)
+                ok(json.encodeToString(LeaveResponse.serializer(), response))
+            }
+            MembershipStatus.LEFT -> {
+                val response = LeaveResponse(clubId = clubId, status = MembershipStatus.LEFT.name)
+                ok(json.encodeToString(LeaveResponse.serializer(), response))
+            }
+            MembershipStatus.KICKED ->
+                error(409, "Removed members cannot leave the club")
+        }
+    }
 
     private fun addBook(request: ApiRequest, records: ClubRecords, userId: String): ApiResponse {
         val body = request.body?.takeIf { it.isNotBlank() } ?: return error(400, "Request body is required")
@@ -322,15 +488,24 @@ class ClubApi(
         data class AddBook(val clubId: String) : Route
         data class UpdateProgress(val clubId: String, val bookId: String) : Route
         data class Complete(val clubId: String, val bookId: String) : Route
+        data class CreateInvite(val clubId: String) : Route
+        data object JoinClub : Route
+        data class LeaveClub(val clubId: String) : Route
 
         companion object {
             fun match(method: String, segments: List<String>): Route? = when {
                 method == "GET" && segments.size == 1 && segments[0] == "clubs" -> ListClubs
                 method == "POST" && segments.size == 1 && segments[0] == "clubs" -> CreateClub
+                method == "POST" && segments.size == 2 && segments[0] == "clubs" && segments[1] == "join" ->
+                    JoinClub
                 method == "GET" && segments.size == 3 && segments[0] == "clubs" && segments[2] == "library" ->
                     GetLibrary(segments[1])
                 method == "POST" && segments.size == 3 && segments[0] == "clubs" && segments[2] == "books" ->
                     AddBook(segments[1])
+                method == "POST" && segments.size == 3 && segments[0] == "clubs" && segments[2] == "invites" ->
+                    CreateInvite(segments[1])
+                method == "POST" && segments.size == 3 && segments[0] == "clubs" && segments[2] == "leave" ->
+                    LeaveClub(segments[1])
                 method == "PUT" && segments.size == 5 && segments[0] == "clubs" && segments[2] == "books" &&
                     segments[4] == "progress" -> UpdateProgress(segments[1], segments[3])
                 method == "POST" && segments.size == 5 && segments[0] == "clubs" && segments[2] == "books" &&
@@ -341,6 +516,8 @@ class ClubApi(
     }
 
     companion object {
+        private const val MAX_INVITE_ATTEMPTS = 5
+
         @Deprecated("Use DevIdentity.HEADER_USER_ID", ReplaceWith("DevIdentity.HEADER_USER_ID"))
         const val HEADER_USER_ID = DevIdentity.HEADER_USER_ID
     }

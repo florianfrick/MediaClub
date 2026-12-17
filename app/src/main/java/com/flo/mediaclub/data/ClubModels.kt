@@ -16,6 +16,13 @@ data class Club(
     val privacy: String = "PRIVATE",
 )
 
+/** A freshly created invite code and deep link for a club. */
+data class InviteInfo(
+    val code: String,
+    val link: String,
+    val expiresAt: String,
+)
+
 /**
  * One book in the club library. The book and its activity window are
  * club-owned; [participation] is member-owned and keyed by member id. A missing

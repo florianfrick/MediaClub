@@ -11,6 +11,12 @@ interface ApiAuth {
     /** Dev-only local identity; null whenever real auth is in use. */
     val devUserId: String?
 
+    /**
+     * Display name used when creating or joining a club. Cognito builds read
+     * it from the ID token claims; dev mode derives it from the dev user id.
+     */
+    fun displayName(): String?
+
     /** Returns a Bearer access token, refreshing when [forceRefresh] is true. */
     suspend fun accessToken(forceRefresh: Boolean = false): String?
 
@@ -21,6 +27,11 @@ interface ApiAuth {
 /** Local-development stub: sends `X-Dev-User-Id` to the local backend only. */
 class DevApiAuth(private val userId: String) : ApiAuth {
     override val devUserId: String = userId
+
+    override fun displayName(): String? =
+        userId.trim()
+            .takeIf { it.isNotEmpty() }
+            ?.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
 
     override suspend fun accessToken(forceRefresh: Boolean): String? = null
 

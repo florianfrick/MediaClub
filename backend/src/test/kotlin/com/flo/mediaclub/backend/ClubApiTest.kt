@@ -607,6 +607,365 @@ class ClubApiTest {
         assertTrue(decodeError(response).contains("concurrently"))
     }
 
+    @Test
+    fun `creating a club accepts a display name and rejects blank or long names`() {
+        val created = api.send(
+            ApiRequest(
+                method = "POST",
+                path = "/clubs",
+                headers = headers("zoe"),
+                body = """{"name":"Named Club","memberName":"  Zoe Z  "}""",
+            ),
+        )
+        assertEquals(201, created.status)
+        val club = json.decodeFromString(ClubDto.serializer(), created.body)
+        assertEquals("Zoe Z", store.loadClub(club.id)!!.members.single().name)
+
+        val badNames = listOf("", "   ", "a".repeat(81))
+        badNames.forEach { name ->
+            val response = api.send(
+                ApiRequest(
+                    method = "POST",
+                    path = "/clubs",
+                    headers = headers("zoe"),
+                    body = """{"name":"Club","memberName":"$name"}""",
+                ),
+            )
+            assertEquals("name=$name", 400, response.status)
+            assertTrue(decodeError(response).isNotBlank())
+        }
+    }
+
+    @Test
+    fun `active members create reusable expiring invite codes`() {
+        clock.now = start.plus(Duration.ofHours(2))
+        val response = api.send(
+            ApiRequest(
+                method = "POST",
+                path = "/clubs/book-club/invites",
+                headers = headers("alex"),
+                body = """{"memberName":"Alex"}""",
+            ),
+        )
+
+        assertEquals(201, response.status)
+        val invite = json.decodeFromString(InviteResponse.serializer(), response.body)
+        assertEquals(8, invite.code.length)
+        assertTrue(invite.code.all { it in "ABCDEFGHJKLMNPQRSTUVWXYZ23456789" })
+        assertEquals("com.flo.mediaclub://join?code=${invite.code}", invite.link)
+        assertEquals(clock.now.plus(Duration.ofDays(14)).toString(), invite.expiresAt)
+        val stored = store.findInvite(invite.code)
+        assertNotNull(stored)
+        assertEquals("book-club", stored!!.clubId)
+        assertEquals("alex", stored.createdBy)
+        val alex = store.loadClub("book-club")!!.members.first { it.id == "alex" }
+        assertEquals(clock.now, alex.membership.lastWriteAt)
+
+        val stranger = api.send(
+            ApiRequest("POST", "/clubs/book-club/invites", headers("zoe")),
+        )
+        assertEquals(403, stranger.status)
+
+        assertEquals(
+            200,
+            api.send(ApiRequest("POST", "/clubs/book-club/leave", headers("maya"))).status,
+        )
+        val left = api.send(
+            ApiRequest("POST", "/clubs/book-club/invites", headers("maya")),
+        )
+        assertEquals(403, left.status)
+
+        val badBody = api.send(
+            ApiRequest("POST", "/clubs/book-club/invites", headers("alex"), """{"memberName":"   "}"""),
+        )
+        assertEquals(400, badBody.status)
+    }
+
+    @Test
+    fun `invite creation refreshes the caller's stored display name`() {
+        store.seedClub(
+            club = ClubRecord("raw-name-club", "Raw Name Club"),
+            members = listOf(
+                MemberRecord(
+                    "sub-zoe",
+                    "sub-zoe",
+                    Membership(status = MembershipStatus.ACTIVE, lastWriteAt = start),
+                ),
+            ),
+            books = emptyList(),
+            participations = emptyList(),
+        )
+        clock.now = start.plus(Duration.ofHours(1))
+
+        val response = api.send(
+            ApiRequest(
+                "POST",
+                "/clubs/raw-name-club/invites",
+                headers("sub-zoe"),
+                """{"memberName":"Zoe Z"}""",
+            ),
+        )
+
+        assertEquals(201, response.status)
+        val member = store.loadClub("raw-name-club")!!.members.single()
+        assertEquals("Zoe Z", member.name)
+        assertEquals(clock.now, member.membership.lastWriteAt)
+    }
+
+    @Test
+    fun `joining with a code creates a membership and my-clubs index with the display name`() {
+        val created = api.send(
+            ApiRequest(
+                "POST",
+                "/clubs",
+                headers("zoe"),
+                """{"name":"Shared Club","memberName":"Zoe"}""",
+            ),
+        )
+        assertEquals(201, created.status)
+        val club = json.decodeFromString(ClubDto.serializer(), created.body)
+        val invite = json.decodeFromString(
+            InviteResponse.serializer(),
+            api.send(ApiRequest("POST", "/clubs/${club.id}/invites", headers("zoe"))).body,
+        )
+
+        val joined = api.send(
+            ApiRequest(
+                "POST",
+                "/clubs/join",
+                headers("newbie"),
+                """{"code":"${invite.code.lowercase()}","memberName":"  New B  "}""",
+            ),
+        )
+
+        assertEquals(201, joined.status)
+        val joinedClub = json.decodeFromString(ClubDto.serializer(), joined.body)
+        assertEquals(club.id, joinedClub.id)
+        val records = store.loadClub(club.id)!!
+        assertEquals(listOf("newbie", "zoe"), records.members.map { it.id })
+        val newbie = records.members.first { it.id == "newbie" }
+        assertEquals("New B", newbie.name)
+        assertEquals(MembershipStatus.ACTIVE, newbie.membership.status)
+        assertEquals(start, newbie.membership.lastWriteAt)
+        assertNull(newbie.membership.clubDataHiddenAt)
+        assertNull(newbie.membership.memberDeletedAt)
+
+        val myClubs = decodeClubs(api.send(ApiRequest("GET", "/clubs", headers("newbie"))))
+        assertEquals(listOf(club.id), myClubs.clubs.map { it.id })
+        val library = decodeLibrary(api.send(getLibrary("newbie", clubId = club.id)))
+        assertEquals(listOf("New B", "Zoe"), library.members.map { it.name })
+        assertEquals("newbie", library.currentMemberId)
+    }
+
+    @Test
+    fun `joining a club the caller already belongs to is idempotent`() {
+        val invite = json.decodeFromString(
+            InviteResponse.serializer(),
+            api.send(ApiRequest("POST", "/clubs/book-club/invites", headers("alex"))).body,
+        )
+
+        val first = api.send(
+            ApiRequest(
+                "POST",
+                "/clubs/join",
+                headers("maya"),
+                """{"code":"${invite.code}","memberName":"Maya"}""",
+            ),
+        )
+        val second = api.send(
+            ApiRequest(
+                "POST",
+                "/clubs/join",
+                headers("maya"),
+                """{"code":"${invite.code}","memberName":"Maya"}""",
+            ),
+        )
+
+        assertEquals(200, first.status)
+        assertEquals(200, second.status)
+        val members = store.loadClub("book-club")!!.members
+        assertEquals(listOf("alex", "maya", "sam"), members.map { it.id })
+        assertEquals("Maya", members.first { it.id == "maya" }.name)
+        assertEquals(start, members.first { it.id == "maya" }.membership.lastWriteAt)
+    }
+
+    @Test
+    fun `rejoining after leaving reactivates the existing row and preserves revocation flags`() {
+        val hiddenAt = start.minus(Duration.ofDays(5))
+        val deletedAt = start.minus(Duration.ofDays(4))
+        store.seedClub(
+            club = ClubRecord("rejoin-club", "Rejoin Club"),
+            members = listOf(
+                MemberRecord("zoe", "Zoe", Membership(status = MembershipStatus.ACTIVE, lastWriteAt = start)),
+                MemberRecord(
+                    "maya",
+                    "Old Maya",
+                    Membership(
+                        status = MembershipStatus.LEFT,
+                        lastWriteAt = start.minus(Duration.ofDays(10)),
+                        clubDataHiddenAt = hiddenAt,
+                        memberDeletedAt = deletedAt,
+                    ),
+                ),
+            ),
+            books = listOf(
+                BookRecord(
+                    id = "book-1",
+                    title = "Retained",
+                    author = "Author",
+                    totalPages = null,
+                    totalChapters = null,
+                    activity = ItemActivity(lastActivityAt = start),
+                    createdAt = start,
+                ),
+            ),
+            participations = listOf(
+                ParticipationRecord(
+                    bookId = "book-1",
+                    memberId = "maya",
+                    participation = Participation(
+                        progress = com.flo.mediaclub.domain.Progress.Tracked(
+                            com.flo.mediaclub.domain.ProgressMethod.PAGES,
+                            10,
+                            100,
+                        ),
+                    ),
+                    version = 1,
+                ),
+            ),
+        )
+        val invite = json.decodeFromString(
+            InviteResponse.serializer(),
+            api.send(ApiRequest("POST", "/clubs/rejoin-club/invites", headers("zoe"))).body,
+        )
+        clock.now = start.plus(Duration.ofDays(1))
+
+        val rejoined = api.send(
+            ApiRequest(
+                "POST",
+                "/clubs/join",
+                headers("maya"),
+                """{"code":"${invite.code}","memberName":"New Maya"}""",
+            ),
+        )
+
+        assertEquals(200, rejoined.status)
+        val records = store.loadClub("rejoin-club")!!
+        val mayaRows = records.members.filter { it.id == "maya" }
+        assertEquals(1, mayaRows.size)
+        val maya = mayaRows.single()
+        assertEquals("New Maya", maya.name)
+        assertEquals(MembershipStatus.ACTIVE, maya.membership.status)
+        assertEquals(clock.now, maya.membership.lastWriteAt)
+        assertEquals(hiddenAt, maya.membership.clubDataHiddenAt)
+        assertEquals(deletedAt, maya.membership.memberDeletedAt)
+        assertTrue(records.participations.any { it.bookId == "book-1" && it.memberId == "maya" })
+        assertTrue(
+            decodeClubs(api.send(ApiRequest("GET", "/clubs", headers("maya"))))
+                .clubs.any { it.id == "rejoin-club" },
+        )
+    }
+
+    @Test
+    fun `joining rejects malformed unknown and expired invite codes`() {
+        val badBodies = listOf(
+            null,
+            "",
+            "not json",
+            """{}""",
+            """{"code":""}""",
+            """{"code":"SHORT"}""",
+            """{"code":"ABCD23IO"}""",
+        )
+        badBodies.forEach { body ->
+            val response = api.send(ApiRequest("POST", "/clubs/join", headers("zoe"), body))
+            assertEquals("body=$body", 400, response.status)
+            assertTrue(decodeError(response).isNotBlank())
+        }
+
+        val unknown = api.send(
+            ApiRequest("POST", "/clubs/join", headers("zoe"), """{"code":"ABCD2345"}"""),
+        )
+        assertEquals(404, unknown.status)
+
+        val invite = json.decodeFromString(
+            InviteResponse.serializer(),
+            api.send(ApiRequest("POST", "/clubs/book-club/invites", headers("alex"))).body,
+        )
+        clock.now = start.plus(Duration.ofDays(14))
+        val expired = api.send(
+            ApiRequest("POST", "/clubs/join", headers("zoe"), """{"code":"${invite.code}"}"""),
+        )
+        assertEquals(410, expired.status)
+        assertTrue(decodeError(expired).contains("expired"))
+        assertTrue(store.listActiveClubs("zoe").isEmpty())
+
+        val badName = api.send(
+            ApiRequest(
+                "POST",
+                "/clubs/join",
+                headers("zoe"),
+                """{"code":"${invite.code}","memberName":"   "}""",
+            ),
+        )
+        assertEquals(400, badName.status)
+    }
+
+    @Test
+    fun `leaving marks the membership left updates the index and retains member data`() {
+        clock.now = start.plus(Duration.ofDays(3))
+        val response = api.send(
+            ApiRequest("POST", "/clubs/book-club/leave", headers("maya")),
+        )
+
+        assertEquals(200, response.status)
+        val leave = json.decodeFromString(LeaveResponse.serializer(), response.body)
+        assertEquals("book-club", leave.clubId)
+        assertEquals("LEFT", leave.status)
+
+        val records = store.loadClub("book-club")!!
+        val maya = records.members.first { it.id == "maya" }
+        assertEquals(MembershipStatus.LEFT, maya.membership.status)
+        assertEquals(clock.now, maya.membership.lastWriteAt)
+        assertEquals("Maya", maya.name)
+        assertTrue(records.participations.any { it.memberId == "maya" })
+        assertTrue(
+            decodeClubs(api.send(ApiRequest("GET", "/clubs", headers("maya")))).clubs.isEmpty(),
+        )
+        assertEquals(200, api.send(getLibrary("maya")).status)
+
+        val again = api.send(ApiRequest("POST", "/clubs/book-club/leave", headers("maya")))
+        assertEquals(200, again.status)
+        assertEquals(1, store.loadClub("book-club")!!.members.count { it.id == "maya" })
+
+        val stranger = api.send(ApiRequest("POST", "/clubs/book-club/leave", headers("zoe")))
+        assertEquals(403, stranger.status)
+    }
+
+    @Test
+    fun `a kicked member cannot self-leave`() {
+        store.seedClub(
+            club = ClubRecord("kicked-club", "Kicked Club"),
+            members = listOf(
+                MemberRecord(
+                    "alex",
+                    "Alex",
+                    Membership(status = MembershipStatus.KICKED, lastWriteAt = start),
+                ),
+            ),
+            books = emptyList(),
+            participations = emptyList(),
+        )
+
+        val response = api.send(ApiRequest("POST", "/clubs/kicked-club/leave", headers("alex")))
+
+        assertEquals(409, response.status)
+        assertEquals(
+            MembershipStatus.KICKED,
+            store.loadClub("kicked-club")!!.members.single().membership.status,
+        )
+    }
+
     /** Mimics the local HTTP transport: resolves the dev-only identity header. */
     private fun ClubApi.send(request: ApiRequest): ApiResponse =
         handle(request.copy(authenticatedUserId = DevIdentity.fromHeaders(request.headers)))

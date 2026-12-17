@@ -1,5 +1,9 @@
 package com.flo.mediaclub.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,6 +23,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -33,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -40,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import com.flo.mediaclub.R
 import com.flo.mediaclub.data.ClubBook
 import com.flo.mediaclub.data.ClubRepository
+import com.flo.mediaclub.data.InviteInfo
 import com.flo.mediaclub.data.Member
 import java.time.Instant
 
@@ -49,15 +56,51 @@ fun LibraryScreen(
     repository: ClubRepository,
     onBookClick: (String) -> Unit,
     onSignOut: (() -> Unit)? = null,
+    onLeft: () -> Unit = {},
+    onBackToClubs: (() -> Unit)? = null,
 ) {
     var showAddDialog by remember { mutableStateOf(false) }
+    var showInviteDialog by remember { mutableStateOf(false) }
+    var inviteLoading by remember { mutableStateOf(false) }
+    var inviteInfo by remember { mutableStateOf<InviteInfo?>(null) }
+    var inviteError by remember { mutableStateOf<String?>(null) }
+    var showLeaveDialog by remember { mutableStateOf(false) }
+    var leaving by remember { mutableStateOf(false) }
+    var leaveError by remember { mutableStateOf<String?>(null) }
     val now = Instant.now()
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("Club Library") },
+                navigationIcon = {
+                    if (onBackToClubs != null) {
+                        IconButton(onClick = onBackToClubs) {
+                            Icon(
+                                imageVector = ImageVector.vectorResource(R.drawable.arrow_back),
+                                contentDescription = "My Clubs",
+                            )
+                        }
+                    }
+                },
                 actions = {
+                    TextButton(
+                        onClick = {
+                            inviteInfo = null
+                            inviteError = null
+                            inviteLoading = true
+                            showInviteDialog = true
+                            repository.createInvite { result ->
+                                inviteLoading = false
+                                result.onSuccess { inviteInfo = it }
+                                    .onFailure {
+                                        inviteError = it.message ?: "Could not create an invite."
+                                    }
+                            }
+                        },
+                    ) {
+                        Text("Invite")
+                    }
                     if (onSignOut != null) {
                         TextButton(onClick = onSignOut) {
                             Text("Sign out")
@@ -93,6 +136,20 @@ fun LibraryScreen(
                         val suffix = if (repository.isDemoSession) " (demo)" else ""
                         Text(
                             text = "Signed in as $memberName$suffix",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (repository.members.isNotEmpty()) {
+                        val names = repository.members.joinToString(", ") { member ->
+                            if (member.id == repository.currentMemberId) {
+                                "${member.name} (you)"
+                            } else {
+                                member.name
+                            }
+                        }
+                        Text(
+                            text = "Members: $names",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -134,6 +191,19 @@ fun LibraryScreen(
                     onClick = { onBookClick(book.id) },
                 )
             }
+            item {
+                TextButton(
+                    onClick = {
+                        leaveError = null
+                        showLeaveDialog = true
+                    },
+                ) {
+                    Text(
+                        text = "Leave club",
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
         }
     }
 
@@ -146,6 +216,165 @@ fun LibraryScreen(
             },
         )
     }
+
+    if (showInviteDialog) {
+        InviteDialog(
+            isLoading = inviteLoading,
+            invite = inviteInfo,
+            errorMessage = inviteError,
+            onDismiss = { showInviteDialog = false },
+        )
+    }
+
+    if (showLeaveDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                if (!leaving) showLeaveDialog = false
+            },
+            title = { Text("Leave club?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Your progress and data stay in the club library, and you can rejoin later with an invite.",
+                    )
+                    leaveError?.let { message ->
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !leaving,
+                    onClick = {
+                        leaving = true
+                        leaveError = null
+                        repository.leaveClub { result ->
+                            leaving = false
+                            result.onSuccess {
+                                showLeaveDialog = false
+                                onLeft()
+                            }.onFailure { error ->
+                                leaveError = error.message ?: "Could not leave the club."
+                            }
+                        }
+                    },
+                ) {
+                    Text(if (leaving) "Leaving..." else "Leave")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !leaving,
+                    onClick = { showLeaveDialog = false },
+                ) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun InviteDialog(
+    isLoading: Boolean,
+    invite: InviteInfo?,
+    errorMessage: String?,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Invite members") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                when {
+                    isLoading -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            CircularProgressIndicator()
+                            Text("Creating invite...")
+                        }
+                    }
+                    errorMessage != null -> {
+                        Text(
+                            text = errorMessage,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    invite != null -> {
+                        Text(
+                            text = "Share this code or link. It works until it expires.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = invite.code,
+                            style = MaterialTheme.typography.headlineSmall,
+                        )
+                        Text(
+                            text = invite.link,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(
+                                onClick = {
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE)
+                                        as ClipboardManager
+                                    clipboard.setPrimaryClip(
+                                        ClipData.newPlainText("Invite code", invite.code),
+                                    )
+                                },
+                            ) {
+                                Text("Copy code")
+                            }
+                            TextButton(
+                                onClick = {
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE)
+                                        as ClipboardManager
+                                    clipboard.setPrimaryClip(
+                                        ClipData.newPlainText("Invite link", invite.link),
+                                    )
+                                },
+                            ) {
+                                Text("Copy link")
+                            }
+                            TextButton(
+                                onClick = {
+                                    val share = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(
+                                            Intent.EXTRA_TEXT,
+                                            "Join my club on MediaClub with code ${invite.code}: ${invite.link}",
+                                        )
+                                    }
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent.createChooser(share, "Share invite"),
+                                        )
+                                    }
+                                },
+                            ) {
+                                Text("Share")
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Done")
+            }
+        },
+    )
 }
 
 @Composable

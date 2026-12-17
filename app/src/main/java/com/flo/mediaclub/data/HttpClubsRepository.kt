@@ -51,7 +51,10 @@ class HttpClubsRepository(
     override fun createClub(name: String, onResult: (Result<Club>) -> Unit) {
         scope.launch {
             try {
-                val body = JSONObject().put("name", name).toString()
+                val body = JSONObject()
+                    .put("name", name)
+                    .put("memberName", memberName())
+                    .toString()
                 val created = parseClub(JSONObject(api.request("POST", "/clubs", body)))
                 clubs = (clubs.filterNot { it.id == created.id } + created)
                     .sortedWith(compareBy({ it.name }, { it.id }))
@@ -62,6 +65,27 @@ class HttpClubsRepository(
             }
         }
     }
+
+    override fun joinClub(code: String, onResult: (Result<Club>) -> Unit) {
+        scope.launch {
+            try {
+                val body = JSONObject()
+                    .put("code", code.trim())
+                    .put("memberName", memberName())
+                    .toString()
+                val joined = parseClub(JSONObject(api.request("POST", "/clubs/join", body)))
+                clubs = (clubs.filterNot { it.id == joined.id } + joined)
+                    .sortedWith(compareBy({ it.name }, { it.id }))
+                errorMessage = null
+                onResult(Result.success(joined))
+            } catch (e: Exception) {
+                onResult(Result.failure(e))
+            }
+        }
+    }
+
+    private fun memberName(): String =
+        auth.displayName()?.trim()?.takeIf { it.isNotEmpty() } ?: "Member"
 
     private fun parseClubs(text: String): List<Club> {
         val array = JSONObject(text).getJSONArray("clubs")

@@ -71,13 +71,43 @@ output rather than summarizing it as passing.
 
 - Do not change behavior that `docs/DESIGN.md` does not describe.
 - Do not add dependencies, DI frameworks, or new Gradle modules without asking.
-- One vertical slice per change. Keep diffs small enough to review.
+- One user journey per change; see *Slice sizing* below. Keep diffs reviewable in one sitting.
 - Never commit secrets. `HARDCOVER_API_TOKEN` comes from `.env` and the cloud
   secret store (SSM SecureString) in production. Never trust `X-Dev-User-Id` in
   the deployed Lambda; only the local server resolves it as a dev stub.
 - Members own their data; a club gains read access, never a copy. Only the owning  
   member writes their progress, ratings, and answers. See *Data Model* in the  
   design and `core/domain/Access.kt`.
+
+## Slice sizing
+
+Size a change by one user journey, not by one endpoint. Bundle features that are
+cheap to change later and reuse existing storage and access patterns; keep
+structural or hard-to-reverse work on its own.
+
+- **Bundle freely:** UI flows, CRUD on existing rows, and behavior `docs/DESIGN.md`
+  already specifies that shares existing key patterns, endpoints, and screens.
+  Several related routes or screens are fine when they serve the same journey.
+- **Keep solo:** DynamoDB key/index/transaction changes, new entity types,
+  auth/IAM/secrets and external-service integrations (e.g. Hardcover),
+  voting/revocation semantics, and anything that would need a migration once
+  data exists.
+- **Bundle size:** one sentence describing the journey, one deploy, one emulator
+  verification pass, no undecided design questions mixed in, diff reviewable in
+  one sitting (roughly under 600 lines). If verification needs two deploy
+  cycles, split it.
+- Record any design gap the bundle depends on in `docs/decisions/` before
+  building on it; do not mix an undecided rule into a bundle.
+
+## Local vs deployed
+
+Local DynamoDB Local + the dev identity stub is the fast inner loop for
+development and integration checks; it is disposable and seed-driven. The
+deployed AWS stack is the target and the source of truth for shared data.
+A slice is not finished until it also passes the deployed path: build and
+install the cloud-configured debug APK and smoke-test it on the emulator
+against the real API, then seed or create data in the cloud table as needed.
+Ask for explicit confirmation before running `cdk deploy` (see *Commands*).
 
 ## Style
 

@@ -18,6 +18,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -38,6 +39,7 @@ import com.flo.mediaclub.R
 import com.flo.mediaclub.data.Club
 import com.flo.mediaclub.data.ClubsRepository
 import com.flo.mediaclub.domain.ClubCreation
+import com.flo.mediaclub.domain.Invites
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -49,6 +51,9 @@ fun ClubsScreen(
     var showCreateDialog by remember { mutableStateOf(false) }
     var creating by remember { mutableStateOf(false) }
     var createError by remember { mutableStateOf<String?>(null) }
+    var showJoinDialog by remember { mutableStateOf(false) }
+    var joining by remember { mutableStateOf(false) }
+    var joinError by remember { mutableStateOf<String?>(null) }
 
     Scaffold(
         topBar = {
@@ -114,6 +119,10 @@ fun ClubsScreen(
                             createError = null
                             showCreateDialog = true
                         },
+                        onJoin = {
+                            joinError = null
+                            showJoinDialog = true
+                        },
                     )
                 }
                 else -> {
@@ -129,6 +138,16 @@ fun ClubsScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                            }
+                        }
+                        item {
+                            OutlinedButton(
+                                onClick = {
+                                    joinError = null
+                                    showJoinDialog = true
+                                },
+                            ) {
+                                Text("Join with code")
                             }
                         }
                         repository.errorMessage?.let { message ->
@@ -167,12 +186,36 @@ fun ClubsScreen(
             },
         )
     }
+
+    if (showJoinDialog) {
+        JoinClubDialog(
+            isJoining = joining,
+            errorMessage = joinError,
+            onDismiss = {
+                if (!joining) showJoinDialog = false
+            },
+            onJoin = { code ->
+                joining = true
+                joinError = null
+                repository.joinClub(code) { result ->
+                    joining = false
+                    result.onSuccess { club ->
+                        showJoinDialog = false
+                        onOpenClub(club.id)
+                    }.onFailure { error ->
+                        joinError = error.message ?: "Could not join the club."
+                    }
+                }
+            },
+        )
+    }
 }
 
 @Composable
 private fun EmptyClubsState(
     modifier: Modifier = Modifier,
     onCreate: () -> Unit,
+    onJoin: () -> Unit,
 ) {
     Column(
         modifier = modifier.padding(24.dp),
@@ -192,7 +235,72 @@ private fun EmptyClubsState(
         Button(onClick = onCreate) {
             Text("Create a club")
         }
+        OutlinedButton(onClick = onJoin) {
+            Text("Join with code")
+        }
     }
+}
+
+@Composable
+private fun JoinClubDialog(
+    isJoining: Boolean,
+    errorMessage: String?,
+    onDismiss: () -> Unit,
+    onJoin: (String) -> Unit,
+) {
+    var code by remember { mutableStateOf("") }
+    var localError by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Join with code") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = code,
+                    onValueChange = {
+                        code = it
+                        localError = null
+                    },
+                    label = { Text("Invite code") },
+                    singleLine = true,
+                    enabled = !isJoining,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                (localError ?: errorMessage)?.let { message ->
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !isJoining,
+                onClick = {
+                    val normalized = try {
+                        Invites.normalizeCode(code)
+                    } catch (e: IllegalArgumentException) {
+                        localError = "Enter a valid 8-character invite code."
+                        null
+                    }
+                    if (normalized != null) onJoin(normalized)
+                },
+            ) {
+                Text(if (isJoining) "Joining..." else "Join")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                enabled = !isJoining,
+                onClick = onDismiss,
+            ) {
+                Text("Cancel")
+            }
+        },
+    )
 }
 
 @Composable

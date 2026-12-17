@@ -21,4 +21,10 @@ interface ClubsRepository {
      * club, or a failure carrying a user-facing message.
      */
     fun createClub(name: String, onResult: (Result<Club>) -> Unit)
+
+    /**
+     * Redeems an invite code through the API, adds the club to my clubs, and
+     * invokes [onResult] with it or a failure carrying a user-facing message.
+     */
+    fun joinClub(code: String, onResult: (Result<Club>) -> Unit)
 }

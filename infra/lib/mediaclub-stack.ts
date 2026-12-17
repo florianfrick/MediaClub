@@ -337,6 +337,7 @@ export class MediaClubStack extends cdk.Stack {
     const routes: Array<{ method: apigwv2.HttpMethod; path: string; id: string }> = [
       { method: apigwv2.HttpMethod.GET, path: "/clubs", id: "ListClubs" },
       { method: apigwv2.HttpMethod.POST, path: "/clubs", id: "CreateClub" },
+      { method: apigwv2.HttpMethod.POST, path: "/clubs/join", id: "JoinClub" },
       { method: apigwv2.HttpMethod.GET, path: "/clubs/{clubId}/library", id: "GetLibrary" },
       { method: apigwv2.HttpMethod.POST, path: "/clubs/{clubId}/books", id: "AddBook" },
       {
@@ -349,6 +350,8 @@ export class MediaClubStack extends cdk.Stack {
         path: "/clubs/{clubId}/books/{bookId}/complete",
         id: "CompleteBook",
       },
+      { method: apigwv2.HttpMethod.POST, path: "/clubs/{clubId}/invites", id: "CreateInvite" },
+      { method: apigwv2.HttpMethod.POST, path: "/clubs/{clubId}/leave", id: "LeaveClub" },
     ];
     for (const route of routes) {
       this.httpApi.addRoutes({

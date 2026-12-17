@@ -4,11 +4,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.flo.mediaclub.domain.ClubCreation
+import com.flo.mediaclub.domain.Invites
 import java.time.Instant
 
 /** In-memory [ClubsRepository] for previews and tests. */
 class InMemoryClubsRepository(
     initialClubs: List<Club> = emptyList(),
+    private val inviteCodes: Map<String, Club> = emptyMap(),
 ) : ClubsRepository {
     override var clubs by mutableStateOf(initialClubs)
         private set
@@ -41,6 +43,18 @@ class InMemoryClubsRepository(
         }
         result.onSuccess { club ->
             clubs = (clubs + club).sortedWith(compareBy({ it.name }, { it.id }))
+        }
+        onResult(result)
+    }
+
+    override fun joinClub(code: String, onResult: (Result<Club>) -> Unit) {
+        val result = runCatching {
+            val normalized = Invites.normalizeCode(code)
+            inviteCodes[normalized] ?: throw IllegalArgumentException("Invalid or expired invite code.")
+        }
+        result.onSuccess { club ->
+            clubs = (clubs.filterNot { it.id == club.id } + club)
+                .sortedWith(compareBy({ it.name }, { it.id }))
         }
         onResult(result)
     }

@@ -110,6 +110,43 @@ class HttpClubRepository(
         }
     }
 
+    override fun createInvite(onResult: (Result<InviteInfo>) -> Unit) {
+        scope.launch {
+            try {
+                val body = JSONObject().put("memberName", memberName()).toString()
+                val response = JSONObject(api.request("POST", "/clubs/$clubId/invites", body))
+                errorMessage = null
+                onResult(
+                    Result.success(
+                        InviteInfo(
+                            code = response.getString("code"),
+                            link = response.getString("link"),
+                            expiresAt = response.optString("expiresAt"),
+                        ),
+                    ),
+                )
+            } catch (e: Exception) {
+                onResult(Result.failure(e))
+            }
+        }
+    }
+
+    override fun leaveClub(onResult: (Result<Unit>) -> Unit) {
+        scope.launch {
+            try {
+                api.request("POST", "/clubs/$clubId/leave")
+                errorMessage = null
+                onResult(Result.success(Unit))
+            } catch (e: Exception) {
+                errorMessage = e.message ?: "Could not leave the club."
+                onResult(Result.failure(e))
+            }
+        }
+    }
+
+    private fun memberName(): String =
+        auth.displayName()?.trim()?.takeIf { it.isNotEmpty() } ?: "Member"
+
     private suspend fun runMutation(block: suspend () -> String) {
         try {
             applySnapshot(parseSnapshot(block()))

@@ -25,4 +25,10 @@ interface ClubRepository {
     fun updateProgress(bookId: String, progress: Progress)
 
     fun markComplete(bookId: String)
+
+    /** Creates a reusable invite link for this club (active members only). */
+    fun createInvite(onResult: (Result<InviteInfo>) -> Unit)
+
+    /** Leaves this club; the member's data is retained and can be rejoined. */
+    fun leaveClub(onResult: (Result<Unit>) -> Unit)
 }

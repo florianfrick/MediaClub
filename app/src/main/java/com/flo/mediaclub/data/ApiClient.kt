@@ -66,7 +66,8 @@ internal class ApiClient(
             (URL(baseUrl.trimEnd('/') + path).openConnection() as HttpURLConnection).apply {
                 requestMethod = method
                 connectTimeout = 5_000
-                readTimeout = 5_000
+                // Java Lambda cold starts take ~7s; allow room for the first request.
+                readTimeout = 15_000
                 headers.forEach { (name, value) -> setRequestProperty(name, value) }
             }
         } catch (e: IOException) {

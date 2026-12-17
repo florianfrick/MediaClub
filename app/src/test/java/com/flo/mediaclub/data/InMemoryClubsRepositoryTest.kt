@@ -49,4 +49,41 @@ class InMemoryClubsRepositoryTest {
 
         assertEquals(listOf("Alpha Club", "Zeta Club"), repository.clubs.map { it.name })
     }
+
+    @Test
+    fun `joining with a known invite code adds the club to my clubs`() {
+        val joinedClub = Club("club-joined", "Joined Club")
+        val repository = InMemoryClubsRepository(
+            initialClubs = listOf(Club("book-club", "Book Club")),
+            inviteCodes = mapOf("ABCD2345" to joinedClub),
+        )
+        var joined: Club? = null
+
+        repository.joinClub(" abcd2345 ") { result ->
+            joined = result.getOrNull()
+        }
+
+        assertEquals(joinedClub, joined)
+        assertEquals(listOf("Book Club", "Joined Club"), repository.clubs.map { it.name })
+    }
+
+    @Test
+    fun `joining with an invalid or unknown code fails without changing my clubs`() {
+        val repository = InMemoryClubsRepository(
+            listOf(Club("book-club", "Book Club")),
+        )
+        var failure: Throwable? = null
+
+        repository.joinClub("not-a-code") { result ->
+            failure = result.exceptionOrNull()
+        }
+        assertNotNull(failure)
+
+        failure = null
+        repository.joinClub("ABCD2345") { result ->
+            failure = result.exceptionOrNull()
+        }
+        assertNotNull(failure)
+        assertEquals(listOf("book-club"), repository.clubs.map { it.id })
+    }
 }
