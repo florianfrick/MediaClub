@@ -11,8 +11,10 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.DayOfWeek
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalTime
 
 class InMemoryClubRepositoryTest {
     @Test
@@ -177,7 +179,7 @@ class InMemoryClubRepositoryTest {
     }
 
     @Test
-    fun `meeting skip undo cancel and rsvp set change clear`() {
+    fun `meeting rsvp set change clear and cancel is terminal`() {
         val repository = InMemoryClubRepository.seeded(Instant.now())
         val meetingId = "meeting-2"
         assertNull(repository.meetings.first { it.id == meetingId }.rsvpOf(repository.currentMemberId))
@@ -189,18 +191,88 @@ class InMemoryClubRepositoryTest {
         repository.setRsvp(meetingId, null)
         assertNull(repository.meetings.first { it.id == meetingId }.rsvpOf("alex"))
 
-        repository.setMeetingSkipped(meetingId, true)
-        assertEquals(MeetingStatus.SKIPPED, repository.meetings.first { it.id == meetingId }.status)
-        repository.setMeetingSkipped(meetingId, false)
-        assertEquals(MeetingStatus.ACTIVE, repository.meetings.first { it.id == meetingId }.status)
-
         repository.cancelMeeting(meetingId)
         assertEquals(MeetingStatus.CANCELED, repository.meetings.first { it.id == meetingId }.status)
         assertNotNull(repository.meetings.firstOrNull { it.id == meetingId })
+    }
 
-        // Canceled meetings ignore skip changes.
-        repository.setMeetingSkipped(meetingId, false)
-        assertEquals(MeetingStatus.CANCELED, repository.meetings.first { it.id == meetingId }.status)
+    @Test
+    fun `series projects occurrences and materializes on rsvp no with rotation rules`() {
+        val repository = InMemoryClubRepository.seeded(Instant.now())
+        var failure: Throwable? = null
+        repository.createSeries(
+            dayOfWeek = DayOfWeek.FRIDAY,
+            localTime = LocalTime.of(19, 30),
+            timeZone = "America/Denver",
+            rotation = listOf("alex", "maya", "sam"),
+        ) { failure = it.exceptionOrNull() }
+        assertNull(failure)
+        assertEquals(1, repository.series.size)
+
+        val virtuals = repository.meetings.filter { it.virtual }
+        assertEquals(8, virtuals.size)
+        assertEquals(
+            listOf("alex", "maya", "sam", "alex", "maya", "sam", "alex", "maya"),
+            virtuals.map { it.pickerId },
+        )
+        assertEquals(emptyList<Any>(), virtuals.map { it.bookId }.filterNotNull())
+
+        // Current member alex responds NO to their own pick: maya picks this
+        // week, alex is deferred, and the occurrence is materialized.
+        val first = virtuals.first()
+        repository.setRsvp(first.id, Rsvp.NO)
+        val afterNo = repository.meetings
+        val storedFirst = afterNo.first { it.id == first.id }
+        assertFalse(storedFirst.virtual)
+        assertEquals(MeetingStatus.ACTIVE, storedFirst.status)
+        assertEquals("maya", storedFirst.pickerId)
+        assertEquals(Rsvp.NO, storedFirst.rsvpOf("alex"))
+        assertEquals("alex", afterNo.filter { it.virtual }.first().pickerId)
+
+        // Changing the rotation reassigns future pickers from the next occurrence.
+        var updateFailure: Throwable? = null
+        repository.updateSeries(
+            seriesId = repository.series.single().id,
+            dayOfWeek = null,
+            localTime = null,
+            rotation = listOf("sam", "alex"),
+        ) { updateFailure = it.exceptionOrNull() }
+        assertNull(updateFailure)
+        assertEquals(listOf("sam", "alex"), repository.series.single().rotation)
+        assertEquals("sam", repository.meetings.first { it.id == first.id }.pickerId)
+
+        // Stopping the series removes the stored occurrence and all virtual projections.
+        repository.deleteSeries(repository.series.single().id)
+        assertTrue(repository.series.isEmpty())
+        assertTrue(repository.meetings.none { it.seriesId != null })
+    }
+
+    @Test
+    fun `calendar range projects future months without storing occurrences`() {
+        val repository = InMemoryClubRepository.seeded(Instant.now())
+        repository.createSeries(
+            dayOfWeek = DayOfWeek.FRIDAY,
+            localTime = LocalTime.of(19, 30),
+            timeZone = "America/Denver",
+            rotation = listOf("alex", "maya", "sam"),
+        ) { assertTrue(it.isSuccess) }
+
+        val now = Instant.now()
+        val from = now.plus(Duration.ofDays(200))
+        val to = from.plus(Duration.ofDays(31))
+        repository.loadCalendar(from, to)
+        val inRange = repository.meetings.filter { it.seriesId != null }
+        assertTrue(inRange.isNotEmpty())
+        assertTrue(inRange.all { it.virtual })
+        assertTrue(inRange.all { it.startsAt >= from && it.startsAt <= to })
+        assertEquals(3, inRange.take(3).map { it.pickerId }.toSet().size)
+
+        // Materializing a far-future occurrence by its projected id works.
+        val far = inRange.first()
+        repository.setRsvp(far.id, Rsvp.YES)
+        val materialized = repository.meetings.first { it.id == far.id }
+        assertFalse(materialized.virtual)
+        assertEquals(Rsvp.YES, materialized.rsvpOf(repository.currentMemberId))
     }
 
     @Test

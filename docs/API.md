@@ -43,9 +43,11 @@ rules are in `docs/DESIGN.md`; non-obvious choices are recorded in
 | GET | `/clubs/{clubId}/meetings` | 200 | `MeetingsResponse` |
 | POST | `/clubs/{clubId}/meetings` | 201 | `MeetingsResponse` |
 | PUT | `/clubs/{clubId}/meetings/{meetingId}` | 200 | `MeetingsResponse` |
-| PUT | `/clubs/{clubId}/meetings/{meetingId}/skipped` | 200 | `MeetingsResponse` |
 | POST | `/clubs/{clubId}/meetings/{meetingId}/cancel` | 200 | `MeetingsResponse` |
 | PUT | `/clubs/{clubId}/meetings/{meetingId}/rsvp` | 200 | `MeetingsResponse` |
+| POST | `/clubs/{clubId}/series` | 201 | `MeetingsResponse` |
+| PUT | `/clubs/{clubId}/series/{seriesId}` | 200 | `MeetingsResponse` |
+| DELETE | `/clubs/{clubId}/series/{seriesId}` | 200 | `MeetingsResponse` |
 
 ## Payloads
 
@@ -94,26 +96,51 @@ BookCandidate = {
   "releaseYear": 1965
 }
 
+Series = {
+  "id": "series-<uuid>",
+  "dayOfWeek": "MONDAY" | ... | "SUNDAY",
+  "localTime": "19:30",
+  "timeZone": "America/Denver",
+  "rotation": ["<memberId>", ...],
+  "createdAt": "<instant>",
+  "updatedAt": "<instant>"
+}
+
 MeetingsResponse = {
   "club": Club,
   "members": [ { "id": "<userId>", "name": "..." } ],
   "currentMemberId": "<userId>",
   "meetings": [
     {
-      "id": "meeting-<uuid>",
+      "id": "meeting-<uuid>" | "meeting-<seriesUuid>-<yyyyMMdd>",
       "startsAt": "<instant>",
       "bookId": "book-hardcover-44767458" | null,
-      "status": "ACTIVE" | "SKIPPED" | "CANCELED",
+      "status": "ACTIVE" | "CANCELED",
       "rsvps": { "<memberId>": "YES" | "NO" },
       "createdAt": "<instant>",
-      "updatedAt": "<instant>"
+      "updatedAt": "<instant>",
+      "seriesId": "series-<uuid>" | null,
+      "pickerId": "<memberId>" | null,
+      "virtual": true | false
     }
-  ]
+  ],
+  "series": [Series]
 }
 ```
 
 `rsvps` only contains members who responded; a missing key means no response
-and is normal.
+and is normal. `meetings` contains one-off meetings, stored series occurrences
+(`virtual: false`), and projected series occurrences (`virtual: true`) with
+deterministic ids. Projected occurrences have no `bookId`, no RSVPs, `ACTIVE`
+status, and use the series timestamps for `createdAt`/`updatedAt`. `pickerId`
+is the first member in rotation queue order who did not RSVP `NO` to that
+occurrence (null when the rotation is empty or every rotation member responded
+`NO`). There is no meeting-level skip: RSVP `NO` is how a member declines an
+occurrence and defers their picker turn. Existing meeting routes accept a
+projected occurrence id and materialize it on write (except clearing an RSVP,
+which is a no-op on a projected occurrence). See
+`docs/decisions/0016-meeting-series-picker-rotation.md` and
+`docs/decisions/0017-meetings-calendar-and-logical-recurrence.md`.
 
 `totalPages`, `totalChapters`, `audioSeconds`, `coverUrl`, `releaseYear`,
 `progress`, and `rating` may be `null` when unset. `authors` is a list of
@@ -245,9 +272,21 @@ No body. Self-leave only.
 
 ### GET /clubs/{clubId}/meetings
 
-Returns `MeetingsResponse`. `403` if the caller is not a member of the club;
-`404` if the club does not exist. Former (`LEFT`/`KICKED`) members with a
-membership row can still read, like the library.
+Query: optional `from=<instant>&to=<instant>` (both ISO-8601 UTC, URL-encoded)
+to select a calendar window; omit both for the default view.
+
+- Without a range: returns `MeetingsResponse` with stored one-off meetings,
+  stored occurrences, and projected occurrences for the next 8 weeks (extended
+  to cover stored future rows).
+- With a range: both `from` and `to` are required together, `to` must be after
+  `from`, the span must not exceed 366 days, and `to` must be within 10 years
+  of now (`400` otherwise). Recurring occurrences are projected logically across
+  the whole window without storing rows, and one-off meetings and stored
+  occurrences are filtered by their effective `startsAt`.
+- `403` if the caller is not a member of the club; `404` if the club does not
+  exist. Former (`LEFT`/`KICKED`) members with a membership row can still read,
+  like the library. A best-effort cleanup removes stored meetings more than 7
+  days past and folds the series rotation anchor forward first.
 
 ### POST /clubs/{clubId}/meetings
 
@@ -270,28 +309,24 @@ Body: `{ "startsAt": "<ISO-8601 UTC instant>", "bookId": "<bookId>" | null }`
 
 - Replaces the schedule and optional link; omitting `bookId` or sending `null`
   unlinks the meeting. Edits never refresh or rewind item activity, including
-  when they add or change a link. Unknown keys/fields are `400`.
+  when they add or change a link. Unknown keys/fields are `400`. Editing a
+  projected series occurrence materializes it; editing a stored occurrence
+  overrides its `startsAt`/`bookId` while keeping its series slot and picker.
+  Clearing a linked book or changing the date does not change the rotation.
+  (The meeting stays the same logical event; any change is stored on its
+  override row.)
 - Canceled meetings cannot be edited (`409`). Unknown meeting or book is `404`;
   non-member/inactive member is `403`; unknown club is `404`; concurrent change
   is `409`. Returns `200` `MeetingsResponse`.
-
-### PUT /clubs/{clubId}/meetings/{meetingId}/skipped
-
-Body: `{ "skipped": true }` or `{ "skipped": false }` (undo skip).
-
-- Skip is reversible; the meeting stays visible with `SKIPPED` state and
-  `ACTIVE` when undone. Does not refresh item activity. Canceled meetings
-  cannot be skipped (`409`). `400` missing/non-boolean flag; `403` non-member or
-  inactive member; `404` unknown club/meeting; `409` concurrent change.
 
 ### POST /clubs/{clubId}/meetings/{meetingId}/cancel
 
 No body.
 
 - Cancels the meeting (`CANCELED` status). Cancel is terminal and idempotent;
-  the meeting stays visible and can no longer be edited, skipped, or given
-  RSVPs (`409`). Does not refresh item activity. `403` non-member or inactive
-  member; `404` unknown club/meeting; `409` concurrent change. Returns `200`
+  the meeting stays visible and can no longer be edited or given RSVPs (`409`).
+  Does not refresh item activity. `403` non-member or inactive member; `404`
+  unknown club/meeting; `409` concurrent change. Returns `200`
   `MeetingsResponse`.
 
 ### PUT /clubs/{clubId}/meetings/{meetingId}/rsvp
@@ -307,3 +342,55 @@ Body: `{ "response": "YES" | "NO" | null }`
   (`409`). Requires an `ACTIVE` membership (`403` otherwise) and records the
   caller's `lastWriteAt`. `404` unknown club/meeting; `409` concurrent change.
   Returns `200` `MeetingsResponse`.
+- For a series occurrence, `NO` is the only way to decline and it skips the
+  caller's picker turn for that occurrence (see the rotation rules under
+  `POST /clubs/{clubId}/series`); clearing the RSVP or changing it to `YES`
+  removes that skip. RSVPing to a projected occurrence materializes it;
+  clearing the RSVP on a projected occurrence is a no-op that stores no row.
+
+### POST /clubs/{clubId}/series
+
+Body: `{ "dayOfWeek": "FRIDAY", "localTime": "19:30", "timeZone": "America/Denver", "rotation": ["<memberId>"]? }`
+
+- Creates a weekly, open-ended recurring series (`series-<uuid>`). `dayOfWeek`
+  is a weekday name; `localTime` is 24h `HH:mm`; `timeZone` is a valid IANA
+  region id. `rotation` is an optional ordered list of unique `ACTIVE` member
+  ids (empty or omitted means no picker; unknown/inactive/blank/duplicate ids
+  are `400`). Unknown JSON keys are `400`.
+- Occurrences are not stored: the response projects upcoming occurrences as
+  `virtual: true` with deterministic ids. Picker rotation: occurrences are
+  processed in order against the rotation queue. A canceled occurrence consumes
+  no one (front of queue stays picker, queue unchanged); otherwise the first
+  member in queue order who has not RSVP'd `NO` to that occurrence is its
+  picker and moves to the back of the queue, while members who RSVP'd `NO`
+  keep their place so their turn is deferred to a later occurrence (rotation
+  A→B→C→D with B's pick: if B and C RSVP `NO`, D picks this week, then B, then
+  C; if B also RSVPs `NO` next week, C picks next week, then B, then A). If
+  every rotation member RSVP'd `NO` (or the rotation is empty), `pickerId` is
+  null, the queue does not advance, and the occurrence stays `ACTIVE`. The
+  series stores its current queue (`rotationOrder`) anchored at
+  `rotationStartSlot` so the next picker is stable as time passes. No item
+  activity is refreshed. Requires an `ACTIVE` membership (`403`); records the
+  caller's `lastWriteAt`. Returns `201` `MeetingsResponse`; `409` on retryable
+  conflict.
+
+### PUT /clubs/{clubId}/series/{seriesId}
+
+Body: `{ "dayOfWeek"?: "...", "localTime"?: "HH:mm", "rotation"?: ["<memberId>"] }`
+
+- Omitted fields stay unchanged; an empty body is `400`.
+- Changing `dayOfWeek`/`localTime` reschedules every stored future occurrence
+  of the series to the new schedule by preserving its week offset from the
+  next occurrence (status, book, RSVPs and rotation queue are kept).
+  Changing `rotation` resets the queue to the new order starting with its
+  first member at the next upcoming occurrence and recomputes future pickers.
+  Past stored occurrences are never rewritten. No item activity is refreshed.
+- `400` invalid fields/rotation; `403` non-member/inactive; `404` unknown
+  club/series; `409` concurrent change. Returns `200` `MeetingsResponse`.
+
+### DELETE /clubs/{clubId}/series/{seriesId}
+
+- Stops the series: deletes the series row and its future stored occurrences
+  and their RSVPs; past occurrences stay until cleaned up. No item activity is
+  refreshed. `403` non-member/inactive; `404` unknown club/series; `409`
+  concurrent change. Returns `200` `MeetingsResponse`.

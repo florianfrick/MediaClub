@@ -437,11 +437,6 @@ export class MediaClubStack extends cdk.Stack {
         id: "UpdateMeeting",
       },
       {
-        method: apigwv2.HttpMethod.PUT,
-        path: "/clubs/{clubId}/meetings/{meetingId}/skipped",
-        id: "SetMeetingSkipped",
-      },
-      {
         method: apigwv2.HttpMethod.POST,
         path: "/clubs/{clubId}/meetings/{meetingId}/cancel",
         id: "CancelMeeting",
@@ -450,6 +445,17 @@ export class MediaClubStack extends cdk.Stack {
         method: apigwv2.HttpMethod.PUT,
         path: "/clubs/{clubId}/meetings/{meetingId}/rsvp",
         id: "SetRsvp",
+      },
+      { method: apigwv2.HttpMethod.POST, path: "/clubs/{clubId}/series", id: "CreateSeries" },
+      {
+        method: apigwv2.HttpMethod.PUT,
+        path: "/clubs/{clubId}/series/{seriesId}",
+        id: "UpdateSeries",
+      },
+      {
+        method: apigwv2.HttpMethod.DELETE,
+        path: "/clubs/{clubId}/series/{seriesId}",
+        id: "DeleteSeries",
       },
     ];
     for (const route of routes) {

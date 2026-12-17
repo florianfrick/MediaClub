@@ -3,6 +3,7 @@ package com.flo.mediaclub.backend
 import com.flo.mediaclub.domain.Invite
 import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.Meeting
+import com.flo.mediaclub.domain.MeetingSeries
 import com.flo.mediaclub.domain.Membership
 import com.flo.mediaclub.domain.MembershipStatus
 import com.flo.mediaclub.domain.Participation
@@ -22,6 +23,7 @@ class InMemoryClubStore : ClubStore {
     private val membershipIndex = mutableMapOf<String, MutableMap<String, Membership>>()
     private val meetings = mutableMapOf<String, MutableMap<String, MeetingRecord>>()
     private val rsvps = mutableMapOf<String, MutableMap<Pair<String, String>, Rsvp>>()
+    private val series = mutableMapOf<String, MutableMap<String, SeriesRecord>>()
 
     private data class ParticipationRow(
         val participation: Participation,
@@ -72,6 +74,8 @@ class InMemoryClubStore : ClubStore {
                     response = response,
                 )
             }.sortedWith(compareBy({ it.meetingId }, { it.memberId })),
+            series = series[clubId].orEmpty().values
+                .sortedWith(compareBy({ it.series.createdAt }, { it.series.id })),
         )
     }
 
@@ -216,6 +220,7 @@ class InMemoryClubStore : ClubStore {
         participations: List<ParticipationRecord>,
         meetings: List<MeetingRecord>,
         rsvps: List<RsvpRecord>,
+        series: List<SeriesRecord>,
     ) {
         synchronized(lock) {
             val clubId = club.id
@@ -225,6 +230,7 @@ class InMemoryClubStore : ClubStore {
             this.rsvps[clubId] = rsvps.associate { record ->
                 (record.meetingId to record.memberId) to record.response
             }.toMutableMap()
+            this.series[clubId] = series.associateBy { it.series.id }.toMutableMap()
             this.bookItems[clubId] = books.associate { book ->
                 val providerId = book.mediaId.substringAfter(':')
                 media[book.mediaId] = MediaRecord(
@@ -338,6 +344,122 @@ class InMemoryClubStore : ClubStore {
                 clubRsvps.remove(key)
             } else {
                 clubRsvps[key] = response
+            }
+        }
+    }
+
+    override fun createSeries(
+        clubId: String,
+        series: MeetingSeries,
+        memberId: String,
+        now: Instant,
+    ) {
+        synchronized(lock) {
+            if (clubId !in clubs) throw MeetingConflictException("Club $clubId not found")
+            val clubSeries = this.series.getOrPut(clubId) { mutableMapOf() }
+            if (series.id in clubSeries) {
+                throw MeetingConflictException("Series ${series.id} already exists")
+            }
+            recordMemberWrite(clubId, memberId, now)
+            clubSeries[series.id] = SeriesRecord(series = series, version = 1)
+        }
+    }
+
+    override fun updateSeries(
+        clubId: String,
+        seriesId: String,
+        expectedVersion: Int,
+        series: MeetingSeries,
+        meetingWrites: List<MeetingWrite>,
+        memberId: String,
+        now: Instant,
+    ) {
+        synchronized(lock) {
+            val clubSeries = this.series[clubId]
+                ?: throw MeetingConflictException("Club $clubId not found")
+            val existing = clubSeries[seriesId]
+                ?: throw MeetingConflictException("Series $seriesId not found")
+            if (existing.version != expectedVersion) {
+                throw MeetingConflictException(
+                    "Expected series version $expectedVersion but found ${existing.version}",
+                )
+            }
+            val clubMeetings = meetings.getOrPut(clubId) { mutableMapOf() }
+            meetingWrites.forEach { write ->
+                val current = clubMeetings[write.meeting.id]
+                if (write.expectedVersion == 0) {
+                    if (current != null) {
+                        throw MeetingConflictException("Meeting ${write.meeting.id} already exists")
+                    }
+                } else {
+                    if (current == null || current.version != write.expectedVersion) {
+                        throw MeetingConflictException("Meeting ${write.meeting.id} version conflict")
+                    }
+                }
+            }
+            recordMemberWrite(clubId, memberId, now)
+            clubSeries[seriesId] = SeriesRecord(series = series, version = expectedVersion + 1)
+            meetingWrites.forEach { write ->
+                clubMeetings[write.meeting.id] = MeetingRecord(
+                    meeting = write.meeting,
+                    version = write.expectedVersion + 1,
+                )
+            }
+        }
+    }
+
+    override fun deleteSeries(
+        clubId: String,
+        seriesId: String,
+        expectedVersion: Int,
+        meetingIds: List<String>,
+        rsvpKeys: List<Pair<String, String>>,
+        memberId: String,
+        now: Instant,
+    ) {
+        synchronized(lock) {
+            val clubSeries = series[clubId]
+                ?: throw MeetingConflictException("Club $clubId not found")
+            val existing = clubSeries[seriesId]
+                ?: throw MeetingConflictException("Series $seriesId not found")
+            if (existing.version != expectedVersion) {
+                throw MeetingConflictException(
+                    "Expected series version $expectedVersion but found ${existing.version}",
+                )
+            }
+            recordMemberWrite(clubId, memberId, now)
+            clubSeries.remove(seriesId)
+            val clubMeetings = meetings[clubId]
+            meetingIds.forEach { clubMeetings?.remove(it) }
+            val clubRsvps = rsvps[clubId]
+            rsvpKeys.forEach { clubRsvps?.remove(it) }
+        }
+    }
+
+    override fun pruneMeetings(
+        clubId: String,
+        meetingIds: List<String>,
+        rsvpKeys: List<Pair<String, String>>,
+        seriesUpdates: List<SeriesUpdate>,
+    ) {
+        synchronized(lock) {
+            val clubSeries = series[clubId]
+            seriesUpdates.forEach { update ->
+                val existing = clubSeries?.get(update.series.id)
+                    ?: throw MeetingConflictException("Series ${update.series.id} not found")
+                if (existing.version != update.expectedVersion) {
+                    throw MeetingConflictException("Series ${update.series.id} version conflict")
+                }
+            }
+            val clubMeetings = meetings[clubId]
+            meetingIds.forEach { clubMeetings?.remove(it) }
+            val clubRsvps = rsvps[clubId]
+            rsvpKeys.forEach { clubRsvps?.remove(it) }
+            seriesUpdates.forEach { update ->
+                clubSeries?.set(
+                    update.series.id,
+                    SeriesRecord(series = update.series, version = update.expectedVersion + 1),
+                )
             }
         }
     }

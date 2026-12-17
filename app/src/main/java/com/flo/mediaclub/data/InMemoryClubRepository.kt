@@ -7,6 +7,8 @@ import com.flo.mediaclub.domain.ActivityWindow
 import com.flo.mediaclub.domain.Completion
 import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.ItemVisibility
+import com.flo.mediaclub.domain.Meeting
+import com.flo.mediaclub.domain.MeetingSeries
 import com.flo.mediaclub.domain.MeetingStatus
 import com.flo.mediaclub.domain.Meetings
 import com.flo.mediaclub.domain.Participation
@@ -14,9 +16,13 @@ import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
 import com.flo.mediaclub.domain.Rating
 import com.flo.mediaclub.domain.Ratings
+import com.flo.mediaclub.domain.Recurrence
 import com.flo.mediaclub.domain.Rsvp
+import com.flo.mediaclub.domain.SeriesOccurrence
+import java.time.DayOfWeek
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalTime
 import java.util.UUID
 
 /**
@@ -35,10 +41,20 @@ class InMemoryClubRepository(
     override var books by mutableStateOf(initialBooks)
         private set
 
-    override var meetings by mutableStateOf(
+    private var storedMeetings by mutableStateOf(
         initialMeetings.sortedWith(compareBy({ it.startsAt }, { it.id })),
     )
-        private set
+
+    private var domainSeries by mutableStateOf<List<MeetingSeries>>(emptyList())
+
+    private var calendarFrom: Instant? = null
+    private var calendarTo: Instant? = null
+
+    override val series: List<ClubSeries>
+        get() = domainSeries.map { it.toClubSeries() }
+
+    override val meetings: List<ClubMeeting>
+        get() = projectedMeetings()
 
     override val isLoading: Boolean
         get() = false
@@ -50,6 +66,11 @@ class InMemoryClubRepository(
         get() = members.first { it.id == currentMemberId }
 
     override fun refresh() = Unit
+
+    override fun loadCalendar(from: Instant, to: Instant) {
+        calendarFrom = from
+        calendarTo = to
+    }
 
     override fun searchBooks(query: String, onResult: (Result<List<BookCandidate>>) -> Unit) {
         val needle = query.trim()
@@ -177,7 +198,8 @@ class InMemoryClubRepository(
             bookId = bookId,
             status = MeetingStatus.ACTIVE,
         )
-        meetings = (meetings + meeting).sortedWith(compareBy({ it.startsAt }, { it.id }))
+        storedMeetings = (storedMeetings + meeting)
+            .sortedWith(compareBy({ it.startsAt }, { it.id }))
         if (linkedBook != null) {
             val refreshed = Meetings.activityOnCreate(bookId, linkedBook.activity, now)
             if (refreshed != null) {
@@ -195,65 +217,273 @@ class InMemoryClubRepository(
         bookId: String?,
         onResult: (Result<Unit>) -> Unit,
     ) {
-        val existing = meetings.firstOrNull { it.id == meetingId }
-        if (existing == null) {
-            onResult(Result.failure(IllegalArgumentException("Meeting not found")))
+        val existing = storedMeetings.firstOrNull { it.id == meetingId }
+        if (existing != null) {
+            if (existing.status == MeetingStatus.CANCELED) {
+                onResult(Result.failure(IllegalStateException("Canceled meetings cannot be edited")))
+                return
+            }
+            if (bookId != null && books.none { it.id == bookId }) {
+                onResult(Result.failure(IllegalArgumentException("Book not found")))
+                return
+            }
+            storedMeetings = storedMeetings.map { meeting ->
+                if (meeting.id == meetingId) {
+                    meeting.copy(startsAt = startsAt, bookId = bookId)
+                } else {
+                    meeting
+                }
+            }.sortedWith(compareBy({ it.startsAt }, { it.id }))
+            onResult(Result.success(Unit))
             return
         }
-        if (existing.status == MeetingStatus.CANCELED) {
-            onResult(Result.failure(IllegalStateException("Canceled meetings cannot be edited")))
-            return
-        }
+        val (series, occurrence) = findVirtualOccurrence(meetingId)
+            ?: run {
+                onResult(Result.failure(IllegalArgumentException("Meeting not found")))
+                return
+            }
         if (bookId != null && books.none { it.id == bookId }) {
             onResult(Result.failure(IllegalArgumentException("Book not found")))
             return
         }
-        meetings = meetings.map { meeting ->
-            if (meeting.id == meetingId) {
-                meeting.copy(startsAt = startsAt, bookId = bookId)
-            } else {
-                meeting
-            }
-        }.sortedWith(compareBy({ it.startsAt }, { it.id }))
+        val materialized = ClubMeeting(
+            id = occurrence.id,
+            startsAt = startsAt,
+            bookId = bookId,
+            status = MeetingStatus.ACTIVE,
+            seriesId = series.id,
+            pickerId = occurrence.pickerId,
+            occurrenceSlot = occurrence.slot,
+        )
+        storedMeetings = (storedMeetings + materialized)
+            .sortedWith(compareBy({ it.startsAt }, { it.id }))
         onResult(Result.success(Unit))
     }
 
-    override fun setMeetingSkipped(meetingId: String, skipped: Boolean) {
-        meetings = meetings.map { meeting ->
-            if (meeting.id != meetingId || meeting.status == MeetingStatus.CANCELED) {
-                meeting
-            } else {
-                meeting.copy(
-                    status = if (skipped) MeetingStatus.SKIPPED else MeetingStatus.ACTIVE,
-                )
-            }
-        }
-    }
-
     override fun cancelMeeting(meetingId: String) {
-        meetings = meetings.map { meeting ->
-            if (meeting.id == meetingId) {
-                meeting.copy(status = MeetingStatus.CANCELED)
-            } else {
-                meeting
+        val existing = storedMeetings.firstOrNull { it.id == meetingId }
+        if (existing != null) {
+            storedMeetings = storedMeetings.map { meeting ->
+                if (meeting.id == meetingId) {
+                    meeting.copy(status = MeetingStatus.CANCELED)
+                } else {
+                    meeting
+                }
             }
+            return
         }
+        val (series, occurrence) = findVirtualOccurrence(meetingId) ?: return
+        val materialized = ClubMeeting(
+            id = occurrence.id,
+            startsAt = occurrence.startsAt,
+            status = MeetingStatus.CANCELED,
+            seriesId = series.id,
+            pickerId = occurrence.pickerId,
+            occurrenceSlot = occurrence.slot,
+        )
+        storedMeetings = (storedMeetings + materialized)
+            .sortedWith(compareBy({ it.startsAt }, { it.id }))
     }
 
     override fun setRsvp(meetingId: String, response: Rsvp?) {
-        meetings = meetings.map { meeting ->
-            if (meeting.id != meetingId) {
-                meeting
-            } else {
-                val rsvps = if (response == null) {
-                    meeting.rsvps - currentMemberId
+        val existing = storedMeetings.firstOrNull { it.id == meetingId }
+        if (existing != null) {
+            storedMeetings = storedMeetings.map { meeting ->
+                if (meeting.id != meetingId) {
+                    meeting
                 } else {
-                    meeting.rsvps + (currentMemberId to response)
+                    val rsvps = if (response == null) {
+                        meeting.rsvps - currentMemberId
+                    } else {
+                        meeting.rsvps + (currentMemberId to response)
+                    }
+                    meeting.copy(rsvps = rsvps)
                 }
-                meeting.copy(rsvps = rsvps)
             }
+            return
+        }
+        val (series, occurrence) = findVirtualOccurrence(meetingId) ?: return
+        // Clearing a response on a projected occurrence changes nothing.
+        if (response == null) return
+        val materialized = ClubMeeting(
+            id = occurrence.id,
+            startsAt = occurrence.startsAt,
+            status = MeetingStatus.ACTIVE,
+            rsvps = mapOf(currentMemberId to response),
+            seriesId = series.id,
+            pickerId = occurrence.pickerId,
+            occurrenceSlot = occurrence.slot,
+        )
+        storedMeetings = (storedMeetings + materialized)
+            .sortedWith(compareBy({ it.startsAt }, { it.id }))
+    }
+
+    override fun createSeries(
+        dayOfWeek: DayOfWeek,
+        localTime: LocalTime,
+        timeZone: String,
+        rotation: List<String>,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        try {
+            val created = Recurrence.create(
+                id = "series-${UUID.randomUUID()}",
+                rawDayOfWeek = dayOfWeek.name,
+                rawLocalTime = localTime.toString(),
+                rawTimeZone = timeZone,
+                rotation = rotation,
+                now = Instant.now(),
+            )
+            domainSeries = domainSeries + created
+            onResult(Result.success(Unit))
+        } catch (e: IllegalArgumentException) {
+            onResult(Result.failure(e))
         }
     }
+
+    override fun updateSeries(
+        seriesId: String,
+        dayOfWeek: DayOfWeek?,
+        localTime: LocalTime?,
+        rotation: List<String>?,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        val existing = domainSeries.firstOrNull { it.id == seriesId }
+        if (existing == null) {
+            onResult(Result.failure(IllegalArgumentException("Series not found")))
+            return
+        }
+        try {
+            val stored = storedMeetings.filter { it.seriesId == seriesId }.map { it.toDomain() }
+            val edit = Recurrence.edit(
+                series = existing,
+                newDayOfWeek = dayOfWeek,
+                newLocalTime = localTime,
+                newRotation = rotation,
+                stored = stored,
+                now = Instant.now(),
+                noRsvps = noRsvpsByMeeting(),
+            )
+            val updates = edit.updatedMeetings.associateBy { it.id }
+            storedMeetings = storedMeetings.map { meeting ->
+                val updated = updates[meeting.id]
+                if (updated == null) {
+                    meeting
+                } else {
+                    meeting.copy(
+                        startsAt = updated.startsAt,
+                        occurrenceSlot = updated.occurrenceSlot,
+                        pickerId = updated.pickerId,
+                        status = updated.status,
+                    )
+                }
+            }.sortedWith(compareBy({ it.startsAt }, { it.id }))
+            domainSeries = domainSeries.map { if (it.id == seriesId) edit.series else it }
+            onResult(Result.success(Unit))
+        } catch (e: IllegalArgumentException) {
+            onResult(Result.failure(e))
+        }
+    }
+
+    override fun deleteSeries(seriesId: String) {
+        val existing = domainSeries.firstOrNull { it.id == seriesId } ?: return
+        val stored = storedMeetings.filter { it.seriesId == seriesId }.map { it.toDomain() }
+        val futureIds = Recurrence.futureStoredIds(existing, stored, Instant.now()).toSet()
+        storedMeetings = storedMeetings.filter { it.id !in futureIds }
+        domainSeries = domainSeries.filter { it.id != seriesId }
+    }
+
+    private fun projectedMeetings(): List<ClubMeeting> {
+        val now = Instant.now()
+        val from = calendarFrom
+        val to = calendarTo
+        val noRsvps = noRsvpsByMeeting()
+        val projectedById = mutableMapOf<String, SeriesOccurrence>()
+        val virtuals = mutableListOf<ClubMeeting>()
+        domainSeries.forEach { series ->
+            val stored = storedMeetings.filter { it.seriesId == series.id }.map { it.toDomain() }
+            val occurrences = if (from != null && to != null) {
+                Recurrence.projectRange(series, stored, now, from, to, noRsvps)
+            } else {
+                Recurrence.project(series, stored, now, noRsvps)
+            }
+            occurrences.forEach { occurrence ->
+                if (occurrence.isVirtual) {
+                    virtuals += ClubMeeting(
+                        id = occurrence.id,
+                        startsAt = occurrence.startsAt,
+                        status = occurrence.status,
+                        seriesId = series.id,
+                        pickerId = occurrence.pickerId,
+                        virtual = true,
+                        occurrenceSlot = occurrence.slot,
+                    )
+                } else {
+                    projectedById[occurrence.id] = occurrence
+                }
+            }
+        }
+        val stored = storedMeetings
+            .filter { meeting ->
+                if (from == null || to == null) {
+                    true
+                } else {
+                    !meeting.startsAt.isBefore(from) && !meeting.startsAt.isAfter(to)
+                }
+            }
+            .map { meeting ->
+                val occurrence = projectedById[meeting.id]
+                meeting.copy(
+                    pickerId = if (occurrence != null) occurrence.pickerId else meeting.pickerId,
+                    status = if (meeting.status == MeetingStatus.CANCELED) {
+                        MeetingStatus.CANCELED
+                    } else {
+                        occurrence?.status ?: meeting.status
+                    },
+                )
+            }
+        return (stored + virtuals).sortedWith(compareBy({ it.startsAt }, { it.id }))
+    }
+
+    private fun findVirtualOccurrence(meetingId: String): Pair<MeetingSeries, SeriesOccurrence>? {
+        val now = Instant.now()
+        val noRsvps = noRsvpsByMeeting()
+        domainSeries.forEach { series ->
+            val slot = Recurrence.occurrenceSlotForId(series, meetingId) ?: return@forEach
+            val stored = storedMeetings.filter { it.seriesId == series.id }.map { it.toDomain() }
+            val occurrence = Recurrence.projectRange(series, stored, now, slot, slot, noRsvps)
+                .firstOrNull { it.id == meetingId && it.isVirtual }
+            if (occurrence != null) return series to occurrence
+        }
+        return null
+    }
+
+    private fun noRsvpsByMeeting(): Map<String, Set<String>> =
+        storedMeetings
+            .associate { meeting ->
+                meeting.id to meeting.rsvps.filterValues { it == Rsvp.NO }.keys
+            }
+            .filterValues { it.isNotEmpty() }
+
+    private fun ClubMeeting.toDomain(): Meeting = Meeting(
+        id = id,
+        startsAt = startsAt,
+        bookId = bookId,
+        status = status,
+        createdAt = Instant.EPOCH,
+        updatedAt = Instant.EPOCH,
+        seriesId = seriesId,
+        occurrenceSlot = occurrenceSlot,
+        pickerId = pickerId,
+    )
+
+    private fun MeetingSeries.toClubSeries(): ClubSeries = ClubSeries(
+        id = id,
+        dayOfWeek = dayOfWeek,
+        localTime = localTime,
+        timeZone = timeZone.id,
+        rotation = rotation,
+    )
 
     private fun updateCurrentMember(
         bookId: String,

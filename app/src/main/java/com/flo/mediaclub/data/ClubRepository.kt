@@ -3,7 +3,9 @@ package com.flo.mediaclub.data
 import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.Rating
 import com.flo.mediaclub.domain.Rsvp
+import java.time.DayOfWeek
 import java.time.Instant
+import java.time.LocalTime
 
 /**
  * Club data boundary used by the screens. The app uses [HttpClubRepository];
@@ -14,6 +16,7 @@ interface ClubRepository {
     val members: List<Member>
     val books: List<ClubBook>
     val meetings: List<ClubMeeting>
+    val series: List<ClubSeries>
     val currentMember: Member
     val isLoading: Boolean
     val errorMessage: String?
@@ -49,6 +52,9 @@ interface ClubRepository {
     /** Leaves this club; the member's data is retained and can be rejoined. */
     fun leaveClub(onResult: (Result<Unit>) -> Unit)
 
+    /** Loads meetings and projected series occurrences whose time falls in [from]..[to]. */
+    fun loadCalendar(from: Instant, to: Instant)
+
     /** Schedules a one-off meeting, optionally linked to a book. */
     fun createMeeting(
         startsAt: Instant,
@@ -64,12 +70,30 @@ interface ClubRepository {
         onResult: (Result<Unit>) -> Unit,
     )
 
-    /** Skips or un-skips a meeting; the meeting stays visible with skipped state. */
-    fun setMeetingSkipped(meetingId: String, skipped: Boolean)
-
     /** Cancels a meeting (terminal). */
     fun cancelMeeting(meetingId: String)
 
     /** Sets, changes, or clears the caller's own RSVP; null means no response. */
     fun setRsvp(meetingId: String, response: Rsvp?)
+
+    /** Creates a weekly open-ended series with an optional ordered picker rotation. */
+    fun createSeries(
+        dayOfWeek: DayOfWeek,
+        localTime: LocalTime,
+        timeZone: String,
+        rotation: List<String>,
+        onResult: (Result<Unit>) -> Unit,
+    )
+
+    /** Changes the schedule and/or rotation of a series; omitted fields stay unchanged. */
+    fun updateSeries(
+        seriesId: String,
+        dayOfWeek: DayOfWeek?,
+        localTime: LocalTime?,
+        rotation: List<String>?,
+        onResult: (Result<Unit>) -> Unit,
+    )
+
+    /** Stops a series and removes its future occurrences. */
+    fun deleteSeries(seriesId: String)
 }

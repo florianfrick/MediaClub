@@ -194,7 +194,7 @@ class MeetingApiTest {
     }
 
     @Test
-    fun `skip is reversible and cancel is terminal`() {
+    fun `cancel is terminal and keeps the meeting visible`() {
         val created = decodeMeetings(
             api.send(
                 ApiRequest(
@@ -206,33 +206,6 @@ class MeetingApiTest {
             ),
         ).meetings.single()
 
-        clock.now = start.plus(Duration.ofHours(1))
-        val skipped = api.send(
-            ApiRequest(
-                "PUT",
-                "/clubs/book-club/meetings/${created.id}/skipped",
-                headers("maya"),
-                """{"skipped":true}""",
-            ),
-        )
-        assertEquals(200, skipped.status)
-        val skippedMeeting = decodeMeetings(skipped).meetings.single()
-        assertEquals("SKIPPED", skippedMeeting.status)
-        assertEquals("book-1", skippedMeeting.bookId)
-        assertEquals(clock.now.toString(), skippedMeeting.updatedAt)
-
-        clock.now = start.plus(Duration.ofHours(2))
-        val undone = api.send(
-            ApiRequest(
-                "PUT",
-                "/clubs/book-club/meetings/${created.id}/skipped",
-                headers("maya"),
-                """{"skipped":false}""",
-            ),
-        )
-        assertEquals(200, undone.status)
-        assertEquals("ACTIVE", decodeMeetings(undone).meetings.single().status)
-
         clock.now = start.plus(Duration.ofHours(3))
         val canceled = api.send(
             ApiRequest("POST", "/clubs/book-club/meetings/${created.id}/cancel", headers("sam")),
@@ -240,6 +213,7 @@ class MeetingApiTest {
         assertEquals(200, canceled.status)
         val canceledMeeting = decodeMeetings(canceled).meetings.single()
         assertEquals("CANCELED", canceledMeeting.status)
+        assertEquals("book-1", canceledMeeting.bookId)
         assertEquals(clock.now.toString(), canceledMeeting.updatedAt)
         assertEquals(
             clock.now,
@@ -261,17 +235,6 @@ class MeetingApiTest {
                     "/clubs/book-club/meetings/${created.id}",
                     headers("alex"),
                     """{"startsAt":"2026-04-02T18:00:00Z"}""",
-                ),
-            ).status,
-        )
-        assertEquals(
-            409,
-            api.send(
-                ApiRequest(
-                    "PUT",
-                    "/clubs/book-club/meetings/${created.id}/skipped",
-                    headers("alex"),
-                    """{"skipped":false}""",
                 ),
             ).status,
         )
@@ -550,13 +513,14 @@ class MeetingApiTest {
                 ),
             ).status,
         )
+        // The old meeting skip route is gone; RSVP NO is the way to decline.
         assertEquals(
-            403,
+            404,
             api.send(
                 ApiRequest(
                     "PUT",
                     "/clubs/book-club/meetings/${created.id}/skipped",
-                    headers("maya"),
+                    headers("alex"),
                     """{"skipped":true}""",
                 ),
             ).status,

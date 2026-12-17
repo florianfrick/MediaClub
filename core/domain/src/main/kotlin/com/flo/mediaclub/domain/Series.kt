@@ -1,0 +1,511 @@
+package com.flo.mediaclub.domain
+
+import java.time.DayOfWeek
+import java.time.Duration
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
+import java.time.format.ResolverStyle
+import java.time.temporal.TemporalAdjusters
+
+/**
+ * A club-owned recurring meeting series: weekly, open-ended, at a local
+ * wall-clock day and time in an IANA timezone. [rotation] is the ordered list
+ * of member ids whose turn it is to pick the media; empty means no picker.
+ *
+ * Occurrences are logical: only occurrences a member changed (RSVP, linked
+ * media, date, cancel) have stored [Meeting] rows. [rotationOrder] is the
+ * current rotation queue, a permutation of [rotation] starting with the member
+ * whose turn is next at [rotationStartSlot]. Each non-canceled occurrence
+ * consumes its picker and moves them to the back of the queue; members who
+ * responded NO to the occurrence stay in place so their turn is deferred to a
+ * later occurrence.
+ */
+data class MeetingSeries(
+    val id: String,
+    val dayOfWeek: DayOfWeek,
+    val localTime: LocalTime,
+    val timeZone: ZoneId,
+    val rotation: List<String>,
+    val rotationOrder: List<String>,
+    val rotationStartSlot: Instant,
+    val createdAt: Instant,
+    val updatedAt: Instant = createdAt,
+)
+
+/**
+ * One projected occurrence of a series. [stored] is null for a virtual
+ * occurrence that has no database row yet; otherwise it is the materialized
+ * override row (which may have a different startsAt, book, or status).
+ */
+data class SeriesOccurrence(
+    val slot: Instant,
+    val id: String,
+    val startsAt: Instant,
+    val pickerId: String?,
+    val stored: Meeting? = null,
+    val status: MeetingStatus = MeetingStatus.ACTIVE,
+) {
+    val isVirtual: Boolean get() = stored == null
+}
+
+/** Result of editing a series: the updated series plus stored rows that changed. */
+data class SeriesEdit(
+    val series: MeetingSeries,
+    val updatedMeetings: List<Meeting>,
+)
+
+/** Rules for weekly recurring series, logical occurrence projection, and picker rotation. */
+object Recurrence {
+    /** Upcoming occurrences projected by default (when no calendar range is requested). */
+    const val PROJECTION_DAYS = 56L
+
+    private val TIME_FORMAT: DateTimeFormatter =
+        DateTimeFormatter.ofPattern("HH:mm").withResolverStyle(ResolverStyle.STRICT)
+
+    private const val WEEK_SECONDS = 7L * 24L * 60L * 60L
+
+    fun parseDayOfWeek(raw: String?): DayOfWeek {
+        val value = raw?.trim().orEmpty()
+        require(value.isNotEmpty()) { "dayOfWeek is required" }
+        return try {
+            DayOfWeek.valueOf(value)
+        } catch (e: IllegalArgumentException) {
+            throw IllegalArgumentException("dayOfWeek must be MONDAY..SUNDAY")
+        }
+    }
+
+    fun parseLocalTime(raw: String?): LocalTime {
+        val value = raw?.trim().orEmpty()
+        require(value.isNotEmpty()) { "localTime is required" }
+        return try {
+            LocalTime.parse(value, TIME_FORMAT)
+        } catch (e: DateTimeParseException) {
+            throw IllegalArgumentException("localTime must be HH:mm")
+        }
+    }
+
+    /** Requires a named IANA region timezone such as `America/Denver`. */
+    fun parseTimeZone(raw: String?): ZoneId {
+        val value = raw?.trim().orEmpty()
+        require(value.isNotEmpty()) { "timeZone is required" }
+        require(value in ZoneId.getAvailableZoneIds()) {
+            "timeZone must be a valid IANA timezone"
+        }
+        return ZoneId.of(value)
+    }
+
+    /** Trims, rejects blanks, and rejects duplicates; an empty list is allowed (no picker). */
+    fun normalizeRotation(raw: List<String>?): List<String> {
+        val result = raw.orEmpty().map { it.trim() }
+        require(result.none { it.isEmpty() }) { "rotation entries must not be blank" }
+        require(result.size == result.toSet().size) { "rotation entries must be unique" }
+        return result
+    }
+
+    fun create(
+        id: String,
+        rawDayOfWeek: String?,
+        rawLocalTime: String?,
+        rawTimeZone: String?,
+        rotation: List<String>?,
+        now: Instant,
+    ): MeetingSeries {
+        require(id.isNotBlank()) { "Series id is required" }
+        val day = parseDayOfWeek(rawDayOfWeek)
+        val time = parseLocalTime(rawLocalTime)
+        val zone = parseTimeZone(rawTimeZone)
+        val normalizedRotation = normalizeRotation(rotation)
+        val first = firstOccurrenceAfter(day, time, zone, now)
+        return MeetingSeries(
+            id = id,
+            dayOfWeek = day,
+            localTime = time,
+            timeZone = zone,
+            rotation = normalizedRotation,
+            rotationOrder = normalizedRotation,
+            rotationStartSlot = first,
+            createdAt = now,
+            updatedAt = now,
+        )
+    }
+
+    /** First occurrence of the schedule strictly after [after]. */
+    fun firstOccurrenceAfter(
+        dayOfWeek: DayOfWeek,
+        localTime: LocalTime,
+        timeZone: ZoneId,
+        after: Instant,
+    ): Instant {
+        val localDate = after.atZone(timeZone).toLocalDate()
+        var date = localDate.with(TemporalAdjusters.nextOrSame(dayOfWeek))
+        var candidate = ZonedDateTime.of(date, localTime, timeZone).toInstant()
+        if (!candidate.isAfter(after)) {
+            date = date.plusWeeks(1)
+            candidate = ZonedDateTime.of(date, localTime, timeZone).toInstant()
+        }
+        return candidate
+    }
+
+    fun firstOccurrenceAfter(series: MeetingSeries, after: Instant): Instant =
+        firstOccurrenceAfter(series.dayOfWeek, series.localTime, series.timeZone, after)
+
+    /** Next weekly occurrence after a series slot. */
+    fun nextSlot(series: MeetingSeries, slot: Instant): Instant =
+        firstOccurrenceAfter(series, slot)
+
+    /** Deterministic meeting id for a projected occurrence: `meeting-<seriesUuid>-<yyyyMMdd>`. */
+    fun occurrenceId(seriesId: String, slot: Instant, timeZone: ZoneId): String {
+        val date = slot.atZone(timeZone).toLocalDate()
+        return "meeting-${seriesId.removePrefix("series-")}-${date.format(DateTimeFormatter.BASIC_ISO_DATE)}"
+    }
+
+    /**
+     * Resolves a projected occurrence id back to its series slot, or null when
+     * [meetingId] does not belong to [series] or is not on its weekly grid.
+     */
+    fun occurrenceSlotForId(series: MeetingSeries, meetingId: String): Instant? {
+        val prefix = "meeting-${series.id.removePrefix("series-")}-"
+        if (!meetingId.startsWith(prefix)) return null
+        val datePart = meetingId.removePrefix(prefix)
+        if (datePart.length != 8 || datePart.any { !it.isDigit() }) return null
+        val date = try {
+            LocalDate.parse(datePart, DateTimeFormatter.BASIC_ISO_DATE)
+        } catch (e: DateTimeParseException) {
+            return null
+        }
+        if (date.dayOfWeek != series.dayOfWeek) return null
+        val slot = ZonedDateTime.of(date, series.localTime, series.timeZone).toInstant()
+        return slot.takeIf { occurrenceId(series.id, slot, series.timeZone) == meetingId }
+    }
+
+    private data class Step(val picker: String?, val nextOrder: List<String>)
+
+    /**
+     * One occurrence step over the rotation queue. A canceled occurrence
+     * consumes no one (front stays picker, queue unchanged). Otherwise the
+     * first member in queue order who did not respond NO to this occurrence is
+     * the picker and moves to the back of the queue; members who responded NO
+     * stay in place so their turn is deferred to the next occurrence. If
+     * everyone responded NO, there is no picker and the queue does not advance.
+     */
+    private fun step(order: List<String>, row: Meeting?, noMembers: Set<String>): Step {
+        if (row != null && row.status == MeetingStatus.CANCELED) {
+            return Step(order.firstOrNull(), order)
+        }
+        if (order.isEmpty()) return Step(null, order)
+        val unavailable = if (row == null) emptySet() else noMembers
+        val index = order.indexOfFirst { it !in unavailable }
+        if (index < 0) return Step(null, order)
+        val picker = order[index]
+        val next = order.toMutableList()
+        next.removeAt(index)
+        next.add(picker)
+        return Step(picker, next)
+    }
+
+    /** Falls back to the configured rotation if a stored queue is not a permutation of it. */
+    private fun effectiveOrder(series: MeetingSeries): List<String> {
+        val order = series.rotationOrder
+        return if (order.size == series.rotation.size && order.toSet() == series.rotation.toSet()) {
+            order
+        } else {
+            series.rotation
+        }
+    }
+
+    private fun noMembersFor(noRsvps: Map<String, Set<String>>, row: Meeting?): Set<String> =
+        if (row == null) emptySet() else noRsvps[row.id].orEmpty()
+
+    private fun occurrenceFor(
+        series: MeetingSeries,
+        slot: Instant,
+        row: Meeting?,
+        picker: String?,
+    ): SeriesOccurrence {
+        val status = if (row?.status == MeetingStatus.CANCELED) {
+            MeetingStatus.CANCELED
+        } else {
+            MeetingStatus.ACTIVE
+        }
+        return if (row != null) {
+            SeriesOccurrence(
+                slot = slot,
+                id = row.id,
+                startsAt = row.startsAt,
+                pickerId = picker,
+                stored = row,
+                status = status,
+            )
+        } else {
+            SeriesOccurrence(
+                slot = slot,
+                id = occurrenceId(series.id, slot, series.timeZone),
+                startsAt = slot,
+                pickerId = picker,
+                status = status,
+            )
+        }
+    }
+
+    /**
+     * Rolls the rotation anchor and queue forward to the first occurrence
+     * strictly after [now], folding in the outcomes of passed occurrences
+     * (canceled occurrences and RSVP NO responses), and returns the normalized
+     * series. Pure: updatedAt is preserved.
+     */
+    fun normalizeAt(
+        series: MeetingSeries,
+        stored: List<Meeting>,
+        now: Instant,
+        noRsvps: Map<String, Set<String>> = emptyMap(),
+    ): MeetingSeries {
+        val rowsBySlot = storedBySlot(series, stored)
+        val target = firstOccurrenceAfter(series, now)
+        var slot = series.rotationStartSlot
+        var order = effectiveOrder(series)
+        while (slot.isBefore(target)) {
+            val row = rowsBySlot[slot]
+            order = step(order, row, noMembersFor(noRsvps, row)).nextOrder
+            slot = nextSlot(series, slot)
+        }
+        return series.copy(
+            // `slot` equals target after rolling from an older anchor, or stays
+            // ahead of target when the anchor was already set further in the future.
+            rotationStartSlot = slot,
+            rotationOrder = order,
+        )
+    }
+
+    /**
+     * Projects upcoming occurrences from [now] through the horizon (next 8
+     * weeks, extended to cover any stored future occurrence), merging stored
+     * override rows with virtual occurrences. [noRsvps] maps a stored meeting
+     * id to the member ids who responded NO to it; those members are skipped
+     * by the picker rotation for that occurrence. Result is sorted by startsAt
+     * then id.
+     */
+    fun project(
+        series: MeetingSeries,
+        stored: List<Meeting>,
+        now: Instant,
+        noRsvps: Map<String, Set<String>> = emptyMap(),
+        horizonDays: Long = PROJECTION_DAYS,
+    ): List<SeriesOccurrence> {
+        val normalized = normalizeAt(series, stored, now, noRsvps)
+        val rowsBySlot = storedBySlot(series, stored)
+        val horizonEnd = now.plus(Duration.ofDays(horizonDays))
+        val maxStoredSlot = rowsBySlot.keys
+            .filter { !it.isBefore(normalized.rotationStartSlot) }
+            .maxOrNull()
+        val end = if (maxStoredSlot != null && maxStoredSlot.isAfter(horizonEnd)) {
+            maxStoredSlot
+        } else {
+            horizonEnd
+        }
+
+        var slot = normalized.rotationStartSlot
+        var order = effectiveOrder(normalized)
+        val result = mutableListOf<SeriesOccurrence>()
+        val matched = mutableSetOf<String>()
+        while (!slot.isAfter(end)) {
+            val row = rowsBySlot[slot]
+            val stepped = step(order, row, noMembersFor(noRsvps, row))
+            if (row != null) matched += row.id
+            result += occurrenceFor(series, slot, row, stepped.picker)
+            order = stepped.nextOrder
+            slot = nextSlot(series, slot)
+        }
+        // Defensive: keep any stored future occurrence whose slot was not on the grid.
+        rowsBySlot.values
+            .filter { it.id !in matched && it.occurrenceSlot!!.isAfter(now) }
+            .forEach { row ->
+                result += SeriesOccurrence(
+                    slot = row.occurrenceSlot!!,
+                    id = row.id,
+                    startsAt = row.startsAt,
+                    pickerId = row.pickerId,
+                    stored = row,
+                    status = if (row.status == MeetingStatus.CANCELED) {
+                        MeetingStatus.CANCELED
+                    } else {
+                        MeetingStatus.ACTIVE
+                    },
+                )
+            }
+        return result.sortedWith(compareBy({ it.startsAt }, { it.id }))
+    }
+
+    /**
+     * Projects occurrences whose effective [SeriesOccurrence.startsAt] falls
+     * within [from]..[to] (inclusive). The rotation queue is folded from the
+     * next upcoming occurrence forward so occurrences arbitrarily far in the
+     * future keep the correct picker without storing any rows. Stored override
+     * rows (including recent past ones) in the range are included.
+     */
+    fun projectRange(
+        series: MeetingSeries,
+        stored: List<Meeting>,
+        now: Instant,
+        from: Instant,
+        to: Instant,
+        noRsvps: Map<String, Set<String>> = emptyMap(),
+    ): List<SeriesOccurrence> {
+        require(!to.isBefore(from)) { "to must not be before from" }
+        val normalized = normalizeAt(series, stored, now, noRsvps)
+        val rowsBySlot = storedBySlot(series, stored)
+        val result = mutableListOf<SeriesOccurrence>()
+        val matched = mutableSetOf<String>()
+        var slot = normalized.rotationStartSlot
+        var order = effectiveOrder(normalized)
+        while (!slot.isAfter(to)) {
+            val row = rowsBySlot[slot]
+            val stepped = step(order, row, noMembersFor(noRsvps, row))
+            if (row != null) matched += row.id
+            val occurrence = occurrenceFor(series, slot, row, stepped.picker)
+            if (!occurrence.startsAt.isBefore(from) && !occurrence.startsAt.isAfter(to)) {
+                result += occurrence
+            }
+            order = stepped.nextOrder
+            slot = nextSlot(series, slot)
+        }
+        rowsBySlot.values
+            .filter { it.id !in matched && !it.startsAt.isBefore(from) && !it.startsAt.isAfter(to) }
+            .forEach { row ->
+                result += SeriesOccurrence(
+                    slot = row.occurrenceSlot!!,
+                    id = row.id,
+                    startsAt = row.startsAt,
+                    pickerId = row.pickerId,
+                    stored = row,
+                    status = if (row.status == MeetingStatus.CANCELED) {
+                        MeetingStatus.CANCELED
+                    } else {
+                        MeetingStatus.ACTIVE
+                    },
+                )
+            }
+        return result.sortedWith(compareBy({ it.startsAt }, { it.id }))
+    }
+
+    /**
+     * Applies optional schedule and rotation changes.
+     *
+     * - A changed day/time reschedules stored future occurrences by preserving
+     *   each one's week offset from the next occurrence; the next picker (and
+     *   rotation queue) is kept.
+     * - A changed rotation resets the order to start with the first member at
+     *   the next upcoming occurrence.
+     * - Picker ids of stored future occurrences are recomputed and returned as
+     *   updates when they differ.
+     */
+    fun edit(
+        series: MeetingSeries,
+        newDayOfWeek: DayOfWeek?,
+        newLocalTime: LocalTime?,
+        newRotation: List<String>?,
+        stored: List<Meeting>,
+        now: Instant,
+        noRsvps: Map<String, Set<String>> = emptyMap(),
+    ): SeriesEdit {
+        var updated = series
+        val changed = mutableMapOf<String, Meeting>()
+        val storedForSeries = stored.filter {
+            it.seriesId == series.id && it.occurrenceSlot != null
+        }
+
+        val targetDay = newDayOfWeek ?: series.dayOfWeek
+        val targetTime = newLocalTime ?: series.localTime
+        if (targetDay != series.dayOfWeek || targetTime != series.localTime) {
+            val oldFirst = firstOccurrenceAfter(series, now)
+            val nextOrder = effectiveOrder(normalizeAt(series, storedForSeries, now, noRsvps))
+            var rescheduled = series.copy(
+                dayOfWeek = targetDay,
+                localTime = targetTime,
+                updatedAt = now,
+            )
+            val newFirst = firstOccurrenceAfter(rescheduled, now)
+            rescheduled = rescheduled.copy(
+                rotationStartSlot = newFirst,
+                rotationOrder = nextOrder,
+            )
+            storedForSeries
+                .filter { !it.occurrenceSlot!!.isBefore(oldFirst) }
+                .forEach { row ->
+                    val weeks = Math.round(
+                        Duration.between(oldFirst, row.occurrenceSlot).toSeconds() / WEEK_SECONDS.toDouble(),
+                    )
+                    val newSlot = addWeeks(rescheduled, newFirst, weeks)
+                    changed[row.id] = row.copy(
+                        occurrenceSlot = newSlot,
+                        startsAt = newSlot,
+                        updatedAt = now,
+                    )
+                }
+            updated = rescheduled
+        }
+
+        val normalizedRotation = newRotation?.let(::normalizeRotation)
+        if (normalizedRotation != null && normalizedRotation != updated.rotation) {
+            updated = updated.copy(
+                rotation = normalizedRotation,
+                rotationOrder = normalizedRotation,
+                rotationStartSlot = firstOccurrenceAfter(updated, now),
+                updatedAt = now,
+            )
+        }
+
+        val merged = stored.map { changed[it.id] ?: it }
+        project(updated, merged, now, noRsvps).forEach { occurrence ->
+            val row = occurrence.stored ?: return@forEach
+            if (row.pickerId != occurrence.pickerId || row.status != occurrence.status) {
+                changed[row.id] = row.copy(
+                    pickerId = occurrence.pickerId,
+                    status = occurrence.status,
+                    updatedAt = now,
+                )
+            }
+        }
+        return SeriesEdit(series = updated, updatedMeetings = changed.values.toList())
+    }
+
+    /** Ids of stored future occurrences that a series deletion removes. */
+    fun futureStoredIds(series: MeetingSeries, stored: List<Meeting>, now: Instant): List<String> {
+        val first = firstOccurrenceAfter(series, now)
+        return stored
+            .filter {
+                it.seriesId == series.id &&
+                    it.occurrenceSlot != null &&
+                    !it.occurrenceSlot.isBefore(first)
+            }
+            .map { it.id }
+    }
+
+    /** Builds the materialized row for a projected occurrence. */
+    fun materialize(occurrence: SeriesOccurrence, series: MeetingSeries, now: Instant): Meeting =
+        Meeting(
+            id = occurrence.id,
+            startsAt = occurrence.startsAt,
+            bookId = null,
+            status = MeetingStatus.ACTIVE,
+            createdAt = now,
+            updatedAt = now,
+            seriesId = series.id,
+            occurrenceSlot = occurrence.slot,
+            pickerId = occurrence.pickerId,
+        )
+
+    private fun storedBySlot(series: MeetingSeries, stored: List<Meeting>): Map<Instant, Meeting> =
+        stored
+            .filter { it.seriesId == series.id && it.occurrenceSlot != null }
+            .associateBy { it.occurrenceSlot!! }
+
+    private fun addWeeks(series: MeetingSeries, firstSlot: Instant, weeks: Long): Instant {
+        val date = firstSlot.atZone(series.timeZone).toLocalDate().plusWeeks(weeks)
+        return ZonedDateTime.of(date, series.localTime, series.timeZone).toInstant()
+    }
+}

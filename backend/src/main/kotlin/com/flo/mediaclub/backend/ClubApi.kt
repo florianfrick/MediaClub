@@ -7,6 +7,8 @@ import com.flo.mediaclub.domain.Invites
 import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.ItemVisibility
 import com.flo.mediaclub.domain.Meeting
+import com.flo.mediaclub.domain.MeetingSeries
+import com.flo.mediaclub.domain.MeetingStatus
 import com.flo.mediaclub.domain.Meetings
 import com.flo.mediaclub.domain.MemberNames
 import com.flo.mediaclub.domain.MembershipRules
@@ -16,8 +18,10 @@ import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
 import com.flo.mediaclub.domain.Rating
 import com.flo.mediaclub.domain.Ratings
+import com.flo.mediaclub.domain.Recurrence
 import com.flo.mediaclub.domain.Rsvp
 import com.flo.mediaclub.domain.Rsvps
+import com.flo.mediaclub.domain.SeriesOccurrence
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -28,7 +32,9 @@ import kotlinx.serialization.json.jsonObject
 import java.net.URLDecoder
 import java.security.SecureRandom
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
+import java.time.format.DateTimeParseException
 import java.util.UUID
 
 /**
@@ -119,7 +125,19 @@ class ClubApi(
             is Route.JoinClub -> joinClub(request, userId)
             is Route.LeaveClub -> leaveClub(route.clubId, userId)
             is Route.ListMeetings -> withClub(route.clubId, userId) { records ->
-                ok(encodeMeetings(records, userId))
+                val now = Instant.now(clock)
+                val range = parseMeetingRange(parseQuery(request.rawQuery), now)
+                if (range is MeetingRangeResult.Invalid) {
+                    return@withClub error(400, range.message)
+                }
+                val pruned = prunePastMeetings(records, now)
+                ok(
+                    encodeMeetings(
+                        pruned,
+                        userId,
+                        (range as? MeetingRangeResult.Valid)?.range,
+                    ),
+                )
             }
             is Route.CreateMeeting -> withActiveMember(route.clubId, userId) { records ->
                 createMeeting(request, records, userId)
@@ -127,14 +145,20 @@ class ClubApi(
             is Route.UpdateMeeting -> withActiveMember(route.clubId, userId) { records ->
                 updateMeeting(request, records, route.meetingId, userId)
             }
-            is Route.SetMeetingSkipped -> withActiveMember(route.clubId, userId) { records ->
-                setMeetingSkipped(request, records, route.meetingId, userId)
-            }
             is Route.CancelMeeting -> withActiveMember(route.clubId, userId) { records ->
                 cancelMeeting(records, route.meetingId, userId)
             }
             is Route.SetRsvp -> withActiveMember(route.clubId, userId) { records ->
                 setRsvp(request, records, route.meetingId, userId)
+            }
+            is Route.CreateSeries -> withActiveMember(route.clubId, userId) { records ->
+                createSeries(request, records, userId)
+            }
+            is Route.UpdateSeries -> withActiveMember(route.clubId, userId) { records ->
+                updateSeries(request, records, route.seriesId, userId)
+            }
+            is Route.DeleteSeries -> withActiveMember(route.clubId, userId) { records ->
+                deleteSeries(records, route.seriesId, userId)
             }
         }
     }
@@ -415,6 +439,44 @@ class ClubApi(
             raw
         }
 
+    private sealed interface MeetingRangeResult {
+        data object None : MeetingRangeResult
+        data class Valid(val range: MeetingRange) : MeetingRangeResult
+        data class Invalid(val message: String) : MeetingRangeResult
+    }
+
+    private data class MeetingRange(val from: Instant, val to: Instant)
+
+    /** Parses optional `from`/`to` calendar-window query parameters for meeting listings. */
+    private fun parseMeetingRange(query: Map<String, String>, now: Instant): MeetingRangeResult {
+        val rawFrom = query["from"]
+        val rawTo = query["to"]
+        if (rawFrom == null && rawTo == null) return MeetingRangeResult.None
+        if (rawFrom.isNullOrBlank() || rawTo.isNullOrBlank()) {
+            return MeetingRangeResult.Invalid("from and to are both required")
+        }
+        val from = try {
+            Instant.parse(rawFrom.trim())
+        } catch (e: DateTimeParseException) {
+            return MeetingRangeResult.Invalid("from must be an ISO-8601 UTC timestamp")
+        }
+        val to = try {
+            Instant.parse(rawTo.trim())
+        } catch (e: DateTimeParseException) {
+            return MeetingRangeResult.Invalid("to must be an ISO-8601 UTC timestamp")
+        }
+        if (!to.isAfter(from)) {
+            return MeetingRangeResult.Invalid("to must be after from")
+        }
+        if (Duration.between(from, to) > MAX_MEETING_RANGE) {
+            return MeetingRangeResult.Invalid("Meeting range must not exceed 366 days")
+        }
+        if (to.isAfter(now.plus(MAX_MEETING_LOOKAHEAD))) {
+            return MeetingRangeResult.Invalid("Meeting range must end within 10 years")
+        }
+        return MeetingRangeResult.Valid(MeetingRange(from, to))
+    }
+
     private fun addBook(request: ApiRequest, records: ClubRecords, userId: String): ApiResponse {
         val body = request.body?.takeIf { it.isNotBlank() } ?: return error(400, "Request body is required")
         val payload = try {
@@ -692,12 +754,30 @@ class ClubApi(
         } catch (e: SerializationException) {
             return error(400, "Invalid meeting payload")
         }
+        val now = Instant.now(clock)
         val record = records.meetings.firstOrNull { it.meeting.id == meetingId }
-            ?: return error(404, "Meeting not found")
+        if (record == null) {
+            val (series, occurrence) = findVirtualOccurrence(records, meetingId, now)
+                ?: return error(404, "Meeting not found")
+            val template = Recurrence.materialize(occurrence, series, now)
+            val updated = try {
+                Meetings.edit(template, payload.startsAt, payload.bookId, now)
+            } catch (e: IllegalArgumentException) {
+                return error(400, e.message ?: "Invalid meeting")
+            }
+            if (updated.bookId != null && records.books.none { it.id == updated.bookId }) {
+                return error(404, "Book not found")
+            }
+            return try {
+                store.createMeeting(records.club.id, updated, linkedBookActivity = null, userId, now)
+                ok(encodeMeetings(loadClubOrThrow(records.club.id), userId))
+            } catch (e: MeetingConflictException) {
+                error(409, "Meeting changed concurrently; reload and retry")
+            }
+        }
         if (!Meetings.isWritable(record.meeting)) {
             return error(409, "Canceled meetings cannot be edited")
         }
-        val now = Instant.now(clock)
         val updated = try {
             Meetings.edit(record.meeting, payload.startsAt, payload.bookId, now)
         } catch (e: IllegalArgumentException) {
@@ -706,34 +786,14 @@ class ClubApi(
         if (updated.bookId != null && records.books.none { it.id == updated.bookId }) {
             return error(404, "Book not found")
         }
-        return writeMeeting(records, meetingId, record.version, updated, userId, now)
-    }
-
-    private fun setMeetingSkipped(
-        request: ApiRequest,
-        records: ClubRecords,
-        meetingId: String,
-        userId: String,
-    ): ApiResponse {
-        val body = request.body?.takeIf { it.isNotBlank() } ?: return error(400, "Request body is required")
-        val payload = try {
-            json.decodeFromString(SkippedRequest.serializer(), body)
-        } catch (e: SerializationException) {
-            return error(400, "Invalid skipped payload")
-        }
-        val skipped = payload.skipped ?: return error(400, "Skipped flag is required")
-        val record = records.meetings.firstOrNull { it.meeting.id == meetingId }
-            ?: return error(404, "Meeting not found")
-        if (!Meetings.isWritable(record.meeting)) {
-            return error(409, "Canceled meetings cannot be skipped")
-        }
-        val now = Instant.now(clock)
-        val updated = try {
-            Meetings.setSkipped(record.meeting, skipped, now)
-        } catch (e: IllegalArgumentException) {
-            return error(409, e.message ?: "Meeting cannot be skipped")
-        }
-        return writeMeeting(records, meetingId, record.version, updated, userId, now)
+        return writeMeeting(
+            records,
+            meetingId,
+            record.version,
+            withCurrentOccurrenceState(records, updated, now),
+            userId,
+            now,
+        )
     }
 
     private fun cancelMeeting(
@@ -741,12 +801,66 @@ class ClubApi(
         meetingId: String,
         userId: String,
     ): ApiResponse {
-        val record = records.meetings.firstOrNull { it.meeting.id == meetingId }
-            ?: return error(404, "Meeting not found")
         val now = Instant.now(clock)
-        val updated = Meetings.cancel(record.meeting, now)
+        val record = records.meetings.firstOrNull { it.meeting.id == meetingId }
+        if (record == null) {
+            val (series, occurrence) = findVirtualOccurrence(records, meetingId, now)
+                ?: return error(404, "Meeting not found")
+            val template = Recurrence.materialize(occurrence, series, now)
+            val canceled = Meetings.cancel(template, now)
+            return try {
+                store.createMeeting(records.club.id, canceled, linkedBookActivity = null, userId, now)
+                ok(encodeMeetings(loadClubOrThrow(records.club.id), userId))
+            } catch (e: MeetingConflictException) {
+                error(409, "Meeting changed concurrently; reload and retry")
+            }
+        }
+        val updated = withCurrentOccurrenceState(records, Meetings.cancel(record.meeting, now), now)
         return writeMeeting(records, meetingId, record.version, updated, userId, now)
     }
+
+    /**
+     * Finds a projected (virtual) occurrence by its deterministic id. The id
+     * encodes the occurrence date, so occurrences arbitrarily far in the future
+     * can be materialized without projecting the whole calendar window.
+     */
+    private fun findVirtualOccurrence(
+        records: ClubRecords,
+        meetingId: String,
+        now: Instant,
+    ): Pair<MeetingSeries, SeriesOccurrence>? {
+        val noRsvps = noRsvpsByMeeting(records)
+        records.series.forEach { seriesRecord ->
+            val series = seriesRecord.series
+            val slot = Recurrence.occurrenceSlotForId(series, meetingId) ?: return@forEach
+            val stored = records.meetings
+                .filter { it.meeting.seriesId == series.id }
+                .map { it.meeting }
+            val occurrence = Recurrence.projectRange(series, stored, now, slot, slot, noRsvps)
+                .firstOrNull { it.id == meetingId && it.isVirtual }
+            if (occurrence != null) return series to occurrence
+        }
+        return null
+    }
+
+    /** Refreshes the stored picker and status of a series occurrence from the current rotation. */
+    private fun withCurrentOccurrenceState(records: ClubRecords, meeting: Meeting, now: Instant): Meeting {
+        val seriesId = meeting.seriesId ?: return meeting
+        val seriesRecord = records.series.firstOrNull { it.series.id == seriesId } ?: return meeting
+        val stored = records.meetings
+            .filter { it.meeting.seriesId == seriesId }
+            .map { if (it.meeting.id == meeting.id) meeting else it.meeting }
+        val occurrence = Recurrence.project(seriesRecord.series, stored, now, noRsvpsByMeeting(records))
+            .firstOrNull { it.id == meeting.id } ?: return meeting
+        return meeting.copy(pickerId = occurrence.pickerId, status = occurrence.status)
+    }
+
+    /** Maps stored meeting ids to the members who responded NO to them. */
+    private fun noRsvpsByMeeting(records: ClubRecords): Map<String, Set<String>> =
+        records.rsvps
+            .filter { it.response == Rsvp.NO }
+            .groupBy({ it.meetingId }, { it.memberId })
+            .mapValues { (_, members) -> members.toSet() }
 
     private fun writeMeeting(
         records: ClubRecords,
@@ -792,12 +906,28 @@ class ClubApi(
             }
             else -> return error(400, "RSVP must be YES, NO, or null")
         }
+        val now = Instant.now(clock)
         val record = records.meetings.firstOrNull { it.meeting.id == meetingId }
-            ?: return error(404, "Meeting not found")
+        if (record == null) {
+            val (series, occurrence) = findVirtualOccurrence(records, meetingId, now)
+                ?: return error(404, "Meeting not found")
+            if (response == null) {
+                // Clearing a response on a projected occurrence changes nothing,
+                // so it stays virtual and stores no row.
+                return ok(encodeMeetings(records, userId))
+            }
+            val template = Recurrence.materialize(occurrence, series, now)
+            return try {
+                store.createMeeting(records.club.id, template, linkedBookActivity = null, userId, now)
+                store.setRsvp(records.club.id, meetingId, userId, response, now)
+                ok(encodeMeetings(loadClubOrThrow(records.club.id), userId))
+            } catch (e: MeetingConflictException) {
+                error(409, "Meeting or membership changed concurrently; reload and retry")
+            }
+        }
         if (!Meetings.isWritable(record.meeting)) {
             return error(409, "Canceled meetings cannot receive RSVPs")
         }
-        val now = Instant.now(clock)
         return try {
             store.setRsvp(records.club.id, meetingId, userId, response, now)
             ok(encodeMeetings(loadClubOrThrow(records.club.id), userId))
@@ -806,22 +936,272 @@ class ClubApi(
         }
     }
 
-    private fun encodeMeetings(records: ClubRecords, userId: String): String {
+    private fun createSeries(
+        request: ApiRequest,
+        records: ClubRecords,
+        userId: String,
+    ): ApiResponse {
+        val body = request.body?.takeIf { it.isNotBlank() } ?: return error(400, "Request body is required")
+        val payload = try {
+            json.decodeFromString(CreateSeriesRequest.serializer(), body)
+        } catch (e: SerializationException) {
+            return error(400, "Invalid series payload")
+        }
+        val now = Instant.now(clock)
+        val series = try {
+            Recurrence.create(
+                id = "series-${UUID.randomUUID()}",
+                rawDayOfWeek = payload.dayOfWeek,
+                rawLocalTime = payload.localTime,
+                rawTimeZone = payload.timeZone,
+                rotation = payload.rotation,
+                now = now,
+            )
+        } catch (e: IllegalArgumentException) {
+            return error(400, e.message ?: "Invalid series")
+        }
+        validateRotation(records, series.rotation)?.let { return error(400, it) }
+        return try {
+            store.createSeries(records.club.id, series, userId, now)
+            ok(encodeMeetings(loadClubOrThrow(records.club.id), userId), status = 201)
+        } catch (e: MeetingConflictException) {
+            error(409, "Series could not be created; retry")
+        }
+    }
+
+    private fun updateSeries(
+        request: ApiRequest,
+        records: ClubRecords,
+        seriesId: String,
+        userId: String,
+    ): ApiResponse {
+        val body = request.body?.takeIf { it.isNotBlank() } ?: return error(400, "Request body is required")
+        val payload = try {
+            json.decodeFromString(UpdateSeriesRequest.serializer(), body)
+        } catch (e: SerializationException) {
+            return error(400, "Invalid series payload")
+        }
+        if (payload.dayOfWeek == null && payload.localTime == null && payload.rotation == null) {
+            return error(400, "No series changes provided")
+        }
+        val record = records.series.firstOrNull { it.series.id == seriesId }
+            ?: return error(404, "Series not found")
+        val day = payload.dayOfWeek?.let {
+            try {
+                Recurrence.parseDayOfWeek(it)
+            } catch (e: IllegalArgumentException) {
+                return error(400, e.message ?: "Invalid dayOfWeek")
+            }
+        }
+        val time = payload.localTime?.let {
+            try {
+                Recurrence.parseLocalTime(it)
+            } catch (e: IllegalArgumentException) {
+                return error(400, e.message ?: "Invalid localTime")
+            }
+        }
+        val rotation = payload.rotation?.let {
+            try {
+                Recurrence.normalizeRotation(it)
+            } catch (e: IllegalArgumentException) {
+                return error(400, e.message ?: "Invalid rotation")
+            }
+        }
+        rotation?.let { validateRotation(records, it)?.let { message -> return error(400, message) } }
+
+        val now = Instant.now(clock)
+        val stored = records.meetings
+            .filter { it.meeting.seriesId == seriesId }
+            .map { it.meeting }
+        val edit = Recurrence.edit(
+            record.series,
+            day,
+            time,
+            rotation,
+            stored,
+            now,
+            noRsvpsByMeeting(records),
+        )
+        val writes = edit.updatedMeetings.map { updated ->
+            val existing = records.meetings.firstOrNull { it.meeting.id == updated.id }
+            MeetingWrite(updated, existing?.version ?: 0)
+        }
+        return try {
+            store.updateSeries(records.club.id, seriesId, record.version, edit.series, writes, userId, now)
+            ok(encodeMeetings(loadClubOrThrow(records.club.id), userId))
+        } catch (e: MeetingConflictException) {
+            error(409, "Series changed concurrently; reload and retry")
+        }
+    }
+
+    private fun deleteSeries(
+        records: ClubRecords,
+        seriesId: String,
+        userId: String,
+    ): ApiResponse {
+        val record = records.series.firstOrNull { it.series.id == seriesId }
+            ?: return error(404, "Series not found")
+        val now = Instant.now(clock)
+        val stored = records.meetings
+            .filter { it.meeting.seriesId == seriesId }
+            .map { it.meeting }
+        val futureIds = Recurrence.futureStoredIds(record.series, stored, now)
+        val futureIdSet = futureIds.toSet()
+        val rsvpKeys = records.rsvps
+            .filter { it.meetingId in futureIdSet }
+            .map { it.meetingId to it.memberId }
+        return try {
+            store.deleteSeries(
+                records.club.id,
+                seriesId,
+                record.version,
+                futureIds,
+                rsvpKeys,
+                userId,
+                now,
+            )
+            ok(encodeMeetings(loadClubOrThrow(records.club.id), userId))
+        } catch (e: MeetingConflictException) {
+            error(409, "Series changed concurrently; reload and retry")
+        }
+    }
+
+    private fun validateRotation(records: ClubRecords, rotation: List<String>): String? {
+        rotation.forEach { memberId ->
+            val member = records.members.firstOrNull { it.id == memberId }
+                ?: return "Unknown rotation member: $memberId"
+            if (!MembershipRules.isActive(member.membership)) {
+                return "Rotation members must be active: $memberId"
+            }
+        }
+        return null
+    }
+
+    /**
+     * Best-effort cleanup of old meetings: one-offs whose startsAt is older
+     * than the grace period and series occurrences whose slot is before the
+     * first occurrence after the cutoff. Series rotation anchors are folded
+     * forward before their old rows are deleted.
+     */
+    private fun prunePastMeetings(records: ClubRecords, now: Instant): ClubRecords {
+        val cutoff = now.minus(MEETING_RETENTION)
+        val deleteIds = mutableSetOf<String>()
+        records.meetings.forEach { record ->
+            val meeting = record.meeting
+            if (meeting.seriesId == null && meeting.startsAt.isBefore(cutoff)) {
+                deleteIds += meeting.id
+            }
+        }
+        val seriesUpdates = mutableListOf<SeriesUpdate>()
+        val noRsvps = noRsvpsByMeeting(records)
+        records.series.forEach { seriesRecord ->
+            val series = seriesRecord.series
+            val stored = records.meetings
+                .filter { it.meeting.seriesId == series.id }
+                .map { it.meeting }
+            val folded = Recurrence.normalizeAt(series, stored, cutoff, noRsvps)
+            val deleteBefore = Recurrence.firstOccurrenceAfter(series, cutoff)
+            stored.forEach { meeting ->
+                val slot = meeting.occurrenceSlot
+                if (slot != null && slot.isBefore(deleteBefore)) {
+                    deleteIds += meeting.id
+                }
+            }
+            if (folded != series) {
+                seriesUpdates += SeriesUpdate(folded, seriesRecord.version)
+            }
+        }
+        if (deleteIds.isEmpty() && seriesUpdates.isEmpty()) return records
+        val rsvpKeys = records.rsvps
+            .filter { it.meetingId in deleteIds }
+            .map { it.meetingId to it.memberId }
+        return try {
+            store.pruneMeetings(records.club.id, deleteIds.toList(), rsvpKeys, seriesUpdates)
+            store.loadClub(records.club.id) ?: records
+        } catch (e: MeetingConflictException) {
+            store.loadClub(records.club.id) ?: records
+        }
+    }
+
+    private fun encodeMeetings(
+        records: ClubRecords,
+        userId: String,
+        range: MeetingRange? = null,
+    ): String {
+        val now = Instant.now(clock)
+        val noRsvps = noRsvpsByMeeting(records)
+        val projectedById = mutableMapOf<String, SeriesOccurrence>()
+        val virtualOccurrences = mutableListOf<Pair<MeetingSeries, SeriesOccurrence>>()
+        records.series.forEach { seriesRecord ->
+            val series = seriesRecord.series
+            val stored = records.meetings
+                .filter { it.meeting.seriesId == series.id }
+                .map { it.meeting }
+            val occurrences = if (range == null) {
+                Recurrence.project(series, stored, now, noRsvps)
+            } else {
+                Recurrence.projectRange(series, stored, now, range.from, range.to, noRsvps)
+            }
+            occurrences.forEach { occurrence ->
+                if (occurrence.stored != null) {
+                    projectedById[occurrence.id] = occurrence
+                } else {
+                    virtualOccurrences += series to occurrence
+                }
+            }
+        }
+        val meetings = mutableListOf<Pair<Instant, MeetingDto>>()
+        records.meetings.forEach { record ->
+            val meeting = record.meeting
+            if (range != null && (meeting.startsAt.isBefore(range.from) || meeting.startsAt.isAfter(range.to))) {
+                return@forEach
+            }
+            val projected = projectedById[meeting.id]
+            meetings += Instant.parse(meeting.startsAt.toString()) to MeetingDto(
+                id = meeting.id,
+                startsAt = meeting.startsAt.toString(),
+                bookId = meeting.bookId,
+                status = meeting.status.name,
+                rsvps = records.rsvps
+                    .filter { it.meetingId == meeting.id }
+                    .associate { it.memberId to it.response.name },
+                createdAt = meeting.createdAt.toString(),
+                updatedAt = meeting.updatedAt.toString(),
+                seriesId = meeting.seriesId,
+                pickerId = if (projected != null) projected.pickerId else meeting.pickerId,
+                virtual = false,
+            )
+        }
+        virtualOccurrences.forEach { (series, occurrence) ->
+            meetings += Instant.parse(occurrence.startsAt.toString()) to MeetingDto(
+                id = occurrence.id,
+                startsAt = occurrence.startsAt.toString(),
+                bookId = null,
+                status = occurrence.status.name,
+                rsvps = emptyMap(),
+                createdAt = series.createdAt.toString(),
+                updatedAt = series.updatedAt.toString(),
+                seriesId = series.id,
+                pickerId = occurrence.pickerId,
+                virtual = true,
+            )
+        }
         val response = MeetingsResponse(
             club = records.club.toDto(),
             members = records.members.map { MemberDto(it.id, it.name) },
             currentMemberId = userId,
-            meetings = records.meetings.map { record ->
-                MeetingDto(
-                    id = record.meeting.id,
-                    startsAt = record.meeting.startsAt.toString(),
-                    bookId = record.meeting.bookId,
-                    status = record.meeting.status.name,
-                    rsvps = records.rsvps
-                        .filter { it.meetingId == record.meeting.id }
-                        .associate { it.memberId to it.response.name },
-                    createdAt = record.meeting.createdAt.toString(),
-                    updatedAt = record.meeting.updatedAt.toString(),
+            meetings = meetings
+                .sortedWith(compareBy({ it.first }, { it.second.id }))
+                .map { it.second },
+            series = records.series.map { record ->
+                SeriesDto(
+                    id = record.series.id,
+                    dayOfWeek = record.series.dayOfWeek.name,
+                    localTime = record.series.localTime.toString(),
+                    timeZone = record.series.timeZone.id,
+                    rotation = record.series.rotation,
+                    createdAt = record.series.createdAt.toString(),
+                    updatedAt = record.series.updatedAt.toString(),
                 )
             },
         )
@@ -931,9 +1311,11 @@ class ClubApi(
         data class ListMeetings(val clubId: String) : Route
         data class CreateMeeting(val clubId: String) : Route
         data class UpdateMeeting(val clubId: String, val meetingId: String) : Route
-        data class SetMeetingSkipped(val clubId: String, val meetingId: String) : Route
         data class CancelMeeting(val clubId: String, val meetingId: String) : Route
         data class SetRsvp(val clubId: String, val meetingId: String) : Route
+        data class CreateSeries(val clubId: String) : Route
+        data class UpdateSeries(val clubId: String, val seriesId: String) : Route
+        data class DeleteSeries(val clubId: String, val seriesId: String) : Route
 
         companion object {
             fun match(method: String, segments: List<String>): Route? = when {
@@ -967,12 +1349,16 @@ class ClubApi(
                     CreateMeeting(segments[1])
                 method == "PUT" && segments.size == 4 && segments[0] == "clubs" && segments[2] == "meetings" ->
                     UpdateMeeting(segments[1], segments[3])
-                method == "PUT" && segments.size == 5 && segments[0] == "clubs" && segments[2] == "meetings" &&
-                    segments[4] == "skipped" -> SetMeetingSkipped(segments[1], segments[3])
                 method == "POST" && segments.size == 5 && segments[0] == "clubs" && segments[2] == "meetings" &&
                     segments[4] == "cancel" -> CancelMeeting(segments[1], segments[3])
                 method == "PUT" && segments.size == 5 && segments[0] == "clubs" && segments[2] == "meetings" &&
                     segments[4] == "rsvp" -> SetRsvp(segments[1], segments[3])
+                method == "POST" && segments.size == 3 && segments[0] == "clubs" && segments[2] == "series" ->
+                    CreateSeries(segments[1])
+                method == "PUT" && segments.size == 4 && segments[0] == "clubs" && segments[2] == "series" ->
+                    UpdateSeries(segments[1], segments[3])
+                method == "DELETE" && segments.size == 4 && segments[0] == "clubs" && segments[2] == "series" ->
+                    DeleteSeries(segments[1], segments[3])
                 else -> null
             }
         }
@@ -980,6 +1366,9 @@ class ClubApi(
 
     companion object {
         private const val MAX_INVITE_ATTEMPTS = 5
+        private val MEETING_RETENTION: Duration = Duration.ofDays(7)
+        private val MAX_MEETING_RANGE: Duration = Duration.ofDays(366)
+        private val MAX_MEETING_LOOKAHEAD: Duration = Duration.ofDays(3650)
 
         @Deprecated("Use DevIdentity.HEADER_USER_ID", ReplaceWith("DevIdentity.HEADER_USER_ID"))
         const val HEADER_USER_ID = DevIdentity.HEADER_USER_ID

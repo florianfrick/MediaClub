@@ -4,10 +4,12 @@ import java.time.Instant
 import java.time.format.DateTimeParseException
 
 /**
- * Lifecycle of a one-off meeting. Skipping is reversible (SKIPPED -> ACTIVE);
- * canceling is terminal and keeps the meeting visible with CANCELED state.
+ * Lifecycle of a meeting. Meetings start ACTIVE; canceling is terminal and
+ * keeps the meeting visible with CANCELED state. A member who cannot attend a
+ * meeting (or a recurring occurrence) responds NO to the RSVP instead of
+ * skipping the meeting itself.
  */
-enum class MeetingStatus { ACTIVE, SKIPPED, CANCELED }
+enum class MeetingStatus { ACTIVE, CANCELED }
 
 /**
  * RSVP is strictly yes or no. No response is represented by the absence of an
@@ -16,9 +18,12 @@ enum class MeetingStatus { ACTIVE, SKIPPED, CANCELED }
 enum class Rsvp { YES, NO }
 
 /**
- * A one-off club meeting. Meetings are club-owned and have no owner column;
- * [bookId] optionally links the meeting to a club item (a book in this slice)
- * and is stored so future item removal can cascade to linked meetings.
+ * A club-owned meeting. One-off meetings are stored as their own row; recurring
+ * series occurrences are computed from the series and only get a row here once
+ * a member changes something from the default (RSVP, linked media, date, or
+ * cancel). Meetings have no owner column; [bookId] optionally links the
+ * meeting to a club item (a book in this slice) and is stored so future item
+ * removal can cascade to linked meetings.
  */
 data class Meeting(
     val id: String,
@@ -28,6 +33,12 @@ data class Meeting(
     val status: MeetingStatus = MeetingStatus.ACTIVE,
     val createdAt: Instant,
     val updatedAt: Instant = createdAt,
+    /** Non-null when this row is a materialized occurrence of a recurring series. */
+    val seriesId: String? = null,
+    /** The series slot this occurrence overrides (its original scheduled instant). */
+    val occurrenceSlot: Instant? = null,
+    /** The member whose turn it is to pick the media for this occurrence. */
+    val pickerId: String? = null,
 )
 
 /** Rules for one-off meeting schedule, status transitions, and activity reset. */
@@ -94,28 +105,14 @@ object Meetings {
     }
 
     /**
-     * Skips or un-skips a meeting. Skipping is reversible and the meeting stays
-     * visible with SKIPPED state; canceling cannot be undone.
-     */
-    fun setSkipped(meeting: Meeting, skipped: Boolean, now: Instant): Meeting {
-        require(meeting.status != MeetingStatus.CANCELED) {
-            "Canceled meetings cannot be skipped"
-        }
-        return meeting.copy(
-            status = if (skipped) MeetingStatus.SKIPPED else MeetingStatus.ACTIVE,
-            updatedAt = now,
-        )
-    }
-
-    /**
      * Cancels a meeting. Cancel is terminal and idempotent; the meeting stays
-     * visible with CANCELED state. Canceled meetings cannot be edited, skipped,
-     * or given RSVPs.
+     * visible with CANCELED state. Canceled meetings cannot be edited or given
+     * RSVPs.
      */
     fun cancel(meeting: Meeting, now: Instant): Meeting =
         meeting.copy(status = MeetingStatus.CANCELED, updatedAt = now)
 
-    /** True when the meeting accepts edits, skip changes, and RSVPs. */
+    /** True when the meeting accepts edits and RSVPs. */
     fun isWritable(meeting: Meeting): Boolean = meeting.status != MeetingStatus.CANCELED
 
     /**

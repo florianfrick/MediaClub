@@ -17,8 +17,10 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
+import java.time.DayOfWeek
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalTime
 
 /**
  * Repository backed by the MediaClub HTTP API (local server or deployed API
@@ -36,6 +38,9 @@ class HttpClubRepository(
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
 ) : ClubRepository {
     private val api = ApiClient(baseUrl, auth)
+    private var calendarFrom: Instant? = null
+    private var calendarTo: Instant? = null
+    private var meetingsRequestId = 0
     override var currentMemberId by mutableStateOf(auth.devUserId.orEmpty())
         private set
 
@@ -49,6 +54,9 @@ class HttpClubRepository(
         private set
 
     override var meetings by mutableStateOf<List<ClubMeeting>>(emptyList())
+        private set
+
+    override var series by mutableStateOf<List<ClubSeries>>(emptyList())
         private set
 
     override var isLoading by mutableStateOf(false)
@@ -70,8 +78,10 @@ class HttpClubRepository(
             if (isLoading) return@launch
             isLoading = true
             try {
+                val requestId = ++meetingsRequestId
                 applySnapshot(parseSnapshot(api.request("GET", "/clubs/$clubId/library")))
-                applyMeetings(parseMeetings(api.request("GET", "/clubs/$clubId/meetings")))
+                val snapshot = parseMeetings(api.request("GET", meetingsUrl()))
+                if (requestId == meetingsRequestId) applyMeetings(snapshot)
                 errorMessage = null
             } catch (e: Exception) {
                 errorMessage = e.message ?: "Could not reach the club server."
@@ -79,6 +89,43 @@ class HttpClubRepository(
                 isLoading = false
             }
         }
+    }
+
+    override fun loadCalendar(from: Instant, to: Instant) {
+        calendarFrom = from
+        calendarTo = to
+        val requestId = ++meetingsRequestId
+        scope.launch {
+            try {
+                val snapshot = parseMeetings(api.request("GET", meetingsUrl()))
+                if (requestId == meetingsRequestId) {
+                    applyMeetings(snapshot)
+                    errorMessage = null
+                }
+            } catch (e: Exception) {
+                if (requestId == meetingsRequestId) {
+                    errorMessage = e.message ?: "Could not load meetings."
+                }
+            }
+        }
+    }
+
+    private fun meetingsUrl(): String {
+        val from = calendarFrom
+        val to = calendarTo
+        return if (from != null && to != null) {
+            val encodedFrom = URLEncoder.encode(from.toString(), "UTF-8")
+            val encodedTo = URLEncoder.encode(to.toString(), "UTF-8")
+            "/clubs/$clubId/meetings?from=$encodedFrom&to=$encodedTo"
+        } else {
+            "/clubs/$clubId/meetings"
+        }
+    }
+
+    /** Re-fetches the visible calendar range (or the default snapshot) after a mutation. */
+    private suspend fun reloadMeetings() {
+        val snapshot = parseMeetings(api.request("GET", meetingsUrl()))
+        applyMeetings(snapshot)
     }
 
     override fun searchBooks(query: String, onResult: (Result<List<BookCandidate>>) -> Unit) {
@@ -226,7 +273,8 @@ class HttpClubRepository(
                     .put("startsAt", startsAt.toString())
                     .put("bookId", bookId ?: JSONObject.NULL)
                     .toString()
-                applyMeetings(parseMeetings(api.request("POST", "/clubs/$clubId/meetings", body)))
+                api.request("POST", "/clubs/$clubId/meetings", body)
+                reloadMeetings()
                 errorMessage = null
                 onResult(Result.success(Unit))
             } catch (e: Exception) {
@@ -248,25 +296,13 @@ class HttpClubRepository(
                     .put("startsAt", startsAt.toString())
                     .put("bookId", bookId ?: JSONObject.NULL)
                     .toString()
-                applyMeetings(
-                    parseMeetings(
-                        api.request("PUT", "/clubs/$clubId/meetings/$meetingId", body),
-                    ),
-                )
+                api.request("PUT", "/clubs/$clubId/meetings/$meetingId", body)
+                reloadMeetings()
                 errorMessage = null
                 onResult(Result.success(Unit))
             } catch (e: Exception) {
                 errorMessage = e.message ?: "Could not update the meeting."
                 onResult(Result.failure(e))
-            }
-        }
-    }
-
-    override fun setMeetingSkipped(meetingId: String, skipped: Boolean) {
-        scope.launch {
-            runMeetingMutation {
-                val body = JSONObject().put("skipped", skipped).toString()
-                api.request("PUT", "/clubs/$clubId/meetings/$meetingId/skipped", body)
             }
         }
     }
@@ -290,9 +326,69 @@ class HttpClubRepository(
         }
     }
 
+    override fun createSeries(
+        dayOfWeek: DayOfWeek,
+        localTime: LocalTime,
+        timeZone: String,
+        rotation: List<String>,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        scope.launch {
+            try {
+                val body = JSONObject()
+                    .put("dayOfWeek", dayOfWeek.name)
+                    .put("localTime", localTime.toString())
+                    .put("timeZone", timeZone)
+                    .put("rotation", JSONArray(rotation))
+                    .toString()
+                api.request("POST", "/clubs/$clubId/series", body)
+                reloadMeetings()
+                errorMessage = null
+                onResult(Result.success(Unit))
+            } catch (e: Exception) {
+                errorMessage = e.message ?: "Could not create the series."
+                onResult(Result.failure(e))
+            }
+        }
+    }
+
+    override fun updateSeries(
+        seriesId: String,
+        dayOfWeek: DayOfWeek?,
+        localTime: LocalTime?,
+        rotation: List<String>?,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        scope.launch {
+            try {
+                val body = JSONObject().apply {
+                    dayOfWeek?.let { put("dayOfWeek", it.name) }
+                    localTime?.let { put("localTime", it.toString()) }
+                    rotation?.let { put("rotation", JSONArray(it)) }
+                }.toString()
+                api.request("PUT", "/clubs/$clubId/series/$seriesId", body)
+                reloadMeetings()
+                errorMessage = null
+                onResult(Result.success(Unit))
+            } catch (e: Exception) {
+                errorMessage = e.message ?: "Could not update the series."
+                onResult(Result.failure(e))
+            }
+        }
+    }
+
+    override fun deleteSeries(seriesId: String) {
+        scope.launch {
+            runMeetingMutation {
+                api.request("DELETE", "/clubs/$clubId/series/$seriesId")
+            }
+        }
+    }
+
     private suspend fun runMeetingMutation(block: suspend () -> String) {
         try {
-            applyMeetings(parseMeetings(block()))
+            block()
+            reloadMeetings()
             errorMessage = null
         } catch (e: Exception) {
             errorMessage = e.message ?: "Request failed."
@@ -303,6 +399,7 @@ class HttpClubRepository(
         members = snapshot.members
         currentMemberId = snapshot.currentMemberId
         meetings = snapshot.meetings
+        series = snapshot.series
     }
 
     private fun memberName(): String =
@@ -413,12 +510,27 @@ class HttpClubRepository(
                 bookId = item.optNullableString("bookId"),
                 status = MeetingStatus.valueOf(item.getString("status")),
                 rsvps = rsvps,
+                seriesId = item.optNullableString("seriesId"),
+                pickerId = item.optNullableString("pickerId"),
+                virtual = item.optBoolean("virtual", false),
+            )
+        }
+        val seriesJson = root.optJSONArray("series") ?: JSONArray()
+        val parsedSeries = (0 until seriesJson.length()).map { index ->
+            val item = seriesJson.getJSONObject(index)
+            ClubSeries(
+                id = item.getString("id"),
+                dayOfWeek = DayOfWeek.valueOf(item.getString("dayOfWeek")),
+                localTime = LocalTime.parse(item.getString("localTime")),
+                timeZone = item.getString("timeZone"),
+                rotation = item.optJSONArray("rotation").toStringList(),
             )
         }
         return MeetingsSnapshot(
             members = parsedMembers,
             currentMemberId = root.getString("currentMemberId"),
             meetings = parsedMeetings,
+            series = parsedSeries,
         )
     }
 
@@ -445,5 +557,6 @@ class HttpClubRepository(
         val members: List<Member>,
         val currentMemberId: String,
         val meetings: List<ClubMeeting>,
+        val series: List<ClubSeries>,
     )
 }

@@ -67,37 +67,18 @@ class MeetingTest {
     }
 
     @Test
-    fun `skip is reversible and keeps the meeting visible`() {
-        val meeting = Meetings.create("meeting-1", startsAt, "book-1", now)
-        val skipped = Meetings.setSkipped(meeting, true, now.plusSeconds(60))
-        assertEquals(MeetingStatus.SKIPPED, skipped.status)
-        assertEquals(meeting.startsAt, skipped.startsAt)
-        assertEquals(meeting.bookId, skipped.bookId)
-
-        val undone = Meetings.setSkipped(skipped, false, now.plusSeconds(120))
-        assertEquals(MeetingStatus.ACTIVE, undone.status)
-        assertTrue(Meetings.isWritable(undone))
-
-        // Repeating the same skip state is idempotent.
-        assertEquals(MeetingStatus.SKIPPED, Meetings.setSkipped(skipped, true, now).status)
-    }
-
-    @Test
-    fun `cancel is terminal and blocks edits skips and rsvps`() {
+    fun `cancel is terminal and blocks edits`() {
         val meeting = Meetings.create("meeting-1", startsAt, "book-1", now)
         val canceled = Meetings.cancel(meeting, now.plusSeconds(30))
         assertEquals(MeetingStatus.CANCELED, canceled.status)
+        assertEquals(meeting.startsAt, canceled.startsAt)
+        assertEquals(meeting.bookId, canceled.bookId)
         assertFalse(Meetings.isWritable(canceled))
         assertEquals(MeetingStatus.CANCELED, Meetings.cancel(canceled, now.plusSeconds(60)).status)
+        assertTrue(Meetings.isWritable(meeting))
 
         assertThrows(IllegalArgumentException::class.java) {
             Meetings.edit(canceled, startsAt, null, now)
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            Meetings.setSkipped(canceled, true, now)
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            Meetings.setSkipped(canceled, false, now)
         }
     }
 

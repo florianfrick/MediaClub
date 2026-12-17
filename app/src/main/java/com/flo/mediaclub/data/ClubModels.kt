@@ -5,7 +5,9 @@ import com.flo.mediaclub.domain.MeetingStatus
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.ProgressMethod
 import com.flo.mediaclub.domain.Rsvp
+import java.time.DayOfWeek
 import java.time.Instant
+import java.time.LocalTime
 
 data class Member(
     val id: String,
@@ -65,9 +67,13 @@ data class BookCandidate(
 )
 
 /**
- * One club-owned one-off meeting. [startsAt] is stored in UTC and displayed in
- * the device's local timezone. [rsvps] maps member id to YES/NO; a missing
- * entry means that member has not responded.
+ * One club-owned meeting or projected series occurrence. [startsAt] is stored
+ * in UTC and displayed in the device's local timezone. [rsvps] maps member id
+ * to YES/NO; a missing entry means that member has not responded. A series
+ * occurrence carries [seriesId], the assigned [pickerId], and [virtual] = true
+ * while it is only projected (no stored row yet); the first member change
+ * (RSVP, linked media, date, cancel) materializes it. Responding NO to a series
+ * occurrence also skips that member for its picker turn.
  */
 data class ClubMeeting(
     val id: String,
@@ -75,6 +81,20 @@ data class ClubMeeting(
     val bookId: String? = null,
     val status: MeetingStatus = MeetingStatus.ACTIVE,
     val rsvps: Map<String, Rsvp> = emptyMap(),
+    val seriesId: String? = null,
+    val pickerId: String? = null,
+    val virtual: Boolean = false,
+    /** Series slot overridden by a stored occurrence (in-memory repository only). */
+    val occurrenceSlot: Instant? = null,
 ) {
     fun rsvpOf(memberId: String): Rsvp? = rsvps[memberId]
 }
+
+/** A weekly, open-ended recurring meeting series with an ordered picker rotation. */
+data class ClubSeries(
+    val id: String,
+    val dayOfWeek: DayOfWeek,
+    val localTime: LocalTime,
+    val timeZone: String,
+    val rotation: List<String>,
+)

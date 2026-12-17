@@ -99,6 +99,22 @@ data class MeetingDto(
     val rsvps: Map<String, String> = emptyMap(),
     val createdAt: String,
     val updatedAt: String,
+    val seriesId: String? = null,
+    /** Member whose turn it is to pick the media for this occurrence. */
+    val pickerId: String? = null,
+    /** True for a projected occurrence that has no stored row yet. */
+    val virtual: Boolean = false,
+)
+
+@Serializable
+data class SeriesDto(
+    val id: String,
+    val dayOfWeek: String,
+    val localTime: String,
+    val timeZone: String,
+    val rotation: List<String>,
+    val createdAt: String,
+    val updatedAt: String,
 )
 
 @Serializable
@@ -107,6 +123,7 @@ data class MeetingsResponse(
     val members: List<MemberDto>,
     val currentMemberId: String,
     val meetings: List<MeetingDto>,
+    val series: List<SeriesDto> = emptyList(),
 )
 
 @Serializable
@@ -119,6 +136,21 @@ data class CreateMeetingRequest(
 data class UpdateMeetingRequest(
     val startsAt: String? = null,
     val bookId: String? = null,
+)
+
+@Serializable
+data class CreateSeriesRequest(
+    val dayOfWeek: String? = null,
+    val localTime: String? = null,
+    val timeZone: String? = null,
+    val rotation: List<String>? = null,
+)
+
+@Serializable
+data class UpdateSeriesRequest(
+    val dayOfWeek: String? = null,
+    val localTime: String? = null,
+    val rotation: List<String>? = null,
 )
 
 @Serializable

@@ -229,10 +229,14 @@ add books with fetched cover/author/page/audio metadata and an optional chapter
 count (idempotent per club), track progress, mark complete, rate completed books
 (0.0–10.0), hide items from your own Ongoing view, mark items as "Intending to
 skip" (undoable), switch between the computed Ongoing view and the full Club
-Library, and schedule/edit/skip/cancel one-off meetings with an optional linked
-book and strictly yes/no RSVP (a linked meeting refreshes the book's activity
-window). Not yet implemented: movies/shows, answers, questions, recurring
-meeting series/picker rotation, goal-date-specific meeting UI, voting UI,
-public club views.
+Library, and view meetings on a month calendar (navigate months, select a day,
+see recurring occurrences projected logically without stored rows) where you
+can schedule/edit/cancel one-off meetings with an optional linked book and
+strictly yes/no RSVP (a linked meeting refreshes the book's activity window),
+configure weekly recurring meeting series with picker rotation (set/change
+order, exclude members, RSVP no advances the rotation and defers members,
+reschedule future occurrences on series edits), and prune stored meetings
+older than a 7-day grace period. Not yet implemented: movies/shows, answers,
+questions, goal-date-specific meeting UI, voting UI, public club views.
 
 Read [AGENTS.md](AGENTS.md) before touching code.

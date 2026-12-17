@@ -2,6 +2,7 @@ package com.flo.mediaclub.backend
 
 import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.Meeting
+import com.flo.mediaclub.domain.MeetingSeries
 import com.flo.mediaclub.domain.MeetingStatus
 import com.flo.mediaclub.domain.Membership
 import com.flo.mediaclub.domain.MembershipStatus
@@ -28,8 +29,11 @@ import software.amazon.awssdk.services.dynamodb.model.TransactWriteItemsResponse
 import software.amazon.awssdk.services.dynamodb.model.TransactionCanceledException
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Proxy
+import java.time.DayOfWeek
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalTime
+import java.time.ZoneId
 
 class DynamoClubStoreTest {
     private val tableName = "MediaClub"
@@ -235,7 +239,8 @@ class DynamoClubStoreTest {
         assertEquals(1, first.version)
         val second = records.meetings[1]
         assertEquals("book-1", second.meeting.bookId)
-        assertEquals(MeetingStatus.SKIPPED, second.meeting.status)
+        // Legacy SKIPPED rows (meeting skip was replaced by RSVP NO) load as ACTIVE.
+        assertEquals(MeetingStatus.ACTIVE, second.meeting.status)
         assertEquals(start.plusSeconds(60), second.meeting.updatedAt)
         assertEquals(2, second.version)
         assertEquals(
@@ -352,23 +357,23 @@ class DynamoClubStoreTest {
         )
         val store = DynamoClubStore(fake.client, tableName)
         val now = start.plusSeconds(300)
-        val skipped = Meeting(
+        val updated = Meeting(
             id = "meeting-1",
             startsAt = start,
             bookId = null,
-            status = MeetingStatus.SKIPPED,
+            status = MeetingStatus.CANCELED,
             createdAt = start,
             updatedAt = now,
         )
 
-        store.updateMeeting("test", "meeting-1", 1, skipped, "alex", now)
+        store.updateMeeting("test", "meeting-1", 1, updated, "alex", now)
         val row = fake.items["CLUB#test|MEETING#meeting-1"]!!
-        assertEquals("SKIPPED", row["status"]?.s())
+        assertEquals("CANCELED", row["status"]?.s())
         assertEquals("2", row["version"]?.n())
         assertEquals(now.toString(), fake.items["CLUB#test|MEMBER#alex"]!!["lastWriteAt"]?.s())
 
         assertThrows(MeetingConflictException::class.java) {
-            store.updateMeeting("test", "meeting-1", 1, skipped, "alex", now)
+            store.updateMeeting("test", "meeting-1", 1, updated, "alex", now)
         }
 
         store.setRsvp("test", "meeting-1", "alex", Rsvp.YES, now)
@@ -378,6 +383,89 @@ class DynamoClubStoreTest {
         assertThrows(MeetingConflictException::class.java) {
             store.setRsvp("test", "meeting-missing", "alex", Rsvp.NO, now)
         }
+    }
+
+    @Test
+    fun `series rows round trip and series writes use versioned transactions`() {
+        val fake = FakeDynamoClient()
+        fake.putRaw(clubRow("test"))
+        fake.putRaw(
+            mapOf(
+                "PK" to s("CLUB#test"),
+                "SK" to s("MEMBER#alex"),
+                "entity" to s("MEMBER"),
+                "memberId" to s("alex"),
+                "name" to s("Alex"),
+                "membershipStatus" to s("ACTIVE"),
+            ),
+        )
+        val store = DynamoClubStore(fake.client, tableName)
+        val series = MeetingSeries(
+            id = "series-1",
+            dayOfWeek = DayOfWeek.FRIDAY,
+            localTime = LocalTime.of(19, 30),
+            timeZone = ZoneId.of("America/Denver"),
+            rotation = listOf("alex", "maya"),
+            rotationOrder = listOf("maya", "alex"),
+            rotationStartSlot = start.plusSeconds(3600),
+            createdAt = start,
+            updatedAt = start,
+        )
+
+        store.createSeries("test", series, "alex", start)
+        val row = fake.items["CLUB#test|SERIES#series-1"]!!
+        assertEquals("FRIDAY", row["dayOfWeek"]?.s())
+        assertEquals("19:30", row["localTime"]?.s())
+        assertEquals("America/Denver", row["timeZone"]?.s())
+        assertEquals(listOf("alex", "maya"), row["rotation"]?.l()?.map { it.s() })
+        assertEquals("1", row["version"]?.n())
+        assertEquals(start.toString(), fake.items["CLUB#test|MEMBER#alex"]!!["lastWriteAt"]?.s())
+        val loaded = store.loadClub("test")!!.series.single()
+        assertEquals(series, loaded.series)
+        assertEquals(1, loaded.version)
+
+        val updatedSeries = series.copy(dayOfWeek = DayOfWeek.THURSDAY, updatedAt = start.plusSeconds(60))
+        val meeting = Meeting(
+            id = "meeting-x",
+            startsAt = start.plusSeconds(7200),
+            createdAt = start,
+            updatedAt = start,
+            seriesId = "series-1",
+            occurrenceSlot = start.plusSeconds(7200),
+            pickerId = "alex",
+        )
+        store.updateSeries(
+            "test",
+            "series-1",
+            1,
+            updatedSeries,
+            listOf(MeetingWrite(meeting, 0)),
+            "alex",
+            start.plusSeconds(60),
+        )
+        val after = store.loadClub("test")!!
+        assertEquals(DayOfWeek.THURSDAY, after.series.single().series.dayOfWeek)
+        assertEquals(2, after.series.single().version)
+        val storedMeeting = after.meetings.single().meeting
+        assertEquals("alex", storedMeeting.pickerId)
+        assertEquals("series-1", storedMeeting.seriesId)
+        assertEquals(meeting.occurrenceSlot, storedMeeting.occurrenceSlot)
+        assertEquals(start.plusSeconds(60).toString(), fake.items["CLUB#test|MEMBER#alex"]!!["lastWriteAt"]?.s())
+
+        assertThrows(MeetingConflictException::class.java) {
+            store.updateSeries("test", "series-1", 1, updatedSeries, emptyList(), "alex", start)
+        }
+
+        val folded = updatedSeries.copy(rotationStartSlot = start.plusSeconds(9000))
+        store.pruneMeetings("test", listOf("meeting-x"), emptyList(), listOf(SeriesUpdate(folded, 2)))
+        val pruned = store.loadClub("test")!!
+        assertTrue(pruned.meetings.isEmpty())
+        assertEquals(folded.rotationStartSlot, pruned.series.single().series.rotationStartSlot)
+        assertEquals(3, pruned.series.single().version)
+
+        store.deleteSeries("test", "series-1", 3, emptyList(), emptyList(), "alex", start.plusSeconds(120))
+        assertTrue(store.loadClub("test")!!.series.isEmpty())
+        assertFalse(fake.items.containsKey("CLUB#test|SERIES#series-1"))
     }
 
     private fun clubRow(clubId: String): Map<String, AttributeValue> = mapOf(

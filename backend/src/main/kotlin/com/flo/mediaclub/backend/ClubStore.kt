@@ -4,6 +4,7 @@ import com.flo.mediaclub.domain.ClubPrivacy
 import com.flo.mediaclub.domain.Invite
 import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.Meeting
+import com.flo.mediaclub.domain.MeetingSeries
 import com.flo.mediaclub.domain.Membership
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Rsvp
@@ -78,6 +79,24 @@ data class MeetingRecord(
     val version: Int,
 )
 
+/** Club-owned recurring series row with an optimistic-concurrency version. */
+data class SeriesRecord(
+    val series: MeetingSeries,
+    val version: Int,
+)
+
+/** A meeting row to write: [expectedVersion] 0 creates, otherwise replaces that version. */
+data class MeetingWrite(
+    val meeting: Meeting,
+    val expectedVersion: Int,
+)
+
+/** A series row update paired with the version the caller read. */
+data class SeriesUpdate(
+    val series: MeetingSeries,
+    val expectedVersion: Int,
+)
+
 /** Member-owned RSVP row: one per meeting and member, written only by that member. */
 data class RsvpRecord(
     val meetingId: String,
@@ -92,6 +111,7 @@ data class ClubRecords(
     val participations: List<ParticipationRecord>,
     val meetings: List<MeetingRecord> = emptyList(),
     val rsvps: List<RsvpRecord> = emptyList(),
+    val series: List<SeriesRecord> = emptyList(),
 )
 
 /** Raised when a conditional participation write loses an optimistic-concurrency race. */
@@ -233,5 +253,61 @@ interface ClubStore {
         participations: List<ParticipationRecord>,
         meetings: List<MeetingRecord> = emptyList(),
         rsvps: List<RsvpRecord> = emptyList(),
+        series: List<SeriesRecord> = emptyList(),
+    )
+
+    /**
+     * Atomically writes a new recurring series and records [now] as the
+     * caller's membership last write. Throws [MeetingConflictException] when
+     * the series id conflicts or the member is not active.
+     */
+    fun createSeries(
+        clubId: String,
+        series: MeetingSeries,
+        memberId: String,
+        now: Instant,
+    )
+
+    /**
+     * Atomically replaces [seriesId] (expecting [expectedVersion]) together
+     * with the stored occurrence rows in [meetingWrites] (rescheduled slots or
+     * reassigned pickers) and records [now] as the caller's last write.
+     * Throws [MeetingConflictException] on any version or membership race.
+     */
+    fun updateSeries(
+        clubId: String,
+        seriesId: String,
+        expectedVersion: Int,
+        series: MeetingSeries,
+        meetingWrites: List<MeetingWrite>,
+        memberId: String,
+        now: Instant,
+    )
+
+    /**
+     * Atomically deletes [seriesId] (expecting [expectedVersion]), the given
+     * future occurrence rows and their RSVP rows, and records the caller's
+     * last write. Throws [MeetingConflictException] on a version/membership race.
+     */
+    fun deleteSeries(
+        clubId: String,
+        seriesId: String,
+        expectedVersion: Int,
+        meetingIds: List<String>,
+        rsvpKeys: List<Pair<String, String>>,
+        memberId: String,
+        now: Instant,
+    )
+
+    /**
+     * Best-effort cleanup: deletes old meeting rows and their RSVP rows and
+     * folds series rotation anchors forward. Does not record a member write.
+     * Throws [MeetingConflictException] when a series version changed.
+     */
+    fun pruneMeetings(
+        clubId: String,
+        meetingIds: List<String>,
+        rsvpKeys: List<Pair<String, String>>,
+        seriesUpdates: List<SeriesUpdate>,
     )
 }

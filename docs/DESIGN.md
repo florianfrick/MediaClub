@@ -1,7 +1,7 @@
 # Media Club
 
 - Florian Frick
-- Last updated: Dec. 16, 2026
+- Last updated: Dec. 17, 2026
 
 ### Overview / Goal
 - Users create or join a club that supports multiple kinds of media (books, movies, TV shows) all at once. Members can schedule meetings, track progress, rate media, and add/answer optional custom questions.
@@ -20,8 +20,8 @@
 - Rate completed media and answer optional custom questions. Questions can be club-wide, media-type-specific, or item-specific.
 - See ongoing items and recent activity from active members (7d).
 - View the full Club Library with filters and sorts, separated by type by default.
-- Schedule, edit, skip, or cancel meetings. Meetings are not limited to one per club or per media type; they can be one-off, tied to a goal date, or recurring (e.g. intermediate check-ins for a book). A meeting can optionally link to a media item, and a skip can be undone.
-- Configure recurring meeting picker rotation: set the order at creation, change it later, and exclude members. The picker is the member whose turn it is to choose the media; skipping an occurrence does not advance the rotation.
+- Schedule, edit, or cancel meetings. Meetings are not limited to one per club or per media type; they can be one-off, tied to a goal date, or recurring (e.g. intermediate check-ins for a book). A meeting can optionally link to a media item. Meetings are shown as a month calendar with month navigation and a selected-day agenda; recurring occurrences appear on future months logically and only become stored events once a member changes something (RSVP, linked media, date, or cancel).
+- Configure recurring meeting picker rotation: set the order at creation, change it later, and exclude members. The picker is the member whose turn it is to choose the media. Declining an occurrence is an RSVP "no": each member can respond no to an occurrence individually, the first member in rotation order who has not responded no picks that occurrence, and members who responded no defer their turn to later occurrences (e.g. with rotation A→B→C→D and B's pick this week, if B and C respond no, D picks this week, then B, then C; if B also responds no next week, C picks next week, then B, then A). Canceling an occurrence does not advance the rotation. There is no separate meeting skip; RSVP no is the only decline.
 - RSVP is strictly yes/no and optional; no response is normal and expected.
 - For a specific media item, update your own progress and view the club's progress and ratings.
 
@@ -42,7 +42,7 @@
 
 ### Data Model
 - **Shared catalogue, no owner:** `media` holds canonical titles, provider IDs, and metadata, unique per provider ID. The backend writes it from the metadata provider; members do not edit it.
-- **Club-owned, any member writes:** `clubs` (name, privacy), `club_items` (which titles the club tracks, last-activity timestamp, archived timestamp), `questions`, `meetings`, and `meeting_series`. Any member can add or edit; deleting an item or question needs a vote of the engaged members. `club_items` is unique per club and media, and an item's target date is a linked goal-date meeting rather than a column. Each meeting occurrence stores its assigned picker and starts from a UTC timestamp, so changing the rotation never rewrites past occurrences.
+- **Club-owned, any member writes:** `clubs` (name, privacy), `club_items` (which titles the club tracks, last-activity timestamp, archived timestamp), `questions`, `meetings`, and `meeting_series`. Any member can add or edit; deleting an item or question needs a vote of the engaged members. `club_items` is unique per club and media, and an item's target date is a linked goal-date meeting rather than a column. A recurring occurrence is projected from its series and is only stored as an override row (its series slot, assigned picker, and UTC start time) once a member changes something from the default, so changing the rotation never rewrites past occurrences.
 - **Governance records:** `proposals` and `votes`, created by a member, voted on by eligible active members, and finalized by the backend.
 - **Membership, the permission edge:** `memberships` links a `user` to a club and records active/left/kicked status, a last-write timestamp, and the whole-member access flags `club_data_hidden_at` and `member_deleted_at`. Unique per club and user; rejoining reactivates the row.
 - **Member-owned, one copy:** `member_item_data` (progress, totals, unit, method, hidden/skipped, current completion state, `has_completed_before`, rating, and the per-item `club_deleted_at` / `personal_deleted_at`), `completion_dates` (one row per finished read, in order), `answers`, and `rsvps`. The member is the only writer; the club reads them only while access is granted.

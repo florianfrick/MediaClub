@@ -4,6 +4,7 @@ import com.flo.mediaclub.domain.ClubPrivacy
 import com.flo.mediaclub.domain.Invite
 import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.Meeting
+import com.flo.mediaclub.domain.MeetingSeries
 import com.flo.mediaclub.domain.MeetingStatus
 import com.flo.mediaclub.domain.Membership
 import com.flo.mediaclub.domain.MembershipStatus
@@ -28,8 +29,11 @@ import software.amazon.awssdk.services.dynamodb.model.TransactWriteItem
 import software.amazon.awssdk.services.dynamodb.model.TransactWriteItemsRequest
 import software.amazon.awssdk.services.dynamodb.model.TransactionCanceledException
 import software.amazon.awssdk.services.dynamodb.model.Update
+import java.time.DayOfWeek
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalTime
+import java.time.ZoneId
 
 /**
  * Single-table DynamoDB store for the books slice.
@@ -43,8 +47,9 @@ import java.time.Instant
  *   - `BOOK#<bookId>` — club item: `mediaId`, optional club-owned `totalChapters`, `lastActivityAt`, `windowDays`, `createdAt`
  *   - `PARTICIPATION#<bookId>#<memberId>` — member-owned progress/flags plus `version`
  *   - `COMPLETION#<bookId>#<memberId>#<instant>` — one row per completion date
- *   - `MEETING#<meetingId>` — club-owned one-off meeting: `startsAt`, optional `bookId`, status, timestamps, `version`
+ *   - `MEETING#<meetingId>` — club-owned meeting: `startsAt`, optional `bookId`, status, timestamps, `version`, plus `seriesId`, `occurrenceSlot`, `pickerId` for series occurrences
  *   - `RSVP#<meetingId>#<memberId>` — member-owned RSVP (`YES`/`NO`); absent row means no response
+ *   - `SERIES#<seriesId>` — club-owned recurring series: `dayOfWeek`, `localTime`, `timeZone`, `rotation`, `rotationOrder`, `rotationStartSlot`, timestamps, `version`
  * - Under `PK = USER#<userId>`:
  *   - `MEMBERSHIP#<clubId>` — my-clubs index row mirroring membership status
  * - Under `PK = INVITE#<code>`:
@@ -155,6 +160,9 @@ class DynamoClubStore(
                     RsvpRecord(meetingId = meetingId, memberId = memberId, response = response)
                 }
                 .sortedWith(compareBy({ it.meetingId }, { it.memberId })),
+            series = items.filter { it.sk().startsWith("SERIES#") }
+                .map { parseSeries(it) }
+                .sortedWith(compareBy({ it.series.createdAt }, { it.series.id })),
         )
     }
 
@@ -170,9 +178,14 @@ class DynamoClubStore(
         val updatedAt = item.string("updatedAt")?.let {
             parseInstantOrThrow("MEETING row $sk updatedAt", it)
         } ?: createdAt
-        val status = item.string("status")
-            ?.let { runCatching { MeetingStatus.valueOf(it) }.getOrNull() }
-            ?: throw IllegalStateException("Malformed MEETING row $sk: invalid status")
+        val status = when (item.string("status")) {
+            MeetingStatus.ACTIVE.name -> MeetingStatus.ACTIVE
+            MeetingStatus.CANCELED.name -> MeetingStatus.CANCELED
+            // Legacy rows from when meetings had a separate skip state: a member's
+            // skip is now represented by an RSVP NO, so the meeting itself is ACTIVE.
+            "SKIPPED" -> MeetingStatus.ACTIVE
+            else -> throw IllegalStateException("Malformed MEETING row $sk: invalid status")
+        }
         val meeting = Meeting(
             id = id,
             startsAt = startsAt,
@@ -180,8 +193,53 @@ class DynamoClubStore(
             status = status,
             createdAt = createdAt,
             updatedAt = updatedAt,
+            seriesId = item.string("seriesId")?.takeIf { it.isNotBlank() },
+            occurrenceSlot = item.string("occurrenceSlot")?.let {
+                parseInstantOrThrow("MEETING row $sk occurrenceSlot", it)
+            },
+            pickerId = item.string("pickerId")?.takeIf { it.isNotBlank() },
         )
         return MeetingRecord(meeting = meeting, version = item.int("version") ?: 1)
+    }
+
+    private fun parseSeries(item: Map<String, AttributeValue>): SeriesRecord {
+        val sk = item.sk()
+        val row = "SERIES row $sk"
+        val id = item.string("seriesId")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: sk.removePrefix("SERIES#").takeIf { it.isNotEmpty() }
+            ?: throw IllegalStateException("Malformed $row: missing seriesId")
+        val day = item.string("dayOfWeek")
+            ?.let { runCatching { DayOfWeek.valueOf(it) }.getOrNull() }
+            ?: throw IllegalStateException("Malformed $row: invalid dayOfWeek")
+        val time = item.string("localTime")
+            ?.let { runCatching { LocalTime.parse(it) }.getOrNull() }
+            ?: throw IllegalStateException("Malformed $row: invalid localTime")
+        val zone = item.string("timeZone")
+            ?.let { runCatching { ZoneId.of(it) }.getOrNull() }
+            ?: throw IllegalStateException("Malformed $row: invalid timeZone")
+        val rotation = item["rotation"]?.l()?.map { it.s().orEmpty() } ?: emptyList()
+        val rotationOrder = item["rotationOrder"]?.l()?.map { it.s().orEmpty() }
+            ?.takeIf { it.isNotEmpty() }
+            ?: rotation
+        val startSlot = parseInstantOrThrow("$row rotationStartSlot", item.string("rotationStartSlot"))
+        val createdAt = parseInstantOrThrow("$row createdAt", item.string("createdAt"))
+        val updatedAt = item.string("updatedAt")?.let {
+            parseInstantOrThrow("$row updatedAt", it)
+        } ?: createdAt
+        return SeriesRecord(
+            series = MeetingSeries(
+                id = id,
+                dayOfWeek = day,
+                localTime = time,
+                timeZone = zone,
+                rotation = rotation,
+                rotationOrder = rotationOrder,
+                rotationStartSlot = startSlot,
+                createdAt = createdAt,
+                updatedAt = updatedAt,
+            ),
+            version = item.int("version") ?: 1,
+        )
     }
 
     override fun listActiveClubs(userId: String): List<ClubRecord> {
@@ -491,6 +549,7 @@ class DynamoClubStore(
         participations: List<ParticipationRecord>,
         meetings: List<MeetingRecord>,
         rsvps: List<RsvpRecord>,
+        series: List<SeriesRecord>,
     ) {
         val pk = pk(club.id)
         val existing = queryAll(pk)
@@ -616,6 +675,14 @@ class DynamoClubStore(
                 PutItemRequest.builder()
                     .tableName(tableName)
                     .item(rsvpItem(pk, record.meetingId, record.memberId, record.response, null))
+                    .build(),
+            )
+        }
+        series.forEach { record ->
+            client.putItem(
+                PutItemRequest.builder()
+                    .tableName(tableName)
+                    .item(seriesItem(pk, record.series, record.version))
                     .build(),
             )
         }
@@ -749,6 +816,160 @@ class DynamoClubStore(
             throw MeetingConflictException("Meeting or membership changed concurrently", e)
         }
     }
+
+    override fun createSeries(
+        clubId: String,
+        series: MeetingSeries,
+        memberId: String,
+        now: Instant,
+    ) {
+        val clubPk = pk(clubId)
+        val seriesPut = Put.builder()
+            .tableName(tableName)
+            .item(seriesItem(clubPk, series, version = 1))
+            .conditionExpression("attribute_not_exists(PK)")
+            .build()
+        try {
+            client.transactWriteItems(
+                TransactWriteItemsRequest.builder()
+                    .transactItems(
+                        listOf(
+                            TransactWriteItem.builder().put(seriesPut).build(),
+                            memberLastWriteItem(clubPk, memberId, now),
+                        ),
+                    )
+                    .build(),
+            )
+        } catch (e: TransactionCanceledException) {
+            throw MeetingConflictException("Series creation conflicted", e)
+        }
+    }
+
+    override fun updateSeries(
+        clubId: String,
+        seriesId: String,
+        expectedVersion: Int,
+        series: MeetingSeries,
+        meetingWrites: List<MeetingWrite>,
+        memberId: String,
+        now: Instant,
+    ) {
+        val clubPk = pk(clubId)
+        val writes = mutableListOf(
+            TransactWriteItem.builder()
+                .put(versionedSeriesPut(clubPk, series, expectedVersion))
+                .build(),
+        )
+        meetingWrites.forEach { writes += meetingWriteItem(clubPk, it) }
+        writes += memberLastWriteItem(clubPk, memberId, now)
+        try {
+            client.transactWriteItems(
+                TransactWriteItemsRequest.builder().transactItems(writes).build(),
+            )
+        } catch (e: TransactionCanceledException) {
+            throw MeetingConflictException("Series or occurrence changed concurrently", e)
+        }
+    }
+
+    override fun deleteSeries(
+        clubId: String,
+        seriesId: String,
+        expectedVersion: Int,
+        meetingIds: List<String>,
+        rsvpKeys: List<Pair<String, String>>,
+        memberId: String,
+        now: Instant,
+    ) {
+        val clubPk = pk(clubId)
+        val seriesDelete = Delete.builder()
+            .tableName(tableName)
+            .key(key(clubPk, "SERIES#$seriesId"))
+            .conditionExpression("attribute_exists(PK) AND #version = :expectedVersion")
+            .expressionAttributeNames(mapOf("#version" to "version"))
+            .expressionAttributeValues(mapOf(":expectedVersion" to n(expectedVersion.toString())))
+            .build()
+        val writes = mutableListOf(TransactWriteItem.builder().delete(seriesDelete).build())
+        meetingIds.forEach { writes += deleteItem(clubPk, "MEETING#$it") }
+        rsvpKeys.forEach { (meetingId, memberIdKey) ->
+            writes += deleteItem(clubPk, "RSVP#$meetingId#$memberIdKey")
+        }
+        writes += memberLastWriteItem(clubPk, memberId, now)
+        try {
+            client.transactWriteItems(
+                TransactWriteItemsRequest.builder().transactItems(writes).build(),
+            )
+        } catch (e: TransactionCanceledException) {
+            throw MeetingConflictException("Series changed concurrently", e)
+        }
+    }
+
+    override fun pruneMeetings(
+        clubId: String,
+        meetingIds: List<String>,
+        rsvpKeys: List<Pair<String, String>>,
+        seriesUpdates: List<SeriesUpdate>,
+    ) {
+        if (meetingIds.isEmpty() && rsvpKeys.isEmpty() && seriesUpdates.isEmpty()) return
+        val clubPk = pk(clubId)
+        val writes = mutableListOf<TransactWriteItem>()
+        meetingIds.forEach { writes += deleteItem(clubPk, "MEETING#$it") }
+        rsvpKeys.forEach { (meetingId, memberIdKey) ->
+            writes += deleteItem(clubPk, "RSVP#$meetingId#$memberIdKey")
+        }
+        seriesUpdates.forEach { update ->
+            writes += TransactWriteItem.builder()
+                .put(versionedSeriesPut(clubPk, update.series, update.expectedVersion))
+                .build()
+        }
+        try {
+            client.transactWriteItems(
+                TransactWriteItemsRequest.builder().transactItems(writes).build(),
+            )
+        } catch (e: TransactionCanceledException) {
+            throw MeetingConflictException("Series changed concurrently during cleanup", e)
+        }
+    }
+
+    private fun versionedSeriesPut(
+        clubPk: String,
+        series: MeetingSeries,
+        expectedVersion: Int,
+    ): Put = Put.builder()
+        .tableName(tableName)
+        .item(seriesItem(clubPk, series, expectedVersion + 1))
+        .conditionExpression("attribute_exists(PK) AND #version = :expectedVersion")
+        .expressionAttributeNames(mapOf("#version" to "version"))
+        .expressionAttributeValues(mapOf(":expectedVersion" to n(expectedVersion.toString())))
+        .build()
+
+    private fun meetingWriteItem(clubPk: String, write: MeetingWrite): TransactWriteItem {
+        val put = Put.builder()
+            .tableName(tableName)
+            .item(meetingItem(clubPk, write.meeting, write.expectedVersion + 1))
+            .apply {
+                if (write.expectedVersion == 0) {
+                    conditionExpression("attribute_not_exists(PK)")
+                } else {
+                    conditionExpression("attribute_exists(PK) AND #version = :expectedVersion")
+                    expressionAttributeNames(mapOf("#version" to "version"))
+                    expressionAttributeValues(
+                        mapOf(":expectedVersion" to n(write.expectedVersion.toString())),
+                    )
+                }
+            }
+            .build()
+        return TransactWriteItem.builder().put(put).build()
+    }
+
+    private fun deleteItem(clubPk: String, sk: String): TransactWriteItem =
+        TransactWriteItem.builder()
+            .delete(
+                Delete.builder()
+                    .tableName(tableName)
+                    .key(key(clubPk, sk))
+                    .build(),
+            )
+            .build()
 
     private fun memberLastWriteItem(
         clubPk: String,
@@ -1038,10 +1259,33 @@ class DynamoClubStore(
         put("startsAt", s(meeting.startsAt.toString()))
         meeting.bookId?.let { put("bookId", s(it)) }
         put("status", s(meeting.status.name))
+        meeting.seriesId?.let { put("seriesId", s(it)) }
+        meeting.occurrenceSlot?.let { put("occurrenceSlot", s(it.toString())) }
+        meeting.pickerId?.let { put("pickerId", s(it)) }
         put("createdAt", s(meeting.createdAt.toString()))
         put("updatedAt", s(meeting.updatedAt.toString()))
         put("version", n(version.toString()))
     }
+
+    private fun seriesItem(
+        pk: String,
+        series: MeetingSeries,
+        version: Int,
+    ): Map<String, AttributeValue> = mapOf(
+        "PK" to s(pk),
+        "SK" to s("SERIES#${series.id}"),
+        "entity" to s("SERIES"),
+        "seriesId" to s(series.id),
+        "dayOfWeek" to s(series.dayOfWeek.name),
+        "localTime" to s(series.localTime.toString()),
+        "timeZone" to s(series.timeZone.id),
+        "rotation" to AttributeValue.builder().l(series.rotation.map { s(it) }).build(),
+        "rotationOrder" to AttributeValue.builder().l(series.rotationOrder.map { s(it) }).build(),
+        "rotationStartSlot" to s(series.rotationStartSlot.toString()),
+        "createdAt" to s(series.createdAt.toString()),
+        "updatedAt" to s(series.updatedAt.toString()),
+        "version" to n(version.toString()),
+    )
 
     private fun rsvpItem(
         pk: String,
