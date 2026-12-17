@@ -1,6 +1,7 @@
 package com.flo.mediaclub.data
 
 import com.flo.mediaclub.domain.Progress
+import com.flo.mediaclub.domain.Rating
 
 /**
  * Club data boundary used by the screens. The app uses [HttpClubRepository];
@@ -25,6 +26,15 @@ interface ClubRepository {
     fun updateProgress(bookId: String, progress: Progress)
 
     fun markComplete(bookId: String)
+
+    /** Sets or clears the caller's rating on a completed book. */
+    fun setRating(bookId: String, rating: Rating?)
+
+    /** Hides or unhides a book from the caller's own Ongoing view. */
+    fun setHidden(bookId: String, hidden: Boolean)
+
+    /** Marks the caller as intending to skip a book, or undoes it. */
+    fun setSkipped(bookId: String, skipped: Boolean)
 
     /** Creates a reusable invite link for this club (active members only). */
     fun createInvite(onResult: (Result<InviteInfo>) -> Unit)

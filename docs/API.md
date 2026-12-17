@@ -31,6 +31,9 @@ rules are in `docs/DESIGN.md`; non-obvious choices are recorded in
 | POST | `/clubs/{clubId}/books` | 201 | Updated `LibraryResponse` |
 | PUT | `/clubs/{clubId}/books/{bookId}/progress` | 200 | Updated `LibraryResponse` |
 | POST | `/clubs/{clubId}/books/{bookId}/complete` | 200 | Updated `LibraryResponse` |
+| PUT | `/clubs/{clubId}/books/{bookId}/rating` | 200 | Updated `LibraryResponse` |
+| PUT | `/clubs/{clubId}/books/{bookId}/hidden` | 200 | Updated `LibraryResponse` |
+| PUT | `/clubs/{clubId}/books/{bookId}/skipped` | 200 | Updated `LibraryResponse` |
 | POST | `/clubs/{clubId}/invites` | 201 | `InviteResponse` |
 | POST | `/clubs/{clubId}/leave` | 200 | `LeaveResponse` |
 
@@ -58,7 +61,10 @@ LibraryResponse = {
           "progress": { "method": "PAGES", "current": 10, "total": 320 },
           "completed": false,
           "hasCompletedBefore": false,
-          "completionDates": []
+          "rating": null,
+          "completionDates": [],
+          "hidden": false,
+          "skipped": false
         }
       }
     }
@@ -66,7 +72,11 @@ LibraryResponse = {
 }
 ```
 
-`totalPages`, `totalChapters`, and `progress` may be `null` when unset.
+`totalPages`, `totalChapters`, `progress`, and `rating` may be `null` when unset.
+`rating` is a number from `0.0` to `10.0` with at most one decimal place.
+`hidden` is present only for the caller's own participation entry (`true`/`false`)
+and is `null` for every other member, so hiding never leaks. `skipped` is
+visible to all club members.
 
 ### POST /clubs
 
@@ -118,6 +128,35 @@ Body: `{ "method": "PAGES" | "CHAPTERS", "current": 10, "total": 320 }`
 No body. Marks the caller's participation complete (fills progress to 100% and
 appends a completion date). `409` if already completed; `404` unknown
 club/book; `409` concurrent change.
+
+### PUT /clubs/{clubId}/books/{bookId}/rating
+
+Body: `{ "rating": 8.5 }` or `{ "rating": null }` to clear.
+
+- Writes only the caller's own participation; the book must be currently
+  completed (`409` otherwise). Setting or clearing a rating refreshes the item
+  activity window to 7 days.
+- `rating` must be a JSON number from `0.0` to `10.0` with at most one decimal
+  place; missing or invalid values are `400`. `404` unknown club/book; `409`
+  concurrent participation change.
+
+### PUT /clubs/{clubId}/books/{bookId}/hidden
+
+Body: `{ "hidden": true }` or `{ "hidden": false }`.
+
+- Private to the caller: removes the book only from the caller's Ongoing view;
+  other members' responses never reveal it (`hidden` is `null` for them).
+- Does not refresh the item activity window. `400` missing/non-boolean flag;
+  `404` unknown club/book; `409` concurrent change.
+
+### PUT /clubs/{clubId}/books/{bookId}/skipped
+
+Body: `{ "skipped": true }` or `{ "skipped": false }` (undo).
+
+- Visible to the club; keeps the book in Ongoing and replaces progress display
+  with "Intending to skip". Books only. Does not refresh the item activity
+  window. `400` missing/non-boolean flag; `404` unknown club/book; `409`
+  concurrent change.
 
 ### POST /clubs/{clubId}/invites
 

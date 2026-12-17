@@ -7,6 +7,7 @@ import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
+import com.flo.mediaclub.domain.Rating
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -110,6 +111,35 @@ class HttpClubRepository(
         }
     }
 
+    override fun setRating(bookId: String, rating: Rating?) {
+        scope.launch {
+            runMutation {
+                val body = JSONObject()
+                    .put("rating", rating?.value ?: JSONObject.NULL)
+                    .toString()
+                api.request("PUT", "/clubs/$clubId/books/$bookId/rating", body)
+            }
+        }
+    }
+
+    override fun setHidden(bookId: String, hidden: Boolean) {
+        scope.launch {
+            runMutation {
+                val body = JSONObject().put("hidden", hidden).toString()
+                api.request("PUT", "/clubs/$clubId/books/$bookId/hidden", body)
+            }
+        }
+    }
+
+    override fun setSkipped(bookId: String, skipped: Boolean) {
+        scope.launch {
+            runMutation {
+                val body = JSONObject().put("skipped", skipped).toString()
+                api.request("PUT", "/clubs/$clubId/books/$bookId/skipped", body)
+            }
+        }
+    }
+
     override fun createInvite(onResult: (Result<InviteInfo>) -> Unit) {
         scope.launch {
             try {
@@ -190,11 +220,19 @@ class HttpClubRepository(
                 val completionDates = (0 until datesJson.length()).map { dateIndex ->
                     Instant.parse(datesJson.getString(dateIndex))
                 }
+                val rating = if (p.isNull("rating")) {
+                    null
+                } else {
+                    Rating.of(p.getDouble("rating"))
+                }
                 Participation(
                     progress = progress,
                     completed = p.getBoolean("completed"),
                     hasCompletedBefore = p.getBoolean("hasCompletedBefore"),
+                    rating = rating,
                     completionDates = completionDates,
+                    hidden = p.optBoolean("hidden", false),
+                    skipped = p.optBoolean("skipped", false),
                 )
             }
             ClubBook(

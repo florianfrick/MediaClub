@@ -75,7 +75,7 @@ describe("MediaClubStack", () => {
     expect(JSON.stringify(hardcover.Action)).toContain("ssm:GetParameter");
   });
 
-  test("HTTP API has nine JWT-authorized routes and a 2.0 Lambda integration", () => {
+  test("HTTP API has twelve JWT-authorized routes and a 2.0 Lambda integration", () => {
     const { template } = synthStack();
     template.hasResourceProperties("AWS::ApiGatewayV2::Api", {
       ProtocolType: "HTTP",
@@ -108,6 +108,9 @@ describe("MediaClubStack", () => {
         "POST /clubs/{clubId}/books",
         "PUT /clubs/{clubId}/books/{bookId}/progress",
         "POST /clubs/{clubId}/books/{bookId}/complete",
+        "PUT /clubs/{clubId}/books/{bookId}/rating",
+        "PUT /clubs/{clubId}/books/{bookId}/hidden",
+        "PUT /clubs/{clubId}/books/{bookId}/skipped",
         "POST /clubs/{clubId}/invites",
         "POST /clubs/{clubId}/leave",
       ].sort(),
@@ -117,7 +120,7 @@ describe("MediaClubStack", () => {
       expect(props.AuthorizerId).toBeDefined();
       expect(JSON.stringify(props.Target)).toContain("integrations/");
     }
-    template.resourceCountIs("AWS::ApiGatewayV2::Route", 9);
+    template.resourceCountIs("AWS::ApiGatewayV2::Route", 12);
   });
 
   test("Cognito user pool is Essentials with managed login and deploy-time IdP custom resources", () => {

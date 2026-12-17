@@ -6,9 +6,12 @@ import androidx.compose.runtime.setValue
 import com.flo.mediaclub.domain.ActivityWindow
 import com.flo.mediaclub.domain.Completion
 import com.flo.mediaclub.domain.ItemActivity
+import com.flo.mediaclub.domain.ItemVisibility
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
+import com.flo.mediaclub.domain.Rating
+import com.flo.mediaclub.domain.Ratings
 import java.time.Duration
 import java.time.Instant
 
@@ -71,6 +74,31 @@ class InMemoryClubRepository(
         }
     }
 
+    override fun setRating(bookId: String, rating: Rating?) {
+        val now = Instant.now()
+        updateCurrentMember(bookId, now) { participation ->
+            if (!participation.completed) {
+                participation
+            } else if (rating == null) {
+                Ratings.clear(participation)
+            } else {
+                Ratings.set(participation, rating)
+            }
+        }
+    }
+
+    override fun setHidden(bookId: String, hidden: Boolean) {
+        updateCurrentMember(bookId, now = null) { participation ->
+            ItemVisibility.setHidden(participation, hidden)
+        }
+    }
+
+    override fun setSkipped(bookId: String, skipped: Boolean) {
+        updateCurrentMember(bookId, now = null) { participation ->
+            ItemVisibility.setSkipped(participation, skipped)
+        }
+    }
+
     override fun createInvite(onResult: (Result<InviteInfo>) -> Unit) {
         val code = "ABCD2345"
         onResult(
@@ -90,7 +118,7 @@ class InMemoryClubRepository(
 
     private fun updateCurrentMember(
         bookId: String,
-        now: Instant,
+        now: Instant?,
         transform: (Participation) -> Participation,
     ) {
         books = books.map { book ->
@@ -100,7 +128,7 @@ class InMemoryClubRepository(
                 val updated = transform(book.participationOf(currentMemberId))
                 book.copy(
                     participation = book.participation + (currentMemberId to updated),
-                    activity = book.activity.refreshed(now),
+                    activity = if (now != null) book.activity.refreshed(now) else book.activity,
                 )
             }
         }

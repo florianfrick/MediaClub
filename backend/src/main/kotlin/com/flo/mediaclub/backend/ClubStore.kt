@@ -104,8 +104,10 @@ interface ClubStore {
 
     /**
      * Atomically writes [participation] (expecting [expectedVersion], zero when
-     * the member has no row yet), refreshes the book's activity window, and
-     * appends a completion-date row when [newCompletionDate] is not null.
+     * the member has no row yet) and appends a completion-date row when
+     * [newCompletionDate] is not null. When [activity] is non-null the book's
+     * activity window is refreshed too; hide/skip pass null so they do not
+     * count as activity.
      */
     fun updateParticipation(
         clubId: String,
@@ -113,7 +115,7 @@ interface ClubStore {
         memberId: String,
         expectedVersion: Int,
         participation: Participation,
-        activity: ItemActivity,
+        activity: ItemActivity?,
         newCompletionDate: Instant?,
     )
 

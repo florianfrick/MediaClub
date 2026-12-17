@@ -20,7 +20,7 @@ class CompletionTest {
         progress = Progress.Tracked(ProgressMethod.PAGES, 400, 400),
         completed = true,
         hasCompletedBefore = true,
-        rating = 5,
+        rating = Rating.of(5.0),
         answers = mapOf("q1" to "yes"),
         completionDates = listOf(firstRead, secondRead),
     )
@@ -49,13 +49,13 @@ class CompletionTest {
 
     @Test
     fun `marking complete fills progress to the member's total`() {
-        val complete = Completion.markComplete(halfway, thirdRead, rating = 4)
+        val complete = Completion.markComplete(halfway, thirdRead, rating = Rating.of(4.0))
 
         assertEquals(Progress.Tracked(ProgressMethod.PAGES, 400, 400), complete.progress)
         assertEquals(100, complete.displayPercent)
         assertTrue(complete.completed)
         assertTrue(complete.hasCompletedBefore)
-        assertEquals(4, complete.rating)
+        assertEquals(Rating.of(4.0), complete.rating)
     }
 
     @Test
@@ -116,7 +116,7 @@ class CompletionTest {
 
         assertFalse(reread.completed)
         assertEquals(Progress.Tracked(ProgressMethod.PAGES, 120, 400), reread.progress)
-        assertEquals(5, reread.rating)
+        assertEquals(Rating.of(5.0), reread.rating)
         assertEquals(mapOf("q1" to "yes"), reread.answers)
         assertEquals(finished.completionDates, reread.completionDates)
     }
@@ -127,7 +127,7 @@ class CompletionTest {
 
         assertFalse(reread.completed)
         assertEquals(Progress.Tracked(ProgressMethod.PAGES, 0, 400), reread.progress)
-        assertEquals(5, reread.rating)
+        assertEquals(Rating.of(5.0), reread.rating)
         assertEquals(finished.completionDates, reread.completionDates)
     }
 

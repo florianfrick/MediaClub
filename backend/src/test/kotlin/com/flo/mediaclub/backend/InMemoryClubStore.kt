@@ -137,7 +137,7 @@ class InMemoryClubStore : ClubStore {
         memberId: String,
         expectedVersion: Int,
         participation: Participation,
-        activity: ItemActivity,
+        activity: ItemActivity?,
         newCompletionDate: Instant?,
     ) {
         synchronized(lock) {
@@ -161,7 +161,9 @@ class InMemoryClubStore : ClubStore {
                     .getOrPut(key) { mutableListOf() }
                     .add(newCompletionDate)
             }
-            clubBooks[bookId] = book.copy(activity = activity)
+            if (activity != null) {
+                clubBooks[bookId] = book.copy(activity = activity)
+            }
         }
     }
 

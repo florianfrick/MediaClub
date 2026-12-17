@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.flo.mediaclub.data.ClubBook
 import com.flo.mediaclub.domain.ProgressMethod
+import com.flo.mediaclub.domain.Rating
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -50,3 +51,6 @@ fun formatDate(instant: Instant): String =
     DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.getDefault())
         .withZone(ZoneId.systemDefault())
         .format(instant)
+
+fun formatRating(rating: Rating): String =
+    String.format(Locale.getDefault(), "%.1f", rating.value)

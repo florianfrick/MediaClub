@@ -14,17 +14,23 @@ data class Participation(
     val progress: Progress = Progress.Untracked,
     val completed: Boolean = false,
     val hasCompletedBefore: Boolean = false,
-    val rating: Int? = null,
+    val rating: Rating? = null,
     val answers: Answers = emptyMap(),
     /** One entry per finished read, oldest first. */
     val completionDates: List<Instant> = emptyList(),
+    /** Private: removes the item from this member's Ongoing view only. */
+    val hidden: Boolean = false,
+    /** Club-visible: keeps the item in Ongoing and shows "Intending to skip". */
+    val skipped: Boolean = false,
 ) {
     /**
      * What other members see. Completion counts as 100%; an untracked member
-     * who has not finished shows nothing rather than 0%.
+     * who has not finished shows nothing rather than 0%. A skipped item shows
+     * "Intending to skip" instead of progress.
      */
     val displayPercent: Int?
         get() = when {
+            skipped -> null
             completed -> 100
             progress is Progress.Tracked -> progress.percent
             else -> null
@@ -40,7 +46,7 @@ object Completion {
     fun markComplete(
         participation: Participation,
         completedAt: Instant,
-        rating: Int? = participation.rating,
+        rating: Rating? = participation.rating,
         answers: Answers = participation.answers,
     ): Participation = participation.copy(
         progress = participation.progress.finished(),

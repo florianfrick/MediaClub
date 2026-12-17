@@ -8,6 +8,7 @@ import com.flo.mediaclub.domain.MembershipStatus
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
+import com.flo.mediaclub.domain.Rating
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue
 import software.amazon.awssdk.services.dynamodb.model.BatchGetItemRequest
@@ -107,7 +108,10 @@ class DynamoClubStore(
                         progress = progress,
                         completed = item.bool("completed") ?: false,
                         hasCompletedBefore = item.bool("hasCompletedBefore") ?: false,
+                        rating = item.int("ratingTenths")?.let { Rating.fromTenths(it) },
                         completionDates = completionDates[bookId to memberId].orEmpty(),
+                        hidden = item.bool("hidden") ?: false,
+                        skipped = item.bool("skipped") ?: false,
                     ),
                     version = item.int("version") ?: 0,
                 )
@@ -343,7 +347,7 @@ class DynamoClubStore(
         memberId: String,
         expectedVersion: Int,
         participation: Participation,
-        activity: ItemActivity,
+        activity: ItemActivity?,
         newCompletionDate: Instant?,
     ) {
         val pk = pk(clubId)
@@ -363,23 +367,24 @@ class DynamoClubStore(
             }
             .build()
 
-        val bookUpdate = Update.builder()
-            .tableName(tableName)
-            .key(key(pk, "BOOK#$bookId"))
-            .updateExpression("SET lastActivityAt = :lastActivityAt, windowDays = :windowDays")
-            .conditionExpression("attribute_exists(PK)")
-            .expressionAttributeValues(
-                mapOf(
-                    ":lastActivityAt" to s(activity.lastActivityAt.toString()),
-                    ":windowDays" to n(activity.window.toDays().toInt().toString()),
-                ),
-            )
-            .build()
-
         val writes = mutableListOf(
             TransactWriteItem.builder().put(participationPut).build(),
-            TransactWriteItem.builder().update(bookUpdate).build(),
         )
+        if (activity != null) {
+            val bookUpdate = Update.builder()
+                .tableName(tableName)
+                .key(key(pk, "BOOK#$bookId"))
+                .updateExpression("SET lastActivityAt = :lastActivityAt, windowDays = :windowDays")
+                .conditionExpression("attribute_exists(PK)")
+                .expressionAttributeValues(
+                    mapOf(
+                        ":lastActivityAt" to s(activity.lastActivityAt.toString()),
+                        ":windowDays" to n(activity.window.toDays().toInt().toString()),
+                    ),
+                )
+                .build()
+            writes += TransactWriteItem.builder().update(bookUpdate).build()
+        }
         if (newCompletionDate != null) {
             val completionPut = Put.builder()
                 .tableName(tableName)
@@ -580,6 +585,13 @@ class DynamoClubStore(
         put("memberId", s(memberId))
         put("completed", AttributeValue.builder().bool(participation.completed).build())
         put("hasCompletedBefore", AttributeValue.builder().bool(participation.hasCompletedBefore).build())
+        participation.rating?.let { put("ratingTenths", n(it.tenths.toString())) }
+        if (participation.hidden) {
+            put("hidden", AttributeValue.builder().bool(true).build())
+        }
+        if (participation.skipped) {
+            put("skipped", AttributeValue.builder().bool(true).build())
+        }
         put("version", n(version.toString()))
         when (val progress = participation.progress) {
             Progress.Untracked -> Unit

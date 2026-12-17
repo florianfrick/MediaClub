@@ -223,7 +223,10 @@ Books-only slice works end to end locally and on the deployed stack: sign in
 username that works as a sign-in alias for email/password accounts), create/pick
 clubs, create reusable invites, join by code or deep link, leave/rejoin without
 duplicate rows, member display names (username preferred), add books, track
-progress, mark complete. Not yet implemented: Hardcover metadata, movies/shows,
-ratings, answers, questions, meetings, hide/skip, voting UI, public club views.
+progress, mark complete, rate completed books (0.0–10.0), hide items from your
+own Ongoing view, mark items as "Intending to skip" (undoable), and switch
+between the computed Ongoing view and the full Club Library. Not yet
+implemented: Hardcover metadata, movies/shows, answers, questions, meetings,
+voting UI, public club views.
 
 Read [AGENTS.md](AGENTS.md) before touching code.

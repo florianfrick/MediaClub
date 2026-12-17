@@ -5,15 +5,22 @@ import com.flo.mediaclub.domain.Completion
 import com.flo.mediaclub.domain.Invite
 import com.flo.mediaclub.domain.Invites
 import com.flo.mediaclub.domain.ItemActivity
+import com.flo.mediaclub.domain.ItemVisibility
 import com.flo.mediaclub.domain.MemberNames
 import com.flo.mediaclub.domain.MembershipRules
 import com.flo.mediaclub.domain.MembershipStatus
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
+import com.flo.mediaclub.domain.Rating
+import com.flo.mediaclub.domain.Ratings
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.double
+import kotlinx.serialization.json.jsonObject
 import java.security.SecureRandom
 import java.time.Clock
 import java.time.Instant
@@ -90,6 +97,15 @@ class ClubApi(
             }
             is Route.Complete -> withClub(route.clubId, userId) { records ->
                 complete(records, route.bookId, userId)
+            }
+            is Route.UpdateRating -> withClub(route.clubId, userId) { records ->
+                updateRating(request, records, route.bookId, userId)
+            }
+            is Route.SetHidden -> withClub(route.clubId, userId) { records ->
+                setHidden(request, records, route.bookId, userId)
+            }
+            is Route.SetSkipped -> withClub(route.clubId, userId) { records ->
+                setSkipped(request, records, route.bookId, userId)
             }
             is Route.CreateInvite -> createInvite(request, route.clubId, userId)
             is Route.JoinClub -> joinClub(request, userId)
@@ -407,13 +423,120 @@ class ClubApi(
         )
     }
 
+    private fun updateRating(
+        request: ApiRequest,
+        records: ClubRecords,
+        bookId: String,
+        userId: String,
+    ): ApiResponse {
+        val body = request.body?.takeIf { it.isNotBlank() } ?: return error(400, "Request body is required")
+        val element = try {
+            val obj = json.parseToJsonElement(body).jsonObject
+            if (obj.keys != setOf("rating")) return error(400, "Invalid rating payload")
+            obj.getValue("rating")
+        } catch (e: Exception) {
+            return error(400, "Invalid rating payload")
+        }
+        val rating: Rating? = when {
+            element is JsonNull -> null
+            element is JsonPrimitive && !element.isString -> try {
+                Rating.of(element.double)
+            } catch (e: IllegalArgumentException) {
+                return error(400, e.message ?: "Invalid rating")
+            }
+            else -> return error(400, "Rating must be a number between 0.0 and 10.0")
+        }
+
+        val book = records.books.firstOrNull { it.id == bookId } ?: return error(404, "Book not found")
+        val existing = records.participationRecord(bookId, userId)
+        val current = existing?.participation ?: Participation()
+        if (!current.completed) return error(409, "Only completed books can be rated")
+
+        val updated = if (rating == null) Ratings.clear(current) else Ratings.set(current, rating)
+        val now = Instant.now(clock)
+        return writeParticipation(
+            clubId = records.club.id,
+            bookId = bookId,
+            memberId = userId,
+            expectedVersion = existing?.version ?: 0,
+            participation = updated,
+            activity = book.activity.refreshed(now),
+            newCompletionDate = null,
+            userId = userId,
+        )
+    }
+
+    private fun setHidden(
+        request: ApiRequest,
+        records: ClubRecords,
+        bookId: String,
+        userId: String,
+    ): ApiResponse {
+        val body = request.body?.takeIf { it.isNotBlank() } ?: return error(400, "Request body is required")
+        val payload = try {
+            json.decodeFromString(HiddenRequest.serializer(), body)
+        } catch (e: SerializationException) {
+            return error(400, "Invalid hidden payload")
+        }
+        val hidden = payload.hidden ?: return error(400, "Hidden flag is required")
+
+        val book = records.books.firstOrNull { it.id == bookId } ?: return error(404, "Book not found")
+        val existing = records.participationRecord(bookId, userId)
+        val updated = ItemVisibility.setHidden(
+            existing?.participation ?: Participation(),
+            hidden,
+        )
+        return writeParticipation(
+            clubId = records.club.id,
+            bookId = bookId,
+            memberId = userId,
+            expectedVersion = existing?.version ?: 0,
+            participation = updated,
+            activity = null,
+            newCompletionDate = null,
+            userId = userId,
+        )
+    }
+
+    private fun setSkipped(
+        request: ApiRequest,
+        records: ClubRecords,
+        bookId: String,
+        userId: String,
+    ): ApiResponse {
+        val body = request.body?.takeIf { it.isNotBlank() } ?: return error(400, "Request body is required")
+        val payload = try {
+            json.decodeFromString(SkippedRequest.serializer(), body)
+        } catch (e: SerializationException) {
+            return error(400, "Invalid skipped payload")
+        }
+        val skipped = payload.skipped ?: return error(400, "Skipped flag is required")
+
+        val book = records.books.firstOrNull { it.id == bookId } ?: return error(404, "Book not found")
+        val existing = records.participationRecord(bookId, userId)
+        val updated = ItemVisibility.setSkipped(
+            existing?.participation ?: Participation(),
+            skipped,
+        )
+        return writeParticipation(
+            clubId = records.club.id,
+            bookId = bookId,
+            memberId = userId,
+            expectedVersion = existing?.version ?: 0,
+            participation = updated,
+            activity = null,
+            newCompletionDate = null,
+            userId = userId,
+        )
+    }
+
     private fun writeParticipation(
         clubId: String,
         bookId: String,
         memberId: String,
         expectedVersion: Int,
         participation: Participation,
-        activity: ItemActivity,
+        activity: ItemActivity?,
         newCompletionDate: Instant?,
         userId: String,
     ): ApiResponse = try {
@@ -453,7 +576,13 @@ class ClubApi(
                     participation = records.participations
                         .filter { it.bookId == book.id }
                         .associate { record ->
-                            record.memberId to record.participation.toDto()
+                            record.memberId to record.participation.toDto(
+                                hidden = ItemVisibility.hiddenForViewer(
+                                    participation = record.participation,
+                                    ownerId = record.memberId,
+                                    viewerId = userId,
+                                ),
+                            )
                         },
                 )
             },
@@ -461,14 +590,17 @@ class ClubApi(
         return json.encodeToString(LibraryResponse.serializer(), response)
     }
 
-    private fun Participation.toDto(): ParticipationDto = ParticipationDto(
+    private fun Participation.toDto(hidden: Boolean?): ParticipationDto = ParticipationDto(
         progress = when (val p = progress) {
             Progress.Untracked -> null
             is Progress.Tracked -> ProgressDto(p.method.name, p.current, p.total)
         },
         completed = completed,
         hasCompletedBefore = hasCompletedBefore,
+        rating = rating?.value,
         completionDates = completionDates.sorted().map { it.toString() },
+        hidden = hidden,
+        skipped = skipped,
     )
 
     private fun ok(body: String, status: Int = 200): ApiResponse = ApiResponse(status, body)
@@ -488,6 +620,9 @@ class ClubApi(
         data class AddBook(val clubId: String) : Route
         data class UpdateProgress(val clubId: String, val bookId: String) : Route
         data class Complete(val clubId: String, val bookId: String) : Route
+        data class UpdateRating(val clubId: String, val bookId: String) : Route
+        data class SetHidden(val clubId: String, val bookId: String) : Route
+        data class SetSkipped(val clubId: String, val bookId: String) : Route
         data class CreateInvite(val clubId: String) : Route
         data object JoinClub : Route
         data class LeaveClub(val clubId: String) : Route
@@ -510,6 +645,12 @@ class ClubApi(
                     segments[4] == "progress" -> UpdateProgress(segments[1], segments[3])
                 method == "POST" && segments.size == 5 && segments[0] == "clubs" && segments[2] == "books" &&
                     segments[4] == "complete" -> Complete(segments[1], segments[3])
+                method == "PUT" && segments.size == 5 && segments[0] == "clubs" && segments[2] == "books" &&
+                    segments[4] == "rating" -> UpdateRating(segments[1], segments[3])
+                method == "PUT" && segments.size == 5 && segments[0] == "clubs" && segments[2] == "books" &&
+                    segments[4] == "hidden" -> SetHidden(segments[1], segments[3])
+                method == "PUT" && segments.size == 5 && segments[0] == "clubs" && segments[2] == "books" &&
+                    segments[4] == "skipped" -> SetSkipped(segments[1], segments[3])
                 else -> null
             }
         }

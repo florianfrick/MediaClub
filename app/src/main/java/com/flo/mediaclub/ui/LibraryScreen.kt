@@ -20,6 +20,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -34,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,7 +50,10 @@ import com.flo.mediaclub.data.ClubBook
 import com.flo.mediaclub.data.ClubRepository
 import com.flo.mediaclub.data.InviteInfo
 import com.flo.mediaclub.data.Member
+import com.flo.mediaclub.domain.OngoingView
 import java.time.Instant
+
+private enum class LibraryView { ONGOING, CLUB_LIBRARY }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -67,7 +72,17 @@ fun LibraryScreen(
     var showLeaveDialog by remember { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }
     var leaveError by remember { mutableStateOf<String?>(null) }
+    var libraryView by rememberSaveable { mutableStateOf(LibraryView.ONGOING) }
     val now = Instant.now()
+    val visibleBooks = when (libraryView) {
+        LibraryView.ONGOING -> OngoingView.filter(
+            items = repository.books,
+            now = now,
+            activityOf = { it.activity },
+            viewerParticipationOf = { it.participationOf(repository.currentMemberId) },
+        )
+        LibraryView.CLUB_LIBRARY -> repository.books
+    }
 
     Scaffold(
         topBar = {
@@ -126,11 +141,23 @@ fun LibraryScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = "Books",
                         style = MaterialTheme.typography.titleMedium,
                     )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = libraryView == LibraryView.ONGOING,
+                            onClick = { libraryView = LibraryView.ONGOING },
+                            label = { Text("Ongoing") },
+                        )
+                        FilterChip(
+                            selected = libraryView == LibraryView.CLUB_LIBRARY,
+                            onClick = { libraryView = LibraryView.CLUB_LIBRARY },
+                            label = { Text("Club Library") },
+                        )
+                    }
                     if (repository.currentMemberId.isNotBlank()) {
                         val memberName = repository.currentMember.name
                         val suffix = if (repository.isDemoSession) " (demo)" else ""
@@ -182,7 +209,20 @@ fun LibraryScreen(
                     }
                 }
             }
-            items(repository.books, key = { it.id }) { book ->
+            if (visibleBooks.isEmpty() && !repository.isLoading) {
+                item {
+                    Text(
+                        text = if (libraryView == LibraryView.ONGOING) {
+                            "No ongoing books right now."
+                        } else {
+                            "No books in the Club Library yet."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            items(visibleBooks, key = { it.id }) { book ->
                 BookCard(
                     book = book,
                     members = repository.members,
@@ -425,11 +465,25 @@ private fun BookCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            if (book.participationOf(currentMemberId).hidden) {
+                Text(
+                    text = "Hidden from your Ongoing",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
 
             HorizontalDivider()
 
             members.forEach { member ->
-                val percent = book.participationOf(member.id).displayPercent
+                val participation = book.participationOf(member.id)
+                val trailing = when {
+                    OngoingView.showsIntendingToSkip(participation) -> "Intending to skip"
+                    else -> listOfNotNull(
+                        participation.displayPercent?.let { "$it%" },
+                        participation.rating?.let { "★ ${formatRating(it)}" },
+                    ).joinToString(" · ")
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -443,9 +497,9 @@ private fun BookCard(
                         },
                         style = MaterialTheme.typography.bodyMedium,
                     )
-                    if (percent != null) {
+                    if (trailing.isNotEmpty()) {
                         Text(
-                            text = "$percent%",
+                            text = trailing,
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }

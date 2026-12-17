@@ -44,7 +44,11 @@ data class ParticipationDto(
     val progress: ProgressDto? = null,
     val completed: Boolean,
     val hasCompletedBefore: Boolean,
+    val rating: Double? = null,
     val completionDates: List<String>,
+    /** Present only for the caller's own participation; null for other members. */
+    val hidden: Boolean? = null,
+    val skipped: Boolean = false,
 )
 
 @Serializable
@@ -79,6 +83,16 @@ data class ProgressRequest(
     val method: String? = null,
     val current: Int? = null,
     val total: Int? = null,
+)
+
+@Serializable
+data class HiddenRequest(
+    val hidden: Boolean? = null,
+)
+
+@Serializable
+data class SkippedRequest(
+    val skipped: Boolean? = null,
 )
 
 @Serializable

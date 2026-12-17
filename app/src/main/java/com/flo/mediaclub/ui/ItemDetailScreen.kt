@@ -22,6 +22,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
@@ -46,9 +47,11 @@ import com.flo.mediaclub.R
 import com.flo.mediaclub.data.ClubBook
 import com.flo.mediaclub.data.ClubRepository
 import com.flo.mediaclub.data.Member
+import com.flo.mediaclub.domain.OngoingView
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
+import com.flo.mediaclub.domain.Rating
 import java.time.Instant
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -67,7 +70,9 @@ fun ItemDetailScreen(
         mutableStateOf(repository.currentMemberId)
     }
     var showProgressDialog by remember { mutableStateOf(false) }
+    var showRatingDialog by remember { mutableStateOf(false) }
     val now = Instant.now()
+    val currentParticipation = book.participationOf(repository.currentMemberId)
 
     Scaffold(
         topBar = {
@@ -125,6 +130,13 @@ fun ItemDetailScreen(
                         OngoingBadge()
                     }
                 }
+                if (currentParticipation.hidden) {
+                    Text(
+                        text = "Hidden from your Ongoing view",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
 
             HorizontalDivider()
@@ -137,7 +149,7 @@ fun ItemDetailScreen(
                 MemberRow(
                     member = member,
                     isCurrentMember = member.id == repository.currentMemberId,
-                    percent = book.participationOf(member.id).displayPercent,
+                    participation = book.participationOf(member.id),
                     selected = member.id == selectedMemberId,
                     onClick = { selectedMemberId = member.id },
                 )
@@ -171,6 +183,14 @@ fun ItemDetailScreen(
                 participation = book.participationOf(selectedMember.id),
                 onEditProgress = { showProgressDialog = true },
                 onMarkComplete = { repository.markComplete(book.id) },
+                onRate = { showRatingDialog = true },
+                onClearRating = { repository.setRating(book.id, null) },
+                onToggleHidden = {
+                    repository.setHidden(book.id, !currentParticipation.hidden)
+                },
+                onToggleSkipped = {
+                    repository.setSkipped(book.id, !currentParticipation.skipped)
+                },
             )
         }
     }
@@ -183,6 +203,17 @@ fun ItemDetailScreen(
             onSave = { progress ->
                 repository.updateProgress(book.id, progress)
                 showProgressDialog = false
+            },
+        )
+    }
+
+    if (showRatingDialog) {
+        RatingDialog(
+            existing = currentParticipation.rating,
+            onDismiss = { showRatingDialog = false },
+            onSave = { rating ->
+                repository.setRating(book.id, rating)
+                showRatingDialog = false
             },
         )
     }
@@ -237,10 +268,17 @@ private fun DetailUnavailable(
 private fun MemberRow(
     member: Member,
     isCurrentMember: Boolean,
-    percent: Int?,
+    participation: Participation,
     selected: Boolean,
     onClick: () -> Unit,
 ) {
+    val trailing = when {
+        OngoingView.showsIntendingToSkip(participation) -> "Intending to skip"
+        else -> listOfNotNull(
+            participation.displayPercent?.let { "$it%" },
+            participation.rating?.let { "★ ${formatRating(it)}" },
+        ).joinToString(" · ")
+    }
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -264,9 +302,9 @@ private fun MemberRow(
                 text = if (isCurrentMember) "${member.name} (you)" else member.name,
                 style = MaterialTheme.typography.bodyLarge,
             )
-            if (percent != null) {
+            if (trailing.isNotEmpty()) {
                 Text(
-                    text = "$percent%",
+                    text = trailing,
                     style = MaterialTheme.typography.bodyLarge,
                 )
             }
@@ -281,6 +319,10 @@ private fun SelectedMemberDetails(
     participation: Participation,
     onEditProgress: () -> Unit,
     onMarkComplete: () -> Unit,
+    onRate: () -> Unit,
+    onClearRating: () -> Unit,
+    onToggleHidden: () -> Unit,
+    onToggleSkipped: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
@@ -288,47 +330,66 @@ private fun SelectedMemberDetails(
             style = MaterialTheme.typography.titleMedium,
         )
 
-        when (val progress = participation.progress) {
-            Progress.Untracked -> {
-                Text(
-                    text = "No progress tracked",
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-                Text(
-                    text = "Method: none",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            is Progress.Tracked -> {
-                Text(
-                    text = "${progress.current} / ${progress.total} ${unitLabel(progress.method)}",
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-                Text(
-                    text = "Method: ${methodLabel(progress.method)}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-
-        participation.displayPercent?.let { percent ->
+        if (OngoingView.showsIntendingToSkip(participation)) {
             Text(
-                text = "Shown to the club as $percent%",
+                text = "Intending to skip",
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Text(
+                text = "Shown to the club instead of progress",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        } else {
+            when (val progress = participation.progress) {
+                Progress.Untracked -> {
+                    Text(
+                        text = "No progress tracked",
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    Text(
+                        text = "Method: none",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                is Progress.Tracked -> {
+                    Text(
+                        text = "${progress.current} / ${progress.total} ${unitLabel(progress.method)}",
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    Text(
+                        text = "Method: ${methodLabel(progress.method)}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            participation.displayPercent?.let { percent ->
+                Text(
+                    text = "Shown to the club as $percent%",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            if (participation.completed) {
+                val lastCompletion = participation.completionDates.lastOrNull()
+                Text(
+                    text = if (lastCompletion != null) {
+                        "Completed ${formatDate(lastCompletion)}"
+                    } else {
+                        "Completed"
+                    },
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+            }
         }
 
-        if (participation.completed) {
-            val lastCompletion = participation.completionDates.lastOrNull()
+        participation.rating?.let { rating ->
             Text(
-                text = if (lastCompletion != null) {
-                    "Completed ${formatDate(lastCompletion)}"
-                } else {
-                    "Completed"
-                },
+                text = "Rating: ${formatRating(rating)} / 10",
                 style = MaterialTheme.typography.bodyLarge,
             )
         }
@@ -354,8 +415,51 @@ private fun SelectedMemberDetails(
                 }
             }
             if (participation.completed) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedButton(onClick = onRate) {
+                        Text(if (participation.rating == null) "Rate" else "Change rating")
+                    }
+                    if (participation.rating != null) {
+                        TextButton(onClick = onClearRating) {
+                            Text("Clear rating")
+                        }
+                    }
+                }
                 Text(
                     text = "Editing progress below 100% starts a new read and keeps your rating and read history.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedButton(onClick = onToggleHidden) {
+                    Text(
+                        if (participation.hidden) {
+                            "Unhide from Ongoing"
+                        } else {
+                            "Hide from Ongoing"
+                        },
+                    )
+                }
+                OutlinedButton(onClick = onToggleSkipped) {
+                    Text(
+                        if (participation.skipped) {
+                            "Undo skip"
+                        } else {
+                            "Intending to skip"
+                        },
+                    )
+                }
+            }
+            if (participation.hidden) {
+                Text(
+                    text = "Hidden from your Ongoing view only; the club can still see this item in the Club Library.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -457,6 +561,67 @@ private fun ProgressDialog(
                     }
                     if (error == null && current != null && total != null) {
                         onSave(Progress.Tracked(method, current, total))
+                    }
+                },
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
+}
+
+@Composable
+private fun RatingDialog(
+    existing: Rating?,
+    onDismiss: () -> Unit,
+    onSave: (Rating) -> Unit,
+) {
+    var ratingText by remember { mutableStateOf(existing?.let(::formatRating).orEmpty()) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Rate this book") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Rate from 0.0 to 10.0, with one decimal place.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = ratingText,
+                    onValueChange = { input ->
+                        ratingText = input.filter { it.isDigit() || it == '.' }
+                    },
+                    label = { Text("Rating (0.0–10.0)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                error?.let { message ->
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val parsed = runCatching { Rating.parse(ratingText) }
+                    parsed.onSuccess { rating ->
+                        error = null
+                        onSave(rating)
+                    }.onFailure { failure ->
+                        error = failure.message ?: "Enter a rating from 0.0 to 10.0."
                     }
                 },
             ) {
