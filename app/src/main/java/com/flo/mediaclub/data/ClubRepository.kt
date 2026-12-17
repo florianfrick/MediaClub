@@ -21,7 +21,11 @@ interface ClubRepository {
 
     fun refresh()
 
-    fun addBook(title: String, author: String, totalPages: Int?, totalChapters: Int?)
+    /** Searches Hardcover for books that can be added to the club. */
+    fun searchBooks(query: String, onResult: (Result<List<BookCandidate>>) -> Unit)
+
+    /** Adds a Hardcover search result to the club by provider id. */
+    fun addBook(hardcoverId: String, totalChapters: Int?, onResult: (Result<Unit>) -> Unit)
 
     fun updateProgress(bookId: String, progress: Progress)
 

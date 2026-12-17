@@ -24,6 +24,7 @@ application {
 dependencies {
     implementation(project(":core:domain"))
     implementation(libs.aws.dynamodb)
+    implementation(libs.aws.ssm)
     implementation(libs.aws.lambda.core)
     implementation(libs.aws.lambda.events)
     implementation(libs.kotlinx.serialization.json)

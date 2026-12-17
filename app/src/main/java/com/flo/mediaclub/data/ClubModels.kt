@@ -31,9 +31,12 @@ data class InviteInfo(
 data class ClubBook(
     val id: String,
     val title: String,
-    val author: String,
+    val authors: List<String>,
     val totalPages: Int?,
     val totalChapters: Int?,
+    val audioSeconds: Int? = null,
+    val coverUrl: String? = null,
+    val releaseYear: Int? = null,
     val activity: ItemActivity,
     val participation: Map<String, Participation> = emptyMap(),
 ) {
@@ -46,3 +49,14 @@ data class ClubBook(
         ProgressMethod.CHAPTERS -> totalChapters
     }
 }
+
+/** One Hardcover search candidate returned by `GET /books/search`. */
+data class BookCandidate(
+    val hardcoverId: String,
+    val title: String,
+    val authors: List<String>,
+    val totalPages: Int? = null,
+    val audioSeconds: Int? = null,
+    val coverUrl: String? = null,
+    val releaseYear: Int? = null,
+)

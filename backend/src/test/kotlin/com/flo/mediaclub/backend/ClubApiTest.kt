@@ -29,14 +29,53 @@ class ClubApiTest {
     private val start = Instant.parse("2026-03-01T18:00:00Z")
     private lateinit var clock: FakeClock
     private lateinit var store: InMemoryClubStore
+    private lateinit var metadata: FakeMetadataProvider
     private lateinit var api: ClubApi
+
+    private class FakeMetadataProvider : BookMetadataProvider {
+        var searchResults: List<BookMetadata> = emptyList()
+        var books: Map<String, BookMetadata> = emptyMap()
+        var failure: RuntimeException? = null
+        var searchCalls = 0
+        var fetchCalls = 0
+
+        override fun search(query: String): List<BookMetadata> {
+            searchCalls += 1
+            failure?.let { throw it }
+            return searchResults
+        }
+
+        override fun fetchBook(providerId: String): BookMetadata? {
+            fetchCalls += 1
+            failure?.let { throw it }
+            return books[providerId]
+        }
+    }
 
     @Before
     fun setUp() {
         clock = FakeClock(start)
         store = InMemoryClubStore()
         DevSeed.seed(store, start)
-        api = ClubApi(store, clock)
+        metadata = FakeMetadataProvider().apply {
+            books = mapOf(
+                "101" to BookMetadata(
+                    providerId = "101",
+                    title = "New Book",
+                    authors = listOf("Some Author", "Second Author"),
+                    totalPages = 320,
+                    audioSeconds = 3600,
+                    coverUrl = "https://example.com/cover.jpg",
+                    releaseYear = 2024,
+                ),
+                "102" to BookMetadata(
+                    providerId = "102",
+                    title = "Dune",
+                    authors = listOf("Frank Herbert"),
+                ),
+            )
+        }
+        api = ClubApi(store, clock, metadata)
     }
 
     @Test
@@ -54,7 +93,7 @@ class ClubApiTest {
 
         val first = library.books[0]
         assertEquals("The Left Hand of Darkness", first.title)
-        assertEquals("Ursula K. Le Guin", first.author)
+        assertEquals(listOf("Ursula K. Le Guin"), first.authors)
         assertEquals(304, first.totalPages)
         assertEquals(20, first.totalChapters)
         assertEquals(start.minus(Duration.ofDays(2)).toString(), first.activity.lastActivityAt)
@@ -99,7 +138,7 @@ class ClubApiTest {
                 method = "POST",
                 path = "/clubs/book-club/books",
                 headers = headers("alex"),
-                body = """{"title":"  New Book  ","author":"  Some Author  ","totalPages":320,"totalChapters":12}""",
+                body = """{"hardcoverId":"101","totalChapters":12}""",
             ),
         )
 
@@ -107,11 +146,14 @@ class ClubApiTest {
         val library = decodeLibrary(response)
         assertEquals(4, library.books.size)
         val added = library.books.last()
-        assertTrue(added.id.startsWith("book-"))
+        assertEquals("book-hardcover-101", added.id)
         assertEquals("New Book", added.title)
-        assertEquals("Some Author", added.author)
+        assertEquals(listOf("Some Author", "Second Author"), added.authors)
         assertEquals(320, added.totalPages)
         assertEquals(12, added.totalChapters)
+        assertEquals(3600, added.audioSeconds)
+        assertEquals("https://example.com/cover.jpg", added.coverUrl)
+        assertEquals(2024, added.releaseYear)
         assertEquals(start.toString(), added.activity.lastActivityAt)
         assertEquals(30, added.activity.windowDays)
         assertTrue(added.participation.isEmpty())
@@ -119,6 +161,192 @@ class ClubApiTest {
         val fetched = decodeLibrary(api.send(getLibrary("alex")))
         assertEquals(4, fetched.books.size)
         assertNotNull(fetched.books.firstOrNull { it.id == added.id })
+
+        val duplicateStore = InMemoryClubStore()
+        DevSeed.seed(duplicateStore, start)
+        val duplicateApi = ClubApi(duplicateStore, clock, metadata)
+        val first = duplicateApi.send(
+            ApiRequest(
+                method = "POST",
+                path = "/clubs/book-club/books",
+                headers = headers("alex"),
+                body = """{"hardcoverId":"101","totalChapters":12}""",
+            ),
+        )
+        val second = duplicateApi.send(
+            ApiRequest(
+                method = "POST",
+                path = "/clubs/book-club/books",
+                headers = headers("alex"),
+                body = """{"hardcoverId":"101","totalChapters":12}""",
+            ),
+        )
+        assertEquals(201, first.status)
+        assertEquals(200, second.status)
+        assertEquals(1, decodeLibrary(second).books.count { it.id == "book-hardcover-101" })
+    }
+
+    @Test
+    fun `adding an existing book returns the snapshot without calling Hardcover`() {
+        val first = api.send(
+            ApiRequest(
+                method = "POST",
+                path = "/clubs/book-club/books",
+                headers = headers("alex"),
+                body = """{"hardcoverId":"101","totalChapters":12}""",
+            ),
+        )
+        assertEquals(201, first.status)
+        val callsAfterFirst = metadata.fetchCalls
+        assertEquals(1, callsAfterFirst)
+
+        metadata.failure = MetadataUnavailableException("Hardcover is down")
+        val duplicateWhileUnavailable = api.send(
+            ApiRequest(
+                method = "POST",
+                path = "/clubs/book-club/books",
+                headers = headers("alex"),
+                body = """{"hardcoverId":" 00101 ","totalChapters":99}""",
+            ),
+        )
+        assertEquals(200, duplicateWhileUnavailable.status)
+        assertEquals(callsAfterFirst, metadata.fetchCalls)
+        val library = decodeLibrary(duplicateWhileUnavailable)
+        assertEquals(1, library.books.count { it.id == "book-hardcover-101" })
+        assertEquals(
+            12,
+            library.books.single { it.id == "book-hardcover-101" }.totalChapters,
+        )
+
+        metadata.failure = MetadataUpstreamException("Hardcover rejected the response")
+        val duplicateWhileUpstreamFails = api.send(
+            ApiRequest(
+                method = "POST",
+                path = "/clubs/book-club/books",
+                headers = headers("alex"),
+                body = """{"hardcoverId":"101"}""",
+            ),
+        )
+        assertEquals(200, duplicateWhileUpstreamFails.status)
+        assertEquals(callsAfterFirst, metadata.fetchCalls)
+    }
+
+    @Test
+    fun `add book validates input before contacting Hardcover`() {
+        metadata.failure = MetadataUnavailableException("should not be called")
+        val badBodies = listOf(
+            null,
+            "",
+            "not json",
+            """{}""",
+            """{"hardcoverId":"   "}""",
+            """{"hardcoverId":"101","totalChapters":0}""",
+            """{"hardcoverId":"101","totalChapters":-3}""",
+        )
+        badBodies.forEach { body ->
+            val response = api.send(
+                ApiRequest(
+                    method = "POST",
+                    path = "/clubs/book-club/books",
+                    headers = headers("alex"),
+                    body = body,
+                ),
+            )
+            assertEquals("body=$body", 400, response.status)
+        }
+        assertEquals(0, metadata.fetchCalls)
+    }
+
+    @Test
+    fun `searching books maps provider results and errors`() {
+        metadata.searchResults = listOf(
+            BookMetadata(
+                providerId = "202",
+                title = "Found Book",
+                authors = listOf("Author"),
+                totalPages = 200,
+                coverUrl = "https://example.com/found.jpg",
+                releaseYear = 2001,
+            ),
+        )
+        val response = api.send(
+            ApiRequest(
+                method = "GET",
+                path = "/books/search",
+                headers = headers("alex"),
+                rawQuery = "q=Project%20Hail%20Mary",
+            ),
+        )
+        assertEquals(200, response.status)
+        val parsed = json.decodeFromString(BookSearchResponse.serializer(), response.body)
+        assertEquals(
+            BookSearchResultDto(
+                hardcoverId = "202",
+                title = "Found Book",
+                authors = listOf("Author"),
+                totalPages = 200,
+                coverUrl = "https://example.com/found.jpg",
+                releaseYear = 2001,
+            ),
+            parsed.results.single(),
+        )
+
+        assertEquals(
+            400,
+            api.send(ApiRequest("GET", "/books/search", headers("alex"), rawQuery = "q=%20")).status,
+        )
+        assertEquals(
+            401,
+            api.send(ApiRequest("GET", "/books/search", rawQuery = "q=dune")).status,
+        )
+
+        metadata.failure = MetadataUnavailableException("busy")
+        assertEquals(
+            503,
+            api.send(ApiRequest("GET", "/books/search", headers("alex"), rawQuery = "q=dune")).status,
+        )
+        metadata.failure = MetadataUpstreamException("bad response")
+        assertEquals(
+            502,
+            api.send(ApiRequest("GET", "/books/search", headers("alex"), rawQuery = "q=dune")).status,
+        )
+
+        metadata.failure = null
+        assertEquals(
+            404,
+            api.send(
+                ApiRequest(
+                    "POST",
+                    "/clubs/book-club/books",
+                    headers("alex"),
+                    """{"hardcoverId":"missing"}""",
+                ),
+            ).status,
+        )
+        metadata.failure = MetadataUnavailableException("busy")
+        assertEquals(
+            503,
+            api.send(
+                ApiRequest(
+                    "POST",
+                    "/clubs/book-club/books",
+                    headers("alex"),
+                    """{"hardcoverId":"101"}""",
+                ),
+            ).status,
+        )
+        metadata.failure = MetadataUpstreamException("bad")
+        assertEquals(
+            502,
+            api.send(
+                ApiRequest(
+                    "POST",
+                    "/clubs/book-club/books",
+                    headers("alex"),
+                    """{"hardcoverId":"101"}""",
+                ),
+            ).status,
+        )
     }
 
     @Test
@@ -529,12 +757,11 @@ class ClubApiTest {
     @Test
     fun `invalid input returns bad request`() {
         val badBooks = listOf(
-            """{"author":"Someone"}""",
-            """{"title":"   ","author":"Someone"}""",
-            """{"title":"A","author":""}""",
-            """{"title":"A","author":"B","totalPages":0}""",
-            """{"title":"A","author":"B","totalChapters":-2}""",
-            """{"title":""",
+            """{"totalChapters":12}""",
+            """{"hardcoverId":"   "}""",
+            """{"hardcoverId":"101","totalChapters":0}""",
+            """{"hardcoverId":"101","totalChapters":-2}""",
+            """{"hardcoverId":""",
         )
         badBooks.forEach { body ->
             val response = api.send(
@@ -647,7 +874,7 @@ class ClubApiTest {
                 method = "POST",
                 path = "/clubs/${created.id}/books",
                 headers = headers("zoe"),
-                body = """{"title":"Dune","author":"Frank Herbert"}""",
+                body = """{"hardcoverId":"102"}""",
             ),
         )
         assertEquals(201, added.status)
@@ -1086,8 +1313,9 @@ class ClubApiTest {
             books = listOf(
                 BookRecord(
                     id = "book-1",
+                    mediaId = "hardcover:retained-1",
                     title = "Retained",
-                    author = "Author",
+                    authors = listOf("Author"),
                     totalPages = null,
                     totalChapters = null,
                     activity = ItemActivity(lastActivityAt = start),

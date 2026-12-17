@@ -12,6 +12,7 @@ import com.flo.mediaclub.domain.Rating
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue
 import software.amazon.awssdk.services.dynamodb.model.BatchGetItemRequest
+import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException
 import software.amazon.awssdk.services.dynamodb.model.DeleteItemRequest
 import software.amazon.awssdk.services.dynamodb.model.GetItemRequest
 import software.amazon.awssdk.services.dynamodb.model.KeysAndAttributes
@@ -26,13 +27,15 @@ import java.time.Duration
 import java.time.Instant
 
 /**
- * Single-table DynamoDB store for the books-only slice.
+ * Single-table DynamoDB store for the books slice.
  *
  * Item layout:
+ * - Under `PK = MEDIA#<provider>:<providerId>`:
+ *   - `META` — shared catalogue metadata (provider, providerId, title, authors, pages, audioSeconds, coverUrl, releaseYear, fetchedAt)
  * - Under `PK = CLUB#<clubId>`:
  *   - `META` — club id, name, privacy
  *   - `MEMBER#<memberId>` — member id, name, membership status, lastWriteAt, access flags
- *   - `BOOK#<bookId>` — manual book metadata, `lastActivityAt`, `windowDays`, `createdAt`
+ *   - `BOOK#<bookId>` — club item: `mediaId`, optional club-owned `totalChapters`, `lastActivityAt`, `windowDays`, `createdAt`
  *   - `PARTICIPATION#<bookId>#<memberId>` — member-owned progress/flags plus `version`
  *   - `COMPLETION#<bookId>#<memberId>#<instant>` — one row per completion date
  * - Under `PK = USER#<userId>`:
@@ -66,23 +69,29 @@ class DynamoClubStore(
             }
             .sortedBy { it.id }
 
-        val books = items.filter { it.sk().startsWith("BOOK#") }
-            .map { item ->
-                val lastActivityAt = Instant.parse(item.string("lastActivityAt"))
-                BookRecord(
-                    id = item.string("bookId") ?: item.sk().removePrefix("BOOK#"),
-                    title = item.string("title").orEmpty(),
-                    author = item.string("author").orEmpty(),
-                    totalPages = item.int("totalPages"),
-                    totalChapters = item.int("totalChapters"),
-                    activity = ItemActivity(
-                        lastActivityAt = lastActivityAt,
-                        window = Duration.ofDays((item.int("windowDays") ?: 30).toLong()),
-                    ),
-                    createdAt = item.string("createdAt")?.let(Instant::parse) ?: lastActivityAt,
+        val bookItems = items.filter { it.sk().startsWith("BOOK#") }
+            .mapNotNull(::parseBookItem)
+
+        val mediaById = loadMedia(bookItems.map { it.mediaId }.distinct())
+        val books = bookItems.map { item ->
+            val media = mediaById[item.mediaId]
+                ?: throw IllegalStateException(
+                    "Malformed BOOK row ${item.id}: missing media ${item.mediaId}",
                 )
-            }
-            .sortedWith(compareBy({ it.createdAt }, { it.id }))
+            BookRecord(
+                id = item.id,
+                mediaId = item.mediaId,
+                title = media.title,
+                authors = media.authors,
+                totalPages = media.totalPages,
+                totalChapters = item.totalChapters,
+                audioSeconds = media.audioSeconds,
+                coverUrl = media.coverUrl,
+                releaseYear = media.releaseYear,
+                activity = item.activity,
+                createdAt = item.createdAt,
+            )
+        }.sortedWith(compareBy({ it.createdAt }, { it.id }))
 
         val completionDates = items.filter { it.sk().startsWith("COMPLETION#") }
             .groupBy { it.string("bookId").orEmpty() to it.string("memberId").orEmpty() }
@@ -140,27 +149,15 @@ class DynamoClubStore(
         if (clubIds.isEmpty()) return emptyList()
 
         val clubs = mutableListOf<ClubRecord>()
-        clubIds.chunked(100).forEach { chunk ->
-            val request = BatchGetItemRequest.builder()
-                .requestItems(
-                    mapOf(
-                        tableName to KeysAndAttributes.builder()
-                            .keys(chunk.map { key(pk(it), "META") })
-                            .build(),
-                    ),
-                )
-                .build()
-            val response = client.batchGetItem(request)
-            response.responses()[tableName].orEmpty().forEach { item ->
-                val id = item.string("clubId")
-                    ?: item.getValue("PK")?.s()?.removePrefix("CLUB#")
-                    ?: return@forEach
-                clubs += ClubRecord(
-                    id = id,
-                    name = item.string("name") ?: id,
-                    privacy = parsePrivacy(item.string("privacy")),
-                )
-            }
+        batchGetAll(clubIds.map { key(pk(it), "META") }).forEach { item ->
+            val id = item.string("clubId")
+                ?: item.getValue("PK")?.s()?.removePrefix("CLUB#")
+                ?: return@forEach
+            clubs += ClubRecord(
+                id = id,
+                name = item.string("name") ?: id,
+                privacy = parsePrivacy(item.string("privacy")),
+            )
         }
         return clubs.distinctBy { it.id }.sortedWith(compareBy({ it.name }, { it.id }))
     }
@@ -200,14 +197,43 @@ class DynamoClubStore(
         }
     }
 
-    override fun addBook(clubId: String, book: BookRecord) {
-        client.putItem(
-            PutItemRequest.builder()
-                .tableName(tableName)
-                .item(bookItem(pk(clubId), book))
-                .conditionExpression("attribute_not_exists(PK)")
-                .build(),
-        )
+    override fun putMediaIfAbsent(media: MediaRecord): MediaRecord {
+        val mediaKey = key(mediaPk(media.mediaId), "META")
+        try {
+            client.putItem(
+                PutItemRequest.builder()
+                    .tableName(tableName)
+                    .item(mediaItem(media))
+                    .conditionExpression("attribute_not_exists(PK)")
+                    .build(),
+            )
+            return media
+        } catch (e: ConditionalCheckFailedException) {
+            val existing = client.getItem(
+                GetItemRequest.builder()
+                    .tableName(tableName)
+                    .key(mediaKey)
+                    .consistentRead(true)
+                    .build(),
+            ).item().orEmpty()
+            return parseMedia(existing)
+                ?: throw IllegalStateException("Media row ${media.mediaId} conflicted but could not be read")
+        }
+    }
+
+    override fun addBook(clubId: String, book: BookItemRecord): Boolean {
+        return try {
+            client.putItem(
+                PutItemRequest.builder()
+                    .tableName(tableName)
+                    .item(bookItem(pk(clubId), book))
+                    .conditionExpression("attribute_not_exists(PK)")
+                    .build(),
+            )
+            true
+        } catch (e: ConditionalCheckFailedException) {
+            false
+        }
     }
 
     override fun createInvite(invite: Invite, memberName: String?) {
@@ -461,10 +487,38 @@ class DynamoClubStore(
             )
         }
         books.forEach { book ->
+            val media = MediaRecord(
+                provider = MediaRecord.PROVIDER_HARDCOVER,
+                providerId = book.mediaId.substringAfter(':'),
+                title = book.title,
+                authors = book.authors,
+                totalPages = book.totalPages,
+                audioSeconds = book.audioSeconds,
+                coverUrl = book.coverUrl,
+                releaseYear = book.releaseYear,
+                fetchedAt = book.createdAt,
+            )
             client.putItem(
                 PutItemRequest.builder()
                     .tableName(tableName)
-                    .item(bookItem(pk, book))
+                    .item(mediaItem(media))
+                    .build(),
+            )
+            client.putItem(
+                PutItemRequest.builder()
+                    .tableName(tableName)
+                    .item(
+                        bookItem(
+                            pk = pk,
+                            book = BookItemRecord(
+                                id = book.id,
+                                mediaId = book.mediaId,
+                                totalChapters = book.totalChapters,
+                                activity = book.activity,
+                                createdAt = book.createdAt,
+                            ),
+                        ),
+                    )
                     .build(),
             )
         }
@@ -503,6 +557,132 @@ class DynamoClubStore(
         }
     }
 
+    private fun parseBookItem(item: Map<String, AttributeValue>): BookItemRecord? {
+        val mediaId = item.string("mediaId")?.trim()?.takeIf { it.isNotEmpty() }
+            // Legacy manual rows have no mediaId and are disposable; ignore them explicitly.
+            ?: return null
+        val sk = item.sk()
+        val id = item.string("bookId")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: sk.removePrefix("BOOK#").takeIf { it.isNotEmpty() }
+            ?: throw IllegalStateException("Malformed BOOK row $sk: missing bookId")
+        val lastActivityAt = parseInstantOrThrow(
+            "BOOK row $sk lastActivityAt",
+            item.string("lastActivityAt"),
+        )
+        val createdAt = item.string("createdAt")?.let {
+            parseInstantOrThrow("BOOK row $sk createdAt", it)
+        } ?: lastActivityAt
+        val windowDays = item.optionalInt("BOOK row $sk", "windowDays") ?: 30
+        return BookItemRecord(
+            id = id,
+            mediaId = mediaId,
+            totalChapters = item.optionalInt("BOOK row $sk", "totalChapters"),
+            activity = ItemActivity(
+                lastActivityAt = lastActivityAt,
+                window = Duration.ofDays(windowDays.toLong()),
+            ),
+            createdAt = createdAt,
+        )
+    }
+
+    private fun loadMedia(mediaIds: List<String>): Map<String, MediaRecord> {
+        if (mediaIds.isEmpty()) return emptyMap()
+        val result = mutableMapOf<String, MediaRecord>()
+        batchGetAll(mediaIds.map { key(mediaPk(it), "META") }).forEach { item ->
+            parseMedia(item)?.let { media -> result[media.mediaId] = media }
+        }
+        return result
+    }
+
+    /**
+     * Reads every requested key, following DynamoDB `UnprocessedKeys` retries
+     * instead of silently dropping the missing keys. Consistent reads ensure a
+     * post-write library snapshot sees the rows the write just created.
+     */
+    private fun batchGetAll(keys: List<Map<String, AttributeValue>>): List<Map<String, AttributeValue>> {
+        if (keys.isEmpty()) return emptyList()
+        val items = mutableListOf<Map<String, AttributeValue>>()
+        var pending = keys
+        var attempts = 0
+        while (pending.isNotEmpty()) {
+            if (attempts >= MAX_BATCH_GET_ATTEMPTS) {
+                throw IllegalStateException(
+                    "DynamoDB left ${pending.size} keys unprocessed after $MAX_BATCH_GET_ATTEMPTS attempts",
+                )
+            }
+            attempts += 1
+            val next = mutableListOf<Map<String, AttributeValue>>()
+            pending.chunked(MAX_BATCH_GET_KEYS).forEach { chunk ->
+                val request = BatchGetItemRequest.builder()
+                    .requestItems(
+                        mapOf(
+                            tableName to KeysAndAttributes.builder()
+                                .keys(chunk)
+                                .consistentRead(true)
+                                .build(),
+                        ),
+                    )
+                    .build()
+                val response = client.batchGetItem(request)
+                items += response.responses().orEmpty()[tableName].orEmpty()
+                next += response.unprocessedKeys().orEmpty()[tableName]?.keys().orEmpty()
+            }
+            pending = next
+        }
+        return items
+    }
+
+    private fun parseMedia(item: Map<String, AttributeValue>): MediaRecord? {
+        if (item.isEmpty()) return null
+        val sk = item.sk()
+        val pk = item.string("PK") ?: "?"
+        val row = "MEDIA row $pk/$sk"
+        val provider = item.string("provider")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: throw IllegalStateException("Malformed $row: missing provider")
+        val providerId = item.string("providerId")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: throw IllegalStateException("Malformed $row: missing providerId")
+        val title = item.string("title")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: throw IllegalStateException("Malformed $row: missing title")
+        val fetchedAt = parseInstantOrThrow("$row fetchedAt", item.string("fetchedAt"))
+        val authorsAttr = item["authors"]
+        val authors = if (authorsAttr == null) {
+            emptyList()
+        } else {
+            (authorsAttr.l() ?: throw IllegalStateException("Malformed $row: invalid authors"))
+                .map { value ->
+                    value.s()?.takeIf { it.isNotEmpty() }
+                        ?: throw IllegalStateException("Malformed $row: invalid author entry")
+                }
+        }
+        return MediaRecord(
+            provider = provider,
+            providerId = providerId,
+            title = title,
+            authors = authors,
+            totalPages = item.optionalInt(row, "totalPages"),
+            audioSeconds = item.optionalInt(row, "audioSeconds"),
+            coverUrl = item.string("coverUrl")?.takeIf { it.isNotEmpty() },
+            releaseYear = item.optionalInt(row, "releaseYear"),
+            fetchedAt = fetchedAt,
+        )
+    }
+
+    private fun parseInstantOrThrow(label: String, raw: String?): Instant {
+        val value = raw?.trim()?.takeIf { it.isNotEmpty() }
+            ?: throw IllegalStateException("Malformed $label: missing timestamp")
+        return try {
+            Instant.parse(value)
+        } catch (e: Exception) {
+            throw IllegalStateException("Malformed $label: invalid timestamp", e)
+        }
+    }
+
+    private fun Map<String, AttributeValue>.optionalInt(row: String, name: String): Int? {
+        val value = this[name] ?: return null
+        return value.n()?.toIntOrNull()
+            ?: throw IllegalStateException("Malformed $row: invalid $name")
+    }
+
     private fun queryAll(pk: String): List<Map<String, AttributeValue>> {
         val items = mutableListOf<Map<String, AttributeValue>>()
         var startKey: Map<String, AttributeValue>? = null
@@ -510,6 +690,7 @@ class DynamoClubStore(
             val builder = QueryRequest.builder()
                 .tableName(tableName)
                 .keyConditionExpression("PK = :pk")
+                .consistentRead(true)
                 .expressionAttributeValues(mapOf(":pk" to s(pk)))
             if (startKey != null) builder.exclusiveStartKey(startKey)
             val response = client.query(builder.build())
@@ -557,14 +738,31 @@ class DynamoClubStore(
     private fun parsePrivacy(raw: String?): ClubPrivacy =
         raw?.let { runCatching { ClubPrivacy.valueOf(it) }.getOrNull() } ?: ClubPrivacy.PRIVATE
 
-    private fun bookItem(pk: String, book: BookRecord): Map<String, AttributeValue> = buildMap {
+    private fun mediaItem(media: MediaRecord): Map<String, AttributeValue> = buildMap {
+        put("PK", s(mediaPk(media.mediaId)))
+        put("SK", s("META"))
+        put("entity", s("MEDIA"))
+        put("mediaId", s(media.mediaId))
+        put("provider", s(media.provider))
+        put("providerId", s(media.providerId))
+        put("title", s(media.title))
+        put(
+            "authors",
+            AttributeValue.builder().l(media.authors.map { s(it) }).build(),
+        )
+        media.totalPages?.let { put("totalPages", n(it.toString())) }
+        media.audioSeconds?.let { put("audioSeconds", n(it.toString())) }
+        media.coverUrl?.let { put("coverUrl", s(it)) }
+        media.releaseYear?.let { put("releaseYear", n(it.toString())) }
+        put("fetchedAt", s(media.fetchedAt.toString()))
+    }
+
+    private fun bookItem(pk: String, book: BookItemRecord): Map<String, AttributeValue> = buildMap {
         put("PK", s(pk))
         put("SK", s("BOOK#${book.id}"))
         put("entity", s("BOOK"))
         put("bookId", s(book.id))
-        put("title", s(book.title))
-        put("author", s(book.author))
-        book.totalPages?.let { put("totalPages", n(it.toString())) }
+        put("mediaId", s(book.mediaId))
         book.totalChapters?.let { put("totalChapters", n(it.toString())) }
         put("lastActivityAt", s(book.activity.lastActivityAt.toString()))
         put("windowDays", n(book.activity.window.toDays().toInt().toString()))
@@ -616,6 +814,8 @@ class DynamoClubStore(
 
     private fun pk(clubId: String): String = "CLUB#$clubId"
 
+    private fun mediaPk(mediaId: String): String = "MEDIA#$mediaId"
+
     private fun userPk(userId: String): String = "USER#$userId"
 
     private fun invitePk(code: String): String = "INVITE#$code"
@@ -636,4 +836,9 @@ class DynamoClubStore(
     private fun Map<String, AttributeValue>.int(name: String): Int? = this[name]?.n()?.toIntOrNull()
 
     private fun Map<String, AttributeValue>.bool(name: String): Boolean? = this[name]?.bool()
+
+    private companion object {
+        const val MAX_BATCH_GET_ATTEMPTS = 5
+        const val MAX_BATCH_GET_KEYS = 100
+    }
 }

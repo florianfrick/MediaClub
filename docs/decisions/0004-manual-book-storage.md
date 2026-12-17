@@ -1,5 +1,7 @@
 # Manual book storage
 
+**Superseded by [0014-hardcover-book-metadata.md](0014-hardcover-book-metadata.md).**
+
 ## Decision
 
 Manual books store `title`, `author`, `totalPages`, and `totalChapters` on the

@@ -10,9 +10,12 @@ data class BackendConfig(
     val dynamoEndpoint: String? = DEFAULT_ENDPOINT,
     val region: String = "us-east-1",
     val tableName: String = "MediaClub",
+    /** SSM parameter name for the Hardcover token in deployed mode. */
+    val hardcoverTokenParameter: String? = null,
 ) {
     companion object {
         const val DEFAULT_ENDPOINT = "http://localhost:8000"
+        const val DEFAULT_HARDCOVER_TOKEN_PARAMETER = "/mediaclub/hardcover-api-token"
 
         /**
          * Local server and dev seeder default to DynamoDB Local. The deployed
@@ -33,6 +36,12 @@ data class BackendConfig(
             region = (env["MEDIACLUB_REGION"] ?: env["AWS_REGION"] ?: env["AWS_DEFAULT_REGION"])
                 ?.takeIf { it.isNotBlank() } ?: "us-east-1",
             tableName = env["TABLE_NAME"]?.takeIf { it.isNotBlank() } ?: "MediaClub",
+            hardcoverTokenParameter = if (localDefaults) {
+                null
+            } else {
+                env["HARDCOVER_API_TOKEN_PARAMETER"]?.takeIf { it.isNotBlank() }
+                    ?: DEFAULT_HARDCOVER_TOKEN_PARAMETER
+            },
         )
     }
 }

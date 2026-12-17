@@ -12,7 +12,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URLEncoder
 import java.time.Duration
 import java.time.Instant
 
@@ -73,18 +75,51 @@ class HttpClubRepository(
         }
     }
 
-    override fun addBook(title: String, author: String, totalPages: Int?, totalChapters: Int?) {
+    override fun searchBooks(query: String, onResult: (Result<List<BookCandidate>>) -> Unit) {
         scope.launch {
-            runMutation {
+            try {
+                val encoded = URLEncoder.encode(query.trim(), "UTF-8")
+                val response = JSONObject(api.request("GET", "/books/search?q=$encoded"))
+                val results = response.optJSONArray("results") ?: JSONArray()
+                val parsed = (0 until results.length()).map { index ->
+                    val item = results.getJSONObject(index)
+                    BookCandidate(
+                        hardcoverId = item.getString("hardcoverId"),
+                        title = item.getString("title"),
+                        authors = item.optJSONArray("authors").toStringList(),
+                        totalPages = item.optNullableInt("totalPages"),
+                        audioSeconds = item.optNullableInt("audioSeconds"),
+                        coverUrl = item.optNullableString("coverUrl"),
+                        releaseYear = item.optNullableInt("releaseYear"),
+                    )
+                }
+                errorMessage = null
+                onResult(Result.success(parsed))
+            } catch (e: Exception) {
+                onResult(Result.failure(e))
+            }
+        }
+    }
+
+    override fun addBook(
+        hardcoverId: String,
+        totalChapters: Int?,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        scope.launch {
+            try {
                 val body = JSONObject()
-                    .put("title", title)
-                    .put("author", author)
+                    .put("hardcoverId", hardcoverId)
                     .apply {
-                        if (totalPages != null) put("totalPages", totalPages)
                         if (totalChapters != null) put("totalChapters", totalChapters)
                     }
                     .toString()
-                api.request("POST", "/clubs/$clubId/books", body)
+                applySnapshot(parseSnapshot(api.request("POST", "/clubs/$clubId/books", body)))
+                errorMessage = null
+                onResult(Result.success(Unit))
+            } catch (e: Exception) {
+                errorMessage = e.message ?: "Could not add the book."
+                onResult(Result.failure(e))
             }
         }
     }
@@ -238,9 +273,12 @@ class HttpClubRepository(
             ClubBook(
                 id = item.getString("id"),
                 title = item.getString("title"),
-                author = item.getString("author"),
+                authors = item.optJSONArray("authors").toStringList(),
                 totalPages = item.optNullableInt("totalPages"),
                 totalChapters = item.optNullableInt("totalChapters"),
+                audioSeconds = item.optNullableInt("audioSeconds"),
+                coverUrl = item.optNullableString("coverUrl"),
+                releaseYear = item.optNullableInt("releaseYear"),
                 activity = ItemActivity(
                     lastActivityAt = Instant.parse(activityJson.getString("lastActivityAt")),
                     window = Duration.ofDays(activityJson.getInt("windowDays").toLong()),
@@ -256,7 +294,17 @@ class HttpClubRepository(
     }
 
     private fun JSONObject.optNullableInt(name: String): Int? =
-        if (isNull(name)) null else getInt(name)
+        if (!has(name) || isNull(name)) null else getInt(name)
+
+    private fun JSONObject.optNullableString(name: String): String? =
+        if (!has(name) || isNull(name)) null else optString(name).takeIf { it.isNotBlank() }
+
+    private fun JSONArray?.toStringList(): List<String> {
+        if (this == null) return emptyList()
+        return (0 until length()).mapNotNull { index ->
+            optString(index).trim().takeIf { it.isNotEmpty() }
+        }
+    }
 
     private data class LibrarySnapshot(
         val members: List<Member>,

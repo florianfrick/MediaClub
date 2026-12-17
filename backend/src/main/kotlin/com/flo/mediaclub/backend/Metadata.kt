@@ -1,0 +1,39 @@
+package com.flo.mediaclub.backend
+
+/** A single Hardcover-backed title. Same shape for search candidates and add-by-id lookups. */
+data class BookMetadata(
+    val provider: String = MediaRecord.PROVIDER_HARDCOVER,
+    val providerId: String,
+    val title: String,
+    val authors: List<String>,
+    val totalPages: Int? = null,
+    val audioSeconds: Int? = null,
+    val coverUrl: String? = null,
+    val releaseYear: Int? = null,
+)
+
+/**
+ * External book metadata boundary. Kept injectable so API tests never call
+ * Hardcover and the token never reaches a client.
+ */
+interface BookMetadataProvider {
+    fun search(query: String): List<BookMetadata>
+
+    fun fetchBook(providerId: String): BookMetadata?
+}
+
+/** Upstream service is unreachable, rate-limited, timed out, or not configured (HTTP 503). */
+class MetadataUnavailableException(message: String, cause: Throwable? = null) :
+    RuntimeException(message, cause)
+
+/** Upstream service answered with an invalid response or rejected credentials (HTTP 502). */
+class MetadataUpstreamException(message: String, cause: Throwable? = null) :
+    RuntimeException(message, cause)
+
+class UnavailableBookMetadataProvider(
+    private val message: String = "Hardcover metadata is not configured",
+) : BookMetadataProvider {
+    override fun search(query: String): List<BookMetadata> = throw MetadataUnavailableException(message)
+
+    override fun fetchBook(providerId: String): BookMetadata = throw MetadataUnavailableException(message)
+}

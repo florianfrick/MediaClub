@@ -12,7 +12,8 @@ class InMemoryClubStore : ClubStore {
     private val lock = Any()
     private val clubs = mutableMapOf<String, ClubRecord>()
     private val members = mutableMapOf<String, MutableMap<String, MemberRecord>>()
-    private val books = mutableMapOf<String, MutableMap<String, BookRecord>>()
+    private val media = mutableMapOf<String, MediaRecord>()
+    private val bookItems = mutableMapOf<String, MutableMap<String, BookItemRecord>>()
     private val participations = mutableMapOf<String, MutableMap<Pair<String, String>, ParticipationRow>>()
     private val completionDates = mutableMapOf<String, MutableMap<Pair<String, String>, MutableList<Instant>>>()
     private val invites = mutableMapOf<String, Invite>()
@@ -27,11 +28,27 @@ class InMemoryClubStore : ClubStore {
         val club = clubs[clubId] ?: return null
         val clubParticipations = participations[clubId].orEmpty()
         val clubCompletionDates = completionDates[clubId].orEmpty()
+        val resolvedBooks = bookItems[clubId].orEmpty().values
+            .mapNotNull { item ->
+                val found = media[item.mediaId] ?: return@mapNotNull null
+                BookRecord(
+                    id = item.id,
+                    mediaId = item.mediaId,
+                    title = found.title,
+                    authors = found.authors,
+                    totalPages = found.totalPages,
+                    totalChapters = item.totalChapters,
+                    audioSeconds = found.audioSeconds,
+                    coverUrl = found.coverUrl,
+                    releaseYear = found.releaseYear,
+                    activity = item.activity,
+                    createdAt = item.createdAt,
+                )
+            }
         ClubRecords(
             club = club,
             members = members[clubId].orEmpty().values.sortedBy { it.id },
-            books = books[clubId].orEmpty().values
-                .sortedWith(compareBy({ it.createdAt }, { it.id })),
+            books = resolvedBooks.sortedWith(compareBy({ it.createdAt }, { it.id })),
             participations = clubParticipations.map { (key, row) ->
                 ParticipationRecord(
                     bookId = key.first,
@@ -64,17 +81,29 @@ class InMemoryClubStore : ClubStore {
             clubs[club.id] = club
             clubMembers[creator.id] = creator
             membershipIndex.getOrPut(creator.id) { mutableMapOf() }[club.id] = creator.membership
-            books.putIfAbsent(club.id, mutableMapOf())
+            bookItems.putIfAbsent(club.id, mutableMapOf())
             participations.putIfAbsent(club.id, mutableMapOf())
             completionDates.putIfAbsent(club.id, mutableMapOf())
         }
     }
 
-    override fun addBook(clubId: String, book: BookRecord) {
-        synchronized(lock) {
-            val clubBooks = books.getOrPut(clubId) { mutableMapOf() }
-            check(book.id !in clubBooks) { "Book ${book.id} already exists" }
+    override fun putMediaIfAbsent(media: MediaRecord): MediaRecord = synchronized(lock) {
+        val existing = this.media[media.mediaId]
+        if (existing != null) {
+            existing
+        } else {
+            this.media[media.mediaId] = media
+            media
+        }
+    }
+
+    override fun addBook(clubId: String, book: BookItemRecord): Boolean = synchronized(lock) {
+        val clubBooks = bookItems.getOrPut(clubId) { mutableMapOf() }
+        if (book.id in clubBooks) {
+            false
+        } else {
             clubBooks[book.id] = book
+            true
         }
     }
 
@@ -141,7 +170,7 @@ class InMemoryClubStore : ClubStore {
         newCompletionDate: Instant?,
     ) {
         synchronized(lock) {
-            val clubBooks = books[clubId] ?: error("Club $clubId not found")
+            val clubBooks = bookItems[clubId] ?: error("Club $clubId not found")
             val book = clubBooks[bookId] ?: error("Book $bookId not found")
             val key = bookId to memberId
             val clubParticipations = participations.getOrPut(clubId) { mutableMapOf() }
@@ -177,7 +206,27 @@ class InMemoryClubStore : ClubStore {
             val clubId = club.id
             clubs[clubId] = club
             this.members[clubId] = members.associateBy { it.id }.toMutableMap()
-            this.books[clubId] = books.associateBy { it.id }.toMutableMap()
+            this.bookItems[clubId] = books.associate { book ->
+                val providerId = book.mediaId.substringAfter(':')
+                media[book.mediaId] = MediaRecord(
+                    provider = MediaRecord.PROVIDER_HARDCOVER,
+                    providerId = providerId,
+                    title = book.title,
+                    authors = book.authors,
+                    totalPages = book.totalPages,
+                    audioSeconds = book.audioSeconds,
+                    coverUrl = book.coverUrl,
+                    releaseYear = book.releaseYear,
+                    fetchedAt = book.createdAt,
+                )
+                book.id to BookItemRecord(
+                    id = book.id,
+                    mediaId = book.mediaId,
+                    totalChapters = book.totalChapters,
+                    activity = book.activity,
+                    createdAt = book.createdAt,
+                )
+            }.toMutableMap()
             this.participations[clubId] = participations
                 .associate { record ->
                     (record.bookId to record.memberId) to ParticipationRow(

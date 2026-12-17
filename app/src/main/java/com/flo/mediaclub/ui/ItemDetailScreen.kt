@@ -103,39 +103,57 @@ fun ItemDetailScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = book.title,
-                    style = MaterialTheme.typography.headlineSmall,
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                BookCover(
+                    coverUrl = book.coverUrl,
+                    title = book.title,
+                    width = 88.dp,
+                    height = 132.dp,
                 )
-                Text(
-                    text = book.author,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    val totals = book.totalsLabel()
-                    if (totals.isNotEmpty()) {
+                    Text(
+                        text = book.title,
+                        style = MaterialTheme.typography.headlineSmall,
+                    )
+                    Text(
+                        text = book.authorsLabel(),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val details = listOfNotNull(
+                            book.releaseYear?.toString(),
+                            book.totalsLabel().takeIf { it.isNotEmpty() },
+                        ).joinToString(" · ")
+                        if (details.isNotEmpty()) {
+                            Text(
+                                text = details,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (book.activity.isOngoing(now)) {
+                            OngoingBadge()
+                        }
+                    }
+                    if (currentParticipation.hidden) {
                         Text(
-                            text = totals,
-                            style = MaterialTheme.typography.labelMedium,
+                            text = "Hidden from your Ongoing view",
+                            style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    if (book.activity.isOngoing(now)) {
-                        OngoingBadge()
-                    }
-                }
-                if (currentParticipation.hidden) {
-                    Text(
-                        text = "Hidden from your Ongoing view",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
             }
 

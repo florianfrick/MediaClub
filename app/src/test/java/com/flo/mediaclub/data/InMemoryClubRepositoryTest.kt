@@ -54,4 +54,96 @@ class InMemoryClubRepositoryTest {
         assertFalse(restored.hidden)
         assertFalse(restored.skipped)
     }
+
+    @Test
+    fun `search and add book uses catalog candidate and is idempotent`() {
+        val repository = InMemoryClubRepository.seeded(Instant.now())
+        var results: List<BookCandidate>? = null
+        repository.searchBooks("dune") { result ->
+            results = result.getOrNull()
+        }
+        val dune = results!!.single()
+        assertEquals("44767458", dune.hardcoverId)
+
+        var addFailure: Throwable? = null
+        repository.addBook(dune.hardcoverId, 30) { result ->
+            addFailure = result.exceptionOrNull()
+        }
+        assertNull(addFailure)
+        val added = repository.books.first { it.id == "book-hardcover-44767458" }
+        assertEquals("Dune", added.title)
+        assertEquals(listOf("Frank Herbert"), added.authors)
+        assertEquals(30, added.totalChapters)
+        assertEquals(412, added.totalPages)
+
+        val count = repository.books.size
+        repository.addBook(dune.hardcoverId, 30) { result ->
+            assertTrue(result.isSuccess)
+        }
+        assertEquals(count, repository.books.size)
+    }
+
+    @Test
+    fun `add book rejects blank ids invalid chapters and unknown catalog ids`() {
+        val repository = InMemoryClubRepository.seeded(Instant.now())
+        val initialCount = repository.books.size
+
+        var blankIdFailure: Throwable? = null
+        repository.addBook("   ", null) { blankIdFailure = it.exceptionOrNull() }
+        assertTrue(blankIdFailure is IllegalArgumentException)
+        assertEquals("hardcoverId is required", blankIdFailure?.message)
+
+        listOf(0, -1).forEach { chapters ->
+            var chaptersFailure: Throwable? = null
+            repository.addBook("44767458", chapters) { chaptersFailure = it.exceptionOrNull() }
+            assertTrue(chaptersFailure is IllegalArgumentException)
+            assertEquals("Total chapters must be positive", chaptersFailure?.message)
+        }
+
+        var unknownFailure: Throwable? = null
+        repository.addBook("999999", null) { unknownFailure = it.exceptionOrNull() }
+        assertTrue(unknownFailure is IllegalArgumentException)
+        assertEquals("Book not found", unknownFailure?.message)
+
+        assertEquals(initialCount, repository.books.size)
+    }
+
+    @Test
+    fun `add book trims and canonicalizes the hardcover id before deduplicating`() {
+        val repository = InMemoryClubRepository.seeded(Instant.now())
+        val initialCount = repository.books.size
+
+        var firstFailure: Throwable? = null
+        repository.addBook(" 44767458 ", 30) { firstFailure = it.exceptionOrNull() }
+        assertNull(firstFailure)
+        val added = repository.books.first { it.id == "book-hardcover-44767458" }
+        assertEquals("Dune", added.title)
+        assertEquals(30, added.totalChapters)
+
+        var duplicateFailure: Throwable? = null
+        repository.addBook("0044767458", 12) { duplicateFailure = it.exceptionOrNull() }
+        assertNull(duplicateFailure)
+        assertEquals(initialCount + 1, repository.books.size)
+        assertEquals(1, repository.books.count { it.id == "book-hardcover-44767458" })
+        assertEquals(
+            30,
+            repository.books.single { it.id == "book-hardcover-44767458" }.totalChapters,
+        )
+    }
+
+    @Test
+    fun `search trims blank queries and preserves catalog ordering`() {
+        val repository = InMemoryClubRepository.seeded(Instant.now())
+        var blankFailure: Throwable? = null
+        repository.searchBooks("   ") { blankFailure = it.exceptionOrNull() }
+        assertTrue(blankFailure is IllegalArgumentException)
+        assertEquals("Query is required", blankFailure?.message)
+
+        var results: List<BookCandidate>? = null
+        repository.searchBooks("the") { results = it.getOrNull() }
+        assertEquals(
+            listOf("2767052", "30183"),
+            results!!.map { it.hardcoverId },
+        )
+    }
 }

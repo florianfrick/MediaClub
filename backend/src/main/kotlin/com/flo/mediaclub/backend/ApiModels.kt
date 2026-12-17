@@ -55,11 +55,30 @@ data class ParticipationDto(
 data class BookDto(
     val id: String,
     val title: String,
-    val author: String,
+    val authors: List<String>,
     val totalPages: Int? = null,
     val totalChapters: Int? = null,
+    val audioSeconds: Int? = null,
+    val coverUrl: String? = null,
+    val releaseYear: Int? = null,
     val activity: ActivityDto,
     val participation: Map<String, ParticipationDto>,
+)
+
+@Serializable
+data class BookSearchResultDto(
+    val hardcoverId: String,
+    val title: String,
+    val authors: List<String>,
+    val totalPages: Int? = null,
+    val audioSeconds: Int? = null,
+    val coverUrl: String? = null,
+    val releaseYear: Int? = null,
+)
+
+@Serializable
+data class BookSearchResponse(
+    val results: List<BookSearchResultDto>,
 )
 
 @Serializable
@@ -72,9 +91,7 @@ data class LibraryResponse(
 
 @Serializable
 data class AddBookRequest(
-    val title: String? = null,
-    val author: String? = null,
-    val totalPages: Int? = null,
+    val hardcoverId: String? = null,
     val totalChapters: Int? = null,
 )
 

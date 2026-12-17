@@ -19,12 +19,46 @@ data class MemberRecord(
     val membership: Membership = Membership(),
 )
 
+/** Shared catalogue row, unique per provider id. Written only from the metadata provider. */
+data class MediaRecord(
+    val provider: String,
+    val providerId: String,
+    val title: String,
+    val authors: List<String>,
+    val totalPages: Int?,
+    val audioSeconds: Int?,
+    val coverUrl: String?,
+    val releaseYear: Int?,
+    val fetchedAt: Instant,
+) {
+    val mediaId: String get() = "${provider.lowercase()}:$providerId"
+
+    companion object {
+        const val PROVIDER_HARDCOVER = "HARDCOVER"
+    }
+}
+
+/** Club-owned item row; references shared [MediaRecord] instead of copying metadata. */
+data class BookItemRecord(
+    val id: String,
+    val mediaId: String,
+    /** Optional club-level chapter total; Hardcover does not provide a chapter count. */
+    val totalChapters: Int?,
+    val activity: ItemActivity,
+    val createdAt: Instant,
+)
+
+/** Resolved club item: club-owned item fields joined with shared media metadata. */
 data class BookRecord(
     val id: String,
+    val mediaId: String,
     val title: String,
-    val author: String,
-    val totalPages: Int?,
-    val totalChapters: Int?,
+    val authors: List<String>,
+    val totalPages: Int? = null,
+    val totalChapters: Int? = null,
+    val audioSeconds: Int? = null,
+    val coverUrl: String? = null,
+    val releaseYear: Int? = null,
     val activity: ItemActivity,
     val createdAt: Instant,
 )
@@ -73,7 +107,17 @@ interface ClubStore {
      */
     fun createClub(club: ClubRecord, creator: MemberRecord)
 
-    fun addBook(clubId: String, book: BookRecord)
+    /**
+     * Inserts [media] when absent and returns the stored row. Concurrent writers
+     * racing on the same provider id all receive the same canonical row.
+     */
+    fun putMediaIfAbsent(media: MediaRecord): MediaRecord
+
+    /**
+     * Idempotently inserts the club item at its deterministic id. Returns true
+     * when this call created the row and false when the club already had it.
+     */
+    fun addBook(clubId: String, book: BookItemRecord): Boolean
 
     /**
      * Atomically writes [invite] with a conditional put (throwing

@@ -21,6 +21,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.double
 import kotlinx.serialization.json.jsonObject
+import java.net.URLDecoder
 import java.security.SecureRandom
 import java.time.Clock
 import java.time.Instant
@@ -40,6 +41,7 @@ data class ApiRequest(
     val headers: Map<String, String> = emptyMap(),
     val body: String? = null,
     val authenticatedUserId: String? = null,
+    val rawQuery: String? = null,
 )
 
 /** Dev-only identity stub, used exclusively by the local HTTP server. */
@@ -68,6 +70,7 @@ data class ApiResponse(
 class ClubApi(
     private val store: ClubStore,
     private val clock: Clock = Clock.systemUTC(),
+    private val metadataProvider: BookMetadataProvider = UnavailableBookMetadataProvider(),
 ) {
     private val json = Json {
         encodeDefaults = true
@@ -89,6 +92,7 @@ class ClubApi(
             is Route.GetLibrary -> withClub(route.clubId, userId) { records ->
                 ok(encodeSnapshot(records, userId))
             }
+            is Route.SearchBooks -> searchBooks(request)
             is Route.AddBook -> withClub(route.clubId, userId) { records ->
                 addBook(request, records, userId)
             }
@@ -326,6 +330,54 @@ class ClubApi(
         }
     }
 
+    private fun searchBooks(request: ApiRequest): ApiResponse {
+        val query = parseQuery(request.rawQuery)["q"]?.trim().orEmpty()
+        if (query.isEmpty()) return error(400, "Query is required")
+        val results = try {
+            metadataProvider.search(query)
+        } catch (e: MetadataUnavailableException) {
+            return error(503, e.message ?: "Book metadata is unavailable")
+        } catch (e: MetadataUpstreamException) {
+            return error(502, e.message ?: "Book metadata provider returned an error")
+        }
+        val response = BookSearchResponse(
+            results = results.map { book ->
+                BookSearchResultDto(
+                    hardcoverId = book.providerId,
+                    title = book.title,
+                    authors = book.authors,
+                    totalPages = book.totalPages,
+                    audioSeconds = book.audioSeconds,
+                    coverUrl = book.coverUrl,
+                    releaseYear = book.releaseYear,
+                )
+            },
+        )
+        return ok(json.encodeToString(BookSearchResponse.serializer(), response))
+    }
+
+    private fun parseQuery(rawQuery: String?): Map<String, String> {
+        if (rawQuery.isNullOrBlank()) return emptyMap()
+        return rawQuery.split('&')
+            .mapNotNull { pair ->
+                if (pair.isEmpty()) return@mapNotNull null
+                val separator = pair.indexOf('=')
+                val rawKey = if (separator >= 0) pair.substring(0, separator) else pair
+                val rawValue = if (separator >= 0) pair.substring(separator + 1) else ""
+                val key = decodeQueryPart(rawKey)
+                val value = decodeQueryPart(rawValue)
+                key to value
+            }
+            .toMap()
+    }
+
+    private fun decodeQueryPart(raw: String): String =
+        try {
+            URLDecoder.decode(raw, Charsets.UTF_8)
+        } catch (e: IllegalArgumentException) {
+            raw
+        }
+
     private fun addBook(request: ApiRequest, records: ClubRecords, userId: String): ApiResponse {
         val body = request.body?.takeIf { it.isNotBlank() } ?: return error(400, "Request body is required")
         val payload = try {
@@ -334,29 +386,55 @@ class ClubApi(
             return error(400, "Invalid book payload")
         }
 
-        val title = payload.title?.trim().orEmpty()
-        val author = payload.author?.trim().orEmpty()
+        val trimmedId = payload.hardcoverId?.trim().orEmpty()
         when {
-            title.isEmpty() -> return error(400, "Title is required")
-            author.isEmpty() -> return error(400, "Author is required")
-            payload.totalPages != null && payload.totalPages <= 0 ->
-                return error(400, "Total pages must be positive")
+            trimmedId.isEmpty() -> return error(400, "hardcoverId is required")
             payload.totalChapters != null && payload.totalChapters <= 0 ->
                 return error(400, "Total chapters must be positive")
         }
+        val hardcoverId = trimmedId.toIntOrNull()?.toString() ?: trimmedId
+        val existingBookId = "book-hardcover-$hardcoverId"
+        if (records.books.any { it.id == existingBookId }) {
+            // Already in the club: do not call Hardcover just to rediscover it.
+            return ok(encodeSnapshot(records, userId))
+        }
+
+        val metadata = try {
+            metadataProvider.fetchBook(hardcoverId)
+        } catch (e: MetadataUnavailableException) {
+            return error(503, e.message ?: "Book metadata is unavailable")
+        } catch (e: MetadataUpstreamException) {
+            return error(502, e.message ?: "Book metadata provider returned an error")
+        } ?: return error(404, "Book not found")
 
         val now = Instant.now(clock)
-        val book = BookRecord(
-            id = "book-${UUID.randomUUID()}",
-            title = title,
-            author = author,
-            totalPages = payload.totalPages,
-            totalChapters = payload.totalChapters,
-            activity = ItemActivity(lastActivityAt = now),
-            createdAt = now,
+        val storedMedia = store.putMediaIfAbsent(
+            MediaRecord(
+                provider = metadata.provider,
+                providerId = metadata.providerId,
+                title = metadata.title,
+                authors = metadata.authors,
+                totalPages = metadata.totalPages,
+                audioSeconds = metadata.audioSeconds,
+                coverUrl = metadata.coverUrl,
+                releaseYear = metadata.releaseYear,
+                fetchedAt = now,
+            ),
         )
-        store.addBook(records.club.id, book)
-        return ok(encodeSnapshot(loadClubOrThrow(records.club.id), userId), status = 201)
+        val created = store.addBook(
+            records.club.id,
+            BookItemRecord(
+                id = "book-hardcover-${storedMedia.providerId}",
+                mediaId = storedMedia.mediaId,
+                totalChapters = payload.totalChapters,
+                activity = ItemActivity(lastActivityAt = now),
+                createdAt = now,
+            ),
+        )
+        return ok(
+            encodeSnapshot(loadClubOrThrow(records.club.id), userId),
+            status = if (created) 201 else 200,
+        )
     }
 
     private fun updateProgress(
@@ -566,9 +644,12 @@ class ClubApi(
                 BookDto(
                     id = book.id,
                     title = book.title,
-                    author = book.author,
+                    authors = book.authors,
                     totalPages = book.totalPages,
                     totalChapters = book.totalChapters,
+                    audioSeconds = book.audioSeconds,
+                    coverUrl = book.coverUrl,
+                    releaseYear = book.releaseYear,
                     activity = ActivityDto(
                         lastActivityAt = book.activity.lastActivityAt.toString(),
                         windowDays = book.activity.window.toDays().toInt(),
@@ -617,6 +698,7 @@ class ClubApi(
         data object ListClubs : Route
         data object CreateClub : Route
         data class GetLibrary(val clubId: String) : Route
+        data object SearchBooks : Route
         data class AddBook(val clubId: String) : Route
         data class UpdateProgress(val clubId: String, val bookId: String) : Route
         data class Complete(val clubId: String, val bookId: String) : Route
@@ -631,6 +713,8 @@ class ClubApi(
             fun match(method: String, segments: List<String>): Route? = when {
                 method == "GET" && segments.size == 1 && segments[0] == "clubs" -> ListClubs
                 method == "POST" && segments.size == 1 && segments[0] == "clubs" -> CreateClub
+                method == "GET" && segments.size == 2 && segments[0] == "books" && segments[1] == "search" ->
+                    SearchBooks
                 method == "POST" && segments.size == 2 && segments[0] == "clubs" && segments[1] == "join" ->
                     JoinClub
                 method == "GET" && segments.size == 3 && segments[0] == "clubs" && segments[2] == "library" ->

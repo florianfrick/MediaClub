@@ -15,6 +15,7 @@ serializationJson = "1.9.0"
 coroutines = "1.10.2"
 browser = "1.10.0"
 appauth = "0.11.1"
+coil = "2.7.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -32,12 +33,14 @@ androidx-compose-ui-test-manifest = { group = "androidx.compose.ui", name = "ui-
 androidx-compose-ui-test-junit4 = { group = "androidx.compose.ui", name = "ui-test-junit4" }
 androidx-compose-material3 = { group = "androidx.compose.material3", name = "material3" }
 aws-dynamodb = { group = "software.amazon.awssdk", name = "dynamodb", version.ref = "awsSdk" }
+aws-ssm = { group = "software.amazon.awssdk", name = "ssm", version.ref = "awsSdk" }
 aws-lambda-core = { group = "com.amazonaws", name = "aws-lambda-java-core", version.ref = "awsLambdaCore" }
 aws-lambda-events = { group = "com.amazonaws", name = "aws-lambda-java-events", version.ref = "awsLambdaEvents" }
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "serializationJson" }
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
 androidx-browser = { group = "androidx.browser", name = "browser", version.ref = "browser" }
 appauth = { group = "net.openid", name = "appauth", version.ref = "appauth" }
+coil-compose = { group = "io.coil-kt", name = "coil-compose", version.ref = "coil" }
 
 
 [plugins]

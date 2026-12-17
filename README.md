@@ -61,9 +61,10 @@ Cognito JWT `sub`.
    ```
    .\gradlew.bat :backend:run
    ```
-   Env overrides: `DYNAMODB_ENDPOINT`, `AWS_REGION`/`MEDIACLUB_REGION`,
-   `TABLE_NAME`, `PORT`. Quick check:
-   `curl -H "X-Dev-User-Id: alex" http://localhost:8080/clubs`
+   Put `HARDCOVER_API_TOKEN=...` in the git-ignored repo-root `.env` (or set
+   the environment variable) for Hardcover search/add. Env overrides:
+   `DYNAMODB_ENDPOINT`, `AWS_REGION`/`MEDIACLUB_REGION`, `TABLE_NAME`, `PORT`.
+   Quick check: `curl -H "X-Dev-User-Id: alex" http://localhost:8080/clubs`
 4. Install and launch the default debug build (local dev path,
    `http://10.0.2.2:8080`, no sign-in):
    ```
@@ -121,7 +122,8 @@ are configured by a deploy-time custom resource
 
 - SSM `SecureString` params: `/mediaclub/google/client-secret`,
   `/mediaclub/apple/private-key` (only when deploying Apple), and
-  `/mediaclub/hardcover-api-token` (referenced only).
+  `/mediaclub/hardcover-api-token` (read with decryption by the Lambda for
+  Hardcover metadata).
 - Google OAuth web client redirect `com.flo.mediaclub://callback` registered.
 - `npm install` in `infra/`; CDK bootstrapped once per account/region.
 
@@ -222,11 +224,12 @@ Books-only slice works end to end locally and on the deployed stack: sign in
 (Cognito Google federation, direct email/password signup/sign-in, and a chosen
 username that works as a sign-in alias for email/password accounts), create/pick
 clubs, create reusable invites, join by code or deep link, leave/rejoin without
-duplicate rows, member display names (username preferred), add books, track
-progress, mark complete, rate completed books (0.0–10.0), hide items from your
-own Ongoing view, mark items as "Intending to skip" (undoable), and switch
-between the computed Ongoing view and the full Club Library. Not yet
-implemented: Hardcover metadata, movies/shows, answers, questions, meetings,
+duplicate rows, member display names (username preferred), search Hardcover and
+add books with fetched cover/author/page/audio metadata and an optional chapter
+count (idempotent per club), track progress, mark complete, rate completed books
+(0.0–10.0), hide items from your own Ongoing view, mark items as "Intending to
+skip" (undoable), and switch between the computed Ongoing view and the full Club
+Library. Not yet implemented: movies/shows, answers, questions, meetings,
 voting UI, public club views.
 
 Read [AGENTS.md](AGENTS.md) before touching code.

@@ -13,7 +13,8 @@ fun main() {
     val client = DynamoSetup.createClient(config)
     try {
         DynamoSetup.ensureTable(client, config.tableName)
-        val api = ClubApi(DynamoClubStore(client, config.tableName), Clock.systemUTC())
+        val metadataProvider = HardcoverClient(tokenProvider = { LocalDevEnv.hardcoverToken() })
+        val api = ClubApi(DynamoClubStore(client, config.tableName), Clock.systemUTC(), metadataProvider)
         val server = HttpServer.create(InetSocketAddress("0.0.0.0", config.port), 0)
         server.createContext("/") { exchange -> handleExchange(exchange, api) }
         server.executor = Executors.newFixedThreadPool(8)
@@ -45,6 +46,7 @@ private fun handleExchange(exchange: HttpExchange, api: ClubApi) {
             headers = headers,
             body = requestBody.takeIf { it.isNotEmpty() },
             authenticatedUserId = DevIdentity.fromHeaders(headers),
+            rawQuery = exchange.requestURI.rawQuery,
         )
         val response = api.handle(request)
         val bytes = response.body.toByteArray(Charsets.UTF_8)

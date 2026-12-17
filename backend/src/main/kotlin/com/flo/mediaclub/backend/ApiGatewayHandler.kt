@@ -27,6 +27,7 @@ object LambdaIdentity {
         headers = event.headers.orEmpty(),
         body = event.body?.takeIf { it.isNotBlank() },
         authenticatedUserId = fromEvent(event),
+        rawQuery = event.rawQueryString,
     )
 }
 
@@ -40,7 +41,16 @@ class ApiGatewayHandler internal constructor(
     constructor() : this({
         val config = BackendConfig.fromEnv(localDefaults = false)
         val client = DynamoSetup.createClient(config)
-        ClubApi(DynamoClubStore(client, config.tableName), Clock.systemUTC())
+        val token = SsmHardcoverToken(
+            parameterName = config.hardcoverTokenParameter
+                ?: BackendConfig.DEFAULT_HARDCOVER_TOKEN_PARAMETER,
+            region = config.region,
+        )
+        ClubApi(
+            DynamoClubStore(client, config.tableName),
+            Clock.systemUTC(),
+            HardcoverClient(tokenProvider = token),
+        )
     })
 
     private val api: ClubApi by lazy { apiProvider() }

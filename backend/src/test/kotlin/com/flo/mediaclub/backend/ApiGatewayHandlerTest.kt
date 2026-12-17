@@ -116,7 +116,8 @@ class ApiGatewayHandlerTest {
         val event = APIGatewayV2HTTPEvent.builder()
             .withRawPath("/clubs/book-club/books")
             .withHeaders(mapOf("content-type" to "application/json"))
-            .withBody("""{"title":"A","author":"B"}""")
+            .withBody("""{"hardcoverId":"101"}""")
+            .withRawQueryString("q=dune")
             .withRequestContext(
                 APIGatewayV2HTTPEvent.RequestContext.builder()
                     .withHttp(
@@ -143,7 +144,8 @@ class ApiGatewayHandlerTest {
         assertEquals("POST", request.method)
         assertEquals("/clubs/book-club/books", request.path)
         assertEquals("alex", request.authenticatedUserId)
-        assertEquals("""{"title":"A","author":"B"}""", request.body)
+        assertEquals("""{"hardcoverId":"101"}""", request.body)
+        assertEquals("q=dune", request.rawQuery)
     }
 
     private fun getLibraryEvent(

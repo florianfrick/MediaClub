@@ -80,19 +80,23 @@ object DevSeed {
         val books = listOf(
             BookRecord(
                 id = "book-1",
+                mediaId = "hardcover:seed-1",
                 title = "The Left Hand of Darkness",
-                author = "Ursula K. Le Guin",
+                authors = listOf("Ursula K. Le Guin"),
                 totalPages = 304,
                 totalChapters = 20,
+                releaseYear = 1969,
                 activity = ItemActivity(lastActivityAt = now.minus(Duration.ofDays(2))),
                 createdAt = now.minus(Duration.ofSeconds(3)),
             ),
             BookRecord(
                 id = "book-2",
+                mediaId = "hardcover:seed-2",
                 title = "Piranesi",
-                author = "Susanna Clarke",
+                authors = listOf("Susanna Clarke"),
                 totalPages = 272,
                 totalChapters = 44,
+                releaseYear = 2020,
                 activity = ItemActivity(
                     lastActivityAt = now.minus(Duration.ofDays(10)),
                     window = ActivityWindow.AFTER_ACTIVITY,
@@ -101,10 +105,13 @@ object DevSeed {
             ),
             BookRecord(
                 id = "book-3",
+                mediaId = "hardcover:seed-3",
                 title = "Project Hail Mary",
-                author = "Andy Weir",
+                authors = listOf("Andy Weir"),
                 totalPages = 496,
                 totalChapters = 30,
+                audioSeconds = 58253,
+                releaseYear = 2021,
                 activity = ItemActivity(
                     lastActivityAt = now.minus(Duration.ofDays(3)),
                     window = ActivityWindow.AFTER_ACTIVITY,

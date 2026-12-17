@@ -4,7 +4,9 @@ import * as cdk from "aws-cdk-lib";
 import { Match, Template } from "aws-cdk-lib/assertions";
 import { MediaClubStack } from "../lib/mediaclub-stack";
 
-function synthStack(options: { apple?: boolean } = {}): { stack: MediaClubStack; template: Template } {
+function synthStack(
+  options: { apple?: boolean; hardcoverApiTokenKmsKeyArn?: string } = {},
+): { stack: MediaClubStack; template: Template } {
   const app = new cdk.App();
   const appleProps =
     options.apple === false
@@ -21,8 +23,36 @@ function synthStack(options: { apple?: boolean } = {}): { stack: MediaClubStack;
     cognitoDomainPrefix: "mediaclub-test-domain",
     callbackUrl: "com.flo.mediaclub://callback",
     tableName: "MediaClub",
+    hardcoverApiTokenKmsKeyArn: options.hardcoverApiTokenKmsKeyArn,
   });
   return { stack, template: Template.fromStack(stack) };
+}
+
+function apiHandlerFunction(template: Template): any {
+  const functions = template.findResources("AWS::Lambda::Function");
+  const entry = Object.entries(functions).find(
+    ([, fn]: [string, any]) => fn.Properties.Handler === "com.flo.mediaclub.backend.ApiGatewayHandler",
+  );
+  if (!entry) throw new Error("API Lambda function not found in template");
+  return entry[1].Properties;
+}
+
+function roleLogicalIdOf(fn: any): string {
+  const role = fn.Role;
+  if (role && Array.isArray(role["Fn::GetAtt"])) return role["Fn::GetAtt"][0];
+  if (role && typeof role.Ref === "string") return role.Ref;
+  throw new Error("Lambda role reference not found");
+}
+
+function attachedPolicyStatements(template: Template, roleLogicalId: string): any[] {
+  const policies = template.findResources("AWS::IAM::Policy");
+  return Object.values(policies)
+    .filter((policy: any) =>
+      (policy.Properties.Roles ?? []).some(
+        (role: any) => role.Ref === roleLogicalId || role === roleLogicalId,
+      ),
+    )
+    .flatMap((policy: any) => policy.Properties.PolicyDocument.Statement);
 }
 
 describe("MediaClubStack", () => {
@@ -55,27 +85,60 @@ describe("MediaClubStack", () => {
         }),
       },
     });
-    const functions = template.findResources("AWS::Lambda::Function");
-    const fn = Object.values(functions)[0].Properties;
+    const fn = apiHandlerFunction(template);
+    expect(fn.Environment.Variables).toMatchObject({
+      MEDIACLUB_REGION: "us-east-1",
+      HARDCOVER_API_TOKEN_PARAMETER: "/mediaclub/hardcover-api-token",
+    });
     expect(fn.Environment.Variables).not.toHaveProperty("DYNAMODB_ENDPOINT");
     expect(fn.Code).toBeDefined();
   });
 
-  test("Lambda role can read the Hardcover token SSM parameter", () => {
+  test("API Lambda role can read Hardcover token SSM parameter and decrypt only via SSM", () => {
     const { template } = synthStack();
-    const policies = template.findResources("AWS::IAM::Policy");
-    const statements = Object.values(policies).flatMap(
-      (policy: any) => policy.Properties.PolicyDocument.Statement,
+    const fn = apiHandlerFunction(template);
+    const statements = attachedPolicyStatements(template, roleLogicalIdOf(fn));
+
+    const ssm = statements.find(
+      (statement: any) =>
+        JSON.stringify(statement.Action).includes("ssm:GetParameter") &&
+        JSON.stringify(statement).includes("mediaclub/hardcover-api-token"),
     );
-    const hardcover = statements.find((statement: any) =>
-      JSON.stringify(statement).includes("mediaclub/hardcover-api-token"),
+    expect(ssm).toBeDefined();
+    expect(ssm.Effect).toBe("Allow");
+    expect(JSON.stringify(ssm.Resource)).toContain("mediaclub/hardcover-api-token");
+
+    const kms = statements.find((statement: any) =>
+      JSON.stringify(statement.Action).includes("kms:Decrypt"),
     );
-    expect(hardcover).toBeDefined();
-    expect(hardcover.Effect).toBe("Allow");
-    expect(JSON.stringify(hardcover.Action)).toContain("ssm:GetParameter");
+    expect(kms).toBeDefined();
+    expect(kms.Effect).toBe("Allow");
+    expect(kms.Resource).not.toBe("*");
+    expect(JSON.stringify(kms.Resource)).toContain(":key/*");
+    expect(JSON.stringify(kms.Resource)).not.toContain(":alias/");
+    expect(JSON.stringify(kms.Condition)).toContain("kms:ViaService");
+    expect(JSON.stringify(kms.Condition)).toContain("ssm.us-east-1.amazonaws.com");
+    expect(JSON.stringify(kms.Condition)).toContain("kms:ResourceAliases");
+    expect(JSON.stringify(kms.Condition)).toContain("alias/aws/ssm");
   });
 
-  test("HTTP API has twelve JWT-authorized routes and a 2.0 Lambda integration", () => {
+  test("Hardcover token KMS decrypt resource can target an explicit key ARN", () => {
+    const keyArn = "arn:aws:kms:us-east-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab";
+    const { template } = synthStack({ hardcoverApiTokenKmsKeyArn: keyArn });
+    const statements = attachedPolicyStatements(
+      template,
+      roleLogicalIdOf(apiHandlerFunction(template)),
+    );
+    const kms = statements.find((statement: any) =>
+      JSON.stringify(statement.Action).includes("kms:Decrypt"),
+    );
+    expect(kms).toBeDefined();
+    expect(kms.Resource).toBe(keyArn);
+    expect(JSON.stringify(kms.Condition)).toContain("kms:ViaService");
+    expect(JSON.stringify(kms.Condition)).not.toContain("kms:ResourceAliases");
+  });
+
+  test("HTTP API has thirteen JWT-authorized routes and a 2.0 Lambda integration", () => {
     const { template } = synthStack();
     template.hasResourceProperties("AWS::ApiGatewayV2::Api", {
       ProtocolType: "HTTP",
@@ -105,6 +168,7 @@ describe("MediaClubStack", () => {
         "POST /clubs",
         "POST /clubs/join",
         "GET /clubs/{clubId}/library",
+        "GET /books/search",
         "POST /clubs/{clubId}/books",
         "PUT /clubs/{clubId}/books/{bookId}/progress",
         "POST /clubs/{clubId}/books/{bookId}/complete",
@@ -120,7 +184,7 @@ describe("MediaClubStack", () => {
       expect(props.AuthorizerId).toBeDefined();
       expect(JSON.stringify(props.Target)).toContain("integrations/");
     }
-    template.resourceCountIs("AWS::ApiGatewayV2::Route", 12);
+    template.resourceCountIs("AWS::ApiGatewayV2::Route", 13);
   });
 
   test("Cognito user pool is Essentials with managed login and deploy-time IdP custom resources", () => {
@@ -227,10 +291,7 @@ describe("MediaClubStack", () => {
     expect(tokens[0]).toEqual(tokens[1]);
     expect(tokens[0]).toEqual({ "Fn::GetAtt": [idpFnLogicalId, "Arn"] });
 
-    const policies = template.findResources("AWS::IAM::Policy");
-    const statements = Object.values(policies).flatMap(
-      (policy: any) => policy.Properties.PolicyDocument.Statement,
-    );
+    const statements = attachedPolicyStatements(template, roleLogicalIdOf(idpFn.Properties));
 
     const ssmStatement = statements.find(
       (statement: any) =>

@@ -68,6 +68,9 @@ new MediaClubStack(app, "MediaClubStack", {
   hardcoverApiTokenParamName: contextOrEnv("hardcoverApiTokenParam", [
     "HARDCOVER_API_TOKEN_PARAM",
   ]),
+  hardcoverApiTokenKmsKeyArn: contextOrEnv("hardcoverApiTokenKmsKeyArn", [
+    "HARDCOVER_API_TOKEN_KMS_KEY_ARN",
+  ]),
   cognitoDomainPrefix: contextOrEnv("cognitoDomainPrefix", ["COGNITO_DOMAIN_PREFIX"]),
   callbackUrl: contextOrEnv("callbackUrl", ["COGNITO_CALLBACK_URL"]),
   logoutUrl: contextOrEnv("logoutUrl", ["COGNITO_LOGOUT_URL"]),

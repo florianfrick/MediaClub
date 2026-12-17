@@ -79,6 +79,12 @@ export interface MediaClubStackProps extends cdk.StackProps {
   readonly applePrivateKeyVersion?: string;
   /** SSM SecureString parameter name for HARDCOVER_API_TOKEN (referenced, never resolved). */
   readonly hardcoverApiTokenParamName?: string;
+  /**
+   * KMS key ARN protecting the Hardcover token SecureString. When omitted, the
+   * default AWS-managed SSM key (`alias/aws/ssm`) is targeted in this account
+   * and region via its alias condition.
+   */
+  readonly hardcoverApiTokenKmsKeyArn?: string;
   readonly cognitoDomainPrefix?: string;
   readonly callbackUrl?: string;
   readonly logoutUrl?: string;
@@ -124,6 +130,9 @@ export class MediaClubStack extends cdk.Stack {
     const applePrivateKeyVersion = props.applePrivateKeyVersion ?? "1";
     const hardcoverTokenParam =
       props.hardcoverApiTokenParamName ?? DEFAULT_HARDCOVER_API_TOKEN_PARAM;
+    const hardcoverTokenKmsKeyArn =
+      props.hardcoverApiTokenKmsKeyArn ??
+      this.formatArn({ service: "kms", resource: "key", resourceName: "*" });
     const domainPrefix = props.cognitoDomainPrefix ?? DEFAULT_COGNITO_DOMAIN_PREFIX;
     const lambdaAssetPath =
       props.lambdaAssetPath ?? path.join(__dirname, "..", "..", "backend", "build", "lambda");
@@ -161,9 +170,27 @@ export class MediaClubStack extends cdk.Stack {
       },
     });
     this.table.grantReadWriteData(this.apiFunction);
-    // Only the parameter name is referenced in this slice; runtime token reads
-    // will also need kms:Decrypt for the parameter's key if it is customer-managed.
     hardcoverParam.grantRead(this.apiFunction);
+    // The token is an SSM SecureString; decrypting it needs kms:Decrypt on the
+    // SSM key, only via SSM. IAM does not resolve alias ARNs for kms:Decrypt, so
+    // the default AWS-managed key is scoped to this account's keys with the
+    // alias/aws/ssm kms:ResourceAliases condition.
+    this.apiFunction.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ["kms:Decrypt"],
+        resources: [hardcoverTokenKmsKeyArn],
+        conditions: {
+          StringEquals: { "kms:ViaService": `ssm.${this.region}.amazonaws.com` },
+          ...(props.hardcoverApiTokenKmsKeyArn
+            ? {}
+            : {
+                "ForAnyValue:StringEquals": {
+                  "kms:ResourceAliases": "alias/aws/ssm",
+                },
+              }),
+        },
+      }),
+    );
 
     // Construct id "UserPoolV2" (not "UserPool") is deliberate: it changes the
     // CloudFormation logical id so the alias-mode pool replaces the old
@@ -373,6 +400,7 @@ export class MediaClubStack extends cdk.Stack {
       { method: apigwv2.HttpMethod.POST, path: "/clubs", id: "CreateClub" },
       { method: apigwv2.HttpMethod.POST, path: "/clubs/join", id: "JoinClub" },
       { method: apigwv2.HttpMethod.GET, path: "/clubs/{clubId}/library", id: "GetLibrary" },
+      { method: apigwv2.HttpMethod.GET, path: "/books/search", id: "SearchBooks" },
       { method: apigwv2.HttpMethod.POST, path: "/clubs/{clubId}/books", id: "AddBook" },
       {
         method: apigwv2.HttpMethod.PUT,

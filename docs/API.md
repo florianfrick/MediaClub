@@ -13,7 +13,10 @@ rules are in `docs/DESIGN.md`; non-obvious choices are recorded in
 
 - JSON request/response bodies, ISO-8601 UTC timestamps.
 - Errors return `{ "error": "<message>" }` with status `400`, `401`, `403`,
-  `404`, `409`, or `410`. Unknown routes return `404`.
+  `404`, `409`, `410`, `502`, or `503`. Unknown routes return `404`.
+  `503` means the book metadata provider is unavailable, rate-limited, or not
+  configured; `502` means the provider returned an invalid response or rejected
+  its credentials.
 - Every route requires an authenticated identity; a missing identity is `401`.
   - Deployed path: API Gateway JWT authorizer validates the Cognito access
     token (`Authorization: Bearer <token>`); the Lambda reads the `sub` claim.
@@ -28,7 +31,8 @@ rules are in `docs/DESIGN.md`; non-obvious choices are recorded in
 | POST | `/clubs` | 201 | `Club` |
 | POST | `/clubs/join` | 200/201 | `Club` (201 new member, 200 reactivated or already active) |
 | GET | `/clubs/{clubId}/library` | 200 | `LibraryResponse` |
-| POST | `/clubs/{clubId}/books` | 201 | Updated `LibraryResponse` |
+| GET | `/books/search?q=<query>` | 200 | `{ "results": [BookCandidate] }` |
+| POST | `/clubs/{clubId}/books` | 201/200 | Updated `LibraryResponse` (201 new item, 200 already present) |
 | PUT | `/clubs/{clubId}/books/{bookId}/progress` | 200 | Updated `LibraryResponse` |
 | POST | `/clubs/{clubId}/books/{bookId}/complete` | 200 | Updated `LibraryResponse` |
 | PUT | `/clubs/{clubId}/books/{bookId}/rating` | 200 | Updated `LibraryResponse` |
@@ -50,11 +54,14 @@ LibraryResponse = {
   "currentMemberId": "<userId>",
   "books": [
     {
-      "id": "book-<uuid>",
+      "id": "book-hardcover-44767458",
       "title": "...",
-      "author": "...",
+      "authors": ["..."],
       "totalPages": 320,
       "totalChapters": 24,
+      "audioSeconds": 75600,
+      "coverUrl": "https://...",
+      "releaseYear": 1965,
       "activity": { "lastActivityAt": "<instant>", "windowDays": 30 },
       "participation": {
         "<memberId>": {
@@ -70,9 +77,21 @@ LibraryResponse = {
     }
   ]
 }
+
+BookCandidate = {
+  "hardcoverId": "44767458",
+  "title": "...",
+  "authors": ["..."],
+  "totalPages": 412,
+  "audioSeconds": 75600,
+  "coverUrl": "https://...",
+  "releaseYear": 1965
+}
 ```
 
-`totalPages`, `totalChapters`, `progress`, and `rating` may be `null` when unset.
+`totalPages`, `totalChapters`, `audioSeconds`, `coverUrl`, `releaseYear`,
+`progress`, and `rating` may be `null` when unset. `authors` is a list of
+author names (empty only if the provider has none).
 `rating` is a number from `0.0` to `10.0` with at most one decimal place.
 `hidden` is present only for the caller's own participation entry (`true`/`false`)
 and is `null` for every other member, so hiding never leaks. `skipped` is
@@ -106,14 +125,33 @@ Body: `{ "code": "...", "memberName": "..."? }`
 Returns `LibraryResponse`. `403` if the caller is not a member of the club;
 `404` if the club does not exist.
 
+### GET /books/search
+
+Query: `q=<title or author>` (URL-encoded).
+
+- `q` is required and trimmed; blank is `400`. Returns up to 10 Hardcover
+  candidates as `{ "results": [BookCandidate] }` (possibly empty).
+- Requires an authenticated identity (`401` otherwise); does not require club
+  membership.
+- Provider unavailable/rate-limited/not configured: `503`. Invalid provider
+  response or rejected credentials: `502`. The API token never leaves the server.
+
 ### POST /clubs/{clubId}/books
 
-Body: `{ "title": "...", "author": "...", "totalPages": 320?, "totalChapters": 24? }`
+Body: `{ "hardcoverId": "44767458", "totalChapters": 24? }`
 
-- `title` and `author` are required (trimmed, non-empty).
-- `totalPages`/`totalChapters`, when present, must be positive.
-- Manual metadata only for now (`docs/decisions/0004-manual-book-storage.md`).
-- Any club member may add a book. Returns the updated library snapshot.
+- `hardcoverId` is required (trimmed, non-empty). `totalChapters`, when
+  present, must be positive; it is the only club-item metadata stored locally
+  because Hardcover has no chapter count.
+- The server fetches the book from Hardcover; unknown id: `404`. Metadata comes
+  from the provider and is stored once in the shared `MEDIA#hardcover:<id>` row;
+  the club item uses deterministic id `book-hardcover-<hardcoverId>` and
+  references `mediaId = hardcover:<id>` (`docs/decisions/0014-hardcover-book-metadata.md`).
+- Any club member may add a book. A new item returns `201`; adding the same
+  book to the same club again is idempotent and returns `200` with the updated
+  library snapshot, without creating a duplicate row.
+- Errors: `400` invalid body/fields; `403` non-member/unknown member; `404`
+  unknown club or book; `502`/`503` provider errors as above.
 
 ### PUT /clubs/{clubId}/books/{bookId}/progress
 
