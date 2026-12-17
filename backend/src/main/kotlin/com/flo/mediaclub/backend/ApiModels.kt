@@ -90,6 +90,38 @@ data class LibraryResponse(
 )
 
 @Serializable
+data class MeetingDto(
+    val id: String,
+    val startsAt: String,
+    val bookId: String? = null,
+    val status: String,
+    /** Per-member RSVP states, keyed by member id; absent means no response. */
+    val rsvps: Map<String, String> = emptyMap(),
+    val createdAt: String,
+    val updatedAt: String,
+)
+
+@Serializable
+data class MeetingsResponse(
+    val club: ClubDto,
+    val members: List<MemberDto>,
+    val currentMemberId: String,
+    val meetings: List<MeetingDto>,
+)
+
+@Serializable
+data class CreateMeetingRequest(
+    val startsAt: String? = null,
+    val bookId: String? = null,
+)
+
+@Serializable
+data class UpdateMeetingRequest(
+    val startsAt: String? = null,
+    val bookId: String? = null,
+)
+
+@Serializable
 data class AddBookRequest(
     val hardcoverId: String? = null,
     val totalChapters: Int? = null,

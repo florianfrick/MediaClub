@@ -7,13 +7,17 @@ import com.flo.mediaclub.domain.ActivityWindow
 import com.flo.mediaclub.domain.Completion
 import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.ItemVisibility
+import com.flo.mediaclub.domain.MeetingStatus
+import com.flo.mediaclub.domain.Meetings
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
 import com.flo.mediaclub.domain.Rating
 import com.flo.mediaclub.domain.Ratings
+import com.flo.mediaclub.domain.Rsvp
 import java.time.Duration
 import java.time.Instant
+import java.util.UUID
 
 /**
  * In-memory club store for previews and tests. It holds no backend or
@@ -23,11 +27,17 @@ class InMemoryClubRepository(
     initialMembers: List<Member>,
     initialBooks: List<ClubBook>,
     override val currentMemberId: String,
+    initialMeetings: List<ClubMeeting> = emptyList(),
 ) : ClubRepository {
     override var members by mutableStateOf(initialMembers)
         private set
 
     override var books by mutableStateOf(initialBooks)
+        private set
+
+    override var meetings by mutableStateOf(
+        initialMeetings.sortedWith(compareBy({ it.startsAt }, { it.id })),
+    )
         private set
 
     override val isLoading: Boolean
@@ -150,6 +160,101 @@ class InMemoryClubRepository(
         onResult(Result.success(Unit))
     }
 
+    override fun createMeeting(
+        startsAt: Instant,
+        bookId: String?,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        val now = Instant.now()
+        val linkedBook = bookId?.let { id -> books.firstOrNull { it.id == id } }
+        if (bookId != null && linkedBook == null) {
+            onResult(Result.failure(IllegalArgumentException("Book not found")))
+            return
+        }
+        val meeting = ClubMeeting(
+            id = "meeting-${UUID.randomUUID()}",
+            startsAt = startsAt,
+            bookId = bookId,
+            status = MeetingStatus.ACTIVE,
+        )
+        meetings = (meetings + meeting).sortedWith(compareBy({ it.startsAt }, { it.id }))
+        if (linkedBook != null) {
+            val refreshed = Meetings.activityOnCreate(bookId, linkedBook.activity, now)
+            if (refreshed != null) {
+                books = books.map { book ->
+                    if (book.id == bookId) book.copy(activity = refreshed) else book
+                }
+            }
+        }
+        onResult(Result.success(Unit))
+    }
+
+    override fun updateMeeting(
+        meetingId: String,
+        startsAt: Instant,
+        bookId: String?,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        val existing = meetings.firstOrNull { it.id == meetingId }
+        if (existing == null) {
+            onResult(Result.failure(IllegalArgumentException("Meeting not found")))
+            return
+        }
+        if (existing.status == MeetingStatus.CANCELED) {
+            onResult(Result.failure(IllegalStateException("Canceled meetings cannot be edited")))
+            return
+        }
+        if (bookId != null && books.none { it.id == bookId }) {
+            onResult(Result.failure(IllegalArgumentException("Book not found")))
+            return
+        }
+        meetings = meetings.map { meeting ->
+            if (meeting.id == meetingId) {
+                meeting.copy(startsAt = startsAt, bookId = bookId)
+            } else {
+                meeting
+            }
+        }.sortedWith(compareBy({ it.startsAt }, { it.id }))
+        onResult(Result.success(Unit))
+    }
+
+    override fun setMeetingSkipped(meetingId: String, skipped: Boolean) {
+        meetings = meetings.map { meeting ->
+            if (meeting.id != meetingId || meeting.status == MeetingStatus.CANCELED) {
+                meeting
+            } else {
+                meeting.copy(
+                    status = if (skipped) MeetingStatus.SKIPPED else MeetingStatus.ACTIVE,
+                )
+            }
+        }
+    }
+
+    override fun cancelMeeting(meetingId: String) {
+        meetings = meetings.map { meeting ->
+            if (meeting.id == meetingId) {
+                meeting.copy(status = MeetingStatus.CANCELED)
+            } else {
+                meeting
+            }
+        }
+    }
+
+    override fun setRsvp(meetingId: String, response: Rsvp?) {
+        meetings = meetings.map { meeting ->
+            if (meeting.id != meetingId) {
+                meeting
+            } else {
+                val rsvps = if (response == null) {
+                    meeting.rsvps - currentMemberId
+                } else {
+                    meeting.rsvps + (currentMemberId to response)
+                }
+                meeting.copy(rsvps = rsvps)
+            }
+        }
+    }
+
     private fun updateCurrentMember(
         bookId: String,
         now: Instant?,
@@ -264,10 +369,30 @@ class InMemoryClubRepository(
                 ),
             )
 
+            val meetings = listOf(
+                ClubMeeting(
+                    id = "meeting-1",
+                    startsAt = now.plus(Duration.ofDays(3)),
+                    bookId = "book-1",
+                    status = MeetingStatus.ACTIVE,
+                    rsvps = mapOf(
+                        alex.id to Rsvp.YES,
+                        maya.id to Rsvp.NO,
+                    ),
+                ),
+                ClubMeeting(
+                    id = "meeting-2",
+                    startsAt = now.plus(Duration.ofDays(10)),
+                    bookId = null,
+                    status = MeetingStatus.ACTIVE,
+                ),
+            )
+
             return InMemoryClubRepository(
                 initialMembers = listOf(alex, maya, sam),
                 initialBooks = books,
                 currentMemberId = alex.id,
+                initialMeetings = meetings,
             )
         }
     }

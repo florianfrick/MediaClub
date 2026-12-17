@@ -40,6 +40,12 @@ rules are in `docs/DESIGN.md`; non-obvious choices are recorded in
 | PUT | `/clubs/{clubId}/books/{bookId}/skipped` | 200 | Updated `LibraryResponse` |
 | POST | `/clubs/{clubId}/invites` | 201 | `InviteResponse` |
 | POST | `/clubs/{clubId}/leave` | 200 | `LeaveResponse` |
+| GET | `/clubs/{clubId}/meetings` | 200 | `MeetingsResponse` |
+| POST | `/clubs/{clubId}/meetings` | 201 | `MeetingsResponse` |
+| PUT | `/clubs/{clubId}/meetings/{meetingId}` | 200 | `MeetingsResponse` |
+| PUT | `/clubs/{clubId}/meetings/{meetingId}/skipped` | 200 | `MeetingsResponse` |
+| POST | `/clubs/{clubId}/meetings/{meetingId}/cancel` | 200 | `MeetingsResponse` |
+| PUT | `/clubs/{clubId}/meetings/{meetingId}/rsvp` | 200 | `MeetingsResponse` |
 
 ## Payloads
 
@@ -87,7 +93,27 @@ BookCandidate = {
   "coverUrl": "https://...",
   "releaseYear": 1965
 }
+
+MeetingsResponse = {
+  "club": Club,
+  "members": [ { "id": "<userId>", "name": "..." } ],
+  "currentMemberId": "<userId>",
+  "meetings": [
+    {
+      "id": "meeting-<uuid>",
+      "startsAt": "<instant>",
+      "bookId": "book-hardcover-44767458" | null,
+      "status": "ACTIVE" | "SKIPPED" | "CANCELED",
+      "rsvps": { "<memberId>": "YES" | "NO" },
+      "createdAt": "<instant>",
+      "updatedAt": "<instant>"
+    }
+  ]
+}
 ```
+
+`rsvps` only contains members who responded; a missing key means no response
+and is normal.
 
 `totalPages`, `totalChapters`, `audioSeconds`, `coverUrl`, `releaseYear`,
 `progress`, and `rating` may be `null` when unset. `authors` is a list of
@@ -216,3 +242,68 @@ No body. Self-leave only.
 - Already `LEFT`: idempotent `200`; `KICKED`: `409`; non-member: `403`; unknown
   club: `404`. Membership row and `USER#` index are mirrored to `LEFT`;
   revocation flags and member-owned data are retained.
+
+### GET /clubs/{clubId}/meetings
+
+Returns `MeetingsResponse`. `403` if the caller is not a member of the club;
+`404` if the club does not exist. Former (`LEFT`/`KICKED`) members with a
+membership row can still read, like the library.
+
+### POST /clubs/{clubId}/meetings
+
+Body: `{ "startsAt": "<ISO-8601 UTC instant>", "bookId": "<bookId>"? }`
+
+- One-off meetings only; multiple per club and per book are allowed. No title
+  or owner field; the server generates `meeting-<uuid>` with `ACTIVE` status.
+- `startsAt` is required and must be an ISO-8601 instant; invalid/missing is
+  `400`. Unknown JSON keys are rejected with `400`. `bookId`, when non-null,
+  must be a non-blank id of a book in the club (`404` otherwise).
+- If linked, the book's activity window is refreshed to 7 days at creation time
+  (reviving stale items) atomically with the meeting write. Unlinked meetings
+  reset nothing.
+- Requires an `ACTIVE` membership (`403` otherwise); records the caller's
+  `lastWriteAt`. Returns `201` `MeetingsResponse`. `409` on retryable conflict.
+
+### PUT /clubs/{clubId}/meetings/{meetingId}
+
+Body: `{ "startsAt": "<ISO-8601 UTC instant>", "bookId": "<bookId>" | null }`
+
+- Replaces the schedule and optional link; omitting `bookId` or sending `null`
+  unlinks the meeting. Edits never refresh or rewind item activity, including
+  when they add or change a link. Unknown keys/fields are `400`.
+- Canceled meetings cannot be edited (`409`). Unknown meeting or book is `404`;
+  non-member/inactive member is `403`; unknown club is `404`; concurrent change
+  is `409`. Returns `200` `MeetingsResponse`.
+
+### PUT /clubs/{clubId}/meetings/{meetingId}/skipped
+
+Body: `{ "skipped": true }` or `{ "skipped": false }` (undo skip).
+
+- Skip is reversible; the meeting stays visible with `SKIPPED` state and
+  `ACTIVE` when undone. Does not refresh item activity. Canceled meetings
+  cannot be skipped (`409`). `400` missing/non-boolean flag; `403` non-member or
+  inactive member; `404` unknown club/meeting; `409` concurrent change.
+
+### POST /clubs/{clubId}/meetings/{meetingId}/cancel
+
+No body.
+
+- Cancels the meeting (`CANCELED` status). Cancel is terminal and idempotent;
+  the meeting stays visible and can no longer be edited, skipped, or given
+  RSVPs (`409`). Does not refresh item activity. `403` non-member or inactive
+  member; `404` unknown club/meeting; `409` concurrent change. Returns `200`
+  `MeetingsResponse`.
+
+### PUT /clubs/{clubId}/meetings/{meetingId}/rsvp
+
+Body: `{ "response": "YES" | "NO" | null }`
+
+- Sets, changes, or clears the caller's own RSVP; `null` clears so absence is
+  normal again. Strictly `YES` or `NO`; missing/invalid values or unknown keys
+  (such as a spoofed `memberId`) are `400`. Identity always comes from the
+  authenticated caller.
+- Member-owned, one row per member and meeting; the club can read all members'
+  responses in `MeetingsResponse`. Canceled meetings cannot receive RSVPs
+  (`409`). Requires an `ACTIVE` membership (`403` otherwise) and records the
+  caller's `lastWriteAt`. `404` unknown club/meeting; `409` concurrent change.
+  Returns `200` `MeetingsResponse`.

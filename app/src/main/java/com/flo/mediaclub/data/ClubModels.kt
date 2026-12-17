@@ -1,8 +1,11 @@
 package com.flo.mediaclub.data
 
 import com.flo.mediaclub.domain.ItemActivity
+import com.flo.mediaclub.domain.MeetingStatus
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.ProgressMethod
+import com.flo.mediaclub.domain.Rsvp
+import java.time.Instant
 
 data class Member(
     val id: String,
@@ -60,3 +63,18 @@ data class BookCandidate(
     val coverUrl: String? = null,
     val releaseYear: Int? = null,
 )
+
+/**
+ * One club-owned one-off meeting. [startsAt] is stored in UTC and displayed in
+ * the device's local timezone. [rsvps] maps member id to YES/NO; a missing
+ * entry means that member has not responded.
+ */
+data class ClubMeeting(
+    val id: String,
+    val startsAt: Instant,
+    val bookId: String? = null,
+    val status: MeetingStatus = MeetingStatus.ACTIVE,
+    val rsvps: Map<String, Rsvp> = emptyMap(),
+) {
+    fun rsvpOf(memberId: String): Rsvp? = rsvps[memberId]
+}

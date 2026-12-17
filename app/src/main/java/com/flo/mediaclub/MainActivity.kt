@@ -48,6 +48,7 @@ import com.flo.mediaclub.data.InMemoryClubsRepository
 import com.flo.mediaclub.ui.ClubsScreen
 import com.flo.mediaclub.ui.ItemDetailScreen
 import com.flo.mediaclub.ui.LibraryScreen
+import com.flo.mediaclub.ui.MeetingsScreen
 import com.flo.mediaclub.ui.SignInScreen
 import com.flo.mediaclub.ui.UsernameScreen
 import com.flo.mediaclub.ui.theme.MediaClubTheme
@@ -253,6 +254,7 @@ fun MediaClub(
 ) {
     var openedClubId by rememberSaveable { mutableStateOf("") }
     var selectedBookId by rememberSaveable { mutableStateOf("") }
+    var showingMeetings by rememberSaveable { mutableStateOf(false) }
     var departedClubId by rememberSaveable { mutableStateOf("") }
     var showingClubList by rememberSaveable { mutableStateOf(false) }
     var joiningInvite by remember { mutableStateOf(false) }
@@ -292,6 +294,9 @@ fun MediaClub(
     BackHandler(enabled = selectedBookId.isNotEmpty()) {
         selectedBookId = ""
     }
+    BackHandler(enabled = selectedBookId.isEmpty() && showingMeetings) {
+        showingMeetings = false
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         if (activeClubId.isEmpty()) {
@@ -306,30 +311,42 @@ fun MediaClub(
             )
         } else {
             val repository = remember(activeClubId) { clubRepositoryFactory(activeClubId) }
-            if (selectedBookId.isEmpty()) {
-                LibraryScreen(
-                    repository = repository,
-                    onBookClick = { selectedBookId = it },
-                    onSignOut = onSignOut,
-                    onLeft = {
-                        departedClubId = activeClubId
-                        showingClubList = false
-                        openedClubId = ""
-                        selectedBookId = ""
-                        clubsRepository.refresh()
-                    },
-                    onBackToClubs = {
-                        showingClubList = true
-                        openedClubId = ""
-                        selectedBookId = ""
-                    },
-                )
-            } else {
-                ItemDetailScreen(
-                    repository = repository,
-                    bookId = selectedBookId,
-                    onBack = { selectedBookId = "" },
-                )
+            when {
+                selectedBookId.isNotEmpty() -> {
+                    ItemDetailScreen(
+                        repository = repository,
+                        bookId = selectedBookId,
+                        onBack = { selectedBookId = "" },
+                    )
+                }
+                showingMeetings -> {
+                    MeetingsScreen(
+                        repository = repository,
+                        onBack = { showingMeetings = false },
+                    )
+                }
+                else -> {
+                    LibraryScreen(
+                        repository = repository,
+                        onBookClick = { selectedBookId = it },
+                        onSignOut = onSignOut,
+                        onLeft = {
+                            departedClubId = activeClubId
+                            showingClubList = false
+                            openedClubId = ""
+                            selectedBookId = ""
+                            showingMeetings = false
+                            clubsRepository.refresh()
+                        },
+                        onBackToClubs = {
+                            showingClubList = true
+                            openedClubId = ""
+                            selectedBookId = ""
+                            showingMeetings = false
+                        },
+                        onMeetings = { showingMeetings = true },
+                    )
+                }
             }
         }
     }

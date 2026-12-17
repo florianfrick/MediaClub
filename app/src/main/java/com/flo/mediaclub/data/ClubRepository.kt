@@ -2,6 +2,8 @@ package com.flo.mediaclub.data
 
 import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.Rating
+import com.flo.mediaclub.domain.Rsvp
+import java.time.Instant
 
 /**
  * Club data boundary used by the screens. The app uses [HttpClubRepository];
@@ -11,6 +13,7 @@ interface ClubRepository {
     val currentMemberId: String
     val members: List<Member>
     val books: List<ClubBook>
+    val meetings: List<ClubMeeting>
     val currentMember: Member
     val isLoading: Boolean
     val errorMessage: String?
@@ -45,4 +48,28 @@ interface ClubRepository {
 
     /** Leaves this club; the member's data is retained and can be rejoined. */
     fun leaveClub(onResult: (Result<Unit>) -> Unit)
+
+    /** Schedules a one-off meeting, optionally linked to a book. */
+    fun createMeeting(
+        startsAt: Instant,
+        bookId: String?,
+        onResult: (Result<Unit>) -> Unit,
+    )
+
+    /** Replaces a one-off meeting's schedule and optional linked book. */
+    fun updateMeeting(
+        meetingId: String,
+        startsAt: Instant,
+        bookId: String?,
+        onResult: (Result<Unit>) -> Unit,
+    )
+
+    /** Skips or un-skips a meeting; the meeting stays visible with skipped state. */
+    fun setMeetingSkipped(meetingId: String, skipped: Boolean)
+
+    /** Cancels a meeting (terminal). */
+    fun cancelMeeting(meetingId: String)
+
+    /** Sets, changes, or clears the caller's own RSVP; null means no response. */
+    fun setRsvp(meetingId: String, response: Rsvp?)
 }

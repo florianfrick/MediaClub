@@ -228,8 +228,11 @@ duplicate rows, member display names (username preferred), search Hardcover and
 add books with fetched cover/author/page/audio metadata and an optional chapter
 count (idempotent per club), track progress, mark complete, rate completed books
 (0.0–10.0), hide items from your own Ongoing view, mark items as "Intending to
-skip" (undoable), and switch between the computed Ongoing view and the full Club
-Library. Not yet implemented: movies/shows, answers, questions, meetings,
-voting UI, public club views.
+skip" (undoable), switch between the computed Ongoing view and the full Club
+Library, and schedule/edit/skip/cancel one-off meetings with an optional linked
+book and strictly yes/no RSVP (a linked meeting refreshes the book's activity
+window). Not yet implemented: movies/shows, answers, questions, recurring
+meeting series/picker rotation, goal-date-specific meeting UI, voting UI,
+public club views.
 
 Read [AGENTS.md](AGENTS.md) before touching code.

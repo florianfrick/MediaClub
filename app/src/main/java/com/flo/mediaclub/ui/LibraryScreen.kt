@@ -72,6 +72,7 @@ fun LibraryScreen(
     onSignOut: (() -> Unit)? = null,
     onLeft: () -> Unit = {},
     onBackToClubs: (() -> Unit)? = null,
+    onMeetings: (() -> Unit)? = null,
 ) {
     var showAddDialog by remember { mutableStateOf(false) }
     var showInviteDialog by remember { mutableStateOf(false) }
@@ -108,6 +109,11 @@ fun LibraryScreen(
                     }
                 },
                 actions = {
+                    if (onMeetings != null) {
+                        TextButton(onClick = onMeetings) {
+                            Text("Meetings")
+                        }
+                    }
                     TextButton(
                         onClick = {
                             inviteInfo = null

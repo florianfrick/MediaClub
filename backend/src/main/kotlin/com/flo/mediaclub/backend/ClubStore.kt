@@ -3,8 +3,10 @@ package com.flo.mediaclub.backend
 import com.flo.mediaclub.domain.ClubPrivacy
 import com.flo.mediaclub.domain.Invite
 import com.flo.mediaclub.domain.ItemActivity
+import com.flo.mediaclub.domain.Meeting
 import com.flo.mediaclub.domain.Membership
 import com.flo.mediaclub.domain.Participation
+import com.flo.mediaclub.domain.Rsvp
 import java.time.Instant
 
 data class ClubRecord(
@@ -70,11 +72,26 @@ data class ParticipationRecord(
     val version: Int,
 )
 
+/** Club-owned one-off meeting row with an optimistic-concurrency version. */
+data class MeetingRecord(
+    val meeting: Meeting,
+    val version: Int,
+)
+
+/** Member-owned RSVP row: one per meeting and member, written only by that member. */
+data class RsvpRecord(
+    val meetingId: String,
+    val memberId: String,
+    val response: Rsvp,
+)
+
 data class ClubRecords(
     val club: ClubRecord,
     val members: List<MemberRecord>,
     val books: List<BookRecord>,
     val participations: List<ParticipationRecord>,
+    val meetings: List<MeetingRecord> = emptyList(),
+    val rsvps: List<RsvpRecord> = emptyList(),
 )
 
 /** Raised when a conditional participation write loses an optimistic-concurrency race. */
@@ -88,6 +105,9 @@ class InviteConflictException(message: String, cause: Throwable? = null) : Runti
 
 /** Raised when a conditional join/reactivation/leave write loses a membership race. */
 class MembershipConflictException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
+
+/** Raised when a meeting or RSVP write loses a version or membership-status race. */
+class MeetingConflictException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
 
 /**
  * Storage boundary shared by the API handler and the dev seeder. Both the
@@ -163,11 +183,55 @@ interface ClubStore {
         newCompletionDate: Instant?,
     )
 
+    /**
+     * Atomically writes a new meeting, refreshes the linked book's activity
+     * window when [linkedBookActivity] is non-null, and records [now] as the
+     * caller's membership last write. Throws [MeetingConflictException] when
+     * the meeting id, linked book, or active membership row conflicts.
+     */
+    fun createMeeting(
+        clubId: String,
+        meeting: Meeting,
+        linkedBookActivity: ItemActivity?,
+        memberId: String,
+        now: Instant,
+    )
+
+    /**
+     * Atomically replaces an existing meeting when its stored version equals
+     * [expectedVersion], and records [now] as the caller's membership last
+     * write. Throws [MeetingConflictException] on a version or membership race.
+     */
+    fun updateMeeting(
+        clubId: String,
+        meetingId: String,
+        expectedVersion: Int,
+        meeting: Meeting,
+        memberId: String,
+        now: Instant,
+    )
+
+    /**
+     * Atomically writes or clears [memberId]'s own RSVP for [meetingId] (null
+     * clears the row) and records [now] as the member's last write. Throws
+     * [MeetingConflictException] when the meeting or active membership row is
+     * missing or changed concurrently.
+     */
+    fun setRsvp(
+        clubId: String,
+        meetingId: String,
+        memberId: String,
+        response: Rsvp?,
+        now: Instant,
+    )
+
     /** Explicit dev-only seed. Replaces the club's existing rows. */
     fun seedClub(
         club: ClubRecord,
         members: List<MemberRecord>,
         books: List<BookRecord>,
         participations: List<ParticipationRecord>,
+        meetings: List<MeetingRecord> = emptyList(),
+        rsvps: List<RsvpRecord> = emptyList(),
     )
 }

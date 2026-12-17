@@ -1,6 +1,11 @@
 package com.flo.mediaclub.backend
 
 import com.flo.mediaclub.domain.ItemActivity
+import com.flo.mediaclub.domain.Meeting
+import com.flo.mediaclub.domain.MeetingStatus
+import com.flo.mediaclub.domain.Membership
+import com.flo.mediaclub.domain.MembershipStatus
+import com.flo.mediaclub.domain.Rsvp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -18,8 +23,12 @@ import software.amazon.awssdk.services.dynamodb.model.PutItemRequest
 import software.amazon.awssdk.services.dynamodb.model.PutItemResponse
 import software.amazon.awssdk.services.dynamodb.model.QueryRequest
 import software.amazon.awssdk.services.dynamodb.model.QueryResponse
+import software.amazon.awssdk.services.dynamodb.model.TransactWriteItemsRequest
+import software.amazon.awssdk.services.dynamodb.model.TransactWriteItemsResponse
+import software.amazon.awssdk.services.dynamodb.model.TransactionCanceledException
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Proxy
+import java.time.Duration
 import java.time.Instant
 
 class DynamoClubStoreTest {
@@ -164,6 +173,213 @@ class DynamoClubStoreTest {
         )
     }
 
+    @Test
+    fun `loadClub parses meeting and rsvp rows`() {
+        val fake = FakeDynamoClient()
+        fake.putRaw(clubRow("test"))
+        fake.putRaw(
+            mapOf(
+                "PK" to s("CLUB#test"),
+                "SK" to s("MEETING#meeting-2"),
+                "entity" to s("MEETING"),
+                "meetingId" to s("meeting-2"),
+                "startsAt" to s(start.plusSeconds(3600).toString()),
+                "bookId" to s("book-1"),
+                "status" to s("SKIPPED"),
+                "createdAt" to s(start.toString()),
+                "updatedAt" to s(start.plusSeconds(60).toString()),
+                "version" to n(2),
+            ),
+        )
+        fake.putRaw(
+            mapOf(
+                "PK" to s("CLUB#test"),
+                "SK" to s("MEETING#meeting-1"),
+                "entity" to s("MEETING"),
+                "meetingId" to s("meeting-1"),
+                "startsAt" to s(start.toString()),
+                "status" to s("ACTIVE"),
+                "createdAt" to s(start.toString()),
+                "updatedAt" to s(start.toString()),
+                "version" to n(1),
+            ),
+        )
+        fake.putRaw(
+            mapOf(
+                "PK" to s("CLUB#test"),
+                "SK" to s("RSVP#meeting-1#alex"),
+                "entity" to s("RSVP"),
+                "meetingId" to s("meeting-1"),
+                "memberId" to s("alex"),
+                "response" to s("YES"),
+            ),
+        )
+        fake.putRaw(
+            mapOf(
+                "PK" to s("CLUB#test"),
+                "SK" to s("RSVP#meeting-1#maya"),
+                "entity" to s("RSVP"),
+                "meetingId" to s("meeting-1"),
+                "memberId" to s("maya"),
+                "response" to s("NO"),
+            ),
+        )
+
+        val records = DynamoClubStore(fake.client, tableName).loadClub("test")!!
+
+        assertEquals(listOf("meeting-1", "meeting-2"), records.meetings.map { it.meeting.id })
+        val first = records.meetings[0]
+        assertEquals(Instant.parse(start.toString()), first.meeting.startsAt)
+        assertEquals(null, first.meeting.bookId)
+        assertEquals(MeetingStatus.ACTIVE, first.meeting.status)
+        assertEquals(1, first.version)
+        val second = records.meetings[1]
+        assertEquals("book-1", second.meeting.bookId)
+        assertEquals(MeetingStatus.SKIPPED, second.meeting.status)
+        assertEquals(start.plusSeconds(60), second.meeting.updatedAt)
+        assertEquals(2, second.version)
+        assertEquals(
+            listOf(
+                RsvpRecord("meeting-1", "alex", Rsvp.YES),
+                RsvpRecord("meeting-1", "maya", Rsvp.NO),
+            ),
+            records.rsvps,
+        )
+    }
+
+    @Test
+    fun `createMeeting writes meeting linked activity and member lastWriteAt atomically`() {
+        val fake = FakeDynamoClient()
+        fake.putRaw(clubRow("test"))
+        fake.putRaw(bookRow("test", "book-1", mediaId = "hardcover:1"))
+        fake.putRaw(mediaRow("hardcover:1"))
+        fake.putRaw(
+            mapOf(
+                "PK" to s("CLUB#test"),
+                "SK" to s("MEMBER#alex"),
+                "entity" to s("MEMBER"),
+                "memberId" to s("alex"),
+                "name" to s("Alex"),
+                "membershipStatus" to s("ACTIVE"),
+                "lastWriteAt" to s(start.minusSeconds(60).toString()),
+            ),
+        )
+        val store = DynamoClubStore(fake.client, tableName)
+        val now = start.plus(Duration.ofDays(40))
+        val meeting = Meeting(
+            id = "meeting-1",
+            startsAt = now.plusSeconds(3600),
+            bookId = "book-1",
+            status = MeetingStatus.ACTIVE,
+            createdAt = now,
+            updatedAt = now,
+        )
+
+        store.createMeeting(
+            clubId = "test",
+            meeting = meeting,
+            linkedBookActivity = ItemActivity(now, Duration.ofDays(7)),
+            memberId = "alex",
+            now = now,
+        )
+
+        val transaction = fake.transactRequests.single()
+        assertEquals(3, transaction.transactItems().size)
+        val meetingRow = fake.items["CLUB#test|MEETING#meeting-1"]!!
+        assertEquals("book-1", meetingRow["bookId"]?.s())
+        assertEquals("ACTIVE", meetingRow["status"]?.s())
+        assertEquals("1", meetingRow["version"]?.n())
+        val bookRow = fake.items["CLUB#test|BOOK#book-1"]!!
+        assertEquals(now.toString(), bookRow["lastActivityAt"]?.s())
+        assertEquals("7", bookRow["windowDays"]?.n())
+        val memberRow = fake.items["CLUB#test|MEMBER#alex"]!!
+        assertEquals(now.toString(), memberRow["lastWriteAt"]?.s())
+
+        // Unlinked creation writes no BOOK update.
+        fake.transactRequests.clear()
+        val unlinked = meeting.copy(id = "meeting-2", bookId = null)
+        store.createMeeting("test", unlinked, linkedBookActivity = null, memberId = "alex", now = now)
+        assertEquals(2, fake.transactRequests.single().transactItems().size)
+
+        // A non-active member cancels the transaction and surfaces a conflict.
+        fake.putRaw(
+            mapOf(
+                "PK" to s("CLUB#test"),
+                "SK" to s("MEMBER#maya"),
+                "entity" to s("MEMBER"),
+                "memberId" to s("maya"),
+                "name" to s("Maya"),
+                "membershipStatus" to s("LEFT"),
+            ),
+        )
+        assertThrows(MeetingConflictException::class.java) {
+            store.createMeeting(
+                "test",
+                meeting.copy(id = "meeting-3"),
+                linkedBookActivity = null,
+                memberId = "maya",
+                now = now,
+            )
+        }
+    }
+
+    @Test
+    fun `updateMeeting enforces version and setRsvp writes or deletes member rows`() {
+        val fake = FakeDynamoClient()
+        fake.putRaw(clubRow("test"))
+        fake.putRaw(
+            mapOf(
+                "PK" to s("CLUB#test"),
+                "SK" to s("MEMBER#alex"),
+                "entity" to s("MEMBER"),
+                "memberId" to s("alex"),
+                "name" to s("Alex"),
+                "membershipStatus" to s("ACTIVE"),
+            ),
+        )
+        fake.putRaw(
+            mapOf(
+                "PK" to s("CLUB#test"),
+                "SK" to s("MEETING#meeting-1"),
+                "entity" to s("MEETING"),
+                "meetingId" to s("meeting-1"),
+                "startsAt" to s(start.toString()),
+                "status" to s("ACTIVE"),
+                "createdAt" to s(start.toString()),
+                "updatedAt" to s(start.toString()),
+                "version" to n(1),
+            ),
+        )
+        val store = DynamoClubStore(fake.client, tableName)
+        val now = start.plusSeconds(300)
+        val skipped = Meeting(
+            id = "meeting-1",
+            startsAt = start,
+            bookId = null,
+            status = MeetingStatus.SKIPPED,
+            createdAt = start,
+            updatedAt = now,
+        )
+
+        store.updateMeeting("test", "meeting-1", 1, skipped, "alex", now)
+        val row = fake.items["CLUB#test|MEETING#meeting-1"]!!
+        assertEquals("SKIPPED", row["status"]?.s())
+        assertEquals("2", row["version"]?.n())
+        assertEquals(now.toString(), fake.items["CLUB#test|MEMBER#alex"]!!["lastWriteAt"]?.s())
+
+        assertThrows(MeetingConflictException::class.java) {
+            store.updateMeeting("test", "meeting-1", 1, skipped, "alex", now)
+        }
+
+        store.setRsvp("test", "meeting-1", "alex", Rsvp.YES, now)
+        assertEquals("YES", fake.items["CLUB#test|RSVP#meeting-1#alex"]!!["response"]?.s())
+        store.setRsvp("test", "meeting-1", "alex", null, now)
+        assertFalse(fake.items.containsKey("CLUB#test|RSVP#meeting-1#alex"))
+        assertThrows(MeetingConflictException::class.java) {
+            store.setRsvp("test", "meeting-missing", "alex", Rsvp.NO, now)
+        }
+    }
+
     private fun clubRow(clubId: String): Map<String, AttributeValue> = mapOf(
         "PK" to s("CLUB#$clubId"),
         "SK" to s("META"),
@@ -220,6 +436,7 @@ class DynamoClubStoreTest {
         val queries = mutableListOf<QueryRequest>()
         val batchRequests = mutableListOf<BatchGetItemRequest>()
         val getRequests = mutableListOf<GetItemRequest>()
+        val transactRequests = mutableListOf<TransactWriteItemsRequest>()
         var unprocessedFirstBatch = false
         var conditionalFailures = 0
 
@@ -236,6 +453,7 @@ class DynamoClubStoreTest {
                     "putItem" -> handlePut(args!![0] as PutItemRequest)
                     "getItem" -> handleGet(args!![0] as GetItemRequest)
                     "batchGetItem" -> handleBatchGet(args!![0] as BatchGetItemRequest)
+                    "transactWriteItems" -> handleTransact(args!![0] as TransactWriteItemsRequest)
                     "serviceName" -> "dynamodb"
                     "close" -> null
                     "toString" -> "FakeDynamoClient"
@@ -247,6 +465,80 @@ class DynamoClubStoreTest {
                 }
             },
         ) as DynamoDbClient
+
+        private fun handleTransact(request: TransactWriteItemsRequest): TransactWriteItemsResponse {
+            transactRequests += request
+            // Evaluate all conditions before applying any write, mirroring DynamoDB.
+            val staged = mutableListOf<() -> Unit>()
+            request.transactItems().forEach { item ->
+                item.put()?.let { put ->
+                    val key = keyOf(put.item())
+                    if (!conditionHolds(put.conditionExpression(), put.expressionAttributeNames(), put.expressionAttributeValues(), items[key])) {
+                        throw cancelled()
+                    }
+                    staged += { items[key] = put.item().toMutableMap() }
+                }
+                item.update()?.let { update ->
+                    val key = keyOf(update.key())
+                    val existing = items[key]?.toMutableMap()
+                    if (existing == null ||
+                        !conditionHolds(update.conditionExpression(), update.expressionAttributeNames(), update.expressionAttributeValues(), existing)
+                    ) {
+                        throw cancelled()
+                    }
+                    val values = update.expressionAttributeValues().orEmpty()
+                    val expression = update.updateExpression().orEmpty()
+                    require(expression.startsWith("SET ")) { "Unsupported update: $expression" }
+                    expression.removePrefix("SET ").split(", ").forEach { assignment ->
+                        val (name, placeholder) = assignment.split(" = ").map { it.trim() }
+                        val value = values[placeholder]
+                            ?: throw IllegalStateException("Missing value $placeholder")
+                        existing[name] = value
+                    }
+                    staged += { items[key] = existing }
+                }
+                item.conditionCheck()?.let { check ->
+                    val key = keyOf(check.key())
+                    if (!conditionHolds(check.conditionExpression(), check.expressionAttributeNames(), check.expressionAttributeValues(), items[key])) {
+                        throw cancelled()
+                    }
+                }
+                item.delete()?.let { delete ->
+                    val key = keyOf(delete.key())
+                    staged += { items.remove(key) }
+                }
+            }
+            staged.forEach { it() }
+            return TransactWriteItemsResponse.builder().build()
+        }
+
+        private fun conditionHolds(
+            expression: String?,
+            names: Map<String, String>?,
+            values: Map<String, AttributeValue>?,
+            existing: Map<String, AttributeValue>?,
+        ): Boolean {
+            if (expression.isNullOrBlank()) return true
+            val parts = expression.split(" AND ").map { it.trim() }
+            return parts.all { part ->
+                when {
+                    part == "attribute_exists(PK)" -> existing != null
+                    part == "attribute_not_exists(PK)" -> existing == null
+                    part.contains(" = ") -> {
+                        val (rawName, placeholder) = part.split(" = ").map { it.trim() }
+                        val name = names?.get(rawName) ?: rawName
+                        val expected = values?.get(placeholder)
+                        existing != null && expected != null &&
+                            existing[name]?.s() == expected.s() &&
+                            existing[name]?.n() == expected.n()
+                    }
+                    else -> throw IllegalStateException("Unsupported condition: $part")
+                }
+            }
+        }
+
+        private fun cancelled(): TransactionCanceledException =
+            TransactionCanceledException.builder().message("Transaction cancelled").build()
 
         private fun handleQuery(request: QueryRequest): QueryResponse {
             queries += request

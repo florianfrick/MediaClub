@@ -4,10 +4,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.flo.mediaclub.domain.ItemActivity
+import com.flo.mediaclub.domain.MeetingStatus
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
 import com.flo.mediaclub.domain.Rating
+import com.flo.mediaclub.domain.Rsvp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -46,6 +48,9 @@ class HttpClubRepository(
     override var books by mutableStateOf<List<ClubBook>>(emptyList())
         private set
 
+    override var meetings by mutableStateOf<List<ClubMeeting>>(emptyList())
+        private set
+
     override var isLoading by mutableStateOf(false)
         private set
 
@@ -66,6 +71,7 @@ class HttpClubRepository(
             isLoading = true
             try {
                 applySnapshot(parseSnapshot(api.request("GET", "/clubs/$clubId/library")))
+                applyMeetings(parseMeetings(api.request("GET", "/clubs/$clubId/meetings")))
                 errorMessage = null
             } catch (e: Exception) {
                 errorMessage = e.message ?: "Could not reach the club server."
@@ -209,6 +215,96 @@ class HttpClubRepository(
         }
     }
 
+    override fun createMeeting(
+        startsAt: Instant,
+        bookId: String?,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        scope.launch {
+            try {
+                val body = JSONObject()
+                    .put("startsAt", startsAt.toString())
+                    .put("bookId", bookId ?: JSONObject.NULL)
+                    .toString()
+                applyMeetings(parseMeetings(api.request("POST", "/clubs/$clubId/meetings", body)))
+                errorMessage = null
+                onResult(Result.success(Unit))
+            } catch (e: Exception) {
+                errorMessage = e.message ?: "Could not create the meeting."
+                onResult(Result.failure(e))
+            }
+        }
+    }
+
+    override fun updateMeeting(
+        meetingId: String,
+        startsAt: Instant,
+        bookId: String?,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        scope.launch {
+            try {
+                val body = JSONObject()
+                    .put("startsAt", startsAt.toString())
+                    .put("bookId", bookId ?: JSONObject.NULL)
+                    .toString()
+                applyMeetings(
+                    parseMeetings(
+                        api.request("PUT", "/clubs/$clubId/meetings/$meetingId", body),
+                    ),
+                )
+                errorMessage = null
+                onResult(Result.success(Unit))
+            } catch (e: Exception) {
+                errorMessage = e.message ?: "Could not update the meeting."
+                onResult(Result.failure(e))
+            }
+        }
+    }
+
+    override fun setMeetingSkipped(meetingId: String, skipped: Boolean) {
+        scope.launch {
+            runMeetingMutation {
+                val body = JSONObject().put("skipped", skipped).toString()
+                api.request("PUT", "/clubs/$clubId/meetings/$meetingId/skipped", body)
+            }
+        }
+    }
+
+    override fun cancelMeeting(meetingId: String) {
+        scope.launch {
+            runMeetingMutation {
+                api.request("POST", "/clubs/$clubId/meetings/$meetingId/cancel")
+            }
+        }
+    }
+
+    override fun setRsvp(meetingId: String, response: Rsvp?) {
+        scope.launch {
+            runMeetingMutation {
+                val body = JSONObject()
+                    .put("response", response?.name ?: JSONObject.NULL)
+                    .toString()
+                api.request("PUT", "/clubs/$clubId/meetings/$meetingId/rsvp", body)
+            }
+        }
+    }
+
+    private suspend fun runMeetingMutation(block: suspend () -> String) {
+        try {
+            applyMeetings(parseMeetings(block()))
+            errorMessage = null
+        } catch (e: Exception) {
+            errorMessage = e.message ?: "Request failed."
+        }
+    }
+
+    private fun applyMeetings(snapshot: MeetingsSnapshot) {
+        members = snapshot.members
+        currentMemberId = snapshot.currentMemberId
+        meetings = snapshot.meetings
+    }
+
     private fun memberName(): String =
         auth.displayName()?.trim()?.takeIf { it.isNotEmpty() } ?: "Member"
 
@@ -293,6 +389,39 @@ class HttpClubRepository(
         )
     }
 
+    private fun parseMeetings(text: String): MeetingsSnapshot {
+        val root = JSONObject(text)
+        val membersJson = root.getJSONArray("members")
+        val parsedMembers = (0 until membersJson.length()).map { index ->
+            val item = membersJson.getJSONObject(index)
+            Member(item.getString("id"), item.getString("name"))
+        }
+        val meetingsJson = root.getJSONArray("meetings")
+        val parsedMeetings = (0 until meetingsJson.length()).map { index ->
+            val item = meetingsJson.getJSONObject(index)
+            val rsvpsJson = item.optJSONObject("rsvps")
+            val rsvps = if (rsvpsJson == null) {
+                emptyMap()
+            } else {
+                rsvpsJson.keys().asSequence().associateWith { memberId ->
+                    Rsvp.valueOf(rsvpsJson.getString(memberId))
+                }
+            }
+            ClubMeeting(
+                id = item.getString("id"),
+                startsAt = Instant.parse(item.getString("startsAt")),
+                bookId = item.optNullableString("bookId"),
+                status = MeetingStatus.valueOf(item.getString("status")),
+                rsvps = rsvps,
+            )
+        }
+        return MeetingsSnapshot(
+            members = parsedMembers,
+            currentMemberId = root.getString("currentMemberId"),
+            meetings = parsedMeetings,
+        )
+    }
+
     private fun JSONObject.optNullableInt(name: String): Int? =
         if (!has(name) || isNull(name)) null else getInt(name)
 
@@ -310,5 +439,11 @@ class HttpClubRepository(
         val members: List<Member>,
         val currentMemberId: String,
         val books: List<ClubBook>,
+    )
+
+    private data class MeetingsSnapshot(
+        val members: List<Member>,
+        val currentMemberId: String,
+        val meetings: List<ClubMeeting>,
     )
 }

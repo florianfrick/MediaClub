@@ -6,6 +6,8 @@ import com.flo.mediaclub.domain.Invite
 import com.flo.mediaclub.domain.Invites
 import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.ItemVisibility
+import com.flo.mediaclub.domain.Meeting
+import com.flo.mediaclub.domain.Meetings
 import com.flo.mediaclub.domain.MemberNames
 import com.flo.mediaclub.domain.MembershipRules
 import com.flo.mediaclub.domain.MembershipStatus
@@ -14,6 +16,8 @@ import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
 import com.flo.mediaclub.domain.Rating
 import com.flo.mediaclub.domain.Ratings
+import com.flo.mediaclub.domain.Rsvp
+import com.flo.mediaclub.domain.Rsvps
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -114,6 +118,24 @@ class ClubApi(
             is Route.CreateInvite -> createInvite(request, route.clubId, userId)
             is Route.JoinClub -> joinClub(request, userId)
             is Route.LeaveClub -> leaveClub(route.clubId, userId)
+            is Route.ListMeetings -> withClub(route.clubId, userId) { records ->
+                ok(encodeMeetings(records, userId))
+            }
+            is Route.CreateMeeting -> withActiveMember(route.clubId, userId) { records ->
+                createMeeting(request, records, userId)
+            }
+            is Route.UpdateMeeting -> withActiveMember(route.clubId, userId) { records ->
+                updateMeeting(request, records, route.meetingId, userId)
+            }
+            is Route.SetMeetingSkipped -> withActiveMember(route.clubId, userId) { records ->
+                setMeetingSkipped(request, records, route.meetingId, userId)
+            }
+            is Route.CancelMeeting -> withActiveMember(route.clubId, userId) { records ->
+                cancelMeeting(records, route.meetingId, userId)
+            }
+            is Route.SetRsvp -> withActiveMember(route.clubId, userId) { records ->
+                setRsvp(request, records, route.meetingId, userId)
+            }
         }
     }
 
@@ -125,6 +147,21 @@ class ClubApi(
         val records = store.loadClub(clubId) ?: return error(404, "Club not found")
         if (records.members.none { it.id == userId }) {
             return error(403, "Unknown member: $userId")
+        }
+        return block(records)
+    }
+
+    /** Club member routes that write require an ACTIVE membership. */
+    private fun withActiveMember(
+        clubId: String,
+        userId: String,
+        block: (ClubRecords) -> ApiResponse,
+    ): ApiResponse {
+        val records = store.loadClub(clubId) ?: return error(404, "Club not found")
+        val member = records.members.firstOrNull { it.id == userId }
+            ?: return error(403, "Unknown member: $userId")
+        if (!MembershipRules.isActive(member.membership)) {
+            return error(403, "Only active members can modify meetings")
         }
         return block(records)
     }
@@ -608,6 +645,189 @@ class ClubApi(
         )
     }
 
+    private fun createMeeting(
+        request: ApiRequest,
+        records: ClubRecords,
+        userId: String,
+    ): ApiResponse {
+        val body = request.body?.takeIf { it.isNotBlank() } ?: return error(400, "Request body is required")
+        val payload = try {
+            json.decodeFromString(CreateMeetingRequest.serializer(), body)
+        } catch (e: SerializationException) {
+            return error(400, "Invalid meeting payload")
+        }
+        val now = Instant.now(clock)
+        val meeting = try {
+            Meetings.create(
+                id = "meeting-${UUID.randomUUID()}",
+                rawStartsAt = payload.startsAt,
+                rawBookId = payload.bookId,
+                now = now,
+            )
+        } catch (e: IllegalArgumentException) {
+            return error(400, e.message ?: "Invalid meeting")
+        }
+        val linkedActivity = meeting.bookId?.let { bookId ->
+            val book = records.books.firstOrNull { it.id == bookId }
+                ?: return error(404, "Book not found")
+            Meetings.activityOnCreate(bookId, book.activity, now)
+        }
+        try {
+            store.createMeeting(records.club.id, meeting, linkedActivity, userId, now)
+        } catch (e: MeetingConflictException) {
+            return error(409, "Meeting could not be created; retry")
+        }
+        return ok(encodeMeetings(loadClubOrThrow(records.club.id), userId), status = 201)
+    }
+
+    private fun updateMeeting(
+        request: ApiRequest,
+        records: ClubRecords,
+        meetingId: String,
+        userId: String,
+    ): ApiResponse {
+        val body = request.body?.takeIf { it.isNotBlank() } ?: return error(400, "Request body is required")
+        val payload = try {
+            json.decodeFromString(UpdateMeetingRequest.serializer(), body)
+        } catch (e: SerializationException) {
+            return error(400, "Invalid meeting payload")
+        }
+        val record = records.meetings.firstOrNull { it.meeting.id == meetingId }
+            ?: return error(404, "Meeting not found")
+        if (!Meetings.isWritable(record.meeting)) {
+            return error(409, "Canceled meetings cannot be edited")
+        }
+        val now = Instant.now(clock)
+        val updated = try {
+            Meetings.edit(record.meeting, payload.startsAt, payload.bookId, now)
+        } catch (e: IllegalArgumentException) {
+            return error(400, e.message ?: "Invalid meeting")
+        }
+        if (updated.bookId != null && records.books.none { it.id == updated.bookId }) {
+            return error(404, "Book not found")
+        }
+        return writeMeeting(records, meetingId, record.version, updated, userId, now)
+    }
+
+    private fun setMeetingSkipped(
+        request: ApiRequest,
+        records: ClubRecords,
+        meetingId: String,
+        userId: String,
+    ): ApiResponse {
+        val body = request.body?.takeIf { it.isNotBlank() } ?: return error(400, "Request body is required")
+        val payload = try {
+            json.decodeFromString(SkippedRequest.serializer(), body)
+        } catch (e: SerializationException) {
+            return error(400, "Invalid skipped payload")
+        }
+        val skipped = payload.skipped ?: return error(400, "Skipped flag is required")
+        val record = records.meetings.firstOrNull { it.meeting.id == meetingId }
+            ?: return error(404, "Meeting not found")
+        if (!Meetings.isWritable(record.meeting)) {
+            return error(409, "Canceled meetings cannot be skipped")
+        }
+        val now = Instant.now(clock)
+        val updated = try {
+            Meetings.setSkipped(record.meeting, skipped, now)
+        } catch (e: IllegalArgumentException) {
+            return error(409, e.message ?: "Meeting cannot be skipped")
+        }
+        return writeMeeting(records, meetingId, record.version, updated, userId, now)
+    }
+
+    private fun cancelMeeting(
+        records: ClubRecords,
+        meetingId: String,
+        userId: String,
+    ): ApiResponse {
+        val record = records.meetings.firstOrNull { it.meeting.id == meetingId }
+            ?: return error(404, "Meeting not found")
+        val now = Instant.now(clock)
+        val updated = Meetings.cancel(record.meeting, now)
+        return writeMeeting(records, meetingId, record.version, updated, userId, now)
+    }
+
+    private fun writeMeeting(
+        records: ClubRecords,
+        meetingId: String,
+        expectedVersion: Int,
+        updated: Meeting,
+        userId: String,
+        now: Instant,
+    ): ApiResponse = try {
+        store.updateMeeting(
+            clubId = records.club.id,
+            meetingId = meetingId,
+            expectedVersion = expectedVersion,
+            meeting = updated,
+            memberId = userId,
+            now = now,
+        )
+        ok(encodeMeetings(loadClubOrThrow(records.club.id), userId))
+    } catch (e: MeetingConflictException) {
+        error(409, "Meeting changed concurrently; reload and retry")
+    }
+
+    private fun setRsvp(
+        request: ApiRequest,
+        records: ClubRecords,
+        meetingId: String,
+        userId: String,
+    ): ApiResponse {
+        val body = request.body?.takeIf { it.isNotBlank() } ?: return error(400, "Request body is required")
+        val element = try {
+            val obj = json.parseToJsonElement(body).jsonObject
+            if (obj.keys != setOf("response")) return error(400, "Invalid rsvp payload")
+            obj.getValue("response")
+        } catch (e: Exception) {
+            return error(400, "Invalid rsvp payload")
+        }
+        val response: Rsvp? = when {
+            element is JsonNull -> null
+            element is JsonPrimitive && element.isString -> try {
+                Rsvps.parse(element.content)
+            } catch (e: IllegalArgumentException) {
+                return error(400, e.message ?: "Invalid RSVP")
+            }
+            else -> return error(400, "RSVP must be YES, NO, or null")
+        }
+        val record = records.meetings.firstOrNull { it.meeting.id == meetingId }
+            ?: return error(404, "Meeting not found")
+        if (!Meetings.isWritable(record.meeting)) {
+            return error(409, "Canceled meetings cannot receive RSVPs")
+        }
+        val now = Instant.now(clock)
+        return try {
+            store.setRsvp(records.club.id, meetingId, userId, response, now)
+            ok(encodeMeetings(loadClubOrThrow(records.club.id), userId))
+        } catch (e: MeetingConflictException) {
+            error(409, "Meeting or membership changed concurrently; reload and retry")
+        }
+    }
+
+    private fun encodeMeetings(records: ClubRecords, userId: String): String {
+        val response = MeetingsResponse(
+            club = records.club.toDto(),
+            members = records.members.map { MemberDto(it.id, it.name) },
+            currentMemberId = userId,
+            meetings = records.meetings.map { record ->
+                MeetingDto(
+                    id = record.meeting.id,
+                    startsAt = record.meeting.startsAt.toString(),
+                    bookId = record.meeting.bookId,
+                    status = record.meeting.status.name,
+                    rsvps = records.rsvps
+                        .filter { it.meetingId == record.meeting.id }
+                        .associate { it.memberId to it.response.name },
+                    createdAt = record.meeting.createdAt.toString(),
+                    updatedAt = record.meeting.updatedAt.toString(),
+                )
+            },
+        )
+        return json.encodeToString(MeetingsResponse.serializer(), response)
+    }
+
     private fun writeParticipation(
         clubId: String,
         bookId: String,
@@ -708,6 +928,12 @@ class ClubApi(
         data class CreateInvite(val clubId: String) : Route
         data object JoinClub : Route
         data class LeaveClub(val clubId: String) : Route
+        data class ListMeetings(val clubId: String) : Route
+        data class CreateMeeting(val clubId: String) : Route
+        data class UpdateMeeting(val clubId: String, val meetingId: String) : Route
+        data class SetMeetingSkipped(val clubId: String, val meetingId: String) : Route
+        data class CancelMeeting(val clubId: String, val meetingId: String) : Route
+        data class SetRsvp(val clubId: String, val meetingId: String) : Route
 
         companion object {
             fun match(method: String, segments: List<String>): Route? = when {
@@ -735,6 +961,18 @@ class ClubApi(
                     segments[4] == "hidden" -> SetHidden(segments[1], segments[3])
                 method == "PUT" && segments.size == 5 && segments[0] == "clubs" && segments[2] == "books" &&
                     segments[4] == "skipped" -> SetSkipped(segments[1], segments[3])
+                method == "GET" && segments.size == 3 && segments[0] == "clubs" && segments[2] == "meetings" ->
+                    ListMeetings(segments[1])
+                method == "POST" && segments.size == 3 && segments[0] == "clubs" && segments[2] == "meetings" ->
+                    CreateMeeting(segments[1])
+                method == "PUT" && segments.size == 4 && segments[0] == "clubs" && segments[2] == "meetings" ->
+                    UpdateMeeting(segments[1], segments[3])
+                method == "PUT" && segments.size == 5 && segments[0] == "clubs" && segments[2] == "meetings" &&
+                    segments[4] == "skipped" -> SetMeetingSkipped(segments[1], segments[3])
+                method == "POST" && segments.size == 5 && segments[0] == "clubs" && segments[2] == "meetings" &&
+                    segments[4] == "cancel" -> CancelMeeting(segments[1], segments[3])
+                method == "PUT" && segments.size == 5 && segments[0] == "clubs" && segments[2] == "meetings" &&
+                    segments[4] == "rsvp" -> SetRsvp(segments[1], segments[3])
                 else -> null
             }
         }

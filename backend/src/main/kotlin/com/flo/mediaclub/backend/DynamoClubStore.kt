@@ -3,16 +3,21 @@ package com.flo.mediaclub.backend
 import com.flo.mediaclub.domain.ClubPrivacy
 import com.flo.mediaclub.domain.Invite
 import com.flo.mediaclub.domain.ItemActivity
+import com.flo.mediaclub.domain.Meeting
+import com.flo.mediaclub.domain.MeetingStatus
 import com.flo.mediaclub.domain.Membership
 import com.flo.mediaclub.domain.MembershipStatus
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
 import com.flo.mediaclub.domain.Rating
+import com.flo.mediaclub.domain.Rsvp
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue
 import software.amazon.awssdk.services.dynamodb.model.BatchGetItemRequest
+import software.amazon.awssdk.services.dynamodb.model.ConditionCheck
 import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException
+import software.amazon.awssdk.services.dynamodb.model.Delete
 import software.amazon.awssdk.services.dynamodb.model.DeleteItemRequest
 import software.amazon.awssdk.services.dynamodb.model.GetItemRequest
 import software.amazon.awssdk.services.dynamodb.model.KeysAndAttributes
@@ -38,6 +43,8 @@ import java.time.Instant
  *   - `BOOK#<bookId>` — club item: `mediaId`, optional club-owned `totalChapters`, `lastActivityAt`, `windowDays`, `createdAt`
  *   - `PARTICIPATION#<bookId>#<memberId>` — member-owned progress/flags plus `version`
  *   - `COMPLETION#<bookId>#<memberId>#<instant>` — one row per completion date
+ *   - `MEETING#<meetingId>` — club-owned one-off meeting: `startsAt`, optional `bookId`, status, timestamps, `version`
+ *   - `RSVP#<meetingId>#<memberId>` — member-owned RSVP (`YES`/`NO`); absent row means no response
  * - Under `PK = USER#<userId>`:
  *   - `MEMBERSHIP#<clubId>` — my-clubs index row mirroring membership status
  * - Under `PK = INVITE#<code>`:
@@ -135,7 +142,46 @@ class DynamoClubStore(
             members = members,
             books = books,
             participations = participations,
+            meetings = items.filter { it.sk().startsWith("MEETING#") }
+                .map { parseMeeting(it) }
+                .sortedWith(compareBy({ it.meeting.startsAt }, { it.meeting.id })),
+            rsvps = items.filter { it.sk().startsWith("RSVP#") }
+                .mapNotNull { item ->
+                    val meetingId = item.string("meetingId")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    val memberId = item.string("memberId")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    val response = item.string("response")
+                        ?.let { runCatching { Rsvp.valueOf(it) }.getOrNull() }
+                        ?: throw IllegalStateException("Malformed RSVP row ${item.sk()}: invalid response")
+                    RsvpRecord(meetingId = meetingId, memberId = memberId, response = response)
+                }
+                .sortedWith(compareBy({ it.meetingId }, { it.memberId })),
         )
+    }
+
+    private fun parseMeeting(item: Map<String, AttributeValue>): MeetingRecord {
+        val sk = item.sk()
+        val id = item.string("meetingId")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: sk.removePrefix("MEETING#").takeIf { it.isNotEmpty() }
+            ?: throw IllegalStateException("Malformed MEETING row $sk: missing meetingId")
+        val startsAt = parseInstantOrThrow("MEETING row $sk startsAt", item.string("startsAt"))
+        val createdAt = item.string("createdAt")?.let {
+            parseInstantOrThrow("MEETING row $sk createdAt", it)
+        } ?: startsAt
+        val updatedAt = item.string("updatedAt")?.let {
+            parseInstantOrThrow("MEETING row $sk updatedAt", it)
+        } ?: createdAt
+        val status = item.string("status")
+            ?.let { runCatching { MeetingStatus.valueOf(it) }.getOrNull() }
+            ?: throw IllegalStateException("Malformed MEETING row $sk: invalid status")
+        val meeting = Meeting(
+            id = id,
+            startsAt = startsAt,
+            bookId = item.string("bookId")?.takeIf { it.isNotBlank() },
+            status = status,
+            createdAt = createdAt,
+            updatedAt = updatedAt,
+        )
+        return MeetingRecord(meeting = meeting, version = item.int("version") ?: 1)
     }
 
     override fun listActiveClubs(userId: String): List<ClubRecord> {
@@ -443,6 +489,8 @@ class DynamoClubStore(
         members: List<MemberRecord>,
         books: List<BookRecord>,
         participations: List<ParticipationRecord>,
+        meetings: List<MeetingRecord>,
+        rsvps: List<RsvpRecord>,
     ) {
         val pk = pk(club.id)
         val existing = queryAll(pk)
@@ -555,7 +603,173 @@ class DynamoClubStore(
                 )
             }
         }
+        meetings.forEach { record ->
+            client.putItem(
+                PutItemRequest.builder()
+                    .tableName(tableName)
+                    .item(meetingItem(pk, record.meeting, record.version))
+                    .build(),
+            )
+        }
+        rsvps.forEach { record ->
+            client.putItem(
+                PutItemRequest.builder()
+                    .tableName(tableName)
+                    .item(rsvpItem(pk, record.meetingId, record.memberId, record.response, null))
+                    .build(),
+            )
+        }
     }
+
+    override fun createMeeting(
+        clubId: String,
+        meeting: Meeting,
+        linkedBookActivity: ItemActivity?,
+        memberId: String,
+        now: Instant,
+    ) {
+        val clubPk = pk(clubId)
+        val writes = mutableListOf(
+            TransactWriteItem.builder()
+                .put(
+                    Put.builder()
+                        .tableName(tableName)
+                        .item(meetingItem(clubPk, meeting, version = 1))
+                        .conditionExpression("attribute_not_exists(PK)")
+                        .build(),
+                )
+                .build(),
+            memberLastWriteItem(clubPk, memberId, now),
+        )
+        if (linkedBookActivity != null) {
+            val bookId = meeting.bookId
+                ?: throw MeetingConflictException("Linked activity requires a book id")
+            val bookUpdate = Update.builder()
+                .tableName(tableName)
+                .key(key(clubPk, "BOOK#$bookId"))
+                .updateExpression("SET lastActivityAt = :lastActivityAt, windowDays = :windowDays")
+                .conditionExpression("attribute_exists(PK)")
+                .expressionAttributeValues(
+                    mapOf(
+                        ":lastActivityAt" to s(linkedBookActivity.lastActivityAt.toString()),
+                        ":windowDays" to n(linkedBookActivity.window.toDays().toInt().toString()),
+                    ),
+                )
+                .build()
+            writes += TransactWriteItem.builder().update(bookUpdate).build()
+        }
+        try {
+            client.transactWriteItems(
+                TransactWriteItemsRequest.builder().transactItems(writes).build(),
+            )
+        } catch (e: TransactionCanceledException) {
+            throw MeetingConflictException("Meeting creation conflicted", e)
+        }
+    }
+
+    override fun updateMeeting(
+        clubId: String,
+        meetingId: String,
+        expectedVersion: Int,
+        meeting: Meeting,
+        memberId: String,
+        now: Instant,
+    ) {
+        val clubPk = pk(clubId)
+        val meetingPut = Put.builder()
+            .tableName(tableName)
+            .item(meetingItem(clubPk, meeting, expectedVersion + 1))
+            .conditionExpression("attribute_exists(PK) AND #version = :expectedVersion")
+            .expressionAttributeNames(mapOf("#version" to "version"))
+            .expressionAttributeValues(
+                mapOf(":expectedVersion" to n(expectedVersion.toString())),
+            )
+            .build()
+        try {
+            client.transactWriteItems(
+                TransactWriteItemsRequest.builder()
+                    .transactItems(
+                        listOf(
+                            TransactWriteItem.builder().put(meetingPut).build(),
+                            memberLastWriteItem(clubPk, memberId, now),
+                        ),
+                    )
+                    .build(),
+            )
+        } catch (e: TransactionCanceledException) {
+            throw MeetingConflictException("Meeting version conflict", e)
+        }
+    }
+
+    override fun setRsvp(
+        clubId: String,
+        meetingId: String,
+        memberId: String,
+        response: Rsvp?,
+        now: Instant,
+    ) {
+        val clubPk = pk(clubId)
+        val meetingCheck = ConditionCheck.builder()
+            .tableName(tableName)
+            .key(key(clubPk, "MEETING#$meetingId"))
+            .conditionExpression("attribute_exists(PK)")
+            .build()
+        val rsvpWrite = if (response == null) {
+            TransactWriteItem.builder()
+                .delete(
+                    Delete.builder()
+                        .tableName(tableName)
+                        .key(key(clubPk, "RSVP#$meetingId#$memberId"))
+                        .build(),
+                )
+                .build()
+        } else {
+            TransactWriteItem.builder()
+                .put(
+                    Put.builder()
+                        .tableName(tableName)
+                        .item(rsvpItem(clubPk, meetingId, memberId, response, now))
+                        .build(),
+                )
+                .build()
+        }
+        try {
+            client.transactWriteItems(
+                TransactWriteItemsRequest.builder()
+                    .transactItems(
+                        listOf(
+                            TransactWriteItem.builder().conditionCheck(meetingCheck).build(),
+                            rsvpWrite,
+                            memberLastWriteItem(clubPk, memberId, now),
+                        ),
+                    )
+                    .build(),
+            )
+        } catch (e: TransactionCanceledException) {
+            throw MeetingConflictException("Meeting or membership changed concurrently", e)
+        }
+    }
+
+    private fun memberLastWriteItem(
+        clubPk: String,
+        memberId: String,
+        now: Instant,
+    ): TransactWriteItem = TransactWriteItem.builder()
+        .update(
+            Update.builder()
+                .tableName(tableName)
+                .key(key(clubPk, "MEMBER#$memberId"))
+                .updateExpression("SET lastWriteAt = :now")
+                .conditionExpression("attribute_exists(PK) AND membershipStatus = :active")
+                .expressionAttributeValues(
+                    mapOf(
+                        ":now" to s(now.toString()),
+                        ":active" to s(MembershipStatus.ACTIVE.name),
+                    ),
+                )
+                .build(),
+        )
+        .build()
 
     private fun parseBookItem(item: Map<String, AttributeValue>): BookItemRecord? {
         val mediaId = item.string("mediaId")?.trim()?.takeIf { it.isNotEmpty() }
@@ -811,6 +1025,39 @@ class DynamoClubStore(
         "createdAt" to s(invite.createdAt.toString()),
         "expiresAt" to s(invite.expiresAt.toString()),
     )
+
+    private fun meetingItem(
+        pk: String,
+        meeting: Meeting,
+        version: Int,
+    ): Map<String, AttributeValue> = buildMap {
+        put("PK", s(pk))
+        put("SK", s("MEETING#${meeting.id}"))
+        put("entity", s("MEETING"))
+        put("meetingId", s(meeting.id))
+        put("startsAt", s(meeting.startsAt.toString()))
+        meeting.bookId?.let { put("bookId", s(it)) }
+        put("status", s(meeting.status.name))
+        put("createdAt", s(meeting.createdAt.toString()))
+        put("updatedAt", s(meeting.updatedAt.toString()))
+        put("version", n(version.toString()))
+    }
+
+    private fun rsvpItem(
+        pk: String,
+        meetingId: String,
+        memberId: String,
+        response: Rsvp,
+        updatedAt: Instant?,
+    ): Map<String, AttributeValue> = buildMap {
+        put("PK", s(pk))
+        put("SK", s("RSVP#$meetingId#$memberId"))
+        put("entity", s("RSVP"))
+        put("meetingId", s(meetingId))
+        put("memberId", s(memberId))
+        put("response", s(response.name))
+        updatedAt?.let { put("updatedAt", s(it.toString())) }
+    }
 
     private fun pk(clubId: String): String = "CLUB#$clubId"
 

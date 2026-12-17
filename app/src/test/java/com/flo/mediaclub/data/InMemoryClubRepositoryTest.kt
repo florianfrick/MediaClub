@@ -1,13 +1,17 @@
 package com.flo.mediaclub.data
 
 import com.flo.mediaclub.domain.ActivityWindow
+import com.flo.mediaclub.domain.MeetingStatus
 import com.flo.mediaclub.domain.OngoingView
 import com.flo.mediaclub.domain.Rating
+import com.flo.mediaclub.domain.Rsvp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.Duration
 import java.time.Instant
 
 class InMemoryClubRepositoryTest {
@@ -129,6 +133,74 @@ class InMemoryClubRepositoryTest {
             30,
             repository.books.single { it.id == "book-hardcover-44767458" }.totalChapters,
         )
+    }
+
+    @Test
+    fun `creating a linked meeting refreshes the book while unlinked and edits do not`() {
+        val now = Instant.now()
+        val repository = InMemoryClubRepository.seeded(now)
+        val book2Before = repository.books.first { it.id == "book-2" }
+        val book1Before = repository.books.first { it.id == "book-1" }
+        assertFalse(book2Before.activity.isOngoing(now))
+
+        var failure: Throwable? = null
+        repository.createMeeting(now.plus(Duration.ofDays(1)), "book-2") {
+            failure = it.exceptionOrNull()
+        }
+        assertNull(failure)
+        val book2After = repository.books.first { it.id == "book-2" }
+        assertEquals(ActivityWindow.AFTER_ACTIVITY, book2After.activity.window)
+        assertTrue(book2After.activity.isOngoing(now))
+        val linked = repository.meetings.first { it.bookId == "book-2" }
+        assertEquals(MeetingStatus.ACTIVE, linked.status)
+
+        repository.createMeeting(now.plus(Duration.ofDays(2)), null) { assertTrue(it.isSuccess) }
+        assertEquals(book1Before.activity, repository.books.first { it.id == "book-1" }.activity)
+        val unlinked = repository.meetings.first { it.bookId == null && it.id != "meeting-2" }
+
+        val refreshedAt = book2After.activity.lastActivityAt
+        repository.updateMeeting(linked.id, now.plus(Duration.ofDays(3)), null) {
+            assertTrue(it.isSuccess)
+        }
+        val unlinkedAfter = repository.meetings.first { it.id == linked.id }
+        assertNull(unlinkedAfter.bookId)
+        assertEquals(refreshedAt, repository.books.first { it.id == "book-2" }.activity.lastActivityAt)
+
+        val book1Activity = repository.books.first { it.id == "book-1" }.activity
+        repository.updateMeeting(unlinked.id, now.plus(Duration.ofDays(4)), "book-1") {
+            assertTrue(it.isSuccess)
+        }
+        assertEquals(
+            book1Activity,
+            repository.books.first { it.id == "book-1" }.activity,
+        )
+    }
+
+    @Test
+    fun `meeting skip undo cancel and rsvp set change clear`() {
+        val repository = InMemoryClubRepository.seeded(Instant.now())
+        val meetingId = "meeting-2"
+        assertNull(repository.meetings.first { it.id == meetingId }.rsvpOf(repository.currentMemberId))
+
+        repository.setRsvp(meetingId, Rsvp.YES)
+        assertEquals(Rsvp.YES, repository.meetings.first { it.id == meetingId }.rsvpOf("alex"))
+        repository.setRsvp(meetingId, Rsvp.NO)
+        assertEquals(Rsvp.NO, repository.meetings.first { it.id == meetingId }.rsvpOf("alex"))
+        repository.setRsvp(meetingId, null)
+        assertNull(repository.meetings.first { it.id == meetingId }.rsvpOf("alex"))
+
+        repository.setMeetingSkipped(meetingId, true)
+        assertEquals(MeetingStatus.SKIPPED, repository.meetings.first { it.id == meetingId }.status)
+        repository.setMeetingSkipped(meetingId, false)
+        assertEquals(MeetingStatus.ACTIVE, repository.meetings.first { it.id == meetingId }.status)
+
+        repository.cancelMeeting(meetingId)
+        assertEquals(MeetingStatus.CANCELED, repository.meetings.first { it.id == meetingId }.status)
+        assertNotNull(repository.meetings.firstOrNull { it.id == meetingId })
+
+        // Canceled meetings ignore skip changes.
+        repository.setMeetingSkipped(meetingId, false)
+        assertEquals(MeetingStatus.CANCELED, repository.meetings.first { it.id == meetingId }.status)
     }
 
     @Test

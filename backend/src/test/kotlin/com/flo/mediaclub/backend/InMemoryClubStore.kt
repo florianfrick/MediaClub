@@ -2,9 +2,11 @@ package com.flo.mediaclub.backend
 
 import com.flo.mediaclub.domain.Invite
 import com.flo.mediaclub.domain.ItemActivity
+import com.flo.mediaclub.domain.Meeting
 import com.flo.mediaclub.domain.Membership
 import com.flo.mediaclub.domain.MembershipStatus
 import com.flo.mediaclub.domain.Participation
+import com.flo.mediaclub.domain.Rsvp
 import java.time.Instant
 
 /** In-memory [ClubStore] mirroring the DynamoDB version/transaction semantics for tests. */
@@ -18,6 +20,8 @@ class InMemoryClubStore : ClubStore {
     private val completionDates = mutableMapOf<String, MutableMap<Pair<String, String>, MutableList<Instant>>>()
     private val invites = mutableMapOf<String, Invite>()
     private val membershipIndex = mutableMapOf<String, MutableMap<String, Membership>>()
+    private val meetings = mutableMapOf<String, MutableMap<String, MeetingRecord>>()
+    private val rsvps = mutableMapOf<String, MutableMap<Pair<String, String>, Rsvp>>()
 
     private data class ParticipationRow(
         val participation: Participation,
@@ -59,6 +63,15 @@ class InMemoryClubStore : ClubStore {
                     version = row.version,
                 )
             },
+            meetings = meetings[clubId].orEmpty().values
+                .sortedWith(compareBy({ it.meeting.startsAt }, { it.meeting.id })),
+            rsvps = rsvps[clubId].orEmpty().map { (key, response) ->
+                RsvpRecord(
+                    meetingId = key.first,
+                    memberId = key.second,
+                    response = response,
+                )
+            }.sortedWith(compareBy({ it.meetingId }, { it.memberId })),
         )
     }
 
@@ -201,11 +214,17 @@ class InMemoryClubStore : ClubStore {
         members: List<MemberRecord>,
         books: List<BookRecord>,
         participations: List<ParticipationRecord>,
+        meetings: List<MeetingRecord>,
+        rsvps: List<RsvpRecord>,
     ) {
         synchronized(lock) {
             val clubId = club.id
             clubs[clubId] = club
             this.members[clubId] = members.associateBy { it.id }.toMutableMap()
+            this.meetings[clubId] = meetings.associateBy { it.meeting.id }.toMutableMap()
+            this.rsvps[clubId] = rsvps.associate { record ->
+                (record.meetingId to record.memberId) to record.response
+            }.toMutableMap()
             this.bookItems[clubId] = books.associate { book ->
                 val providerId = book.mediaId.substringAfter(':')
                 media[book.mediaId] = MediaRecord(
@@ -247,5 +266,91 @@ class InMemoryClubStore : ClubStore {
                 membershipIndex.getOrPut(member.id) { mutableMapOf() }[clubId] = member.membership
             }
         }
+    }
+
+    override fun createMeeting(
+        clubId: String,
+        meeting: Meeting,
+        linkedBookActivity: ItemActivity?,
+        memberId: String,
+        now: Instant,
+    ) {
+        synchronized(lock) {
+            if (clubId !in clubs) throw MeetingConflictException("Club $clubId not found")
+            val clubMeetings = meetings.getOrPut(clubId) { mutableMapOf() }
+            if (meeting.id in clubMeetings) {
+                throw MeetingConflictException("Meeting ${meeting.id} already exists")
+            }
+            if (linkedBookActivity != null) {
+                val bookId = meeting.bookId
+                    ?: throw MeetingConflictException("Linked activity requires a book id")
+                val clubBooks = bookItems[clubId]
+                    ?: throw MeetingConflictException("Club $clubId not found")
+                val book = clubBooks[bookId]
+                    ?: throw MeetingConflictException("Book $bookId not found")
+                clubBooks[bookId] = book.copy(activity = linkedBookActivity)
+            }
+            recordMemberWrite(clubId, memberId, now)
+            clubMeetings[meeting.id] = MeetingRecord(meeting = meeting, version = 1)
+        }
+    }
+
+    override fun updateMeeting(
+        clubId: String,
+        meetingId: String,
+        expectedVersion: Int,
+        meeting: Meeting,
+        memberId: String,
+        now: Instant,
+    ) {
+        synchronized(lock) {
+            val clubMeetings = meetings[clubId]
+                ?: throw MeetingConflictException("Club $clubId not found")
+            val existing = clubMeetings[meetingId]
+                ?: throw MeetingConflictException("Meeting $meetingId not found")
+            if (existing.version != expectedVersion) {
+                throw MeetingConflictException(
+                    "Expected meeting version $expectedVersion but found ${existing.version}",
+                )
+            }
+            recordMemberWrite(clubId, memberId, now)
+            clubMeetings[meetingId] = MeetingRecord(meeting = meeting, version = expectedVersion + 1)
+        }
+    }
+
+    override fun setRsvp(
+        clubId: String,
+        meetingId: String,
+        memberId: String,
+        response: Rsvp?,
+        now: Instant,
+    ) {
+        synchronized(lock) {
+            val clubMeetings = meetings[clubId]
+                ?: throw MeetingConflictException("Club $clubId not found")
+            if (meetingId !in clubMeetings) {
+                throw MeetingConflictException("Meeting $meetingId not found")
+            }
+            recordMemberWrite(clubId, memberId, now)
+            val clubRsvps = rsvps.getOrPut(clubId) { mutableMapOf() }
+            val key = meetingId to memberId
+            if (response == null) {
+                clubRsvps.remove(key)
+            } else {
+                clubRsvps[key] = response
+            }
+        }
+    }
+
+    private fun recordMemberWrite(clubId: String, memberId: String, now: Instant) {
+        val clubMembers = members[clubId]
+            ?: throw MeetingConflictException("Club $clubId not found")
+        val member = clubMembers[memberId]
+            ?: throw MeetingConflictException("Member $memberId not found")
+        if (member.membership.status != MembershipStatus.ACTIVE) {
+            throw MeetingConflictException("Member $memberId is not active")
+        }
+        val updated = member.copy(membership = member.membership.copy(lastWriteAt = now))
+        clubMembers[memberId] = updated
     }
 }

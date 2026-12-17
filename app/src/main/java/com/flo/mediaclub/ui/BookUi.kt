@@ -98,5 +98,11 @@ fun formatDate(instant: Instant): String =
         .withZone(ZoneId.systemDefault())
         .format(instant)
 
+/** Meeting times are stored in UTC and displayed in the device's local timezone. */
+fun formatMeetingDateTime(instant: Instant): String =
+    DateTimeFormatter.ofPattern("EEE, MMM d, yyyy 'at' h:mm a", Locale.getDefault())
+        .withZone(ZoneId.systemDefault())
+        .format(instant)
+
 fun formatRating(rating: Rating): String =
     String.format(Locale.getDefault(), "%.1f", rating.value)
