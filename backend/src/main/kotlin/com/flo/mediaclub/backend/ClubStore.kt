@@ -1,17 +1,21 @@
 package com.flo.mediaclub.backend
 
+import com.flo.mediaclub.domain.ClubPrivacy
 import com.flo.mediaclub.domain.ItemActivity
+import com.flo.mediaclub.domain.Membership
 import com.flo.mediaclub.domain.Participation
 import java.time.Instant
 
 data class ClubRecord(
     val id: String,
     val name: String,
+    val privacy: ClubPrivacy = ClubPrivacy.PRIVATE,
 )
 
 data class MemberRecord(
     val id: String,
     val name: String,
+    val membership: Membership = Membership(),
 )
 
 data class BookRecord(
@@ -41,6 +45,9 @@ data class ClubRecords(
 /** Raised when a conditional participation write loses an optimistic-concurrency race. */
 class VersionConflictException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
 
+/** Raised when a conditional club-creation write finds an existing club or membership row. */
+class ClubConflictException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
+
 /**
  * Storage boundary shared by the API handler and the dev seeder. Both the
  * DynamoDB implementation and the test in-memory implementation enforce the
@@ -49,6 +56,15 @@ class VersionConflictException(message: String, cause: Throwable? = null) : Runt
 interface ClubStore {
     /** Loads a club and all of its library rows, or null when the club does not exist. */
     fun loadClub(clubId: String): ClubRecords?
+
+    /** Clubs where [userId] has an active membership, ordered by name then id. */
+    fun listActiveClubs(userId: String): List<ClubRecord>
+
+    /**
+     * Atomically writes [club] and [creator]'s active membership row with
+     * conditional writes. Throws [ClubConflictException] when a row exists.
+     */
+    fun createClub(club: ClubRecord, creator: MemberRecord)
 
     fun addBook(clubId: String, book: BookRecord)
 

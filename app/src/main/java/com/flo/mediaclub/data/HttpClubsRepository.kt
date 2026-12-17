@@ -1,0 +1,76 @@
+package com.flo.mediaclub.data
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+
+/** HTTP-backed "my clubs" repository shared by local dev and deployed paths. */
+class HttpClubsRepository(
+    baseUrl: String,
+    private val auth: ApiAuth,
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+) : ClubsRepository {
+    private val api = ApiClient(baseUrl, auth)
+
+    override var clubs by mutableStateOf<List<Club>>(emptyList())
+        private set
+
+    override var isLoading by mutableStateOf(false)
+        private set
+
+    override var errorMessage by mutableStateOf<String?>(null)
+        private set
+
+    override val isDemoSession: Boolean
+        get() = auth.devUserId != null
+
+    init {
+        refresh()
+    }
+
+    override fun refresh() {
+        scope.launch {
+            if (isLoading) return@launch
+            isLoading = true
+            try {
+                clubs = parseClubs(api.request("GET", "/clubs"))
+                errorMessage = null
+            } catch (e: Exception) {
+                errorMessage = e.message ?: "Could not reach the club server."
+            } finally {
+                isLoading = false
+            }
+        }
+    }
+
+    override fun createClub(name: String, onResult: (Result<Club>) -> Unit) {
+        scope.launch {
+            try {
+                val body = JSONObject().put("name", name).toString()
+                val created = parseClub(JSONObject(api.request("POST", "/clubs", body)))
+                clubs = (clubs.filterNot { it.id == created.id } + created)
+                    .sortedWith(compareBy({ it.name }, { it.id }))
+                errorMessage = null
+                onResult(Result.success(created))
+            } catch (e: Exception) {
+                onResult(Result.failure(e))
+            }
+        }
+    }
+
+    private fun parseClubs(text: String): List<Club> {
+        val array = JSONObject(text).getJSONArray("clubs")
+        return (0 until array.length()).map { index -> parseClub(array.getJSONObject(index)) }
+    }
+
+    private fun parseClub(item: JSONObject): Club = Club(
+        id = item.getString("id"),
+        name = item.getString("name"),
+        privacy = item.optString("privacy").ifBlank { "PRIVATE" },
+    )
+}

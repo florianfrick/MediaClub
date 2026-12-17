@@ -9,6 +9,13 @@ data class Member(
     val name: String,
 )
 
+/** A club the current user belongs to, as returned by `GET /clubs` and `POST /clubs`. */
+data class Club(
+    val id: String,
+    val name: String,
+    val privacy: String = "PRIVATE",
+)
+
 /**
  * One book in the club library. The book and its activity window are
  * club-owned; [participation] is member-owned and keyed by member id. A missing

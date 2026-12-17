@@ -1,5 +1,6 @@
 package com.flo.mediaclub.backend
 
+import com.flo.mediaclub.domain.ClubCreation
 import com.flo.mediaclub.domain.Completion
 import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.Participation
@@ -67,19 +68,81 @@ class ClubApi(
 
         val userId = request.authenticatedUserId?.trim()?.takeIf { it.isNotEmpty() }
             ?: return error(401, "Authentication required")
-        val clubId = route.clubId
+
+        return when (route) {
+            is Route.ListClubs -> listClubs(userId)
+            is Route.CreateClub -> createClub(request, userId)
+            is Route.GetLibrary -> withClub(route.clubId, userId) { records ->
+                ok(encodeSnapshot(records, userId))
+            }
+            is Route.AddBook -> withClub(route.clubId, userId) { records ->
+                addBook(request, records, userId)
+            }
+            is Route.UpdateProgress -> withClub(route.clubId, userId) { records ->
+                updateProgress(request, records, route.bookId, userId)
+            }
+            is Route.Complete -> withClub(route.clubId, userId) { records ->
+                complete(records, route.bookId, userId)
+            }
+        }
+    }
+
+    private fun withClub(
+        clubId: String,
+        userId: String,
+        block: (ClubRecords) -> ApiResponse,
+    ): ApiResponse {
         val records = store.loadClub(clubId) ?: return error(404, "Club not found")
         if (records.members.none { it.id == userId }) {
             return error(403, "Unknown member: $userId")
         }
-
-        return when (route) {
-            is Route.GetLibrary -> ok(encodeSnapshot(records, userId))
-            is Route.AddBook -> addBook(request, records, userId)
-            is Route.UpdateProgress -> updateProgress(request, records, route.bookId, userId)
-            is Route.Complete -> complete(records, route.bookId, userId)
-        }
+        return block(records)
     }
+
+    private fun listClubs(userId: String): ApiResponse {
+        val clubs = store.listActiveClubs(userId).map { it.toDto() }
+        return ok(json.encodeToString(ClubsResponse.serializer(), ClubsResponse(clubs)))
+    }
+
+    private fun createClub(request: ApiRequest, userId: String): ApiResponse {
+        val body = request.body?.takeIf { it.isNotBlank() } ?: return error(400, "Request body is required")
+        val payload = try {
+            json.decodeFromString(CreateClubRequest.serializer(), body)
+        } catch (e: SerializationException) {
+            return error(400, "Invalid club payload")
+        }
+
+        val now = Instant.now(clock)
+        val bootstrap = try {
+            ClubCreation.create(
+                clubId = "club-${UUID.randomUUID()}",
+                rawName = payload.name.orEmpty(),
+                creatorId = userId,
+                now = now,
+            )
+        } catch (e: IllegalArgumentException) {
+            return error(400, e.message ?: "Invalid club name")
+        }
+
+        val club = ClubRecord(
+            id = bootstrap.club.id,
+            name = bootstrap.club.name,
+            privacy = bootstrap.club.privacy,
+        )
+        val creator = MemberRecord(
+            id = userId,
+            name = userId,
+            membership = bootstrap.creatorMembership,
+        )
+        try {
+            store.createClub(club, creator)
+        } catch (e: ClubConflictException) {
+            return error(409, "Club could not be created; retry")
+        }
+        return ok(json.encodeToString(ClubDto.serializer(), club.toDto()), status = 201)
+    }
+
+    private fun ClubRecord.toDto(): ClubDto = ClubDto(id, name, privacy.name)
 
     private fun addBook(request: ApiRequest, records: ClubRecords, userId: String): ApiResponse {
         val body = request.body?.takeIf { it.isNotBlank() } ?: return error(400, "Request body is required")
@@ -207,7 +270,7 @@ class ClubApi(
 
     private fun encodeSnapshot(records: ClubRecords, userId: String): String {
         val response = LibraryResponse(
-            club = ClubDto(records.club.id, records.club.name),
+            club = records.club.toDto(),
             members = records.members.map { MemberDto(it.id, it.name) },
             currentMemberId = userId,
             books = records.books.map { book ->
@@ -253,15 +316,17 @@ class ClubApi(
         participations.firstOrNull { it.bookId == bookId && it.memberId == memberId }
 
     private sealed interface Route {
-        val clubId: String
-
-        data class GetLibrary(override val clubId: String) : Route
-        data class AddBook(override val clubId: String) : Route
-        data class UpdateProgress(override val clubId: String, val bookId: String) : Route
-        data class Complete(override val clubId: String, val bookId: String) : Route
+        data object ListClubs : Route
+        data object CreateClub : Route
+        data class GetLibrary(val clubId: String) : Route
+        data class AddBook(val clubId: String) : Route
+        data class UpdateProgress(val clubId: String, val bookId: String) : Route
+        data class Complete(val clubId: String, val bookId: String) : Route
 
         companion object {
             fun match(method: String, segments: List<String>): Route? = when {
+                method == "GET" && segments.size == 1 && segments[0] == "clubs" -> ListClubs
+                method == "POST" && segments.size == 1 && segments[0] == "clubs" -> CreateClub
                 method == "GET" && segments.size == 3 && segments[0] == "clubs" && segments[2] == "library" ->
                     GetLibrary(segments[1])
                 method == "POST" && segments.size == 3 && segments[0] == "clubs" && segments[2] == "books" ->

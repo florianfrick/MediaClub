@@ -1,6 +1,7 @@
 package com.flo.mediaclub.backend
 
 import com.flo.mediaclub.domain.ItemActivity
+import com.flo.mediaclub.domain.MembershipStatus
 import com.flo.mediaclub.domain.Participation
 import java.time.Instant
 
@@ -38,6 +39,29 @@ class InMemoryClubStore : ClubStore {
                 )
             },
         )
+    }
+
+    override fun listActiveClubs(userId: String): List<ClubRecord> = synchronized(lock) {
+        clubs.values
+            .filter { club ->
+                members[club.id]?.get(userId)?.membership?.status == MembershipStatus.ACTIVE
+            }
+            .sortedWith(compareBy({ it.name }, { it.id }))
+    }
+
+    override fun createClub(club: ClubRecord, creator: MemberRecord) {
+        synchronized(lock) {
+            if (club.id in clubs) throw ClubConflictException("Club ${club.id} already exists")
+            val clubMembers = members.getOrPut(club.id) { mutableMapOf() }
+            if (creator.id in clubMembers) {
+                throw ClubConflictException("Member ${creator.id} already exists in ${club.id}")
+            }
+            clubs[club.id] = club
+            clubMembers[creator.id] = creator
+            books.putIfAbsent(club.id, mutableMapOf())
+            participations.putIfAbsent(club.id, mutableMapOf())
+            completionDates.putIfAbsent(club.id, mutableMapOf())
+        }
     }
 
     override fun addBook(clubId: String, book: BookRecord) {

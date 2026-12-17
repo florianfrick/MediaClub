@@ -6,6 +6,17 @@ import kotlinx.serialization.Serializable
 data class ClubDto(
     val id: String,
     val name: String,
+    val privacy: String,
+)
+
+@Serializable
+data class ClubsResponse(
+    val clubs: List<ClubDto>,
+)
+
+@Serializable
+data class CreateClubRequest(
+    val name: String? = null,
 )
 
 @Serializable

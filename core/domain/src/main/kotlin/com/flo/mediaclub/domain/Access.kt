@@ -11,6 +11,8 @@ enum class MembershipStatus { ACTIVE, LEFT, KICKED }
  */
 data class Membership(
     val status: MembershipStatus = MembershipStatus.ACTIVE,
+    /** When the member last performed a write action (active-member rule). */
+    val lastWriteAt: Instant? = null,
     /** Set when the club voted to revoke its access to this member's data. */
     val clubDataHiddenAt: Instant? = null,
     /** Set when the member deleted all of their data. */

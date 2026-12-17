@@ -1,12 +1,17 @@
 package com.flo.mediaclub.backend
 
+import com.flo.mediaclub.domain.ClubPrivacy
 import com.flo.mediaclub.domain.ItemActivity
+import com.flo.mediaclub.domain.Membership
+import com.flo.mediaclub.domain.MembershipStatus
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue
+import software.amazon.awssdk.services.dynamodb.model.BatchGetItemRequest
 import software.amazon.awssdk.services.dynamodb.model.DeleteItemRequest
+import software.amazon.awssdk.services.dynamodb.model.KeysAndAttributes
 import software.amazon.awssdk.services.dynamodb.model.Put
 import software.amazon.awssdk.services.dynamodb.model.PutItemRequest
 import software.amazon.awssdk.services.dynamodb.model.QueryRequest
@@ -20,12 +25,15 @@ import java.time.Instant
 /**
  * Single-table DynamoDB store for the books-only slice.
  *
- * Item layout, all under PK = `CLUB#<clubId>`:
- * - `META` — club id and name
- * - `MEMBER#<memberId>` — member id and name
- * - `BOOK#<bookId>` — manual book metadata, `lastActivityAt`, `windowDays`, `createdAt`
- * - `PARTICIPATION#<bookId>#<memberId>` — member-owned progress/flags plus `version`
- * - `COMPLETION#<bookId>#<memberId>#<instant>` — one row per completion date
+ * Item layout:
+ * - Under `PK = CLUB#<clubId>`:
+ *   - `META` — club id, name, privacy
+ *   - `MEMBER#<memberId>` — member id, name, membership status, lastWriteAt, access flags
+ *   - `BOOK#<bookId>` — manual book metadata, `lastActivityAt`, `windowDays`, `createdAt`
+ *   - `PARTICIPATION#<bookId>#<memberId>` — member-owned progress/flags plus `version`
+ *   - `COMPLETION#<bookId>#<memberId>#<instant>` — one row per completion date
+ * - Under `PK = USER#<userId>`:
+ *   - `MEMBERSHIP#<clubId>` — my-clubs index row mirroring membership status
  */
 class DynamoClubStore(
     private val client: DynamoDbClient,
@@ -41,6 +49,14 @@ class DynamoClubStore(
                 MemberRecord(
                     id = item.string("memberId") ?: item.sk().removePrefix("MEMBER#"),
                     name = item.string("name").orEmpty(),
+                    membership = Membership(
+                        status = item.string("membershipStatus")
+                            ?.let { runCatching { MembershipStatus.valueOf(it) }.getOrNull() }
+                            ?: MembershipStatus.ACTIVE,
+                        lastWriteAt = item.string("lastWriteAt")?.let(Instant::parse),
+                        clubDataHiddenAt = item.string("clubDataHiddenAt")?.let(Instant::parse),
+                        memberDeletedAt = item.string("memberDeletedAt")?.let(Instant::parse),
+                    ),
                 )
             }
             .sortedBy { it.id }
@@ -94,11 +110,86 @@ class DynamoClubStore(
             }
 
         return ClubRecords(
-            club = ClubRecord(clubId, meta.string("name") ?: clubId),
+            club = ClubRecord(
+                id = clubId,
+                name = meta.string("name") ?: clubId,
+                privacy = parsePrivacy(meta.string("privacy")),
+            ),
             members = members,
             books = books,
             participations = participations,
         )
+    }
+
+    override fun listActiveClubs(userId: String): List<ClubRecord> {
+        val clubIds = queryAll(userPk(userId))
+            .filter {
+                it.sk().startsWith("MEMBERSHIP#") &&
+                    it.string("status") == MembershipStatus.ACTIVE.name
+            }
+            .mapNotNull { it.string("clubId") }
+            .distinct()
+        if (clubIds.isEmpty()) return emptyList()
+
+        val clubs = mutableListOf<ClubRecord>()
+        clubIds.chunked(100).forEach { chunk ->
+            val request = BatchGetItemRequest.builder()
+                .requestItems(
+                    mapOf(
+                        tableName to KeysAndAttributes.builder()
+                            .keys(chunk.map { key(pk(it), "META") })
+                            .build(),
+                    ),
+                )
+                .build()
+            val response = client.batchGetItem(request)
+            response.responses()[tableName].orEmpty().forEach { item ->
+                val id = item.string("clubId")
+                    ?: item.getValue("PK")?.s()?.removePrefix("CLUB#")
+                    ?: return@forEach
+                clubs += ClubRecord(
+                    id = id,
+                    name = item.string("name") ?: id,
+                    privacy = parsePrivacy(item.string("privacy")),
+                )
+            }
+        }
+        return clubs.distinctBy { it.id }.sortedWith(compareBy({ it.name }, { it.id }))
+    }
+
+    override fun createClub(club: ClubRecord, creator: MemberRecord) {
+        val clubPk = pk(club.id)
+        val clubPut = Put.builder()
+            .tableName(tableName)
+            .item(clubItem(clubPk, club))
+            .conditionExpression("attribute_not_exists(PK)")
+            .build()
+        val memberPut = Put.builder()
+            .tableName(tableName)
+            .item(memberItem(clubPk, creator))
+            .conditionExpression("attribute_not_exists(PK)")
+            .build()
+        val indexPut = Put.builder()
+            .tableName(tableName)
+            .item(membershipIndexItem(creator.id, club.id, creator.membership))
+            .conditionExpression("attribute_not_exists(PK)")
+            .build()
+
+        try {
+            client.transactWriteItems(
+                TransactWriteItemsRequest.builder()
+                    .transactItems(
+                        listOf(
+                            TransactWriteItem.builder().put(clubPut).build(),
+                            TransactWriteItem.builder().put(memberPut).build(),
+                            TransactWriteItem.builder().put(indexPut).build(),
+                        ),
+                    )
+                    .build(),
+            )
+        } catch (e: TransactionCanceledException) {
+            throw ClubConflictException("Club creation conflicted with an existing row", e)
+        }
     }
 
     override fun addBook(clubId: String, book: BookRecord) {
@@ -188,7 +279,11 @@ class DynamoClubStore(
         participations: List<ParticipationRecord>,
     ) {
         val pk = pk(club.id)
-        queryAll(pk).forEach { item ->
+        val existing = queryAll(pk)
+        val existingMemberIds = existing
+            .filter { it.sk().startsWith("MEMBER#") }
+            .map { it.string("memberId") ?: it.sk().removePrefix("MEMBER#") }
+        existing.forEach { item ->
             client.deleteItem(
                 DeleteItemRequest.builder()
                     .tableName(tableName)
@@ -196,34 +291,32 @@ class DynamoClubStore(
                     .build(),
             )
         }
+        (existingMemberIds + members.map { it.id }).distinct().forEach { memberId ->
+            client.deleteItem(
+                DeleteItemRequest.builder()
+                    .tableName(tableName)
+                    .key(key(userPk(memberId), "MEMBERSHIP#${club.id}"))
+                    .build(),
+            )
+        }
 
         client.putItem(
             PutItemRequest.builder()
                 .tableName(tableName)
-                .item(
-                    mapOf(
-                        "PK" to s(pk),
-                        "SK" to s("META"),
-                        "entity" to s("CLUB"),
-                        "clubId" to s(club.id),
-                        "name" to s(club.name),
-                    ),
-                )
+                .item(clubItem(pk, club))
                 .build(),
         )
         members.forEach { member ->
             client.putItem(
                 PutItemRequest.builder()
                     .tableName(tableName)
-                    .item(
-                        mapOf(
-                            "PK" to s(pk),
-                            "SK" to s("MEMBER#${member.id}"),
-                            "entity" to s("MEMBER"),
-                            "memberId" to s(member.id),
-                            "name" to s(member.name),
-                        ),
-                    )
+                    .item(memberItem(pk, member))
+                    .build(),
+            )
+            client.putItem(
+                PutItemRequest.builder()
+                    .tableName(tableName)
+                    .item(membershipIndexItem(member.id, club.id, member.membership))
                     .build(),
             )
         }
@@ -286,6 +379,44 @@ class DynamoClubStore(
         return items
     }
 
+    private fun clubItem(pk: String, club: ClubRecord): Map<String, AttributeValue> = mapOf(
+        "PK" to s(pk),
+        "SK" to s("META"),
+        "entity" to s("CLUB"),
+        "clubId" to s(club.id),
+        "name" to s(club.name),
+        "privacy" to s(club.privacy.name),
+    )
+
+    private fun memberItem(pk: String, member: MemberRecord): Map<String, AttributeValue> = buildMap {
+        put("PK", s(pk))
+        put("SK", s("MEMBER#${member.id}"))
+        put("entity", s("MEMBER"))
+        put("memberId", s(member.id))
+        put("name", s(member.name))
+        put("membershipStatus", s(member.membership.status.name))
+        member.membership.lastWriteAt?.let { put("lastWriteAt", s(it.toString())) }
+        member.membership.clubDataHiddenAt?.let { put("clubDataHiddenAt", s(it.toString())) }
+        member.membership.memberDeletedAt?.let { put("memberDeletedAt", s(it.toString())) }
+    }
+
+    private fun membershipIndexItem(
+        userId: String,
+        clubId: String,
+        membership: Membership,
+    ): Map<String, AttributeValue> = buildMap {
+        put("PK", s(userPk(userId)))
+        put("SK", s("MEMBERSHIP#$clubId"))
+        put("entity", s("MEMBERSHIP_INDEX"))
+        put("clubId", s(clubId))
+        put("userId", s(userId))
+        put("status", s(membership.status.name))
+        membership.lastWriteAt?.let { put("lastWriteAt", s(it.toString())) }
+    }
+
+    private fun parsePrivacy(raw: String?): ClubPrivacy =
+        raw?.let { runCatching { ClubPrivacy.valueOf(it) }.getOrNull() } ?: ClubPrivacy.PRIVATE
+
     private fun bookItem(pk: String, book: BookRecord): Map<String, AttributeValue> = buildMap {
         put("PK", s(pk))
         put("SK", s("BOOK#${book.id}"))
@@ -326,6 +457,8 @@ class DynamoClubStore(
     }
 
     private fun pk(clubId: String): String = "CLUB#$clubId"
+
+    private fun userPk(userId: String): String = "USER#$userId"
 
     private fun key(pk: String, sk: String): Map<String, AttributeValue> = mapOf(
         "PK" to s(pk),

@@ -2,6 +2,8 @@ package com.flo.mediaclub.backend
 
 import com.flo.mediaclub.domain.ActivityWindow
 import com.flo.mediaclub.domain.ItemActivity
+import com.flo.mediaclub.domain.Membership
+import com.flo.mediaclub.domain.MembershipStatus
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
@@ -59,9 +61,21 @@ object DevSeed {
             "Seeded members must map to distinct user ids"
         }
 
-        val alex = MemberRecord(mapped.getValue("alex"), "Alex")
-        val maya = MemberRecord(mapped.getValue("maya"), "Maya")
-        val sam = MemberRecord(mapped.getValue("sam"), "Sam")
+        val alex = MemberRecord(
+            mapped.getValue("alex"),
+            "Alex",
+            Membership(status = MembershipStatus.ACTIVE, lastWriteAt = now),
+        )
+        val maya = MemberRecord(
+            mapped.getValue("maya"),
+            "Maya",
+            Membership(status = MembershipStatus.ACTIVE, lastWriteAt = now),
+        )
+        val sam = MemberRecord(
+            mapped.getValue("sam"),
+            "Sam",
+            Membership(status = MembershipStatus.ACTIVE, lastWriteAt = now),
+        )
 
         val books = listOf(
             BookRecord(

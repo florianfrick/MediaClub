@@ -20,7 +20,6 @@ val cognitoRedirectUri = configuredValue(
     "MEDIACLUB_COGNITO_REDIRECT_URI",
     "com.flo.mediaclub://callback",
 )
-val clubId = configuredValue("mediaclub.clubId", "MEDIACLUB_CLUB_ID", "book-club")
 val debugApiBaseUrl = configuredValue(
     "mediaclub.debugApiBaseUrl",
     "MEDIACLUB_DEBUG_API_BASE_URL",
@@ -74,7 +73,6 @@ android {
             buildConfigField("String", "COGNITO_DOMAIN", cognitoDomain.asBuildConfigString())
             buildConfigField("String", "COGNITO_CLIENT_ID", cognitoClientId.asBuildConfigString())
             buildConfigField("String", "COGNITO_REDIRECT_URI", cognitoRedirectUri.asBuildConfigString())
-            buildConfigField("String", "CLUB_ID", clubId.asBuildConfigString())
             buildConfigField("String", "DEV_USER_ID", devUserId.asBuildConfigString())
         }
         release {
@@ -89,7 +87,6 @@ android {
             buildConfigField("String", "COGNITO_DOMAIN", cognitoDomain.asBuildConfigString())
             buildConfigField("String", "COGNITO_CLIENT_ID", cognitoClientId.asBuildConfigString())
             buildConfigField("String", "COGNITO_REDIRECT_URI", cognitoRedirectUri.asBuildConfigString())
-            buildConfigField("String", "CLUB_ID", clubId.asBuildConfigString())
             buildConfigField("String", "DEV_USER_ID", "\"\"")
             optimization {
                 enable = true

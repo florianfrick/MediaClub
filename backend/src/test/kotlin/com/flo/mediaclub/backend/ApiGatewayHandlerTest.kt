@@ -58,6 +58,39 @@ class ApiGatewayHandlerTest {
     }
 
     @Test
+    fun `my clubs route resolves the Cognito sub and ignores the dev header`() {
+        val event = APIGatewayV2HTTPEvent.builder()
+            .withRawPath("/clubs")
+            .withHeaders(mapOf("X-Dev-User-Id" to "maya"))
+            .withRequestContext(
+                APIGatewayV2HTTPEvent.RequestContext.builder()
+                    .withHttp(
+                        APIGatewayV2HTTPEvent.RequestContext.Http.builder()
+                            .withMethod("GET")
+                            .withPath("/clubs")
+                            .build(),
+                    )
+                    .withAuthorizer(
+                        APIGatewayV2HTTPEvent.RequestContext.Authorizer.builder()
+                            .withJwt(
+                                APIGatewayV2HTTPEvent.RequestContext.Authorizer.JWT.builder()
+                                    .withClaims(mapOf("sub" to "alex"))
+                                    .build(),
+                            )
+                            .build(),
+                    )
+                    .build(),
+            )
+            .build()
+
+        val response = handler.handleRequest(event, null)
+
+        assertEquals(200, response.statusCode)
+        val clubs = json.decodeFromString(ClubsResponse.serializer(), response.body)
+        assertEquals(listOf("book-club"), clubs.clubs.map { it.id })
+    }
+
+    @Test
     fun `dev header alone is rejected with unauthorized`() {
         val event = getLibraryEvent(
             sub = null,

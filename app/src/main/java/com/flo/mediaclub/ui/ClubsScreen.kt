@@ -1,0 +1,302 @@
+package com.flo.mediaclub.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.flo.mediaclub.R
+import com.flo.mediaclub.data.Club
+import com.flo.mediaclub.data.ClubsRepository
+import com.flo.mediaclub.domain.ClubCreation
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ClubsScreen(
+    repository: ClubsRepository,
+    onOpenClub: (String) -> Unit,
+    onSignOut: (() -> Unit)? = null,
+) {
+    var showCreateDialog by remember { mutableStateOf(false) }
+    var creating by remember { mutableStateOf(false) }
+    var createError by remember { mutableStateOf<String?>(null) }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("My Clubs") },
+                actions = {
+                    if (onSignOut != null) {
+                        TextButton(onClick = onSignOut) {
+                            Text("Sign out")
+                        }
+                    }
+                },
+            )
+        },
+        floatingActionButton = {
+            if (repository.clubs.isNotEmpty()) {
+                FloatingActionButton(
+                    onClick = {
+                        createError = null
+                        showCreateDialog = true
+                    },
+                ) {
+                    Icon(
+                        imageVector = ImageVector.vectorResource(R.drawable.add),
+                        contentDescription = "Create a club",
+                    )
+                }
+            }
+        },
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+        ) {
+            when {
+                repository.isLoading && repository.clubs.isEmpty() -> {
+                    CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+                }
+                repository.errorMessage != null && repository.clubs.isEmpty() -> {
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = repository.errorMessage.orEmpty(),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error,
+                            textAlign = TextAlign.Center,
+                        )
+                        TextButton(onClick = { repository.refresh() }) {
+                            Text("Retry")
+                        }
+                    }
+                }
+                repository.clubs.isEmpty() -> {
+                    EmptyClubsState(
+                        modifier = Modifier.align(Alignment.Center),
+                        onCreate = {
+                            createError = null
+                            showCreateDialog = true
+                        },
+                    )
+                }
+                else -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 88.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        if (repository.isDemoSession) {
+                            item {
+                                Text(
+                                    text = "Signed in as demo user (${repository.clubs.size} ${if (repository.clubs.size == 1) "club" else "clubs"})",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        repository.errorMessage?.let { message ->
+                            item {
+                                RowWithRetry(message = message, onRetry = { repository.refresh() })
+                            }
+                        }
+                        items(repository.clubs, key = { it.id }) { club ->
+                            ClubCard(club = club, onClick = { onOpenClub(club.id) })
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showCreateDialog) {
+        CreateClubDialog(
+            isCreating = creating,
+            errorMessage = createError,
+            onDismiss = {
+                if (!creating) showCreateDialog = false
+            },
+            onCreate = { name ->
+                creating = true
+                createError = null
+                repository.createClub(name) { result ->
+                    creating = false
+                    result.onSuccess { club ->
+                        showCreateDialog = false
+                        onOpenClub(club.id)
+                    }.onFailure { error ->
+                        createError = error.message ?: "Could not create the club."
+                    }
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun EmptyClubsState(
+    modifier: Modifier = Modifier,
+    onCreate: () -> Unit,
+) {
+    Column(
+        modifier = modifier.padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = "No clubs yet",
+            style = MaterialTheme.typography.headlineSmall,
+        )
+        Text(
+            text = "Create a club to start building a shared library with your members.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        Button(onClick = onCreate) {
+            Text("Create a club")
+        }
+    }
+}
+
+@Composable
+private fun RowWithRetry(
+    message: String,
+    onRetry: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.error,
+        )
+        TextButton(onClick = onRetry) {
+            Text("Retry")
+        }
+    }
+}
+
+@Composable
+private fun ClubCard(
+    club: Club,
+    onClick: () -> Unit,
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = club.name,
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Text(
+                text = if (club.privacy.equals("PUBLIC", ignoreCase = true)) "Public club" else "Private club",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CreateClubDialog(
+    isCreating: Boolean,
+    errorMessage: String?,
+    onDismiss: () -> Unit,
+    onCreate: (String) -> Unit,
+) {
+    var name by remember { mutableStateOf("") }
+    var localError by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Create a club") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = {
+                        name = it
+                        localError = null
+                    },
+                    label = { Text("Club name") },
+                    singleLine = true,
+                    enabled = !isCreating,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                (localError ?: errorMessage)?.let { message ->
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !isCreating,
+                onClick = {
+                    val normalized = try {
+                        ClubCreation.normalizeName(name)
+                    } catch (e: IllegalArgumentException) {
+                        localError = e.message ?: "Invalid club name."
+                        null
+                    }
+                    if (normalized != null) onCreate(normalized)
+                },
+            ) {
+                Text(if (isCreating) "Creating..." else "Create")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                enabled = !isCreating,
+                onClick = onDismiss,
+            ) {
+                Text("Cancel")
+            }
+        },
+    )
+}

@@ -8,7 +8,6 @@ data class AuthConfig(
     val domain: String,
     val clientId: String,
     val redirectUri: String,
-    val clubId: String,
     val scopes: List<String> = listOf("openid", "email", "profile"),
 ) {
     val isConfigured: Boolean
@@ -30,7 +29,6 @@ data class AuthConfig(
             domain = BuildConfig.COGNITO_DOMAIN.trim(),
             clientId = BuildConfig.COGNITO_CLIENT_ID.trim(),
             redirectUri = BuildConfig.COGNITO_REDIRECT_URI.trim(),
-            clubId = BuildConfig.CLUB_ID.trim(),
         )
     }
 }

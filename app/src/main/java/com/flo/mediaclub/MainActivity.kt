@@ -35,10 +35,15 @@ import androidx.core.content.ContextCompat
 import com.flo.mediaclub.auth.AuthConfig
 import com.flo.mediaclub.auth.AuthManager
 import com.flo.mediaclub.auth.AuthUiState
+import com.flo.mediaclub.data.Club
 import com.flo.mediaclub.data.ClubRepository
+import com.flo.mediaclub.data.ClubsRepository
 import com.flo.mediaclub.data.DevApiAuth
 import com.flo.mediaclub.data.HttpClubRepository
+import com.flo.mediaclub.data.HttpClubsRepository
 import com.flo.mediaclub.data.InMemoryClubRepository
+import com.flo.mediaclub.data.InMemoryClubsRepository
+import com.flo.mediaclub.ui.ClubsScreen
 import com.flo.mediaclub.ui.ItemDetailScreen
 import com.flo.mediaclub.ui.LibraryScreen
 import com.flo.mediaclub.ui.SignInScreen
@@ -60,14 +65,23 @@ class MainActivity : ComponentActivity() {
             MediaClubTheme {
                 LocalNetworkGate {
                     if (useDevAuth) {
-                        val repository = remember {
-                            HttpClubRepository(
+                        val auth = remember { DevApiAuth(BuildConfig.DEV_USER_ID) }
+                        val clubsRepository = remember {
+                            HttpClubsRepository(
                                 baseUrl = BuildConfig.API_BASE_URL,
-                                clubId = BuildConfig.CLUB_ID,
-                                auth = DevApiAuth(BuildConfig.DEV_USER_ID),
+                                auth = auth,
                             )
                         }
-                        MediaClub(repository = repository)
+                        MediaClub(
+                            clubsRepository = clubsRepository,
+                            clubRepositoryFactory = { clubId ->
+                                HttpClubRepository(
+                                    baseUrl = BuildConfig.API_BASE_URL,
+                                    clubId = clubId,
+                                    auth = auth,
+                                )
+                            },
+                        )
                     } else {
                         authManager?.let { manager ->
                             CognitoGate(authManager = manager, activity = this@MainActivity)
@@ -98,15 +112,21 @@ private fun CognitoGate(
 
     when (val state = authManager.uiState) {
         AuthUiState.SignedIn -> {
-            val repository = remember {
-                HttpClubRepository(
+            val clubsRepository = remember {
+                HttpClubsRepository(
                     baseUrl = BuildConfig.API_BASE_URL,
-                    clubId = BuildConfig.CLUB_ID,
                     auth = authManager,
                 )
             }
             MediaClub(
-                repository = repository,
+                clubsRepository = clubsRepository,
+                clubRepositoryFactory = { clubId ->
+                    HttpClubRepository(
+                        baseUrl = BuildConfig.API_BASE_URL,
+                        clubId = clubId,
+                        auth = authManager,
+                    )
+                },
                 onSignOut = { authManager.signOut(activity) },
             )
         }
@@ -192,29 +212,46 @@ private fun LocalNetworkGate(content: @Composable () -> Unit) {
 
 @Composable
 fun MediaClub(
-    repository: ClubRepository,
+    clubsRepository: ClubsRepository,
+    clubRepositoryFactory: (String) -> ClubRepository,
     modifier: Modifier = Modifier,
     onSignOut: (() -> Unit)? = null,
 ) {
+    var openedClubId by rememberSaveable { mutableStateOf("") }
     var selectedBookId by rememberSaveable { mutableStateOf("") }
+
+    // With a single club, open it directly (keeps the local dev book-club flow).
+    // With several clubs, show the picker; with none, show the create empty state.
+    val activeClubId = openedClubId.ifEmpty {
+        clubsRepository.clubs.singleOrNull()?.id.orEmpty()
+    }
 
     BackHandler(enabled = selectedBookId.isNotEmpty()) {
         selectedBookId = ""
     }
 
     Box(modifier = modifier.fillMaxSize()) {
-        if (selectedBookId.isEmpty()) {
-            LibraryScreen(
-                repository = repository,
-                onBookClick = { selectedBookId = it },
+        if (activeClubId.isEmpty()) {
+            ClubsScreen(
+                repository = clubsRepository,
+                onOpenClub = { openedClubId = it },
                 onSignOut = onSignOut,
             )
         } else {
-            ItemDetailScreen(
-                repository = repository,
-                bookId = selectedBookId,
-                onBack = { selectedBookId = "" },
-            )
+            val repository = remember(activeClubId) { clubRepositoryFactory(activeClubId) }
+            if (selectedBookId.isEmpty()) {
+                LibraryScreen(
+                    repository = repository,
+                    onBookClick = { selectedBookId = it },
+                    onSignOut = onSignOut,
+                )
+            } else {
+                ItemDetailScreen(
+                    repository = repository,
+                    bookId = selectedBookId,
+                    onBack = { selectedBookId = "" },
+                )
+            }
         }
     }
 }
@@ -223,7 +260,13 @@ fun MediaClub(
 @Composable
 fun Preview() {
     MediaClubTheme {
-        val repository = remember { InMemoryClubRepository.seeded() }
-        MediaClub(repository = repository)
+        val clubsRepository = remember {
+            InMemoryClubsRepository(listOf(Club("book-club", "Book Club")))
+        }
+        val clubRepository = remember { InMemoryClubRepository.seeded() }
+        MediaClub(
+            clubsRepository = clubsRepository,
+            clubRepositoryFactory = { clubRepository },
+        )
     }
 }

@@ -335,6 +335,8 @@ export class MediaClubStack extends cdk.Stack {
     });
 
     const routes: Array<{ method: apigwv2.HttpMethod; path: string; id: string }> = [
+      { method: apigwv2.HttpMethod.GET, path: "/clubs", id: "ListClubs" },
+      { method: apigwv2.HttpMethod.POST, path: "/clubs", id: "CreateClub" },
       { method: apigwv2.HttpMethod.GET, path: "/clubs/{clubId}/library", id: "GetLibrary" },
       { method: apigwv2.HttpMethod.POST, path: "/clubs/{clubId}/books", id: "AddBook" },
       {

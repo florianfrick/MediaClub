@@ -1,6 +1,8 @@
 package com.flo.mediaclub.backend
 
 import com.flo.mediaclub.domain.ItemActivity
+import com.flo.mediaclub.domain.Membership
+import com.flo.mediaclub.domain.MembershipStatus
 import com.flo.mediaclub.domain.Participation
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
@@ -45,6 +47,7 @@ class ClubApiTest {
         val library = decodeLibrary(response)
         assertEquals("book-club", library.club.id)
         assertEquals("Book Club", library.club.name)
+        assertEquals("PRIVATE", library.club.privacy)
         assertEquals(listOf("alex", "maya", "sam"), library.members.map { it.id })
         assertEquals("alex", library.currentMemberId)
         assertEquals(listOf("book-1", "book-2", "book-3"), library.books.map { it.id })
@@ -299,6 +302,158 @@ class ClubApiTest {
     }
 
     @Test
+    fun `my clubs lists only clubs where the caller has an active membership`() {
+        val seeded = decodeClubs(api.send(ApiRequest("GET", "/clubs", headers("alex"))))
+        assertEquals(listOf("book-club"), seeded.clubs.map { it.id })
+        assertEquals("Book Club", seeded.clubs.single().name)
+        assertEquals("PRIVATE", seeded.clubs.single().privacy)
+
+        val maya = decodeClubs(api.send(ApiRequest("GET", "/clubs", headers("maya"))))
+        assertEquals(listOf("book-club"), maya.clubs.map { it.id })
+
+        val stranger = api.send(ApiRequest("GET", "/clubs", headers("zoe")))
+        assertEquals(200, stranger.status)
+        assertTrue(decodeClubs(stranger).clubs.isEmpty())
+
+        store.seedClub(
+            club = ClubRecord("left-club", "Left Club"),
+            members = listOf(
+                MemberRecord("alex", "Alex", Membership(status = MembershipStatus.LEFT)),
+            ),
+            books = emptyList(),
+            participations = emptyList(),
+        )
+        val afterLeft = decodeClubs(api.send(ApiRequest("GET", "/clubs", headers("alex"))))
+        assertEquals(listOf("book-club"), afterLeft.clubs.map { it.id })
+    }
+
+    @Test
+    fun `creating a club writes the club and creator membership and opens an empty library`() {
+        val response = api.send(
+            ApiRequest(
+                method = "POST",
+                path = "/clubs",
+                headers = headers("zoe"),
+                body = """{"name":"  Sci-Fi Circle  "}""",
+            ),
+        )
+
+        assertEquals(201, response.status)
+        val created = json.decodeFromString(ClubDto.serializer(), response.body)
+        assertTrue(created.id.startsWith("club-"))
+        assertEquals("Sci-Fi Circle", created.name)
+        assertEquals("PRIVATE", created.privacy)
+
+        val records = store.loadClub(created.id)!!
+        assertEquals("Sci-Fi Circle", records.club.name)
+        assertEquals("PRIVATE", records.club.privacy.name)
+        val creator = records.members.single()
+        assertEquals("zoe", creator.id)
+        assertEquals(MembershipStatus.ACTIVE, creator.membership.status)
+        assertEquals(start, creator.membership.lastWriteAt)
+        assertNull(creator.membership.clubDataHiddenAt)
+        assertNull(creator.membership.memberDeletedAt)
+        assertTrue(records.books.isEmpty())
+
+        val myClubs = decodeClubs(api.send(ApiRequest("GET", "/clubs", headers("zoe"))))
+        assertEquals(listOf(created.id), myClubs.clubs.map { it.id })
+        assertEquals("Sci-Fi Circle", myClubs.clubs.single().name)
+
+        val library = decodeLibrary(api.send(getLibrary("zoe", clubId = created.id)))
+        assertEquals(created.id, library.club.id)
+        assertEquals("Sci-Fi Circle", library.club.name)
+        assertEquals("PRIVATE", library.club.privacy)
+        assertEquals(listOf("zoe"), library.members.map { it.id })
+        assertEquals("zoe", library.currentMemberId)
+        assertTrue(library.books.isEmpty())
+
+        val added = api.send(
+            ApiRequest(
+                method = "POST",
+                path = "/clubs/${created.id}/books",
+                headers = headers("zoe"),
+                body = """{"title":"Dune","author":"Frank Herbert"}""",
+            ),
+        )
+        assertEquals(201, added.status)
+        assertEquals(listOf("Dune"), decodeLibrary(added).books.map { it.title })
+
+        // Another user cannot see or join the new club through the member routes.
+        assertEquals(403, api.send(getLibrary("alex", clubId = created.id)).status)
+        assertTrue(decodeClubs(api.send(ApiRequest("GET", "/clubs", headers("alex")))).clubs.none {
+            it.id == created.id
+        })
+    }
+
+    @Test
+    fun `my clubs are ordered by name then id`() {
+        val first = api.send(
+            ApiRequest("POST", "/clubs", headers("zoe"), """{"name":"Zeta Club"}"""),
+        )
+        val second = api.send(
+            ApiRequest("POST", "/clubs", headers("zoe"), """{"name":"Alpha Club"}"""),
+        )
+        assertEquals(201, first.status)
+        assertEquals(201, second.status)
+
+        val clubs = decodeClubs(api.send(ApiRequest("GET", "/clubs", headers("zoe")))).clubs
+        assertEquals(listOf("Alpha Club", "Zeta Club"), clubs.map { it.name })
+    }
+
+    @Test
+    fun `invalid club creation payloads are rejected`() {
+        val badBodies = listOf(
+            null,
+            "",
+            "not json",
+            """{}""",
+            """{"name":""}""",
+            """{"name":"   "}""",
+            """{"name":"${"a".repeat(81)}"}""",
+            """{"name":"Club","privacy":"PUBLIC"}""",
+        )
+        badBodies.forEach { body ->
+            val response = api.send(ApiRequest("POST", "/clubs", headers("zoe"), body))
+            assertEquals("body=$body", 400, response.status)
+            assertTrue(decodeError(response).isNotBlank())
+        }
+        assertTrue(store.listActiveClubs("zoe").isEmpty())
+
+        val maxName = "a".repeat(80)
+        val accepted = api.send(
+            ApiRequest("POST", "/clubs", headers("zoe"), """{"name":"$maxName"}"""),
+        )
+        assertEquals(201, accepted.status)
+        assertEquals(maxName, json.decodeFromString(ClubDto.serializer(), accepted.body).name)
+    }
+
+    @Test
+    fun `club routes require an authenticated identity`() {
+        assertEquals(401, api.handle(ApiRequest("GET", "/clubs")).status)
+        assertEquals(
+            401,
+            api.handle(ApiRequest("POST", "/clubs", headers("zoe"), """{"name":"Club"}""")).status,
+        )
+    }
+
+    @Test
+    fun `club creation conflict returns conflict`() {
+        val conflicting = object : ClubStore by store {
+            override fun createClub(club: ClubRecord, creator: MemberRecord) {
+                throw ClubConflictException("already exists")
+            }
+        }
+        val conflictingApi = ClubApi(conflicting, clock)
+
+        val response = conflictingApi.send(
+            ApiRequest("POST", "/clubs", headers("zoe"), """{"name":"Club"}"""),
+        )
+
+        assertEquals(409, response.status)
+        assertTrue(decodeError(response).isNotBlank())
+    }
+
+    @Test
     fun `missing header unknown club unknown book and unknown member are rejected`() {
         assertEquals(401, api.send(getLibrary("alex", withHeader = false)).status)
         assertEquals(401, api.send(getLibrary("   ")).status)
@@ -472,6 +627,9 @@ class ClubApiTest {
 
     private fun decodeLibrary(response: ApiResponse): LibraryResponse =
         json.decodeFromString(LibraryResponse.serializer(), response.body)
+
+    private fun decodeClubs(response: ApiResponse): ClubsResponse =
+        json.decodeFromString(ClubsResponse.serializer(), response.body)
 
     private fun decodeError(response: ApiResponse): String =
         json.decodeFromString(ErrorResponse.serializer(), response.body).error

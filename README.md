@@ -52,7 +52,8 @@ deployed Lambda never trusts that header; it uses the verified Cognito JWT
 
 2. Seed the dev club `book-club` with members `alex`, `maya`, `sam` and the
    three seeded books (explicit dev-only seed; replaces existing rows for the
-   club):
+   club). Each seeded member gets an active membership row, so `GET /clubs`
+   returns `book-club` for `alex` and the debug app opens it directly:
 
    ```
    .\gradlew.bat :backend:seedDevClub
@@ -80,12 +81,20 @@ API (JSON, ISO-8601 UTC timestamps):
 
 | Method | Path | Result |
 | --- | --- | --- |
+| GET | `/clubs` | 200, `{ clubs }` — clubs where the caller has an active membership |
+| POST | `/clubs` | 201, created `{ id, name, privacy }` |
 | GET | `/clubs/{clubId}/library` | `{ club, members, currentMemberId, books }` |
 | POST | `/clubs/{clubId}/books` | 201, updated library snapshot |
 | PUT | `/clubs/{clubId}/books/{bookId}/progress` | 200, updated library snapshot |
 | POST | `/clubs/{clubId}/books/{bookId}/complete` | 200, updated library snapshot |
 
-Errors return `{ "error": "..." }` with 400/401/403/404/409. Mutations write
+Errors return `{ "error": "..." }` with 400/401/403/404/409. `POST /clubs`
+takes `{ "name": "..." }`; the name is trimmed and must be 1-80 characters,
+the privacy defaults to `PRIVATE`, and the server generates the club id
+(`club-<uuid>`). There is no club-owner role: creating a club writes the club
+item, the creator's active membership row with a last-write timestamp, and a
+my-clubs index row in one DynamoDB transaction with conditional writes (409 on
+conflict). See `docs/decisions/0010-club-creation.md`. Mutations write
 member-owned participation rows plus the book's activity window (and a
 completion-date row on complete) in one DynamoDB transaction with version
 checks. Manual books store title/author/totals on the club item with no media
@@ -97,8 +106,8 @@ row (see `docs/decisions/0004-manual-book-storage.md`).
 overridable with CDK context `region` or `CDK_REGION`/`AWS_REGION`/
 `CDK_DEFAULT_REGION`): the on-demand DynamoDB table `MediaClub` (`PK`/`SK`
 strings), the Kotlin Lambda (`com.flo.mediaclub.backend.ApiGatewayHandler`,
-Java 21), an API Gateway HTTP API v2 with the four routes above behind a
-Cognito JWT authorizer (payload format 2.0), and a Cognito Essentials user pool
+   Java 21), an API Gateway HTTP API v2 with the six routes above behind a
+   Cognito JWT authorizer (payload format 2.0), and a Cognito Essentials user pool
 with Google/Apple OIDC federation (Apple is optional at deploy time, see
 `docs/decisions/0009-optional-apple-idp.md`; providers are configured at deploy
 time by a custom resource that reads the SSM `SecureString` secrets; see
@@ -194,10 +203,15 @@ example `-Pmediaclub.authMode=cognito -Pmediaclub.cognitoDomain=...
 `http://10.0.2.2:8080` for a local backend). The default debug build remains
 the local dev path. Other properties/env vars: `mediaclub.cognitoRedirectUri`
 (`MEDIACLUB_COGNITO_REDIRECT_URI`, default `com.flo.mediaclub://callback`),
-`mediaclub.clubId` (`MEDIACLUB_CLUB_ID`, default `book-club`),
 `mediaclub.devUserId` (`MEDIACLUB_DEV_USER_ID`, default `alex`),
 `mediaclub.debugApiBaseUrl` (`MEDIACLUB_DEBUG_API_BASE_URL`, default
 `http://10.0.2.2:8080`).
+
+After sign-in the app loads "my clubs" from `GET /clubs` instead of assuming a
+fixed club. With no clubs it shows a "Create a club" empty state that posts to
+`POST /clubs` and opens the new club's library; with one club (including the
+seeded local `book-club`) it opens that club directly; with several it shows a
+club picker. Release builds are Cognito-only and HTTPS-only.
 
 ### Deployed smoke-test seed
 
@@ -226,5 +240,7 @@ agent. Build and test commands live there.
 The books-only slice works end to end locally (Android app, local API, DynamoDB
 Local, dev identity stub) and has a CDK stack for the deployed path with
 Cognito Managed Login (Google/Apple federation) and Bearer-authenticated API
-calls. Hardcover metadata, club creation/invites, other media types, ratings,
-answers, questions, meetings, hide/skip, and voting UI are not implemented yet.
+calls. Signed-in users can create a club and pick from their clubs; the app
+opens the new or only club's library. Hardcover metadata, invites, other media
+types, ratings, answers, questions, meetings, hide/skip, and voting UI are not
+implemented yet.
