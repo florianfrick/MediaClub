@@ -55,11 +55,12 @@ import com.flo.mediaclub.domain.Vote
 
 /**
  * Club settings: members, custom questions, proposals, and the actions to
- * propose deleting a book, kicking a member, revoking a member's data, or
- * deleting the club. Voting and outcomes follow
- * `docs/decisions/0001-voting-lifecycle.md` and
- * `docs/decisions/0019-remaining-proposals-and-club-settings.md`; questions
- * follow `docs/decisions/0020-questions-and-answers.md`.
+ * propose deleting a book or question, kicking a member, revoking a member's
+ * data, or deleting the club. Voting and outcomes follow
+ * `docs/decisions/0001-voting-lifecycle.md`,
+ * `docs/decisions/0019-remaining-proposals-and-club-settings.md`, and
+ * `docs/decisions/0021-delete-question.md`; questions follow
+ * `docs/decisions/0020-questions-and-answers.md`.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -266,6 +267,13 @@ fun ClubSettingsScreen(
                         Text("Delete a book")
                     }
                     OutlinedButton(
+                        onClick = { pickerKind = ProposalKind.DELETE_QUESTION },
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Delete a question")
+                    }
+                    OutlinedButton(
                         onClick = { pickerKind = ProposalKind.KICK_MEMBER },
                         enabled = !busy,
                         modifier = Modifier.fillMaxWidth(),
@@ -304,6 +312,13 @@ fun ClubSettingsScreen(
                 emptyText = "There are no books in the club library."
                 options = repository.books.map { it.id to it.title }
             }
+            ProposalKind.DELETE_QUESTION -> {
+                title = "Choose a question to delete"
+                emptyText = "There are no custom questions to delete."
+                options = repository.questions
+                    .filter { !it.default }
+                    .map { it.id to it.prompt }
+            }
             ProposalKind.KICK_MEMBER -> {
                 title = "Choose a member to kick"
                 emptyText = "There are no other members."
@@ -333,6 +348,8 @@ fun ClubSettingsScreen(
                     when (kind) {
                         ProposalKind.DELETE_ITEM ->
                             repository.createProposal(kind, bookId = id, onResult = done)
+                        ProposalKind.DELETE_QUESTION ->
+                            repository.createProposal(kind, questionId = id, onResult = done)
                         else ->
                             repository.createProposal(kind, targetId = id, onResult = done)
                     }
@@ -730,7 +747,10 @@ private fun proposalTitle(
     ProposalKind.REVOKE_MEMBER_DATA ->
         "Revoke ${memberName(proposal.targetId.orEmpty())}'s data"
     ProposalKind.DELETE_CLUB -> "Delete this club"
-    ProposalKind.DELETE_QUESTION -> "Delete question"
+    ProposalKind.DELETE_QUESTION -> {
+        val prompt = repository.questions.firstOrNull { it.id == proposal.questionId }?.prompt
+        if (prompt != null) "Delete question \"$prompt\"" else "Delete question"
+    }
 }
 
 @Composable

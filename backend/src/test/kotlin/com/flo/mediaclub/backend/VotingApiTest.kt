@@ -7,6 +7,7 @@ import com.flo.mediaclub.domain.ProgressMethod
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -422,6 +423,139 @@ class VotingApiTest {
         )
     }
 
+    @Test
+    fun `delete question proposal needs active answerers and archives the question on unanimous yes`() {
+        val createdQuestion = decodeLibrary(
+            api.send(
+                ApiRequest(
+                    "POST",
+                    "/clubs/book-club/questions",
+                    headers("alex"),
+                    """{"prompt":"Keep this?","scope":"CLUB"}""",
+                ),
+            ),
+        ).questions.last()
+
+        // Alex and Maya answer it; Sam is active but does not answer it.
+        assertEquals(200, setAnswer("alex", "book-2", createdQuestion.id, "Yes").status)
+        assertEquals(
+            200,
+            api.send(ApiRequest("POST", "/clubs/book-club/books/book-2/complete", headers("maya"))).status,
+        )
+        assertEquals(200, setAnswer("maya", "book-2", createdQuestion.id, "Maybe").status)
+
+        val response = api.send(
+            createProposalRequest(
+                "alex",
+                """{"kind":"DELETE_QUESTION","questionId":"${createdQuestion.id}"}""",
+            ),
+        )
+        assertEquals(201, response.status)
+        val proposal = decodeProposals(response).proposals.single()
+        assertEquals("DELETE_QUESTION", proposal.kind)
+        assertEquals(createdQuestion.id, proposal.questionId)
+        assertNull(proposal.bookId)
+        assertNull(proposal.targetId)
+        assertEquals("PENDING", proposal.outcome)
+        assertEquals(listOf("alex", "maya"), proposal.eligibleVoterIds)
+        assertEquals("alex", proposal.createdBy)
+
+        assertEquals(400, api.send(createProposalRequest("alex", """{"kind":"DELETE_QUESTION"}""")).status)
+        assertEquals(400, api.send(createProposalRequest("alex", """{"kind":"DELETE_QUESTION","questionId":" "}""")).status)
+        assertEquals(400, api.send(createProposalRequest("alex", """{"kind":"DELETE_QUESTION","questionId":"default-one-word-review"}""")).status)
+        assertEquals(400, api.send(createProposalRequest("alex", """{"kind":"DELETE_QUESTION","questionId":"${createdQuestion.id}","bookId":"book-1"}""")).status)
+        assertEquals(400, api.send(createProposalRequest("alex", """{"kind":"DELETE_QUESTION","questionId":"${createdQuestion.id}","targetId":"maya"}""")).status)
+        assertEquals(404, api.send(createProposalRequest("alex", """{"kind":"DELETE_QUESTION","questionId":"question-missing"}""")).status)
+        assertEquals(400, api.send(createProposalRequest("alex", """{"kind":"DELETE_CLUB","questionId":"${createdQuestion.id}"}""")).status)
+        assertEquals(400, api.send(createProposalRequest("alex", """{"kind":"DELETE_ITEM","bookId":"book-1","questionId":"${createdQuestion.id}"}""")).status)
+        assertEquals(409, api.send(createProposalRequest("maya", """{"kind":"DELETE_QUESTION","questionId":"${createdQuestion.id}"}""")).status)
+
+        assertEquals(403, vote("sam", proposal.id, """"YES"""").status)
+        assertEquals(200, vote("alex", proposal.id, """"YES"""").status)
+        val approved = decodeProposals(vote("maya", proposal.id, """"YES"""")).proposals.single()
+        assertEquals("APPROVED", approved.outcome)
+
+        val library = decodeLibrary(api.send(ApiRequest("GET", "/clubs/book-club/library", headers("alex"))))
+        assertEquals(listOf("default-one-word-review"), library.questions.map { it.id })
+        val records = store.loadClub("book-club")!!
+        val archived = records.questions.first { it.id == createdQuestion.id }
+        assertNotNull(archived.archivedAt)
+        // Answers stay on the member-owned participation rows.
+        assertTrue(
+            records.participations.any {
+                it.memberId == "alex" && it.participation.answers[createdQuestion.id] == "Yes"
+            },
+        )
+        assertTrue(
+            records.participations.any {
+                it.memberId == "maya" && it.participation.answers[createdQuestion.id] == "Maybe"
+            },
+        )
+
+        // Archived questions cannot be edited, answered, or proposed for deletion again.
+        assertEquals(
+            404,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/book-club/questions/${createdQuestion.id}",
+                    headers("alex"),
+                    """{"prompt":"New"}""",
+                ),
+            ).status,
+        )
+        assertEquals(404, setAnswer("maya", "book-2", createdQuestion.id, "Again").status)
+        assertEquals(
+            404,
+            api.send(
+                createProposalRequest(
+                    "alex",
+                    """{"kind":"DELETE_QUESTION","questionId":"${createdQuestion.id}"}""",
+                ),
+            ).status,
+        )
+    }
+
+    @Test
+    fun `a question answerer who leaves is pruned and remaining yes votes approve deletion`() {
+        val createdQuestion = decodeLibrary(
+            api.send(
+                ApiRequest(
+                    "POST",
+                    "/clubs/book-club/questions",
+                    headers("alex"),
+                    """{"prompt":"Delete me?","scope":"CLUB"}""",
+                ),
+            ),
+        ).questions.last()
+        assertEquals(200, setAnswer("alex", "book-2", createdQuestion.id, "Yes").status)
+        assertEquals(
+            200,
+            api.send(ApiRequest("POST", "/clubs/book-club/books/book-2/complete", headers("maya"))).status,
+        )
+        assertEquals(200, setAnswer("maya", "book-2", createdQuestion.id, "No").status)
+
+        val proposal = decodeProposals(
+            api.send(
+                createProposalRequest(
+                    "alex",
+                    """{"kind":"DELETE_QUESTION","questionId":"${createdQuestion.id}"}""",
+                ),
+            ),
+        ).proposals.single()
+        assertEquals(listOf("alex", "maya"), proposal.eligibleVoterIds)
+        assertEquals(200, vote("alex", proposal.id, """"YES"""").status)
+
+        clock.now = start.plus(Duration.ofHours(1))
+        assertEquals(200, api.send(ApiRequest("POST", "/clubs/book-club/leave", headers("maya"))).status)
+        val after = decodeProposals(
+            api.send(ApiRequest("GET", "/clubs/book-club/proposals", headers("alex"))),
+        ).proposals.single()
+        assertEquals("APPROVED", after.outcome)
+        assertEquals(listOf("alex"), after.eligibleVoterIds)
+        assertNotNull(store.loadClub("book-club")!!.questions.first { it.id == createdQuestion.id }.archivedAt)
+    }
+
     private fun createProposal(userId: String, bookId: String): ApiResponse =
         api.send(createProposalRequest(userId, """{"kind":"DELETE_ITEM","bookId":"$bookId"}"""))
 
@@ -439,6 +573,20 @@ class VotingApiTest {
             "/clubs/book-club/proposals/$proposalId/vote",
             headers(userId),
             """{"vote":$voteJson$extra}""",
+        ),
+    )
+
+    private fun setAnswer(
+        userId: String,
+        bookId: String,
+        questionId: String,
+        answer: String,
+    ): ApiResponse = api.send(
+        ApiRequest(
+            "PUT",
+            "/clubs/book-club/books/$bookId/answers/$questionId",
+            headers(userId),
+            """{"answer":"$answer"}""",
         ),
     )
 

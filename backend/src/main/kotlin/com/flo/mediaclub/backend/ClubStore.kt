@@ -140,6 +140,14 @@ data class DeleteItemEffect(
     val rsvpKeys: List<Pair<String, String>>,
 ) : ProposalEffect
 
+/** Approval archives the question row; member answers stay on participation rows. */
+data class DeleteQuestionEffect(
+    val questionId: String,
+    val archivedAt: Instant,
+    /** False when the question was already archived; skips the conditional archive write. */
+    val archiveQuestion: Boolean,
+) : ProposalEffect
+
 /** Side effects applied atomically with an approved proposal. */
 sealed interface ProposalEffect
 

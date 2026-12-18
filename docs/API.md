@@ -324,9 +324,11 @@ Body: `{ "prompt": "..." }` only.
 - Only `prompt` is accepted; any other key (including `scope` or `bookId`) is
   `400`. Scope and bookId are immutable. Prompt is trimmed, 1–280 characters
   (`400` otherwise).
-- The built-in default question cannot be edited (`400`); an unknown or
-  archived question is `404`. Any `ACTIVE` member may edit (`403` otherwise);
-  records the caller's `lastWriteAt` and does not refresh item activity.
+- The built-in default question cannot be edited or deleted (`400`); an unknown
+  or archived question is `404`. Any `ACTIVE` member may edit (`403`
+  otherwise); records the caller's `lastWriteAt` and does not refresh item
+  activity. Deleting a stored question requires a `DELETE_QUESTION` proposal
+  (`docs/decisions/0021-delete-question.md`).
 - Returns `200` `LibraryResponse`. `401` missing identity; `404` unknown club;
   `409` concurrent change.
 
@@ -499,30 +501,35 @@ Returns `ProposalsResponse` for club members (including former members with a
 membership row, like the library). Pending proposals prune voters who left,
 were kicked, or have been inactive for more than 90 days; the outcome is
 recomputed and an approved effect for any kind is applied (`DELETE_ITEM`
-archive/cascade, `KICK_MEMBER`, `REVOKE_MEMBER_DATA`, or `DELETE_CLUB`; an
-approved `DELETE_CLUB` still returns the updated snapshot and later routes are
-`404`). `403` non-member; `404` unknown club.
+archive/cascade, `DELETE_QUESTION` archive, `KICK_MEMBER`,
+`REVOKE_MEMBER_DATA`, or `DELETE_CLUB`; an approved `DELETE_CLUB` still returns
+the updated snapshot and later routes are `404`). `403` non-member; `404`
+unknown club.
 
 ### POST /clubs/{clubId}/proposals
 
-Body: `{ "kind": "<kind>", "bookId": "<bookId>"?, "targetId": "<userId>"? }`
+Body: `{ "kind": "<kind>", "bookId": "<bookId>"?, "targetId": "<userId>"?, "questionId": "<questionId>"? }`
 
-- Supported kinds: `DELETE_ITEM` (requires `bookId`, rejects `targetId`),
-  `KICK_MEMBER` and `REVOKE_MEMBER_DATA` (require `targetId`, reject `bookId`),
-  and `DELETE_CLUB` (takes neither). Missing/unknown `kind`, unknown keys,
-  wrong or blank ids, `DELETE_QUESTION`, and self-kick are `400`; unknown book
-  or target member is `404`.
-- A pending proposal for the same action target (same book, same member, or any
-  pending `DELETE_CLUB`) is `409`. `KICK_MEMBER` requires an `ACTIVE` target
-  (`409` otherwise); `REVOKE_MEMBER_DATA` rejects a target whose access is
-  already revoked or whose data was deleted (`409`).
+- Supported kinds: `DELETE_ITEM` (requires `bookId`, rejects `targetId` and
+  `questionId`), `DELETE_QUESTION` (requires `questionId`, rejects `bookId` and
+  `targetId`), `KICK_MEMBER` and `REVOKE_MEMBER_DATA` (require `targetId`,
+  reject `bookId` and `questionId`), and `DELETE_CLUB` (takes none).
+  Missing/unknown `kind`, unknown keys, wrong or blank ids, deleting the
+  built-in default question, and self-kick are `400`; unknown book, target
+  member, or question is `404`; an archived question is `404`.
+- A pending proposal for the same action target (same book, same question, same
+  member, or any pending `DELETE_CLUB`) is `409`. `KICK_MEMBER` requires an
+  `ACTIVE` target (`409` otherwise); `REVOKE_MEMBER_DATA` rejects a target
+  whose access is already revoked or whose data was deleted (`409`).
 - Eligible voters for `DELETE_ITEM` are `ACTIVE` members with a write within
   90 days whose club-readable participation is tracked, completed, or rated.
-  Club-wide kinds use all active members, counting the creator as active. The
-  target is never eligible for a kick; for a data revocation an active
-  non-kicked target is eligible (their own yes is required) while an inactive
-  or former target is not. The eligible set is fixed at creation and never
-  grows; empty sets stay pending.
+  Eligible voters for `DELETE_QUESTION` are `ACTIVE` members with a write
+  within 90 days whose club-readable data includes a non-blank answer to that
+  question (answers live on participation rows). Club-wide kinds use all active
+  members, counting the creator as active. The target is never eligible for a
+  kick; for a data revocation an active non-kicked target is eligible (their
+  own yes is required) while an inactive or former target is not. The eligible
+  set is fixed at creation and never grows; empty sets stay pending.
 - Requires an `ACTIVE` membership (`403` otherwise) and records the caller's
   `lastWriteAt`. Returns `201` `ProposalsResponse`.
 
@@ -537,15 +544,19 @@ Body: `{ "vote": "YES" | "NO" | null }`
 - Inactive/left/kicked voters are pruned before the vote; if the remaining
   eligible voters have all said yes the proposal is approved and its effect is
   applied in the same transaction: `DELETE_ITEM` archives the book and removes
-  its linked stored meetings/RSVPs; `KICK_MEMBER` marks the target `KICKED`;
+  its linked stored meetings/RSVPs; `DELETE_QUESTION` archives the question
+  row (it leaves `LibraryResponse.questions`, cannot be edited or answered, and
+  its answers stay on member-owned participation rows); `KICK_MEMBER` marks the
+  target `KICKED`;
   `REVOKE_MEMBER_DATA` sets `clubDataHiddenAt` and archives items with no other
   club-readable participant; `DELETE_CLUB` hard-deletes club-owned rows while
   keeping member-owned rows, memberships, and the shared catalogue (the club
   `META` row is deleted in the transaction and the remaining club-owned rows
   are cleaned up best-effort). See
-  `docs/decisions/0019-remaining-proposals-and-club-settings.md`. Records the
-  caller's `lastWriteAt`. Returns `200` `ProposalsResponse` (an approved
-  `DELETE_CLUB` still returns the updated snapshot).
+  `docs/decisions/0019-remaining-proposals-and-club-settings.md` and
+  `docs/decisions/0021-delete-question.md`. Records the caller's `lastWriteAt`.
+  Returns `200` `ProposalsResponse` (an approved `DELETE_CLUB` still returns the
+  updated snapshot).
 
 ### POST /clubs/{clubId}/proposals/{proposalId}/cancel
 

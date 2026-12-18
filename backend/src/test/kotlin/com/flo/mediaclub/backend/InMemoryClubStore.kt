@@ -647,7 +647,19 @@ class InMemoryClubStore : ClubStore {
                     updated.membership
                 effect.archivedItems.forEach { applyDeleteItemEffect(clubId, it) }
             }
+            is DeleteQuestionEffect -> applyDeleteQuestionEffect(clubId, effect)
             is DeleteClubEffect -> Unit
+        }
+    }
+
+    private fun applyDeleteQuestionEffect(clubId: String, effect: DeleteQuestionEffect) {
+        if (!effect.archiveQuestion) return
+        val clubQuestions = questions[clubId]
+            ?: throw ProposalConflictException("Club $clubId not found")
+        val question = clubQuestions[effect.questionId]
+            ?: throw ProposalConflictException("Question ${effect.questionId} not found")
+        if (question.archivedAt == null) {
+            clubQuestions[effect.questionId] = question.copy(archivedAt = effect.archivedAt)
         }
     }
 

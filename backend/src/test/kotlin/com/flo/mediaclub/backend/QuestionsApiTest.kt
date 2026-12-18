@@ -286,21 +286,21 @@ class QuestionsApiTest {
         // Club questions work on any completed book; ITEM questions only on their book.
         val clubQuestion = decodeLibrary(
             createQuestion("alex", """{"prompt":"Club question","scope":"CLUB"}"""),
-        ).questions.last()
+        ).questions.first { it.prompt == "Club question" }
         assertEquals(
             200,
             setAnswer("alex", "book-2", clubQuestion.id, """{"answer":"Club answer"}""").status,
         )
         val itemQuestion = decodeLibrary(
             createQuestion("alex", """{"prompt":"Book 2 question","scope":"ITEM","bookId":"book-2"}"""),
-        ).questions.last()
+        ).questions.first { it.prompt == "Book 2 question" }
         assertEquals(
             200,
             setAnswer("alex", "book-2", itemQuestion.id, """{"answer":"Book 2 answer"}""").status,
         )
         val otherBookItem = decodeLibrary(
             createQuestion("alex", """{"prompt":"Book 1 question","scope":"ITEM","bookId":"book-1"}"""),
-        ).questions.last()
+        ).questions.first { it.prompt == "Book 1 question" }
         assertEquals(
             400,
             setAnswer("alex", "book-2", otherBookItem.id, """{"answer":"Wrong book"}""").status,
@@ -482,16 +482,34 @@ class QuestionsApiTest {
     }
 
     @Test
-    fun `delete question proposals remain rejected`() {
-        val response = api.send(
-            ApiRequest(
-                "POST",
-                "/clubs/book-club/proposals",
-                headers("alex"),
-                """{"kind":"DELETE_QUESTION"}""",
-            ),
+    fun `delete question proposals validate the question id and default question`() {
+        val created = decodeLibrary(
+            createQuestion("alex", """{"prompt":"Custom","scope":"CLUB"}"""),
+        ).questions.last()
+        val createProposal: (String) -> ApiResponse = { body ->
+            api.send(
+                ApiRequest(
+                    "POST",
+                    "/clubs/book-club/proposals",
+                    headers("alex"),
+                    body,
+                ),
+            )
+        }
+        assertEquals(400, createProposal("""{"kind":"DELETE_QUESTION"}""").status)
+        assertEquals(400, createProposal("""{"kind":"DELETE_QUESTION","questionId":" "}""").status)
+        assertEquals(
+            400,
+            createProposal("""{"kind":"DELETE_QUESTION","questionId":"default-one-word-review"}""").status,
         )
-        assertEquals(400, response.status)
+        assertEquals(
+            404,
+            createProposal("""{"kind":"DELETE_QUESTION","questionId":"question-missing"}""").status,
+        )
+        assertEquals(
+            201,
+            createProposal("""{"kind":"DELETE_QUESTION","questionId":"${created.id}"}""").status,
+        )
     }
 
     private fun createQuestion(userId: String, body: String): ApiResponse = api.send(

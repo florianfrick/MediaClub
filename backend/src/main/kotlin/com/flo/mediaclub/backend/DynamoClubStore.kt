@@ -260,6 +260,7 @@ class DynamoClubStore(
                 votes = votes,
                 targetId = item.string("targetId")?.takeIf { it.isNotBlank() },
                 bookId = item.string("bookId")?.takeIf { it.isNotBlank() },
+                questionId = item.string("questionId")?.takeIf { it.isNotBlank() },
                 cancelledBy = item.string("cancelledBy")?.takeIf { it.isNotBlank() },
             )
         } catch (e: IllegalArgumentException) {
@@ -954,6 +955,7 @@ class DynamoClubStore(
         private val proposalPuts = linkedMapOf<String, TransactWriteItem>()
         private val deletes = linkedMapOf<String, Map<String, AttributeValue>>()
         private val archiveBooks = linkedSetOf<String>()
+        private val archiveQuestions = linkedSetOf<String>()
         private var deleteClub = false
 
         val deletesClub: Boolean
@@ -1019,6 +1021,9 @@ class DynamoClubStore(
                         spec.setClubDataHiddenAt(effect.revokedAt)
                         effect.archivedItems.forEach { addDeleteItem(it) }
                     }
+                    is DeleteQuestionEffect -> if (effect.archiveQuestion) {
+                        archiveQuestions += effect.questionId
+                    }
                     is DeleteClubEffect -> deleteClub = true
                 }
             }
@@ -1040,6 +1045,16 @@ class DynamoClubStore(
                     val archiveUpdate = Update.builder()
                         .tableName(tableName)
                         .key(key(clubPk, "BOOK#$bookId"))
+                        .updateExpression("SET archivedAt = :archivedAt")
+                        .conditionExpression("attribute_exists(PK) AND attribute_not_exists(archivedAt)")
+                        .expressionAttributeValues(mapOf(":archivedAt" to s(now.toString())))
+                        .build()
+                    writes += TransactWriteItem.builder().update(archiveUpdate).build()
+                }
+                archiveQuestions.forEach { questionId ->
+                    val archiveUpdate = Update.builder()
+                        .tableName(tableName)
+                        .key(key(clubPk, "QUESTION#$questionId"))
                         .updateExpression("SET archivedAt = :archivedAt")
                         .conditionExpression("attribute_exists(PK) AND attribute_not_exists(archivedAt)")
                         .expressionAttributeValues(mapOf(":archivedAt" to s(now.toString())))
@@ -1799,6 +1814,7 @@ class DynamoClubStore(
         put("kind", s(proposal.kind.name))
         proposal.targetId?.let { put("targetId", s(it)) }
         proposal.bookId?.let { put("bookId", s(it)) }
+        proposal.questionId?.let { put("questionId", s(it)) }
         put(
             "eligibleVoterIds",
             AttributeValue.builder().l(proposal.eligibleVoterIds.sorted().map { s(it) }).build(),

@@ -229,6 +229,7 @@ data class ProposalDto(
     val id: String,
     val kind: String,
     val bookId: String? = null,
+    val questionId: String? = null,
     val targetId: String? = null,
     val outcome: String,
     val eligibleVoterIds: List<String>,
@@ -252,6 +253,7 @@ data class CreateProposalRequest(
     val kind: String? = null,
     val bookId: String? = null,
     val targetId: String? = null,
+    val questionId: String? = null,
 )
 
 @Serializable

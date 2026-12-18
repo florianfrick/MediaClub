@@ -647,6 +647,7 @@ class InMemoryClubRepository(
         kind: ProposalKind,
         bookId: String?,
         targetId: String?,
+        questionId: String?,
         onResult: (Result<Unit>) -> Unit,
     ) {
         val activeIds = members.map { it.id }.toSet()
@@ -685,12 +686,33 @@ class InMemoryClubRepository(
             }
             ProposalKind.DELETE_CLUB -> activeIds
             ProposalKind.DELETE_QUESTION -> {
-                onResult(
-                    Result.failure(
-                        IllegalArgumentException("DELETE_QUESTION proposals are not supported yet"),
-                    ),
-                )
-                return
+                if (questionId == null) {
+                    onResult(Result.failure(IllegalArgumentException("questionId is required")))
+                    return
+                }
+                if (questionId == Questions.DEFAULT_QUESTION_ID) {
+                    onResult(
+                        Result.failure(
+                            IllegalArgumentException("The default question cannot be deleted"),
+                        ),
+                    )
+                    return
+                }
+                val question = storedQuestions.firstOrNull {
+                    it.id == questionId && it.archivedAt == null && !it.default
+                }
+                if (question == null) {
+                    onResult(Result.failure(IllegalArgumentException("Question not found")))
+                    return
+                }
+                val answered = books
+                    .flatMap { it.participation.entries }
+                    .filter { (_, participation) ->
+                        participation.answers[questionId]?.isNotBlank() == true
+                    }
+                    .map { it.key }
+                    .toSet()
+                answered intersect activeIds
             }
         }
         val duplicate = storedProposals.any { record ->
@@ -698,10 +720,10 @@ class InMemoryClubRepository(
                 record.proposal.kind == kind &&
                 when (kind) {
                     ProposalKind.DELETE_ITEM -> record.proposal.bookId == bookId
+                    ProposalKind.DELETE_QUESTION -> record.proposal.questionId == questionId
                     ProposalKind.KICK_MEMBER, ProposalKind.REVOKE_MEMBER_DATA ->
                         record.proposal.targetId == targetId
                     ProposalKind.DELETE_CLUB -> true
-                    ProposalKind.DELETE_QUESTION -> false
                 }
         }
         if (duplicate) {
@@ -715,6 +737,7 @@ class InMemoryClubRepository(
             targetId = if (kind == ProposalKind.KICK_MEMBER || kind == ProposalKind.REVOKE_MEMBER_DATA) targetId else null,
             targetIsActive = kind == ProposalKind.REVOKE_MEMBER_DATA,
             bookId = if (kind == ProposalKind.DELETE_ITEM) bookId else null,
+            questionId = if (kind == ProposalKind.DELETE_QUESTION) questionId else null,
         )
         storedProposals = storedProposals + StoredProposal(
             id = "proposal-${UUID.randomUUID()}",
@@ -822,7 +845,16 @@ class InMemoryClubRepository(
                 storedQuestions = emptyList()
                 clubDeleted = true
             }
-            ProposalKind.DELETE_QUESTION -> Unit
+            ProposalKind.DELETE_QUESTION -> {
+                val questionId = proposal.questionId ?: return
+                storedQuestions = storedQuestions.map { question ->
+                    if (question.id == questionId && question.archivedAt == null) {
+                        question.copy(archivedAt = Instant.now())
+                    } else {
+                        question
+                    }
+                }
+            }
         }
     }
 
@@ -837,6 +869,7 @@ class InMemoryClubRepository(
             id = id,
             kind = proposal.kind,
             bookId = proposal.bookId,
+            questionId = proposal.questionId,
             targetId = proposal.targetId,
             outcome = proposal.outcome,
             eligibleVoterIds = proposal.eligibleVoterIds.sorted(),

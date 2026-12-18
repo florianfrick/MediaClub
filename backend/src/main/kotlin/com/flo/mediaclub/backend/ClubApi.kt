@@ -1337,8 +1337,7 @@ class ClubApi(
             ProposalKind.KICK_MEMBER.name -> ProposalKind.KICK_MEMBER
             ProposalKind.REVOKE_MEMBER_DATA.name -> ProposalKind.REVOKE_MEMBER_DATA
             ProposalKind.DELETE_CLUB.name -> ProposalKind.DELETE_CLUB
-            ProposalKind.DELETE_QUESTION.name ->
-                return error(400, "DELETE_QUESTION proposals are not supported yet")
+            ProposalKind.DELETE_QUESTION.name -> ProposalKind.DELETE_QUESTION
             else -> return error(400, "Unsupported proposal kind")
         }
         if (payload.bookId != null && payload.bookId.trim().isEmpty()) {
@@ -1347,14 +1346,21 @@ class ClubApi(
         if (payload.targetId != null && payload.targetId.trim().isEmpty()) {
             return error(400, "targetId must not be blank")
         }
+        if (payload.questionId != null && payload.questionId.trim().isEmpty()) {
+            return error(400, "questionId must not be blank")
+        }
         val bookId = payload.bookId?.trim()?.takeIf { it.isNotEmpty() }
         val targetId = payload.targetId?.trim()?.takeIf { it.isNotEmpty() }
+        val questionId = payload.questionId?.trim()?.takeIf { it.isNotEmpty() }
         val now = Instant.now(clock)
 
         val proposal = when (kind) {
             ProposalKind.DELETE_ITEM -> {
                 if (payload.targetId != null) {
                     return error(400, "DELETE_ITEM does not take a targetId")
+                }
+                if (payload.questionId != null) {
+                    return error(400, "DELETE_ITEM does not take a questionId")
                 }
                 val itemId = bookId ?: return error(400, "bookId is required")
                 if (records.books.none { it.id == itemId }) return error(404, "Book not found")
@@ -1375,6 +1381,9 @@ class ClubApi(
             ProposalKind.KICK_MEMBER -> {
                 if (payload.bookId != null) {
                     return error(400, "KICK_MEMBER does not take a bookId")
+                }
+                if (payload.questionId != null) {
+                    return error(400, "KICK_MEMBER does not take a questionId")
                 }
                 val memberId = targetId ?: return error(400, "targetId is required")
                 val target = records.members.firstOrNull { it.id == memberId }
@@ -1402,6 +1411,9 @@ class ClubApi(
             ProposalKind.REVOKE_MEMBER_DATA -> {
                 if (payload.bookId != null) {
                     return error(400, "REVOKE_MEMBER_DATA does not take a bookId")
+                }
+                if (payload.questionId != null) {
+                    return error(400, "REVOKE_MEMBER_DATA does not take a questionId")
                 }
                 val memberId = targetId ?: return error(400, "targetId is required")
                 val target = records.members.firstOrNull { it.id == memberId }
@@ -1435,6 +1447,9 @@ class ClubApi(
                 if (payload.targetId != null) {
                     return error(400, "DELETE_CLUB does not take a targetId")
                 }
+                if (payload.questionId != null) {
+                    return error(400, "DELETE_CLUB does not take a questionId")
+                }
                 val duplicate = records.proposals.any { record ->
                     record.proposal.kind == ProposalKind.DELETE_CLUB &&
                         record.proposal.outcome == Outcome.PENDING
@@ -1447,7 +1462,42 @@ class ClubApi(
                     relevantMemberIds = activeVoterIds(records, now, includeMemberId = userId),
                 )
             }
-            ProposalKind.DELETE_QUESTION -> return error(400, "DELETE_QUESTION proposals are not supported yet")
+            ProposalKind.DELETE_QUESTION -> {
+                if (payload.bookId != null) {
+                    return error(400, "DELETE_QUESTION does not take a bookId")
+                }
+                if (payload.targetId != null) {
+                    return error(400, "DELETE_QUESTION does not take a targetId")
+                }
+                val id = questionId ?: return error(400, "questionId is required")
+                if (id == Questions.DEFAULT_QUESTION_ID) {
+                    return error(400, "The default question cannot be deleted")
+                }
+                val question = records.questions.firstOrNull {
+                    it.id == id && it.archivedAt == null
+                } ?: return error(404, "Question not found")
+                if (question.default) {
+                    return error(400, "The default question cannot be deleted")
+                }
+                val duplicate = records.proposals.any { record ->
+                    record.proposal.kind == ProposalKind.DELETE_QUESTION &&
+                        record.proposal.questionId == id &&
+                        record.proposal.outcome == Outcome.PENDING
+                }
+                if (duplicate) {
+                    return error(409, "A deletion proposal for this question is already pending")
+                }
+                Proposal.create(
+                    kind = kind,
+                    relevantMemberIds = questionEligibleVoterIds(
+                        records,
+                        id,
+                        now,
+                        includeMemberId = userId,
+                    ),
+                    questionId = id,
+                )
+            }
         }
 
         val record = ProposalRecord(
@@ -1681,6 +1731,33 @@ class ClubApi(
         )
     }
 
+    private fun questionEligibleVoterIds(
+        records: ClubRecords,
+        questionId: String,
+        now: Instant,
+        includeMemberId: String? = null,
+    ): Set<String> {
+        val answeredMemberIds = records.participations
+            .filter { it.participation.answers[questionId]?.isNotBlank() == true }
+            .map { it.memberId }
+            .toSet()
+        val members = records.members.map { member ->
+            val membership = if (member.id == includeMemberId &&
+                member.membership.status == MembershipStatus.ACTIVE
+            ) {
+                member.membership.copy(lastWriteAt = now)
+            } else {
+                member.membership
+            }
+            member.id to membership
+        }
+        return VotingRules.questionEligibleVoterIds(
+            members = members,
+            answeredMemberIds = answeredMemberIds,
+            now = now,
+        )
+    }
+
     private fun effectsForApproved(
         records: ClubRecords,
         proposal: Proposal,
@@ -1709,7 +1786,18 @@ class ClubApi(
             )
         }
         ProposalKind.DELETE_CLUB -> listOf(DeleteClubEffect(records.club.id))
-        ProposalKind.DELETE_QUESTION -> emptyList()
+        ProposalKind.DELETE_QUESTION -> {
+            val questionId = proposal.questionId!!
+            listOf(
+                DeleteQuestionEffect(
+                    questionId = questionId,
+                    archivedAt = now,
+                    archiveQuestion = records.questions.any {
+                        it.id == questionId && it.archivedAt == null
+                    },
+                ),
+            )
+        }
     }
 
     private fun deleteItemEffect(
@@ -1743,6 +1831,7 @@ class ClubApi(
                     id = record.id,
                     kind = proposal.kind.name,
                     bookId = proposal.bookId,
+                    questionId = proposal.questionId,
                     targetId = proposal.targetId,
                     outcome = proposal.outcome.name,
                     eligibleVoterIds = proposal.eligibleVoterIds.sorted(),

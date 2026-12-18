@@ -2,6 +2,7 @@ package com.flo.mediaclub.domain
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -508,5 +509,60 @@ class VotingTest {
         )
 
         assertEquals(listOf("book-only-maya", "book-with-hidden"), archived)
+    }
+
+    @Test
+    fun `a delete question proposal carries its question id`() {
+        val proposal = Proposal.create(
+            ProposalKind.DELETE_QUESTION,
+            setOf("ana", "ben"),
+            questionId = "question-1",
+        )
+
+        assertEquals("question-1", proposal.questionId)
+        assertNull(proposal.bookId)
+        assertEquals(Outcome.PENDING, proposal.outcome)
+    }
+
+    @Test
+    fun `a delete question proposal requires a question id`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            Proposal.create(ProposalKind.DELETE_QUESTION, setOf("ana"))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Proposal.create(ProposalKind.DELETE_QUESTION, setOf("ana"), questionId = " ")
+        }
+    }
+
+    @Test
+    fun `a non-question proposal rejects a question id`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            Proposal.create(
+                ProposalKind.DELETE_CLUB,
+                setOf("ana"),
+                questionId = "question-1",
+            )
+        }
+    }
+
+    @Test
+    fun `question eligible voters are active answerers the club can read`() {
+        val now = Instant.parse("2026-03-01T18:00:00Z")
+        val active = Membership(lastWriteAt = now.minus(Duration.ofDays(1)))
+        val members = listOf(
+            "ana" to active,
+            "ben" to active,
+            "cleo" to Membership(
+                status = MembershipStatus.LEFT,
+                lastWriteAt = now.minus(Duration.ofDays(1)),
+            ),
+            "dave" to Membership(lastWriteAt = now.minus(Duration.ofDays(100))),
+            "eve" to active.copy(clubDataHiddenAt = now.minus(Duration.ofDays(2))),
+        )
+        val answered = setOf("ana", "cleo", "dave", "eve")
+
+        val eligible = VotingRules.questionEligibleVoterIds(members, answered, now)
+
+        assertEquals(setOf("ana"), eligible)
     }
 }

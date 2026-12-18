@@ -104,13 +104,15 @@ data class ClubSeries(
 
 /**
  * A destructive club action waiting for a unanimous vote (or already decided).
- * [bookId] is set for `DELETE_ITEM`; [targetId] is the member for
- * `KICK_MEMBER` and `REVOKE_MEMBER_DATA`. [votes] maps member id to YES/NO.
+ * [bookId] is set for `DELETE_ITEM`; [questionId] is set for `DELETE_QUESTION`;
+ * [targetId] is the member for `KICK_MEMBER` and `REVOKE_MEMBER_DATA`. [votes]
+ * maps member id to YES/NO.
  */
 data class ClubProposal(
     val id: String,
     val kind: ProposalKind,
     val bookId: String? = null,
+    val questionId: String? = null,
     val targetId: String? = null,
     val outcome: Outcome = Outcome.PENDING,
     val eligibleVoterIds: List<String> = emptyList(),

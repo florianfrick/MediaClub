@@ -237,15 +237,15 @@ configure weekly recurring meeting series with picker rotation (set/change
 order, exclude members, RSVP no advances the rotation and defers members,
 reschedule future occurrences on series edits), prune stored meetings
 older than a 7-day grace period, and vote on club proposals from club
-settings (delete a book, kick a member, revoke a member's data, delete the
-club; unanimous yes, change/withdraw a vote, cancel as a blocking voter, see
-outcomes and who cancelled), and manage custom questions in club settings
-(club-wide or book-specific questions, edit prompts, built-in "Give a one word
-review" default first) with optional, editable, clearable answers on completed
-books (shown with ratings, editable from item detail, saved in the completion
-dialog, and flagged with a dot when a completed book has unanswered questions;
-answers refresh the book's activity window). Not yet implemented: movies/shows,
-question deletion (`DELETE_QUESTION` proposals are still rejected) and
-media-type question scope, goal-date-specific meeting UI, public club views.
+settings (delete a book, delete a question, kick a member, revoke a member's
+data, delete the club; unanimous yes, change/withdraw a vote, cancel as a
+blocking voter, see outcomes and who cancelled), and manage custom questions
+in club settings (club-wide or book-specific questions, edit prompts, built-in
+"Give a one word review" default first) with optional, editable, clearable
+answers on completed books (shown with ratings, editable from item detail,
+saved in the completion dialog, and flagged with a dot when a completed book
+has unanswered questions; answers refresh the book's activity window). Not yet
+implemented: movies/shows, media-type question scope, goal-date-specific
+meeting UI, public club views.
 
 Read [AGENTS.md](AGENTS.md) before touching code.

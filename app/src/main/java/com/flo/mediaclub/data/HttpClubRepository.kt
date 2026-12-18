@@ -552,6 +552,7 @@ class HttpClubRepository(
         kind: ProposalKind,
         bookId: String?,
         targetId: String?,
+        questionId: String?,
         onResult: (Result<Unit>) -> Unit,
     ) {
         scope.launch {
@@ -561,6 +562,7 @@ class HttpClubRepository(
                     .apply {
                         bookId?.let { put("bookId", it) }
                         targetId?.let { put("targetId", it) }
+                        questionId?.let { put("questionId", it) }
                     }
                     .toString()
                 applyProposals(parseProposals(api.request("POST", "/clubs/$clubId/proposals", body)))
@@ -615,6 +617,13 @@ class HttpClubRepository(
         members = snapshot.members
         currentMemberId = snapshot.currentMemberId
         proposals = snapshot.proposals
+        val deletedQuestionIds = snapshot.proposals
+            .filter { it.kind == ProposalKind.DELETE_QUESTION && it.outcome == Outcome.APPROVED }
+            .mapNotNull { it.questionId }
+            .toSet()
+        if (deletedQuestionIds.isNotEmpty()) {
+            questions = questions.filterNot { it.id in deletedQuestionIds }
+        }
         if (snapshot.proposals.any {
                 it.kind == ProposalKind.DELETE_CLUB && it.outcome == Outcome.APPROVED
             }
@@ -649,6 +658,7 @@ class HttpClubRepository(
                 id = item.getString("id"),
                 kind = kind,
                 bookId = item.optNullableString("bookId"),
+                questionId = item.optNullableString("questionId"),
                 targetId = item.optNullableString("targetId"),
                 outcome = Outcome.valueOf(item.getString("outcome")),
                 eligibleVoterIds = item.optJSONArray("eligibleVoterIds").toStringList(),

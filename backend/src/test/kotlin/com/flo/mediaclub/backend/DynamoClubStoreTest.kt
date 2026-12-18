@@ -643,6 +643,85 @@ class DynamoClubStoreTest {
     }
 
     @Test
+    fun `delete question proposal round trips and archives the question row`() {
+        val fake = FakeDynamoClient()
+        fake.putRaw(clubRow("test"))
+        fake.putRaw(memberRow("test", "alex"))
+        fake.putRaw(
+            mapOf(
+                "PK" to s("CLUB#test"),
+                "SK" to s("QUESTION#question-1"),
+                "entity" to s("QUESTION"),
+                "questionId" to s("question-1"),
+                "prompt" to s("Keep this?"),
+                "scope" to s("CLUB"),
+                "createdBy" to s("alex"),
+                "createdAt" to s(start.toString()),
+                "updatedAt" to s(start.toString()),
+                "default" to AttributeValue.builder().bool(false).build(),
+            ),
+        )
+        val store = DynamoClubStore(fake.client, tableName)
+        val now = start.plusSeconds(120)
+        val proposal = Proposal.create(
+            ProposalKind.DELETE_QUESTION,
+            setOf("alex"),
+            questionId = "question-1",
+        )
+        val record = ProposalRecord(
+            id = "proposal-q",
+            proposal = proposal,
+            createdBy = "alex",
+            createdAt = now,
+            updatedAt = now,
+            version = 1,
+        )
+
+        store.createProposal("test", record, "alex", now)
+        val row = fake.items["CLUB#test|PROPOSAL#proposal-q"]!!
+        assertEquals("DELETE_QUESTION", row["kind"]?.s())
+        assertEquals("question-1", row["questionId"]?.s())
+        val loaded = store.loadClub("test")!!
+        assertEquals("question-1", loaded.proposals.single().proposal.questionId)
+
+        val approved = proposal.castVote("alex", Vote.YES)
+        store.updateProposals(
+            "test",
+            listOf(
+                ProposalUpdate(
+                    proposal = record.copy(
+                        proposal = approved,
+                        updatedAt = now.plusSeconds(60),
+                        version = 2,
+                    ),
+                    expectedVersion = 1,
+                    voteChanges = listOf(VoteChange("alex", Vote.YES)),
+                    effects = listOf(
+                        DeleteQuestionEffect(
+                            questionId = "question-1",
+                            archivedAt = now.plusSeconds(60),
+                            archiveQuestion = true,
+                        ),
+                    ),
+                ),
+            ),
+            memberId = "alex",
+            now = now.plusSeconds(60),
+        )
+
+        assertEquals(
+            now.plusSeconds(60).toString(),
+            fake.items["CLUB#test|QUESTION#question-1"]!!["archivedAt"]?.s(),
+        )
+        val after = store.loadClub("test")!!
+        assertEquals(Outcome.APPROVED, after.proposals.single().proposal.outcome)
+        assertEquals(
+            now.plusSeconds(60),
+            after.questions.first { it.id == "question-1" }.archivedAt,
+        )
+    }
+
+    @Test
     fun `updateProposals applies kick and revoke effects and delete club keeps member-owned rows`() {
         val fake = FakeDynamoClient()
         fake.putRaw(clubRow("test"))

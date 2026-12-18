@@ -42,6 +42,8 @@ data class Proposal(
     val targetId: String? = null,
     /** The item a DELETE_ITEM proposal is about; null for other kinds. */
     val bookId: String? = null,
+    /** The question a DELETE_QUESTION proposal is about; null for other kinds. */
+    val questionId: String? = null,
     /** The member who cancelled the vote, once it has been rejected. */
     val cancelledBy: String? = null,
 ) {
@@ -53,6 +55,12 @@ data class Proposal(
             "$kind ${if (kind == ProposalKind.DELETE_ITEM) "requires a book id" else "does not take a book id"}"
         }
         require(bookId == null || bookId.isNotBlank()) { "bookId must not be blank" }
+        require((kind == ProposalKind.DELETE_QUESTION) == (questionId != null)) {
+            "$kind ${if (kind == ProposalKind.DELETE_QUESTION) "requires a question id" else "does not take a question id"}"
+        }
+        require(questionId == null || questionId.isNotBlank()) {
+            "questionId must not be blank"
+        }
         val ineligible = votes.keys - eligibleVoterIds
         require(ineligible.isEmpty()) {
             "votes from members who cannot vote: $ineligible"
@@ -165,6 +173,7 @@ data class Proposal(
             targetId: String? = null,
             targetIsActive: Boolean = false,
             bookId: String? = null,
+            questionId: String? = null,
         ): Proposal {
             val eligible = when {
                 kind == ProposalKind.KICK_MEMBER && targetId != null ->
@@ -181,6 +190,7 @@ data class Proposal(
                 eligibleVoterIds = eligible,
                 targetId = targetId,
                 bookId = bookId,
+                questionId = questionId,
             )
         }
     }
@@ -225,6 +235,24 @@ object VotingRules {
             isActive(membership, now) &&
                 Access.clubCanRead(membership, ItemShare()) &&
                 isRelevantParticipation(participationByMember[memberId])
+        }
+        .map { it.first }
+        .toSet()
+
+    /**
+     * Computes the eligible voters for a question proposal: active members who
+     * also answered the question and whose data the club can still read.
+     * Answers the club's access was revoked from do not make a member eligible.
+     */
+    fun questionEligibleVoterIds(
+        members: List<Pair<String, Membership>>,
+        answeredMemberIds: Set<String>,
+        now: Instant,
+    ): Set<String> = members
+        .filter { (memberId, membership) ->
+            isActive(membership, now) &&
+                Access.clubCanRead(membership, ItemShare()) &&
+                memberId in answeredMemberIds
         }
         .map { it.first }
         .toSet()

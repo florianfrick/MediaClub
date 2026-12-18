@@ -326,6 +326,51 @@ class InMemoryClubRepositoryTest {
     }
 
     @Test
+    fun `delete question proposal archives the question after answerers approve`() {
+        val repository = InMemoryClubRepository.seeded(Instant.now())
+        repository.createQuestion("What stayed with you?", QuestionScope.CLUB) {
+            assertTrue(it.isSuccess)
+        }
+        val question = repository.questions.first { it.prompt == "What stayed with you?" }
+
+        var missing: Throwable? = null
+        repository.createProposal(ProposalKind.DELETE_QUESTION) { missing = it.exceptionOrNull() }
+        assertNotNull(missing)
+        var defaultFailure: Throwable? = null
+        repository.createProposal(
+            ProposalKind.DELETE_QUESTION,
+            questionId = Questions.DEFAULT_QUESTION_ID,
+        ) {
+            defaultFailure = it.exceptionOrNull()
+        }
+        assertNotNull(defaultFailure)
+        var unknown: Throwable? = null
+        repository.createProposal(ProposalKind.DELETE_QUESTION, questionId = "question-missing") {
+            unknown = it.exceptionOrNull()
+        }
+        assertNotNull(unknown)
+
+        // Only Alex answered, so only Alex is eligible; Maya is active but did not answer.
+        repository.setAnswer("book-2", question.id, "The statues")
+        repository.createProposal(ProposalKind.DELETE_QUESTION, questionId = question.id) {
+            assertTrue(it.isSuccess)
+        }
+        val proposal = repository.proposals.single()
+        assertEquals(question.id, proposal.questionId)
+        assertEquals(listOf("alex"), proposal.eligibleVoterIds)
+
+        var duplicate: Throwable? = null
+        repository.createProposal(ProposalKind.DELETE_QUESTION, questionId = question.id) {
+            duplicate = it.exceptionOrNull()
+        }
+        assertNotNull(duplicate)
+
+        repository.setVote(proposal.id, Vote.YES) { assertTrue(it.isSuccess) }
+        assertEquals(Outcome.APPROVED, repository.proposals.single().outcome)
+        assertEquals(listOf(Questions.DEFAULT_QUESTION_ID), repository.questions.map { it.id })
+    }
+
+    @Test
     fun `a voter can withdraw or change a vote and a blocking voter can cancel`() {
         val repository = InMemoryClubRepository.seeded(Instant.now())
         repository.createProposal(ProposalKind.DELETE_ITEM, bookId = "book-1") {

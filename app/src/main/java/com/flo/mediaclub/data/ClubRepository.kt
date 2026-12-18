@@ -149,13 +149,15 @@ interface ClubRepository {
     fun loadProposals()
 
     /**
-     * Creates a proposal: [bookId] for `DELETE_ITEM`, [targetId] for
-     * `KICK_MEMBER` / `REVOKE_MEMBER_DATA`, neither for `DELETE_CLUB`.
+     * Creates a proposal: [bookId] for `DELETE_ITEM`, [questionId] for
+     * `DELETE_QUESTION`, [targetId] for `KICK_MEMBER` / `REVOKE_MEMBER_DATA`,
+     * none for `DELETE_CLUB`.
      */
     fun createProposal(
         kind: ProposalKind,
         bookId: String? = null,
         targetId: String? = null,
+        questionId: String? = null,
         onResult: (Result<Unit>) -> Unit,
     )
 
