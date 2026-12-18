@@ -6,7 +6,10 @@ import com.flo.mediaclub.domain.MeetingStatus
 import com.flo.mediaclub.domain.OngoingView
 import com.flo.mediaclub.domain.Outcome
 import com.flo.mediaclub.domain.Participation
+import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProposalKind
+import com.flo.mediaclub.domain.QuestionScope
+import com.flo.mediaclub.domain.Questions
 import com.flo.mediaclub.domain.Rating
 import com.flo.mediaclub.domain.Rsvp
 import com.flo.mediaclub.domain.Vote
@@ -412,6 +415,219 @@ class InMemoryClubRepositoryTest {
     }
 
     @Test
+    fun `questions include default first and adding or editing does not refresh activity`() {
+        val now = Instant.now()
+        val repository = InMemoryClubRepository.seeded(now)
+        val initial = repository.questions
+        assertEquals(Questions.DEFAULT_QUESTION_ID, initial.first().id)
+        assertTrue(initial.first().default)
+        assertEquals(QuestionScope.CLUB, initial.first().scope)
+        assertEquals("Give a one word review", initial.first().prompt)
+
+        val book1Before = repository.books.first { it.id == "book-1" }.activity
+
+        var failure: Throwable? = null
+        repository.createQuestion("What did you think?", QuestionScope.CLUB) {
+            failure = it.exceptionOrNull()
+        }
+        assertNull(failure)
+        repository.createQuestion("Favorite chapter?", QuestionScope.ITEM, bookId = "book-1") {
+            assertTrue(it.isSuccess)
+        }
+
+        val afterCreate = repository.questions
+        assertEquals(3, afterCreate.size)
+        assertEquals(Questions.DEFAULT_QUESTION_ID, afterCreate.first().id)
+        val clubQuestion = afterCreate.first { it.prompt == "What did you think?" }
+        val itemQuestion = afterCreate.first { it.prompt == "Favorite chapter?" }
+        assertEquals(QuestionScope.CLUB, clubQuestion.scope)
+        assertNull(clubQuestion.bookId)
+        assertEquals(QuestionScope.ITEM, itemQuestion.scope)
+        assertEquals("book-1", itemQuestion.bookId)
+        assertEquals("alex", itemQuestion.createdBy)
+        assertEquals(book1Before, repository.books.first { it.id == "book-1" }.activity)
+
+        val applicableBook1 = Questions.applicable(repository.questions, "book-1")
+        assertEquals(3, applicableBook1.size)
+        assertTrue(applicableBook1.first().default)
+        val applicableBook2 = Questions.applicable(repository.questions, "book-2")
+        assertEquals(2, applicableBook2.size)
+        assertTrue(applicableBook2.none { it.scope == QuestionScope.ITEM })
+
+        repository.updateQuestion(clubQuestion.id, "  What stood out?  ") {
+            assertTrue(it.isSuccess)
+        }
+        val updated = repository.questions.first { it.id == clubQuestion.id }
+        assertEquals("What stood out?", updated.prompt)
+        assertEquals(clubQuestion.createdAt, updated.createdAt)
+        assertEquals(QuestionScope.CLUB, updated.scope)
+        assertTrue(updated.updatedAt >= clubQuestion.updatedAt)
+        assertEquals(book1Before, repository.books.first { it.id == "book-1" }.activity)
+
+        var defaultEdit: Throwable? = null
+        repository.updateQuestion(Questions.DEFAULT_QUESTION_ID, "Changed") {
+            defaultEdit = it.exceptionOrNull()
+        }
+        assertNotNull(defaultEdit)
+        var missingEdit: Throwable? = null
+        repository.updateQuestion("question-missing", "Changed") {
+            missingEdit = it.exceptionOrNull()
+        }
+        assertNotNull(missingEdit)
+        var blankPrompt: Throwable? = null
+        repository.createQuestion("   ", QuestionScope.CLUB) {
+            blankPrompt = it.exceptionOrNull()
+        }
+        assertNotNull(blankPrompt)
+        var clubWithBook: Throwable? = null
+        repository.createQuestion("Bad", QuestionScope.CLUB, "book-1") {
+            clubWithBook = it.exceptionOrNull()
+        }
+        assertNotNull(clubWithBook)
+        var itemWithoutBook: Throwable? = null
+        repository.createQuestion("Bad", QuestionScope.ITEM) {
+            itemWithoutBook = it.exceptionOrNull()
+        }
+        assertNotNull(itemWithoutBook)
+        var itemUnknownBook: Throwable? = null
+        repository.createQuestion("Bad", QuestionScope.ITEM, "book-missing") {
+            itemUnknownBook = it.exceptionOrNull()
+        }
+        assertNotNull(itemUnknownBook)
+    }
+
+    @Test
+    fun `answers set clear and refresh activity while new questions light up completed books`() {
+        val now = Instant.now()
+        val repository = InMemoryClubRepository.seeded(now)
+        val defaultId = Questions.DEFAULT_QUESTION_ID
+        val book2Before = repository.books.first { it.id == "book-2" }
+
+        assertTrue(
+            Questions.needsAnswer(
+                repository.questions,
+                "book-2",
+                book2Before.participationOf(repository.currentMemberId),
+            ),
+        )
+
+        repository.setAnswer("book-2", defaultId, "  great  ")
+        val afterAnswer = repository.books.first { it.id == "book-2" }
+        val answered = afterAnswer.participationOf(repository.currentMemberId)
+        assertEquals("great", answered.answers[defaultId])
+        assertFalse(Questions.needsAnswer(repository.questions, "book-2", answered))
+        assertEquals(ActivityWindow.AFTER_ACTIVITY, afterAnswer.activity.window)
+        assertTrue(afterAnswer.activity.lastActivityAt > book2Before.activity.lastActivityAt)
+
+        // A question added later makes an already-completed book need answers again.
+        var failure: Throwable? = null
+        repository.createQuestion("What stayed with you?", QuestionScope.CLUB) {
+            failure = it.exceptionOrNull()
+        }
+        assertNull(failure)
+        val newQuestion = repository.questions.first { it.prompt == "What stayed with you?" }
+        assertTrue(
+            Questions.needsAnswer(
+                repository.questions,
+                "book-2",
+                repository.books.first { it.id == "book-2" }
+                    .participationOf(repository.currentMemberId),
+            ),
+        )
+
+        repository.setAnswer("book-2", newQuestion.id, "The statues")
+        assertFalse(
+            Questions.needsAnswer(
+                repository.questions,
+                "book-2",
+                repository.books.first { it.id == "book-2" }
+                    .participationOf(repository.currentMemberId),
+            ),
+        )
+
+        // Clearing with blank or null removes the answer.
+        repository.setAnswer("book-2", newQuestion.id, "   ")
+        assertFalse(
+            repository.books.first { it.id == "book-2" }
+                .participationOf(repository.currentMemberId).answers.containsKey(newQuestion.id),
+        )
+        repository.setAnswer("book-2", defaultId, null)
+        assertTrue(
+            repository.books.first { it.id == "book-2" }
+                .participationOf(repository.currentMemberId).answers.isEmpty(),
+        )
+
+        // Incomplete books cannot be answered; item questions only apply to their book.
+        repository.setAnswer("book-1", defaultId, "Not done")
+        assertTrue(
+            repository.books.first { it.id == "book-1" }
+                .participationOf(repository.currentMemberId).answers.isEmpty(),
+        )
+        repository.createQuestion("Only book 1", QuestionScope.ITEM, "book-1") {
+            assertTrue(it.isSuccess)
+        }
+        val book1Question = repository.questions.first { it.prompt == "Only book 1" }
+        repository.setAnswer("book-2", book1Question.id, "Wrong book")
+        assertFalse(
+            repository.books.first { it.id == "book-2" }
+                .participationOf(repository.currentMemberId).answers.containsKey(book1Question.id),
+        )
+    }
+
+    @Test
+    fun `complete book saves rating and changed answers in one flow`() {
+        val repository = InMemoryClubRepository.seeded(Instant.now())
+        val defaultId = Questions.DEFAULT_QUESTION_ID
+        repository.createQuestion("What stayed with you?", QuestionScope.CLUB) {
+            assertTrue(it.isSuccess)
+        }
+        val clubQuestion = repository.questions.first { it.prompt == "What stayed with you?" }
+        val before = repository.books.first { it.id == "book-1" }
+
+        var failure: Throwable? = null
+        repository.completeBook(
+            bookId = "book-1",
+            rating = Rating.of(9.0),
+            answers = mapOf(defaultId to "  epic  ", clubQuestion.id to "The ending"),
+        ) { failure = it.exceptionOrNull() }
+        assertNull(failure)
+
+        val after = repository.books.first { it.id == "book-1" }
+        val mine = after.participationOf(repository.currentMemberId)
+        assertTrue(mine.completed)
+        assertEquals(Rating.of(9.0), mine.rating)
+        assertEquals("epic", mine.answers[defaultId])
+        assertEquals("The ending", mine.answers[clubQuestion.id])
+        assertEquals(304, (mine.progress as Progress.Tracked).current)
+        assertEquals(ActivityWindow.AFTER_ACTIVITY, after.activity.window)
+        assertTrue(after.activity.lastActivityAt > before.activity.lastActivityAt)
+        assertFalse(Questions.needsAnswer(repository.questions, "book-1", mine))
+
+        var saveFailure: Throwable? = null
+        repository.saveAnswers(
+            "book-1",
+            mapOf(defaultId to null, clubQuestion.id to "The statues"),
+        ) { saveFailure = it.exceptionOrNull() }
+        assertNull(saveFailure)
+        val saved = repository.books.first { it.id == "book-1" }
+            .participationOf(repository.currentMemberId)
+        assertNull(saved.answers[defaultId])
+        assertEquals("The statues", saved.answers[clubQuestion.id])
+        assertTrue(Questions.needsAnswer(repository.questions, "book-1", saved))
+
+        val repository2 = InMemoryClubRepository.seeded(Instant.now())
+        var secondFailure: Throwable? = null
+        repository2.completeBook("book-3", null, emptyMap()) {
+            secondFailure = it.exceptionOrNull()
+        }
+        assertNull(secondFailure)
+        val completed = repository2.books.first { it.id == "book-3" }
+            .participationOf(repository2.currentMemberId)
+        assertTrue(completed.completed)
+        assertTrue(Questions.needsAnswer(repository2.questions, "book-3", completed))
+    }
+
+    @Test
     fun `delete club proposal sets clubDeleted and clears club-owned data`() {
         val alex = Member("alex", "Alex")
         val repository = InMemoryClubRepository(
@@ -429,6 +645,8 @@ class InMemoryClubRepositoryTest {
             currentMemberId = alex.id,
         )
         repository.createProposal(ProposalKind.DELETE_CLUB) { assertTrue(it.isSuccess) }
+        repository.createQuestion("Club question", QuestionScope.CLUB) { assertTrue(it.isSuccess) }
+        assertEquals(2, repository.questions.size)
         val proposal = repository.proposals.single()
         assertEquals(listOf("alex"), proposal.eligibleVoterIds)
         assertFalse(repository.clubDeleted)
@@ -436,5 +654,6 @@ class InMemoryClubRepositoryTest {
         repository.setVote(proposal.id, Vote.YES) { assertTrue(it.isSuccess) }
         assertTrue(repository.clubDeleted)
         assertTrue(repository.books.isEmpty())
+        assertEquals(listOf(Questions.DEFAULT_QUESTION_ID), repository.questions.map { it.id })
     }
 }

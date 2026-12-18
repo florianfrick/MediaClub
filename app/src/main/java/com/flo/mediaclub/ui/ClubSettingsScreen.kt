@@ -6,21 +6,26 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -35,19 +40,26 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.flo.mediaclub.R
+import com.flo.mediaclub.data.ClubBook
 import com.flo.mediaclub.data.ClubProposal
 import com.flo.mediaclub.data.ClubRepository
 import com.flo.mediaclub.domain.Outcome
 import com.flo.mediaclub.domain.ProposalKind
+import com.flo.mediaclub.domain.Question
+import com.flo.mediaclub.domain.QuestionScope
+import com.flo.mediaclub.domain.Questions
 import com.flo.mediaclub.domain.Vote
 
 /**
- * Club settings: members, proposals, and the actions to propose deleting a
- * book, kicking a member, revoking a member's data, or deleting the club.
- * Voting and outcomes follow `docs/decisions/0001-voting-lifecycle.md` and
- * `docs/decisions/0019-remaining-proposals-and-club-settings.md`.
+ * Club settings: members, custom questions, proposals, and the actions to
+ * propose deleting a book, kicking a member, revoking a member's data, or
+ * deleting the club. Voting and outcomes follow
+ * `docs/decisions/0001-voting-lifecycle.md` and
+ * `docs/decisions/0019-remaining-proposals-and-club-settings.md`; questions
+ * follow `docs/decisions/0020-questions-and-answers.md`.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -60,6 +72,7 @@ fun ClubSettingsScreen(
     var actionError by remember { mutableStateOf<String?>(null) }
     var pickerKind by remember { mutableStateOf<ProposalKind?>(null) }
     var showDeleteClubDialog by remember { mutableStateOf(false) }
+    var questionDialog by remember { mutableStateOf<QuestionDialogState?>(null) }
 
     LaunchedEffect(Unit) {
         repository.loadProposals()
@@ -130,6 +143,41 @@ fun ClubSettingsScreen(
                             )
                         }
                     }
+                }
+            }
+            item {
+                HorizontalDivider()
+                Column(
+                    modifier = Modifier.padding(top = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = "Questions",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Text(
+                        text = "Questions appear when a member completes a book. Club-wide questions apply to every book; book questions apply only to that book.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            items(repository.questions, key = { it.id }) { question ->
+                QuestionCard(
+                    question = question,
+                    bookTitle = question.bookId?.let { bookId ->
+                        repository.books.firstOrNull { it.id == bookId }?.title
+                    },
+                    onEdit = { questionDialog = QuestionDialogState.Edit(question) },
+                )
+            }
+            item {
+                OutlinedButton(
+                    onClick = { questionDialog = QuestionDialogState.New },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Add question")
                 }
             }
             item {
@@ -293,6 +341,27 @@ fun ClubSettingsScreen(
         )
     }
 
+    questionDialog?.let { dialog ->
+        val editing = (dialog as? QuestionDialogState.Edit)?.question
+        QuestionEditorDialog(
+            editing = editing,
+            books = repository.books,
+            onDismiss = { questionDialog = null },
+            onCreate = { prompt, scope, bookId, onResult ->
+                repository.createQuestion(prompt, scope, bookId) { result ->
+                    if (result.isSuccess) questionDialog = null
+                    onResult(result)
+                }
+            },
+            onUpdate = { questionId, prompt, onResult ->
+                repository.updateQuestion(questionId, prompt) { result ->
+                    if (result.isSuccess) questionDialog = null
+                    onResult(result)
+                }
+            },
+        )
+    }
+
     if (showDeleteClubDialog) {
         AlertDialog(
             onDismissRequest = { showDeleteClubDialog = false },
@@ -334,6 +403,218 @@ fun ClubSettingsScreen(
             },
         )
     }
+}
+
+private sealed interface QuestionDialogState {
+    data object New : QuestionDialogState
+    data class Edit(val question: Question) : QuestionDialogState
+}
+
+@Composable
+private fun QuestionCard(
+    question: Question,
+    bookTitle: String?,
+    onEdit: () -> Unit,
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = question.prompt,
+                style = MaterialTheme.typography.titleSmall,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = if (question.default) {
+                        "Built-in · ${question.scopeLabel(bookTitle)}"
+                    } else {
+                        question.scopeLabel(bookTitle)
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (!question.default) {
+                    TextButton(onClick = onEdit) {
+                        Text("Edit")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuestionEditorDialog(
+    editing: Question?,
+    books: List<ClubBook>,
+    onDismiss: () -> Unit,
+    onCreate: (String, QuestionScope, String?, (Result<Unit>) -> Unit) -> Unit,
+    onUpdate: (String, String, (Result<Unit>) -> Unit) -> Unit,
+) {
+    var prompt by remember { mutableStateOf(editing?.prompt.orEmpty()) }
+    var scope by remember { mutableStateOf(editing?.scope ?: QuestionScope.CLUB) }
+    var selectedBookId by remember { mutableStateOf(editing?.bookId.orEmpty()) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = { if (!saving) onDismiss() },
+        title = { Text(if (editing == null) "Add question" else "Edit question") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = prompt,
+                    onValueChange = { input ->
+                        prompt = input
+                        error = null
+                    },
+                    label = { Text("Prompt") },
+                    enabled = !saving,
+                    minLines = 2,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (editing == null) {
+                    Text(
+                        text = "Applies to",
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = scope == QuestionScope.CLUB,
+                            onClick = {
+                                scope = QuestionScope.CLUB
+                                error = null
+                            },
+                            label = { Text("Club-wide") },
+                            enabled = !saving,
+                        )
+                        FilterChip(
+                            selected = scope == QuestionScope.ITEM,
+                            onClick = {
+                                scope = QuestionScope.ITEM
+                                error = null
+                            },
+                            label = { Text("One book") },
+                            enabled = !saving,
+                        )
+                    }
+                    if (scope == QuestionScope.ITEM) {
+                        if (books.isEmpty()) {
+                            Text(
+                                text = "There are no books in the club library.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            Text(
+                                text = "Book",
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                books.forEach { book ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .selectable(
+                                                selected = selectedBookId == book.id,
+                                                enabled = !saving,
+                                                role = Role.RadioButton,
+                                                onClick = {
+                                                    selectedBookId = book.id
+                                                    error = null
+                                                },
+                                            )
+                                            .padding(vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        RadioButton(
+                                            selected = selectedBookId == book.id,
+                                            onClick = null,
+                                            enabled = !saving,
+                                        )
+                                        Text(
+                                            text = book.title,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    val bookTitle = editing.bookId?.let { id ->
+                        books.firstOrNull { it.id == id }?.title ?: id
+                    }
+                    Text(
+                        text = "Applies to: ${editing.scopeLabel(bookTitle)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                error?.let { message ->
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !saving,
+                onClick = {
+                    if (saving) return@TextButton
+                    val normalizedPrompt = try {
+                        Questions.normalizePrompt(prompt)
+                    } catch (e: IllegalArgumentException) {
+                        error = e.message ?: "Enter a question prompt."
+                        return@TextButton
+                    }
+                    if (editing == null && scope == QuestionScope.ITEM && selectedBookId.isBlank()) {
+                        error = "Choose a book."
+                        return@TextButton
+                    }
+                    saving = true
+                    error = null
+                    val onResult: (Result<Unit>) -> Unit = { result ->
+                        saving = false
+                        result.onFailure { failure ->
+                            error = failure.message ?: "Could not save the question."
+                        }
+                    }
+                    if (editing == null) {
+                        onCreate(
+                            normalizedPrompt,
+                            scope,
+                            selectedBookId.takeIf { scope == QuestionScope.ITEM },
+                            onResult,
+                        )
+                    } else {
+                        onUpdate(editing.id, normalizedPrompt, onResult)
+                    }
+                },
+            ) {
+                Text(if (saving) "Saving..." else "Save")
+            }
+        },
+        dismissButton = {
+            TextButton(enabled = !saving, onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
 }
 
 @Composable

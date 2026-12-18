@@ -2,6 +2,9 @@ package com.flo.mediaclub.data
 
 import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProposalKind
+import com.flo.mediaclub.domain.Question
+import com.flo.mediaclub.domain.QuestionScope
+import com.flo.mediaclub.domain.Questions
 import com.flo.mediaclub.domain.Rating
 import com.flo.mediaclub.domain.Rsvp
 import com.flo.mediaclub.domain.Vote
@@ -20,6 +23,9 @@ interface ClubRepository {
     val meetings: List<ClubMeeting>
     val series: List<ClubSeries>
     val proposals: List<ClubProposal>
+    /** Club questions as returned by the server, built-in default first. */
+    val questions: List<Question>
+        get() = listOf(Questions.defaultQuestion)
     /** True once an approved `DELETE_CLUB` proposal has deleted this club. */
     val clubDeleted: Boolean
         get() = false
@@ -43,8 +49,44 @@ interface ClubRepository {
 
     fun markComplete(bookId: String)
 
+    /**
+     * Marks [bookId] complete, then applies [rating] (null clears it) and each
+     * changed answer (null clears it) in order. Stops at the first failure.
+     */
+    fun completeBook(
+        bookId: String,
+        rating: Rating?,
+        answers: Map<String, String?>,
+        onResult: (Result<Unit>) -> Unit,
+    )
+
     /** Sets or clears the caller's rating on a completed book. */
     fun setRating(bookId: String, rating: Rating?)
+
+    /** Creates a club-wide or book-scoped question (active members only). */
+    fun createQuestion(
+        prompt: String,
+        scope: QuestionScope,
+        bookId: String? = null,
+        onResult: (Result<Unit>) -> Unit,
+    )
+
+    /** Edits a stored question's prompt; scope and bookId are immutable. */
+    fun updateQuestion(
+        questionId: String,
+        prompt: String,
+        onResult: (Result<Unit>) -> Unit,
+    )
+
+    /** Sets or clears (null) the caller's answer to a question on a completed book. */
+    fun setAnswer(bookId: String, questionId: String, answer: String?)
+
+    /** Saves changed answers (null clears) on a completed book, in order. */
+    fun saveAnswers(
+        bookId: String,
+        answers: Map<String, String?>,
+        onResult: (Result<Unit>) -> Unit,
+    )
 
     /** Hides or unhides a book from the caller's own Ongoing view. */
     fun setHidden(bookId: String, hidden: Boolean)

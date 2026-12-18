@@ -45,10 +45,25 @@ data class ParticipationDto(
     val completed: Boolean,
     val hasCompletedBefore: Boolean,
     val rating: Double? = null,
+    /** Answers keyed by question id; legacy participation rows have an empty map. */
+    val answers: Map<String, String> = emptyMap(),
     val completionDates: List<String>,
     /** Present only for the caller's own participation; null for other members. */
     val hidden: Boolean? = null,
     val skipped: Boolean = false,
+)
+
+@Serializable
+data class QuestionDto(
+    val id: String,
+    val prompt: String,
+    val scope: String,
+    val bookId: String? = null,
+    val createdBy: String,
+    val createdAt: String,
+    val updatedAt: String,
+    val archivedAt: String? = null,
+    val default: Boolean = false,
 )
 
 @Serializable
@@ -87,6 +102,8 @@ data class LibraryResponse(
     val members: List<MemberDto>,
     val currentMemberId: String,
     val books: List<BookDto>,
+    /** Default question first, then stored non-archived questions. */
+    val questions: List<QuestionDto> = emptyList(),
 )
 
 @Serializable
@@ -174,6 +191,13 @@ data class HiddenRequest(
 @Serializable
 data class SkippedRequest(
     val skipped: Boolean? = null,
+)
+
+@Serializable
+data class CreateQuestionRequest(
+    val prompt: String? = null,
+    val scope: String? = null,
+    val bookId: String? = null,
 )
 
 @Serializable

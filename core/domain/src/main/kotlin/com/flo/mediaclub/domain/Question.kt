@@ -1,0 +1,131 @@
+package com.flo.mediaclub.domain
+
+import java.time.Instant
+
+/** What a custom question applies to. Media-type scope is deferred. */
+enum class QuestionScope { ITEM, CLUB }
+
+/**
+ * A club-owned custom question. The built-in default question is projected by
+ * the backend and never stored; stored questions always have `default = false`.
+ */
+data class Question(
+    val id: String,
+    val prompt: String,
+    val scope: QuestionScope,
+    val bookId: String? = null,
+    val createdBy: String = "",
+    val createdAt: Instant = Instant.EPOCH,
+    val updatedAt: Instant = Instant.EPOCH,
+    val archivedAt: Instant? = null,
+    val default: Boolean = false,
+) {
+    init {
+        require(id.isNotBlank()) { "Question id is required" }
+        when (scope) {
+            QuestionScope.ITEM -> require(!bookId.isNullOrBlank()) {
+                "ITEM questions require a bookId"
+            }
+            QuestionScope.CLUB -> require(bookId == null) {
+                "CLUB questions do not take a bookId"
+            }
+        }
+        require(!default || (scope == QuestionScope.CLUB && bookId == null)) {
+            "The default question is club-wide"
+        }
+    }
+}
+
+/**
+ * Question and answer rules. Answers live on the member's participation
+ * (`Participation.answers`) keyed by question id; there are no answer rows.
+ */
+object Questions {
+    const val MAX_PROMPT_LENGTH = 280
+    const val MAX_ANSWER_LENGTH = 2000
+    const val DEFAULT_QUESTION_ID = "default-one-word-review"
+    const val DEFAULT_QUESTION_PROMPT = "Give a one word review"
+
+    /** Backend-projected built-in question; never stored or editable. */
+    val defaultQuestion: Question = Question(
+        id = DEFAULT_QUESTION_ID,
+        prompt = DEFAULT_QUESTION_PROMPT,
+        scope = QuestionScope.CLUB,
+        createdBy = "system",
+        default = true,
+    )
+
+    /** Trims a prompt and checks it is 1..[MAX_PROMPT_LENGTH] characters. */
+    fun normalizePrompt(raw: String): String {
+        val prompt = raw.trim()
+        require(prompt.isNotEmpty()) { "Question prompt is required" }
+        require(prompt.length <= MAX_PROMPT_LENGTH) {
+            "Question prompt must be $MAX_PROMPT_LENGTH characters or fewer"
+        }
+        return prompt
+    }
+
+    /**
+     * Trims an answer. Blank (including null) means clear and returns null.
+     * Throws [IllegalArgumentException] when over [MAX_ANSWER_LENGTH].
+     */
+    fun normalizeAnswer(raw: String?): String? {
+        val answer = raw?.trim().orEmpty()
+        if (answer.isEmpty()) return null
+        require(answer.length <= MAX_ANSWER_LENGTH) {
+            "Answer must be $MAX_ANSWER_LENGTH characters or fewer"
+        }
+        return answer
+    }
+
+    /**
+     * Questions that apply to [bookId], excluding archived ones: the built-in
+     * default first, then club-wide questions, then item questions for that
+     * book. The default is included even when the caller did not pass it.
+     */
+    fun applicable(questions: List<Question>, bookId: String): List<Question> {
+        val active = questions.filter { it.archivedAt == null }
+        val default = active.firstOrNull { it.default } ?: defaultQuestion
+        val others = active.filter { !it.default }
+        val clubWide = others.filter { it.scope == QuestionScope.CLUB }
+        val itemSpecific = others.filter {
+            it.scope == QuestionScope.ITEM && it.bookId == bookId
+        }
+        return listOf(default) + clubWide + itemSpecific
+    }
+
+    /**
+     * True when the participation is completed and any of [questions] (an
+     * applicable list) has a missing or blank answer.
+     */
+    fun needsAnswer(questions: List<Question>, participation: Participation): Boolean =
+        participation.completed && questions.any { question ->
+            question.archivedAt == null &&
+                participation.answers[question.id].isNullOrBlank()
+        }
+
+    /** Convenience overload that resolves applicable questions for [bookId]. */
+    fun needsAnswer(
+        questions: List<Question>,
+        bookId: String,
+        participation: Participation,
+    ): Boolean = needsAnswer(applicable(questions, bookId), participation)
+
+    /**
+     * Sets or clears one answer on a completed participation. A null
+     * [normalizedAnswer] removes the answer key.
+     */
+    fun withAnswer(
+        participation: Participation,
+        questionId: String,
+        normalizedAnswer: String?,
+    ): Participation {
+        require(participation.completed) { "Only completed media can be answered" }
+        val answers = if (normalizedAnswer == null) {
+            participation.answers - questionId
+        } else {
+            participation.answers + (questionId to normalizedAnswer)
+        }
+        return participation.copy(answers = answers)
+    }
+}

@@ -10,6 +10,9 @@ import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
 import com.flo.mediaclub.domain.ProposalKind
+import com.flo.mediaclub.domain.Question
+import com.flo.mediaclub.domain.QuestionScope
+import com.flo.mediaclub.domain.Questions
 import com.flo.mediaclub.domain.Rating
 import com.flo.mediaclub.domain.Rsvp
 import com.flo.mediaclub.domain.Vote
@@ -63,6 +66,9 @@ class HttpClubRepository(
         private set
 
     override var proposals by mutableStateOf<List<ClubProposal>>(emptyList())
+        private set
+
+    override var questions by mutableStateOf<List<Question>>(listOf(Questions.defaultQuestion))
         private set
 
     override var clubDeleted by mutableStateOf(false)
@@ -208,6 +214,51 @@ class HttpClubRepository(
         }
     }
 
+    override fun completeBook(
+        bookId: String,
+        rating: Rating?,
+        answers: Map<String, String?>,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        scope.launch {
+            try {
+                val book = books.firstOrNull { it.id == bookId }
+                if (book == null || !book.participationOf(currentMemberId).completed) {
+                    applySnapshot(
+                        parseSnapshot(api.request("POST", "/clubs/$clubId/books/$bookId/complete")),
+                    )
+                }
+                val ratingBody = JSONObject()
+                    .put("rating", rating?.value ?: JSONObject.NULL)
+                    .toString()
+                applySnapshot(
+                    parseSnapshot(
+                        api.request("PUT", "/clubs/$clubId/books/$bookId/rating", ratingBody),
+                    ),
+                )
+                answers.forEach { (questionId, answer) ->
+                    val body = JSONObject()
+                        .put("answer", answer ?: JSONObject.NULL)
+                        .toString()
+                    applySnapshot(
+                        parseSnapshot(
+                            api.request(
+                                "PUT",
+                                "/clubs/$clubId/books/$bookId/answers/$questionId",
+                                body,
+                            ),
+                        ),
+                    )
+                }
+                errorMessage = null
+                onResult(Result.success(Unit))
+            } catch (e: Exception) {
+                errorMessage = e.message ?: "Could not mark the book complete."
+                onResult(Result.failure(e))
+            }
+        }
+    }
+
     override fun setRating(bookId: String, rating: Rating?) {
         scope.launch {
             runMutation {
@@ -215,6 +266,98 @@ class HttpClubRepository(
                     .put("rating", rating?.value ?: JSONObject.NULL)
                     .toString()
                 api.request("PUT", "/clubs/$clubId/books/$bookId/rating", body)
+            }
+        }
+    }
+
+    override fun createQuestion(
+        prompt: String,
+        scope: QuestionScope,
+        bookId: String?,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        this@HttpClubRepository.scope.launch {
+            try {
+                val body = JSONObject()
+                    .put("prompt", prompt)
+                    .put("scope", scope.name)
+                    .apply {
+                        if (bookId != null) put("bookId", bookId)
+                    }
+                    .toString()
+                applySnapshot(
+                    parseSnapshot(api.request("POST", "/clubs/$clubId/questions", body)),
+                )
+                errorMessage = null
+                onResult(Result.success(Unit))
+            } catch (e: Exception) {
+                onResult(Result.failure(e))
+            }
+        }
+    }
+
+    override fun updateQuestion(
+        questionId: String,
+        prompt: String,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        scope.launch {
+            try {
+                val body = JSONObject().put("prompt", prompt).toString()
+                applySnapshot(
+                    parseSnapshot(
+                        api.request("PUT", "/clubs/$clubId/questions/$questionId", body),
+                    ),
+                )
+                errorMessage = null
+                onResult(Result.success(Unit))
+            } catch (e: Exception) {
+                onResult(Result.failure(e))
+            }
+        }
+    }
+
+    override fun setAnswer(bookId: String, questionId: String, answer: String?) {
+        scope.launch {
+            runMutation {
+                val body = JSONObject()
+                    .put("answer", answer ?: JSONObject.NULL)
+                    .toString()
+                api.request("PUT", "/clubs/$clubId/books/$bookId/answers/$questionId", body)
+            }
+        }
+    }
+
+    override fun saveAnswers(
+        bookId: String,
+        answers: Map<String, String?>,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        if (answers.isEmpty()) {
+            onResult(Result.success(Unit))
+            return
+        }
+        scope.launch {
+            try {
+                answers.forEach { (questionId, answer) ->
+                    val body = JSONObject()
+                        .put("answer", answer ?: JSONObject.NULL)
+                        .toString()
+                    applySnapshot(
+                        parseSnapshot(
+                            api.request(
+                                "PUT",
+                                "/clubs/$clubId/books/$bookId/answers/$questionId",
+                                body,
+                            ),
+                        ),
+                    )
+                }
+                errorMessage = null
+                onResult(Result.success(Unit))
+            } catch (e: Exception) {
+                errorMessage = e.message ?: "Could not save answers."
+                onResult(Result.failure(e))
             }
         }
     }
@@ -556,6 +699,7 @@ class HttpClubRepository(
         members = snapshot.members
         books = snapshot.books
         currentMemberId = snapshot.currentMemberId
+        questions = snapshot.questions
     }
 
     private fun parseSnapshot(text: String): LibrarySnapshot {
@@ -591,11 +735,21 @@ class HttpClubRepository(
                 } else {
                     Rating.of(p.getDouble("rating"))
                 }
+                val answersJson = p.optJSONObject("answers")
+                val answers = if (answersJson == null) {
+                    emptyMap()
+                } else {
+                    answersJson.keys().asSequence().mapNotNull { key ->
+                        val value = answersJson.optString(key).trim()
+                        if (value.isEmpty()) null else key to value
+                    }.toMap()
+                }
                 Participation(
                     progress = progress,
                     completed = p.getBoolean("completed"),
                     hasCompletedBefore = p.getBoolean("hasCompletedBefore"),
                     rating = rating,
+                    answers = answers,
                     completionDates = completionDates,
                     hidden = p.optBoolean("hidden", false),
                     skipped = p.optBoolean("skipped", false),
@@ -617,10 +771,35 @@ class HttpClubRepository(
                 participation = participation,
             )
         }
+        val questionsJson = root.optJSONArray("questions") ?: JSONArray()
+        val parsedQuestions = (0 until questionsJson.length()).mapNotNull { index ->
+            val item = questionsJson.getJSONObject(index)
+            val scope = runCatching { QuestionScope.valueOf(item.getString("scope")) }.getOrNull()
+                ?: return@mapNotNull null
+            runCatching {
+                Question(
+                    id = item.getString("id"),
+                    prompt = item.getString("prompt"),
+                    scope = scope,
+                    bookId = item.optNullableString("bookId"),
+                    createdBy = item.optString("createdBy"),
+                    createdAt = item.optNullableInstant("createdAt") ?: Instant.EPOCH,
+                    updatedAt = item.optNullableInstant("updatedAt") ?: Instant.EPOCH,
+                    archivedAt = item.optNullableInstant("archivedAt"),
+                    default = item.optBoolean("default", false),
+                )
+            }.getOrNull()
+        }
+        val questions = if (parsedQuestions.any { it.default }) {
+            parsedQuestions
+        } else {
+            listOf(Questions.defaultQuestion) + parsedQuestions
+        }
         return LibrarySnapshot(
             members = parsedMembers,
             currentMemberId = root.getString("currentMemberId"),
             books = parsedBooks,
+            questions = questions,
         )
     }
 
@@ -678,6 +857,9 @@ class HttpClubRepository(
     private fun JSONObject.optNullableString(name: String): String? =
         if (!has(name) || isNull(name)) null else optString(name).takeIf { it.isNotBlank() }
 
+    private fun JSONObject.optNullableInstant(name: String): Instant? =
+        optNullableString(name)?.let { runCatching { Instant.parse(it) }.getOrNull() }
+
     private fun JSONArray?.toStringList(): List<String> {
         if (this == null) return emptyList()
         return (0 until length()).mapNotNull { index ->
@@ -689,6 +871,7 @@ class HttpClubRepository(
         val members: List<Member>,
         val currentMemberId: String,
         val books: List<ClubBook>,
+        val questions: List<Question>,
     )
 
     private data class MeetingsSnapshot(

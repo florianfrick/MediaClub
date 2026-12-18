@@ -17,6 +17,9 @@ import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
 import com.flo.mediaclub.domain.Proposal
 import com.flo.mediaclub.domain.ProposalKind
+import com.flo.mediaclub.domain.Question
+import com.flo.mediaclub.domain.QuestionScope
+import com.flo.mediaclub.domain.Questions
 import com.flo.mediaclub.domain.Rating
 import com.flo.mediaclub.domain.Ratings
 import com.flo.mediaclub.domain.Recurrence
@@ -54,8 +57,16 @@ class InMemoryClubRepository(
 
     private var storedProposals by mutableStateOf<List<StoredProposal>>(emptyList())
 
+    private var storedQuestions by mutableStateOf<List<Question>>(emptyList())
+
     override val proposals: List<ClubProposal>
         get() = storedProposals.map { it.toClubProposal() }
+
+    override val questions: List<Question>
+        get() = listOf(Questions.defaultQuestion) +
+            storedQuestions
+                .filter { it.archivedAt == null && !it.default }
+                .sortedWith(compareBy({ it.createdAt }, { it.id }))
 
     override var clubDeleted by mutableStateOf(false)
         private set
@@ -152,6 +163,54 @@ class InMemoryClubRepository(
         }
     }
 
+    override fun completeBook(
+        bookId: String,
+        rating: Rating?,
+        answers: Map<String, String?>,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        val book = books.firstOrNull { it.id == bookId }
+        if (book == null) {
+            onResult(Result.failure(IllegalArgumentException("Book not found")))
+            return
+        }
+        val now = Instant.now()
+        var participation = book.participationOf(currentMemberId)
+        if (!participation.completed) {
+            participation = Completion.markComplete(participation, now)
+        }
+        participation = if (rating == null) {
+            Ratings.clear(participation)
+        } else {
+            Ratings.set(participation, rating)
+        }
+        try {
+            answers.forEach { (questionId, raw) ->
+                val question = resolveQuestion(questionId, bookId)
+                    ?: throw IllegalArgumentException("Question not found")
+                participation = Questions.withAnswer(
+                    participation,
+                    question.id,
+                    Questions.normalizeAnswer(raw),
+                )
+            }
+        } catch (e: IllegalArgumentException) {
+            onResult(Result.failure(e))
+            return
+        }
+        books = books.map { item ->
+            if (item.id != bookId) {
+                item
+            } else {
+                item.copy(
+                    participation = item.participation + (currentMemberId to participation),
+                    activity = item.activity.refreshed(now),
+                )
+            }
+        }
+        onResult(Result.success(Unit))
+    }
+
     override fun setRating(bookId: String, rating: Rating?) {
         val now = Instant.now()
         updateCurrentMember(bookId, now) { participation ->
@@ -163,6 +222,182 @@ class InMemoryClubRepository(
                 Ratings.set(participation, rating)
             }
         }
+    }
+
+    override fun createQuestion(
+        prompt: String,
+        scope: QuestionScope,
+        bookId: String?,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        val normalized = try {
+            Questions.normalizePrompt(prompt)
+        } catch (e: IllegalArgumentException) {
+            onResult(Result.failure(e))
+            return
+        }
+        val resolvedBookId = when (scope) {
+            QuestionScope.CLUB -> {
+                if (bookId != null) {
+                    onResult(
+                        Result.failure(
+                            IllegalArgumentException("CLUB questions do not take a bookId"),
+                        ),
+                    )
+                    return
+                }
+                null
+            }
+            QuestionScope.ITEM -> {
+                val id = bookId?.trim()
+                if (id.isNullOrEmpty()) {
+                    onResult(
+                        Result.failure(
+                            IllegalArgumentException("bookId is required for ITEM questions"),
+                        ),
+                    )
+                    return
+                }
+                if (books.none { it.id == id }) {
+                    onResult(Result.failure(IllegalArgumentException("Book not found")))
+                    return
+                }
+                id
+            }
+        }
+        val now = Instant.now()
+        val question = Question(
+            id = "question-${UUID.randomUUID()}",
+            prompt = normalized,
+            scope = scope,
+            bookId = resolvedBookId,
+            createdBy = currentMemberId,
+            createdAt = now,
+            updatedAt = now,
+        )
+        storedQuestions = storedQuestions + question
+        onResult(Result.success(Unit))
+    }
+
+    override fun updateQuestion(
+        questionId: String,
+        prompt: String,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        if (questionId == Questions.DEFAULT_QUESTION_ID) {
+            onResult(
+                Result.failure(IllegalArgumentException("The default question cannot be edited")),
+            )
+            return
+        }
+        val existing = storedQuestions.firstOrNull {
+            it.id == questionId && it.archivedAt == null && !it.default
+        }
+        if (existing == null) {
+            onResult(Result.failure(IllegalArgumentException("Question not found")))
+            return
+        }
+        val normalized = try {
+            Questions.normalizePrompt(prompt)
+        } catch (e: IllegalArgumentException) {
+            onResult(Result.failure(e))
+            return
+        }
+        storedQuestions = storedQuestions.map { question ->
+            if (question.id == questionId) {
+                question.copy(prompt = normalized, updatedAt = Instant.now())
+            } else {
+                question
+            }
+        }
+        onResult(Result.success(Unit))
+    }
+
+    override fun setAnswer(bookId: String, questionId: String, answer: String?) {
+        val book = books.firstOrNull { it.id == bookId } ?: return
+        val participation = book.participationOf(currentMemberId)
+        if (!participation.completed) return
+        val question = resolveQuestion(questionId, bookId) ?: return
+        val normalized = try {
+            Questions.normalizeAnswer(answer)
+        } catch (e: IllegalArgumentException) {
+            return
+        }
+        val updated = Questions.withAnswer(participation, question.id, normalized)
+        val now = Instant.now()
+        books = books.map { item ->
+            if (item.id != bookId) {
+                item
+            } else {
+                item.copy(
+                    participation = item.participation + (currentMemberId to updated),
+                    activity = item.activity.refreshed(now),
+                )
+            }
+        }
+    }
+
+    override fun saveAnswers(
+        bookId: String,
+        answers: Map<String, String?>,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        if (answers.isEmpty()) {
+            onResult(Result.success(Unit))
+            return
+        }
+        val book = books.firstOrNull { it.id == bookId }
+        if (book == null) {
+            onResult(Result.failure(IllegalArgumentException("Book not found")))
+            return
+        }
+        var participation = book.participationOf(currentMemberId)
+        if (!participation.completed) {
+            onResult(
+                Result.failure(IllegalStateException("Only completed books can be answered")),
+            )
+            return
+        }
+        val resolved = mutableListOf<Pair<Question, String?>>()
+        for ((questionId, raw) in answers) {
+            val question = resolveQuestion(questionId, bookId)
+            if (question == null) {
+                onResult(Result.failure(IllegalArgumentException("Question not found")))
+                return
+            }
+            val normalized = try {
+                Questions.normalizeAnswer(raw)
+            } catch (e: IllegalArgumentException) {
+                onResult(Result.failure(e))
+                return
+            }
+            resolved += question to normalized
+        }
+        resolved.forEach { (question, normalized) ->
+            participation = Questions.withAnswer(participation, question.id, normalized)
+        }
+        val now = Instant.now()
+        books = books.map { item ->
+            if (item.id != bookId) {
+                item
+            } else {
+                item.copy(
+                    participation = item.participation + (currentMemberId to participation),
+                    activity = item.activity.refreshed(now),
+                )
+            }
+        }
+        onResult(Result.success(Unit))
+    }
+
+    private fun resolveQuestion(questionId: String, bookId: String): Question? {
+        val question = if (questionId == Questions.DEFAULT_QUESTION_ID) {
+            Questions.defaultQuestion
+        } else {
+            storedQuestions.firstOrNull { it.id == questionId && it.archivedAt == null }
+        } ?: return null
+        if (question.scope == QuestionScope.ITEM && question.bookId != bookId) return null
+        return question
     }
 
     override fun setHidden(bookId: String, hidden: Boolean) {
@@ -584,6 +819,7 @@ class InMemoryClubRepository(
                 books = emptyList()
                 storedMeetings = emptyList()
                 domainSeries = emptyList()
+                storedQuestions = emptyList()
                 clubDeleted = true
             }
             ProposalKind.DELETE_QUESTION -> Unit

@@ -22,6 +22,9 @@ import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
 import com.flo.mediaclub.domain.Proposal
 import com.flo.mediaclub.domain.ProposalKind
+import com.flo.mediaclub.domain.Question
+import com.flo.mediaclub.domain.QuestionScope
+import com.flo.mediaclub.domain.Questions
 import com.flo.mediaclub.domain.Rating
 import com.flo.mediaclub.domain.Ratings
 import com.flo.mediaclub.domain.Recurrence
@@ -123,6 +126,15 @@ class ClubApi(
             is Route.UpdateRating -> withClub(route.clubId, userId) { records ->
                 updateRating(request, records, route.bookId, userId)
             }
+            is Route.SetAnswer -> withActiveMember(route.clubId, userId) { records ->
+                setAnswer(request, records, route.bookId, route.questionId, userId)
+            }
+            is Route.CreateQuestion -> withActiveMember(route.clubId, userId) { records ->
+                createQuestion(request, records, userId)
+            }
+            is Route.UpdateQuestion -> withActiveMember(route.clubId, userId) { records ->
+                updateQuestion(request, records, route.questionId, userId)
+            }
             is Route.SetHidden -> withClub(route.clubId, userId) { records ->
                 setHidden(request, records, route.bookId, userId)
             }
@@ -205,7 +217,7 @@ class ClubApi(
         val member = records.members.firstOrNull { it.id == userId }
             ?: return error(403, "Unknown member: $userId")
         if (!MembershipRules.isActive(member.membership)) {
-            return error(403, "Only active members can modify meetings")
+            return error(403, "Only active members can modify this club")
         }
         return block(records)
     }
@@ -683,6 +695,161 @@ class ClubApi(
             activity = book.activity.refreshed(now),
             newCompletionDate = null,
             userId = userId,
+        )
+    }
+
+    private fun createQuestion(
+        request: ApiRequest,
+        records: ClubRecords,
+        userId: String,
+    ): ApiResponse {
+        val body = request.body?.takeIf { it.isNotBlank() } ?: return error(400, "Request body is required")
+        val payload = try {
+            json.decodeFromString(CreateQuestionRequest.serializer(), body)
+        } catch (e: SerializationException) {
+            return error(400, "Invalid question payload")
+        }
+        val scope = when (payload.scope?.trim()) {
+            QuestionScope.ITEM.name -> QuestionScope.ITEM
+            QuestionScope.CLUB.name -> QuestionScope.CLUB
+            else -> return error(400, "Scope must be ITEM or CLUB")
+        }
+        val prompt = try {
+            Questions.normalizePrompt(payload.prompt.orEmpty())
+        } catch (e: IllegalArgumentException) {
+            return error(400, e.message ?: "Invalid question prompt")
+        }
+        val bookId = when (scope) {
+            QuestionScope.CLUB -> {
+                if (payload.bookId != null) {
+                    return error(400, "CLUB questions do not take a bookId")
+                }
+                null
+            }
+            QuestionScope.ITEM -> {
+                val raw = payload.bookId
+                if (raw.isNullOrBlank()) {
+                    return error(400, "bookId is required for ITEM questions")
+                }
+                val id = raw.trim()
+                if (records.books.none { it.id == id }) return error(404, "Book not found")
+                id
+            }
+        }
+        val now = Instant.now(clock)
+        val question = Question(
+            id = "question-${UUID.randomUUID()}",
+            prompt = prompt,
+            scope = scope,
+            bookId = bookId,
+            createdBy = userId,
+            createdAt = now,
+            updatedAt = now,
+            archivedAt = null,
+            default = false,
+        )
+        try {
+            store.createQuestion(records.club.id, question, userId, now)
+        } catch (e: QuestionConflictException) {
+            return error(409, "Question could not be created; retry")
+        }
+        return ok(
+            encodeSnapshot(loadClubOrThrow(records.club.id), userId),
+            status = 201,
+        )
+    }
+
+    private fun updateQuestion(
+        request: ApiRequest,
+        records: ClubRecords,
+        questionId: String,
+        userId: String,
+    ): ApiResponse {
+        val body = request.body?.takeIf { it.isNotBlank() } ?: return error(400, "Request body is required")
+        val element = try {
+            val obj = json.parseToJsonElement(body).jsonObject
+            if (obj.keys != setOf("prompt")) return error(400, "Invalid question payload")
+            obj.getValue("prompt")
+        } catch (e: Exception) {
+            return error(400, "Invalid question payload")
+        }
+        val rawPrompt = (element as? JsonPrimitive)?.takeIf { it.isString }?.content
+            ?: return error(400, "Prompt is required")
+        val prompt = try {
+            Questions.normalizePrompt(rawPrompt)
+        } catch (e: IllegalArgumentException) {
+            return error(400, e.message ?: "Invalid question prompt")
+        }
+        if (questionId == Questions.DEFAULT_QUESTION_ID) {
+            return error(400, "The default question cannot be edited")
+        }
+        val existing = records.questions.firstOrNull {
+            it.id == questionId && it.archivedAt == null
+        } ?: return error(404, "Question not found")
+        if (existing.default) {
+            return error(400, "The default question cannot be edited")
+        }
+        val now = Instant.now(clock)
+        val updated = existing.copy(prompt = prompt, updatedAt = now)
+        try {
+            store.updateQuestion(records.club.id, updated, userId, now)
+        } catch (e: QuestionConflictException) {
+            return error(409, "Question changed concurrently; retry")
+        }
+        return ok(encodeSnapshot(loadClubOrThrow(records.club.id), userId))
+    }
+
+    private fun setAnswer(
+        request: ApiRequest,
+        records: ClubRecords,
+        bookId: String,
+        questionId: String,
+        userId: String,
+    ): ApiResponse {
+        val body = request.body?.takeIf { it.isNotBlank() } ?: return error(400, "Request body is required")
+        val element = try {
+            val obj = json.parseToJsonElement(body).jsonObject
+            if (obj.keys != setOf("answer")) return error(400, "Invalid answer payload")
+            obj.getValue("answer")
+        } catch (e: Exception) {
+            return error(400, "Invalid answer payload")
+        }
+        val rawAnswer: String? = when {
+            element is JsonNull -> null
+            element is JsonPrimitive && element.isString -> element.content
+            else -> return error(400, "Answer must be a string or null")
+        }
+        val answer = try {
+            Questions.normalizeAnswer(rawAnswer)
+        } catch (e: IllegalArgumentException) {
+            return error(400, e.message ?: "Invalid answer")
+        }
+        val book = records.books.firstOrNull { it.id == bookId } ?: return error(404, "Book not found")
+        val question = if (questionId == Questions.DEFAULT_QUESTION_ID) {
+            Questions.defaultQuestion
+        } else {
+            records.questions.firstOrNull { it.id == questionId && it.archivedAt == null }
+                ?: return error(404, "Question not found")
+        }
+        if (question.scope == QuestionScope.ITEM && question.bookId != bookId) {
+            return error(400, "Question does not apply to this book")
+        }
+        val existing = records.participationRecord(bookId, userId)
+        val current = existing?.participation ?: Participation()
+        if (!current.completed) return error(409, "Only completed books can be answered")
+
+        val updated = Questions.withAnswer(current, question.id, answer)
+        val now = Instant.now(clock)
+        return writeParticipation(
+            clubId = records.club.id,
+            bookId = bookId,
+            memberId = userId,
+            expectedVersion = existing?.version ?: 0,
+            participation = updated,
+            activity = book.activity.refreshed(now),
+            newCompletionDate = null,
+            userId = userId,
+            recordWriteAt = now,
         )
     }
 
@@ -1741,6 +1908,7 @@ class ClubApi(
         activity: ItemActivity?,
         newCompletionDate: Instant?,
         userId: String,
+        recordWriteAt: Instant? = null,
     ): ApiResponse = try {
         store.updateParticipation(
             clubId = clubId,
@@ -1750,6 +1918,7 @@ class ClubApi(
             participation = participation,
             activity = activity,
             newCompletionDate = newCompletionDate,
+            recordWriteAt = recordWriteAt,
         )
         ok(encodeSnapshot(loadClubOrThrow(clubId), userId))
     } catch (e: VersionConflictException) {
@@ -1801,9 +1970,25 @@ class ClubApi(
                         },
                 )
             },
+            questions = listOf(Questions.defaultQuestion.toDto()) + records.questions
+                .filter { !it.default && it.archivedAt == null }
+                .sortedWith(compareBy({ it.createdAt }, { it.id }))
+                .map { it.toDto() },
         )
         return json.encodeToString(LibraryResponse.serializer(), response)
     }
+
+    private fun Question.toDto(): QuestionDto = QuestionDto(
+        id = id,
+        prompt = prompt,
+        scope = scope.name,
+        bookId = bookId,
+        createdBy = createdBy,
+        createdAt = createdAt.toString(),
+        updatedAt = updatedAt.toString(),
+        archivedAt = archivedAt?.toString(),
+        default = default,
+    )
 
     private fun Participation.toDto(hidden: Boolean?): ParticipationDto = ParticipationDto(
         progress = when (val p = progress) {
@@ -1813,6 +1998,7 @@ class ClubApi(
         completed = completed,
         hasCompletedBefore = hasCompletedBefore,
         rating = rating?.value,
+        answers = answers,
         completionDates = completionDates.sorted().map { it.toString() },
         hidden = hidden,
         skipped = skipped,
@@ -1837,6 +2023,13 @@ class ClubApi(
         data class UpdateProgress(val clubId: String, val bookId: String) : Route
         data class Complete(val clubId: String, val bookId: String) : Route
         data class UpdateRating(val clubId: String, val bookId: String) : Route
+        data class SetAnswer(
+            val clubId: String,
+            val bookId: String,
+            val questionId: String,
+        ) : Route
+        data class CreateQuestion(val clubId: String) : Route
+        data class UpdateQuestion(val clubId: String, val questionId: String) : Route
         data class SetHidden(val clubId: String, val bookId: String) : Route
         data class SetSkipped(val clubId: String, val bookId: String) : Route
         data class CreateInvite(val clubId: String) : Route
@@ -1877,6 +2070,12 @@ class ClubApi(
                     segments[4] == "complete" -> Complete(segments[1], segments[3])
                 method == "PUT" && segments.size == 5 && segments[0] == "clubs" && segments[2] == "books" &&
                     segments[4] == "rating" -> UpdateRating(segments[1], segments[3])
+                method == "PUT" && segments.size == 6 && segments[0] == "clubs" && segments[2] == "books" &&
+                    segments[4] == "answers" -> SetAnswer(segments[1], segments[3], segments[5])
+                method == "POST" && segments.size == 3 && segments[0] == "clubs" && segments[2] == "questions" ->
+                    CreateQuestion(segments[1])
+                method == "PUT" && segments.size == 4 && segments[0] == "clubs" && segments[2] == "questions" ->
+                    UpdateQuestion(segments[1], segments[3])
                 method == "PUT" && segments.size == 5 && segments[0] == "clubs" && segments[2] == "books" &&
                     segments[4] == "hidden" -> SetHidden(segments[1], segments[3])
                 method == "PUT" && segments.size == 5 && segments[0] == "clubs" && segments[2] == "books" &&

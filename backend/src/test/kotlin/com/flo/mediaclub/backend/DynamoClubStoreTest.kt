@@ -12,6 +12,8 @@ import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
 import com.flo.mediaclub.domain.Proposal
 import com.flo.mediaclub.domain.ProposalKind
+import com.flo.mediaclub.domain.Question
+import com.flo.mediaclub.domain.QuestionScope
 import com.flo.mediaclub.domain.Rsvp
 import com.flo.mediaclub.domain.Vote
 import org.junit.Assert.assertEquals
@@ -663,6 +665,7 @@ class DynamoClubStoreTest {
         fake.putRaw(mapOf("PK" to s("CLUB#test"), "SK" to s("RSVP#m1#alex"), "entity" to s("RSVP")))
         fake.putRaw(mapOf("PK" to s("CLUB#test"), "SK" to s("RSVP#m2#maya"), "entity" to s("RSVP")))
         fake.putRaw(mapOf("PK" to s("CLUB#test"), "SK" to s("PARTICIPATION#book-1#alex"), "entity" to s("PARTICIPATION")))
+        fake.putRaw(mapOf("PK" to s("CLUB#test"), "SK" to s("QUESTION#question-1"), "entity" to s("QUESTION")))
         fake.putRaw(
             mapOf(
                 "PK" to s("CLUB#test"),
@@ -789,6 +792,7 @@ class DynamoClubStoreTest {
         assertFalse(fake.items.containsKey("CLUB#test|PROPOSAL#delete-1"))
         assertFalse(fake.items.containsKey("CLUB#test|VOTE#kick-1#alex"))
         assertFalse(fake.items.containsKey("CLUB#test|MEETING#m1"))
+        assertFalse(fake.items.containsKey("CLUB#test|QUESTION#question-1"))
         assertFalse(fake.items.containsKey("INVITE#ABCD2345|META"))
         assertTrue(fake.items.containsKey("INVITE#WXYZ2345|META"))
         assertTrue(fake.items.containsKey("CLUB#test|MEMBER#alex"))
@@ -798,6 +802,180 @@ class DynamoClubStoreTest {
         assertTrue(fake.items.containsKey("CLUB#test|RSVP#m2#maya"))
         assertTrue(fake.items.containsKey("USER#maya|MEMBERSHIP#test"))
         assertTrue(fake.items.containsKey("MEDIA#hardcover:1|META"))
+    }
+
+    @Test
+    fun `question rows round trip and writes record member lastWriteAt atomically`() {
+        val fake = FakeDynamoClient()
+        fake.putRaw(clubRow("test"))
+        fake.putRaw(memberRow("test", "alex"))
+        val store = DynamoClubStore(fake.client, tableName)
+        val now = start.plusSeconds(60)
+        val question = Question(
+            id = "question-1",
+            prompt = "What did you think?",
+            scope = QuestionScope.CLUB,
+            createdBy = "alex",
+            createdAt = now,
+            updatedAt = now,
+        )
+
+        store.createQuestion("test", question, "alex", now)
+
+        val row = fake.items["CLUB#test|QUESTION#question-1"]!!
+        assertEquals("QUESTION", row["entity"]?.s())
+        assertEquals("question-1", row["questionId"]?.s())
+        assertEquals("What did you think?", row["prompt"]?.s())
+        assertEquals("CLUB", row["scope"]?.s())
+        assertEquals("alex", row["createdBy"]?.s())
+        assertEquals(now.toString(), row["createdAt"]?.s())
+        assertEquals(now.toString(), row["updatedAt"]?.s())
+        assertEquals(false, row["default"]?.bool())
+        assertEquals(now.toString(), fake.items["CLUB#test|MEMBER#alex"]!!["lastWriteAt"]?.s())
+        assertEquals(listOf(question), store.loadClub("test")!!.questions)
+
+        val itemQuestion = Question(
+            id = "question-2",
+            prompt = "Favorite chapter?",
+            scope = QuestionScope.ITEM,
+            bookId = "book-1",
+            createdBy = "alex",
+            createdAt = now.plusSeconds(10),
+            updatedAt = now.plusSeconds(10),
+        )
+        store.createQuestion("test", itemQuestion, "alex", now.plusSeconds(10))
+        assertEquals("book-1", fake.items["CLUB#test|QUESTION#question-2"]!!["bookId"]?.s())
+        assertThrows(QuestionConflictException::class.java) {
+            store.createQuestion("test", itemQuestion, "alex", now.plusSeconds(20))
+        }
+
+        val edited = question.copy(prompt = "Edited", updatedAt = now.plusSeconds(30))
+        store.updateQuestion("test", edited, "alex", now.plusSeconds(30))
+        assertEquals("Edited", fake.items["CLUB#test|QUESTION#question-1"]!!["prompt"]?.s())
+        assertEquals(
+            now.plusSeconds(30).toString(),
+            fake.items["CLUB#test|MEMBER#alex"]!!["lastWriteAt"]?.s(),
+        )
+        val loaded = store.loadClub("test")!!.questions
+        assertEquals(listOf("question-1", "question-2"), loaded.map { it.id })
+        assertEquals("Edited", loaded.first().prompt)
+        assertEquals("book-1", loaded.last().bookId)
+        assertThrows(QuestionConflictException::class.java) {
+            store.updateQuestion("test", question.copy(id = "question-missing"), "alex", now)
+        }
+
+        fake.putRaw(
+            mapOf(
+                "PK" to s("CLUB#test"),
+                "SK" to s("QUESTION#question-3"),
+                "entity" to s("QUESTION"),
+                "questionId" to s("question-3"),
+                "prompt" to s("Archived"),
+                "scope" to s("CLUB"),
+                "createdBy" to s("alex"),
+                "createdAt" to s(now.toString()),
+                "updatedAt" to s(now.toString()),
+                "archivedAt" to s(now.toString()),
+                "default" to AttributeValue.builder().bool(false).build(),
+            ),
+        )
+        assertThrows(QuestionConflictException::class.java) {
+            store.updateQuestion(
+                "test",
+                question.copy(id = "question-3", prompt = "Nope"),
+                "alex",
+                now.plusSeconds(40),
+            )
+        }
+        assertEquals("Archived", store.loadClub("test")!!.questions.first { it.id == "question-3" }.prompt)
+
+        // A non-active member cancels the transaction and surfaces a conflict.
+        fake.putRaw(
+            mapOf(
+                "PK" to s("CLUB#test"),
+                "SK" to s("MEMBER#maya"),
+                "entity" to s("MEMBER"),
+                "memberId" to s("maya"),
+                "name" to s("Maya"),
+                "membershipStatus" to s("LEFT"),
+            ),
+        )
+        assertThrows(QuestionConflictException::class.java) {
+            store.createQuestion(
+                "test",
+                question.copy(id = "question-4"),
+                "maya",
+                now.plusSeconds(50),
+            )
+        }
+    }
+
+    @Test
+    fun `participation answers map round trips and legacy rows load empty`() {
+        val fake = FakeDynamoClient()
+        fake.putRaw(clubRow("test"))
+        fake.putRaw(bookRow("test", "book-1", mediaId = "hardcover:1"))
+        fake.putRaw(mediaRow("hardcover:1"))
+        fake.putRaw(memberRow("test", "alex"))
+        val store = DynamoClubStore(fake.client, tableName)
+        val now = start.plusSeconds(120)
+        val answered = Participation(
+            progress = Progress.Tracked(ProgressMethod.PAGES, 100, 100),
+            completed = true,
+            hasCompletedBefore = true,
+            answers = mapOf("default-one-word-review" to "Great"),
+        )
+
+        store.updateParticipation(
+            clubId = "test",
+            bookId = "book-1",
+            memberId = "alex",
+            expectedVersion = 0,
+            participation = answered,
+            activity = ItemActivity(now, Duration.ofDays(7)),
+            newCompletionDate = null,
+            recordWriteAt = now,
+        )
+
+        val row = fake.items["CLUB#test|PARTICIPATION#book-1#alex"]!!
+        assertEquals(
+            mapOf("default-one-word-review" to "Great"),
+            row["answers"]?.m()?.mapValues { it.value.s() },
+        )
+        assertEquals(now.toString(), fake.items["CLUB#test|MEMBER#alex"]!!["lastWriteAt"]?.s())
+        assertEquals(now.toString(), fake.items["CLUB#test|BOOK#book-1"]!!["lastActivityAt"]?.s())
+        assertEquals("7", fake.items["CLUB#test|BOOK#book-1"]!!["windowDays"]?.n())
+        val loaded = store.loadClub("test")!!.participations.single()
+        assertEquals(mapOf("default-one-word-review" to "Great"), loaded.participation.answers)
+
+        // Clearing all answers omits the map; the row still loads as empty.
+        store.updateParticipation(
+            clubId = "test",
+            bookId = "book-1",
+            memberId = "alex",
+            expectedVersion = 1,
+            participation = answered.copy(answers = emptyMap()),
+            activity = null,
+            newCompletionDate = null,
+        )
+        assertNull(fake.items["CLUB#test|PARTICIPATION#book-1#alex"]!!["answers"])
+        assertTrue(store.loadClub("test")!!.participations.single().participation.answers.isEmpty())
+
+        // Legacy participation rows without an answers map load with an empty map.
+        fake.putRaw(
+            mapOf(
+                "PK" to s("CLUB#test"),
+                "SK" to s("PARTICIPATION#book-1#maya"),
+                "entity" to s("PARTICIPATION"),
+                "bookId" to s("book-1"),
+                "memberId" to s("maya"),
+                "completed" to AttributeValue.builder().bool(false).build(),
+                "hasCompletedBefore" to AttributeValue.builder().bool(false).build(),
+                "version" to n(1),
+            ),
+        )
+        val legacy = store.loadClub("test")!!.participations.first { it.memberId == "maya" }
+        assertTrue(legacy.participation.answers.isEmpty())
     }
 
     private fun memberRow(clubId: String, memberId: String): Map<String, AttributeValue> = mapOf(

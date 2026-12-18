@@ -427,6 +427,17 @@ export class MediaClubStack extends cdk.Stack {
         path: "/clubs/{clubId}/books/{bookId}/skipped",
         id: "SetBookSkipped",
       },
+      { method: apigwv2.HttpMethod.POST, path: "/clubs/{clubId}/questions", id: "CreateQuestion" },
+      {
+        method: apigwv2.HttpMethod.PUT,
+        path: "/clubs/{clubId}/questions/{questionId}",
+        id: "UpdateQuestion",
+      },
+      {
+        method: apigwv2.HttpMethod.PUT,
+        path: "/clubs/{clubId}/books/{bookId}/answers/{questionId}",
+        id: "SetAnswer",
+      },
       { method: apigwv2.HttpMethod.POST, path: "/clubs/{clubId}/invites", id: "CreateInvite" },
       { method: apigwv2.HttpMethod.POST, path: "/clubs/{clubId}/leave", id: "LeaveClub" },
       { method: apigwv2.HttpMethod.GET, path: "/clubs/{clubId}/meetings", id: "ListMeetings" },

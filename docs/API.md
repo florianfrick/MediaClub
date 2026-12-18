@@ -38,6 +38,9 @@ rules are in `docs/DESIGN.md`; non-obvious choices are recorded in
 | PUT | `/clubs/{clubId}/books/{bookId}/rating` | 200 | Updated `LibraryResponse` |
 | PUT | `/clubs/{clubId}/books/{bookId}/hidden` | 200 | Updated `LibraryResponse` |
 | PUT | `/clubs/{clubId}/books/{bookId}/skipped` | 200 | Updated `LibraryResponse` |
+| POST | `/clubs/{clubId}/questions` | 201 | Updated `LibraryResponse` |
+| PUT | `/clubs/{clubId}/questions/{questionId}` | 200 | Updated `LibraryResponse` |
+| PUT | `/clubs/{clubId}/books/{bookId}/answers/{questionId}` | 200 | Updated `LibraryResponse` |
 | POST | `/clubs/{clubId}/invites` | 201 | `InviteResponse` |
 | POST | `/clubs/{clubId}/leave` | 200 | `LeaveResponse` |
 | GET | `/clubs/{clubId}/meetings` | 200 | `MeetingsResponse` |
@@ -81,13 +84,27 @@ LibraryResponse = {
           "completed": false,
           "hasCompletedBefore": false,
           "rating": null,
+          "answers": {},
           "completionDates": [],
           "hidden": false,
           "skipped": false
         }
       }
     }
-  ]
+  ],
+  "questions": [Question]
+}
+
+Question = {
+  "id": "question-<uuid>" | "default-one-word-review",
+  "prompt": "...",
+  "scope": "ITEM" | "CLUB",
+  "bookId": "book-hardcover-44767458" | null,
+  "createdBy": "<userId>" | "system",
+  "createdAt": "<instant>",
+  "updatedAt": "<instant>",
+  "archivedAt": "<instant>" | null,
+  "default": true | false
 }
 
 BookCandidate = {
@@ -174,6 +191,17 @@ author names (empty only if the provider has none).
 `hidden` is present only for the caller's own participation entry (`true`/`false`)
 and is `null` for every other member, so hiding never leaks. `skipped` is
 visible to all club members.
+
+`questions` always starts with the built-in default question
+(`default-one-word-review`, prompt "Give a one word review", scope `CLUB`,
+`createdBy: "system"`, `default: true`). It is projected by the server, never
+stored, and cannot be edited or deleted; there is no one-word enforcement.
+Stored (non-default, non-archived) questions follow, ordered by `createdAt`
+then id. `answers` maps question id to the member's current trimmed answer;
+legacy rows and unanswered questions have no key. Answers follow the same
+visibility rules as `rating` (the owner always sees their own; other members
+see them only while the participation is club-readable). See
+`docs/decisions/0020-questions-and-answers.md`.
 
 ### POST /clubs
 
@@ -273,6 +301,51 @@ Body: `{ "skipped": true }` or `{ "skipped": false }` (undo).
   with "Intending to skip". Books only. Does not refresh the item activity
   window. `400` missing/non-boolean flag; `404` unknown club/book; `409`
   concurrent change.
+
+### POST /clubs/{clubId}/questions
+
+Body: `{ "prompt": "...", "scope": "ITEM" | "CLUB", "bookId": "<bookId>"? }`
+
+- Any `ACTIVE` member may add a question (`403` otherwise); records the
+  caller's `lastWriteAt` but does not refresh any item's activity window.
+  Unknown JSON keys are `400`.
+- `prompt` is trimmed and must be 1–280 characters (`400` otherwise). `scope`
+  must be `ITEM` or `CLUB`. `CLUB` forbids `bookId` (`400`); `ITEM` requires a
+  non-blank `bookId` of a book in the club (`400` missing/blank, `404` unknown
+  book). The server generates `question-<uuid>` and stores it at
+  `PK=CLUB#<clubId>, SK=QUESTION#<questionId>`.
+- Returns `201` `LibraryResponse`. `401` missing identity; `404` unknown club;
+  `409` retryable conflict.
+
+### PUT /clubs/{clubId}/questions/{questionId}
+
+Body: `{ "prompt": "..." }` only.
+
+- Only `prompt` is accepted; any other key (including `scope` or `bookId`) is
+  `400`. Scope and bookId are immutable. Prompt is trimmed, 1–280 characters
+  (`400` otherwise).
+- The built-in default question cannot be edited (`400`); an unknown or
+  archived question is `404`. Any `ACTIVE` member may edit (`403` otherwise);
+  records the caller's `lastWriteAt` and does not refresh item activity.
+- Returns `200` `LibraryResponse`. `401` missing identity; `404` unknown club;
+  `409` concurrent change.
+
+### PUT /clubs/{clubId}/books/{bookId}/answers/{questionId}
+
+Body: `{ "answer": "..." }` or `{ "answer": null }` to clear.
+
+- Only `answer` is accepted; it must be a JSON string or `null` (`400`
+  otherwise). The answer is trimmed; blank or `null` clears it; values longer
+  than 2000 characters are `400`.
+- Writes only the caller's own participation; the book must be currently
+  completed (`409` otherwise). `questionId` must be the built-in default
+  question or a non-archived stored question (`404` otherwise); an `ITEM`
+  question that belongs to another book is `400`. Unknown book is `404`.
+- Setting or clearing an answer refreshes the book's 7-day activity window and
+  records the caller's `lastWriteAt`. Answers are optional, editable,
+  clearable, and survive rereads.
+- Returns `200` `LibraryResponse`. `401` missing identity; `403` non-`ACTIVE`
+  membership; `409` concurrent participation change.
 
 ### POST /clubs/{clubId}/invites
 

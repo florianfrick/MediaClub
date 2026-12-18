@@ -8,6 +8,7 @@ import com.flo.mediaclub.domain.MeetingSeries
 import com.flo.mediaclub.domain.Membership
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Proposal
+import com.flo.mediaclub.domain.Question
 import com.flo.mediaclub.domain.Rsvp
 import com.flo.mediaclub.domain.Vote
 import java.time.Instant
@@ -181,6 +182,7 @@ data class ClubRecords(
     val rsvps: List<RsvpRecord> = emptyList(),
     val series: List<SeriesRecord> = emptyList(),
     val proposals: List<ProposalRecord> = emptyList(),
+    val questions: List<Question> = emptyList(),
 )
 
 /** Raised when a conditional participation write loses an optimistic-concurrency race. */
@@ -200,6 +202,9 @@ class MeetingConflictException(message: String, cause: Throwable? = null) : Runt
 
 /** Raised when a proposal or vote write loses a version or membership-status race. */
 class ProposalConflictException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
+
+/** Raised when a question write loses an existence, archive, or membership race. */
+class QuestionConflictException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
 
 /**
  * Storage boundary shared by the API handler and the dev seeder. Both the
@@ -270,7 +275,8 @@ interface ClubStore {
      * the member has no row yet) and appends a completion-date row when
      * [newCompletionDate] is not null. When [activity] is non-null the book's
      * activity window is refreshed too; hide/skip pass null so they do not
-     * count as activity.
+     * count as activity. When [recordWriteAt] is non-null the caller's
+     * membership lastWriteAt is recorded atomically too.
      */
     fun updateParticipation(
         clubId: String,
@@ -280,6 +286,7 @@ interface ClubStore {
         participation: Participation,
         activity: ItemActivity?,
         newCompletionDate: Instant?,
+        recordWriteAt: Instant? = null,
     )
 
     /**
@@ -334,6 +341,32 @@ interface ClubStore {
         rsvps: List<RsvpRecord> = emptyList(),
         series: List<SeriesRecord> = emptyList(),
         proposals: List<ProposalRecord> = emptyList(),
+        questions: List<Question> = emptyList(),
+    )
+
+    /**
+     * Atomically writes a new club question row and records [now] as the
+     * caller's membership last write. Throws [QuestionConflictException] when
+     * the id conflicts or the member is not active.
+     */
+    fun createQuestion(
+        clubId: String,
+        question: Question,
+        memberId: String,
+        now: Instant,
+    )
+
+    /**
+     * Atomically replaces an existing, non-archived question row and records
+     * [now] as the caller's membership last write. Throws
+     * [QuestionConflictException] when the question is missing/archived or the
+     * member is not active.
+     */
+    fun updateQuestion(
+        clubId: String,
+        question: Question,
+        memberId: String,
+        now: Instant,
     )
 
     /**

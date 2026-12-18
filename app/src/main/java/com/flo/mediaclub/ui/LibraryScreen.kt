@@ -60,6 +60,7 @@ import com.flo.mediaclub.data.ClubRepository
 import com.flo.mediaclub.data.InviteInfo
 import com.flo.mediaclub.data.Member
 import com.flo.mediaclub.domain.OngoingView
+import com.flo.mediaclub.domain.Question
 import java.time.Instant
 
 private enum class LibraryView { ONGOING, CLUB_LIBRARY }
@@ -251,6 +252,7 @@ fun LibraryScreen(
                     book = book,
                     members = repository.members,
                     currentMemberId = repository.currentMemberId,
+                    questions = repository.questions,
                     now = now,
                     onClick = { onBookClick(book.id) },
                 )
@@ -446,6 +448,7 @@ private fun BookCard(
     book: ClubBook,
     members: List<Member>,
     currentMemberId: String,
+    questions: List<Question>,
     now: Instant,
     onClick: () -> Unit,
 ) {
@@ -482,8 +485,18 @@ private fun BookCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                if (book.activity.isOngoing(now)) {
-                    OngoingBadge()
+                if (book.activity.isOngoing(now) || book.needsAnswer(questions, currentMemberId)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (book.activity.isOngoing(now)) {
+                            OngoingBadge()
+                        }
+                        if (book.needsAnswer(questions, currentMemberId)) {
+                            MissingAnswerDot()
+                        }
+                    }
                 }
             }
 

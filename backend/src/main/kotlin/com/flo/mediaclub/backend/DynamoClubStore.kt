@@ -13,6 +13,8 @@ import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
 import com.flo.mediaclub.domain.Proposal
 import com.flo.mediaclub.domain.ProposalKind
+import com.flo.mediaclub.domain.Question
+import com.flo.mediaclub.domain.QuestionScope
 import com.flo.mediaclub.domain.Rating
 import com.flo.mediaclub.domain.Rsvp
 import com.flo.mediaclub.domain.Vote
@@ -56,6 +58,7 @@ import java.time.ZoneId
  *   - `SERIES#<seriesId>` — club-owned recurring series: `dayOfWeek`, `localTime`, `timeZone`, `rotation`, `rotationOrder`, `rotationStartSlot`, timestamps, `version`
  *   - `PROPOSAL#<proposalId>` — club-owned proposal: `kind`, optional `bookId`, `eligibleVoterIds`, `createdBy`, timestamps, optional `cancelledBy`, `version`
  *   - `VOTE#<proposalId>#<memberId>` — one member's vote (`YES`/`NO`); absent row means no vote
+ *   - `QUESTION#<questionId>` — club-owned custom question: `prompt`, `scope`, optional `bookId`, `createdBy`, timestamps, optional `archivedAt`, `default`
  * - Under `PK = USER#<userId>`:
  *   - `MEMBERSHIP#<clubId>` — my-clubs index row mirroring membership status
  * - Under `PK = INVITE#<code>`:
@@ -128,6 +131,9 @@ class DynamoClubStore(
                         total = item.int("total") ?: 0,
                     )
                 } ?: Progress.Untracked
+                val answers = item["answers"]?.m()
+                    ?.mapValues { (_, value) -> value.s().orEmpty() }
+                    .orEmpty()
                 ParticipationRecord(
                     bookId = bookId,
                     memberId = memberId,
@@ -136,6 +142,7 @@ class DynamoClubStore(
                         completed = item.bool("completed") ?: false,
                         hasCompletedBefore = item.bool("hasCompletedBefore") ?: false,
                         rating = item.int("ratingTenths")?.let { Rating.fromTenths(it) },
+                        answers = answers,
                         completionDates = completionDates[bookId to memberId].orEmpty(),
                         hidden = item.bool("hidden") ?: false,
                         skipped = item.bool("skipped") ?: false,
@@ -187,7 +194,45 @@ class DynamoClubStore(
             proposals = items.filter { it.sk().startsWith("PROPOSAL#") }
                 .map { parseProposal(it, votesByProposal) }
                 .sortedWith(compareBy({ it.createdAt }, { it.id })),
+            questions = items.filter { it.sk().startsWith("QUESTION#") }
+                .map { parseQuestion(it) }
+                .sortedWith(compareBy({ it.createdAt }, { it.id })),
         )
+    }
+
+    private fun parseQuestion(item: Map<String, AttributeValue>): Question {
+        val sk = item.sk()
+        val row = "QUESTION row $sk"
+        val id = item.string("questionId")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: sk.removePrefix("QUESTION#").takeIf { it.isNotEmpty() }
+            ?: throw IllegalStateException("Malformed $row: missing questionId")
+        val prompt = item.string("prompt")?.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("Malformed $row: missing prompt")
+        val scope = item.string("scope")
+            ?.let { runCatching { QuestionScope.valueOf(it) }.getOrNull() }
+            ?: throw IllegalStateException("Malformed $row: invalid scope")
+        val createdAt = parseInstantOrThrow("$row createdAt", item.string("createdAt"))
+        val updatedAt = item.string("updatedAt")?.let {
+            parseInstantOrThrow("$row updatedAt", it)
+        } ?: createdAt
+        val archivedAt = item.string("archivedAt")?.let {
+            parseInstantOrThrow("$row archivedAt", it)
+        }
+        return try {
+            Question(
+                id = id,
+                prompt = prompt,
+                scope = scope,
+                bookId = item.string("bookId")?.takeIf { it.isNotBlank() },
+                createdBy = item.string("createdBy").orEmpty(),
+                createdAt = createdAt,
+                updatedAt = updatedAt,
+                archivedAt = archivedAt,
+                default = item.bool("default") ?: false,
+            )
+        } catch (e: IllegalArgumentException) {
+            throw IllegalStateException("Malformed $row: ${e.message}", e)
+        }
     }
 
     private fun parseProposal(
@@ -524,6 +569,7 @@ class DynamoClubStore(
         participation: Participation,
         activity: ItemActivity?,
         newCompletionDate: Instant?,
+        recordWriteAt: Instant?,
     ) {
         val pk = pk(clubId)
         val participationPut = Put.builder()
@@ -577,6 +623,9 @@ class DynamoClubStore(
                 .build()
             writes += TransactWriteItem.builder().put(completionPut).build()
         }
+        if (recordWriteAt != null) {
+            writes += memberLastWriteItem(pk, memberId, recordWriteAt)
+        }
 
         try {
             client.transactWriteItems(
@@ -596,6 +645,7 @@ class DynamoClubStore(
         rsvps: List<RsvpRecord>,
         series: List<SeriesRecord>,
         proposals: List<ProposalRecord>,
+        questions: List<Question>,
     ) {
         val pk = pk(club.id)
         val existing = queryAll(pk)
@@ -747,6 +797,70 @@ class DynamoClubStore(
                         .build(),
                 )
             }
+        }
+        questions.forEach { question ->
+            client.putItem(
+                PutItemRequest.builder()
+                    .tableName(tableName)
+                    .item(questionItem(pk, question))
+                    .build(),
+            )
+        }
+    }
+
+    override fun createQuestion(
+        clubId: String,
+        question: Question,
+        memberId: String,
+        now: Instant,
+    ) {
+        val clubPk = pk(clubId)
+        val questionPut = Put.builder()
+            .tableName(tableName)
+            .item(questionItem(clubPk, question))
+            .conditionExpression("attribute_not_exists(PK)")
+            .build()
+        try {
+            client.transactWriteItems(
+                TransactWriteItemsRequest.builder()
+                    .transactItems(
+                        listOf(
+                            TransactWriteItem.builder().put(questionPut).build(),
+                            memberLastWriteItem(clubPk, memberId, now),
+                        ),
+                    )
+                    .build(),
+            )
+        } catch (e: TransactionCanceledException) {
+            throw QuestionConflictException("Question creation conflicted", e)
+        }
+    }
+
+    override fun updateQuestion(
+        clubId: String,
+        question: Question,
+        memberId: String,
+        now: Instant,
+    ) {
+        val clubPk = pk(clubId)
+        val questionPut = Put.builder()
+            .tableName(tableName)
+            .item(questionItem(clubPk, question))
+            .conditionExpression("attribute_exists(PK) AND attribute_not_exists(archivedAt)")
+            .build()
+        try {
+            client.transactWriteItems(
+                TransactWriteItemsRequest.builder()
+                    .transactItems(
+                        listOf(
+                            TransactWriteItem.builder().put(questionPut).build(),
+                            memberLastWriteItem(clubPk, memberId, now),
+                        ),
+                    )
+                    .build(),
+            )
+        } catch (e: TransactionCanceledException) {
+            throw QuestionConflictException("Question changed concurrently", e)
         }
     }
 
@@ -1586,6 +1700,14 @@ class DynamoClubStore(
         if (participation.skipped) {
             put("skipped", AttributeValue.builder().bool(true).build())
         }
+        if (participation.answers.isNotEmpty()) {
+            put(
+                "answers",
+                AttributeValue.builder()
+                    .m(participation.answers.mapValues { (_, answer) -> s(answer) })
+                    .build(),
+            )
+        }
         put("version", n(version.toString()))
         when (val progress = participation.progress) {
             Progress.Untracked -> Unit
@@ -1703,6 +1825,24 @@ class DynamoClubStore(
         "vote" to s(vote.name),
         "updatedAt" to s(updatedAt.toString()),
     )
+
+    private fun questionItem(
+        pk: String,
+        question: Question,
+    ): Map<String, AttributeValue> = buildMap {
+        put("PK", s(pk))
+        put("SK", s("QUESTION#${question.id}"))
+        put("entity", s("QUESTION"))
+        put("questionId", s(question.id))
+        put("prompt", s(question.prompt))
+        put("scope", s(question.scope.name))
+        question.bookId?.let { put("bookId", s(it)) }
+        put("createdBy", s(question.createdBy))
+        put("createdAt", s(question.createdAt.toString()))
+        put("updatedAt", s(question.updatedAt.toString()))
+        question.archivedAt?.let { put("archivedAt", s(it.toString())) }
+        put("default", AttributeValue.builder().bool(question.default).build())
+    }
 
     private fun pk(clubId: String): String = "CLUB#$clubId"
 

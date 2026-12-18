@@ -1,7 +1,10 @@
 package com.flo.mediaclub.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -10,12 +13,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.flo.mediaclub.data.BookCandidate
 import com.flo.mediaclub.data.ClubBook
+import com.flo.mediaclub.data.ClubRepository
 import com.flo.mediaclub.domain.ProgressMethod
+import com.flo.mediaclub.domain.Question
+import com.flo.mediaclub.domain.QuestionScope
+import com.flo.mediaclub.domain.Questions
 import com.flo.mediaclub.domain.Rating
 import java.time.Instant
 import java.time.ZoneId
@@ -36,6 +45,31 @@ fun OngoingBadge(modifier: Modifier = Modifier) {
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
         )
     }
+}
+
+/** Small indicator shown when a completed book still has unanswered questions. */
+@Composable
+fun MissingAnswerDot(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .size(8.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.tertiary)
+            .semantics { contentDescription = "Missing answers" },
+    )
+}
+
+/** Questions that apply to [bookId], built-in default first, excluding archived. */
+fun ClubRepository.applicableQuestions(bookId: String): List<Question> =
+    Questions.applicable(questions, bookId)
+
+/** True when [memberId] completed the book and any applicable answer is missing. */
+fun ClubBook.needsAnswer(questions: List<Question>, memberId: String): Boolean =
+    Questions.needsAnswer(questions, id, participationOf(memberId))
+
+fun Question.scopeLabel(bookTitle: String?): String = when (scope) {
+    QuestionScope.CLUB -> "Club-wide"
+    QuestionScope.ITEM -> bookTitle?.let { "For $it" } ?: "For one book"
 }
 
 @Composable

@@ -8,6 +8,7 @@ import com.flo.mediaclub.domain.Membership
 import com.flo.mediaclub.domain.MembershipRules
 import com.flo.mediaclub.domain.MembershipStatus
 import com.flo.mediaclub.domain.Participation
+import com.flo.mediaclub.domain.Question
 import com.flo.mediaclub.domain.Rsvp
 import java.time.Instant
 
@@ -26,6 +27,7 @@ class InMemoryClubStore : ClubStore {
     private val rsvps = mutableMapOf<String, MutableMap<Pair<String, String>, Rsvp>>()
     private val series = mutableMapOf<String, MutableMap<String, SeriesRecord>>()
     private val proposals = mutableMapOf<String, MutableMap<String, ProposalRecord>>()
+    private val questions = mutableMapOf<String, MutableMap<String, Question>>()
 
     private data class ParticipationRow(
         val participation: Participation,
@@ -80,6 +82,8 @@ class InMemoryClubStore : ClubStore {
             series = series[clubId].orEmpty().values
                 .sortedWith(compareBy({ it.series.createdAt }, { it.series.id })),
             proposals = proposals[clubId].orEmpty().values
+                .sortedWith(compareBy({ it.createdAt }, { it.id })),
+            questions = questions[clubId].orEmpty().values
                 .sortedWith(compareBy({ it.createdAt }, { it.id })),
         )
     }
@@ -200,6 +204,7 @@ class InMemoryClubStore : ClubStore {
         participation: Participation,
         activity: ItemActivity?,
         newCompletionDate: Instant?,
+        recordWriteAt: Instant?,
     ) {
         synchronized(lock) {
             val clubBooks = bookItems[clubId] ?: error("Club $clubId not found")
@@ -211,6 +216,13 @@ class InMemoryClubStore : ClubStore {
                 throw VersionConflictException(
                     "Expected version $expectedVersion but found $currentVersion",
                 )
+            }
+            if (recordWriteAt != null) {
+                try {
+                    recordMemberWrite(clubId, memberId, recordWriteAt)
+                } catch (e: MeetingConflictException) {
+                    throw VersionConflictException("Member write conflict", e)
+                }
             }
             clubParticipations[key] = ParticipationRow(
                 participation = participation.copy(completionDates = emptyList()),
@@ -237,6 +249,7 @@ class InMemoryClubStore : ClubStore {
         rsvps: List<RsvpRecord>,
         series: List<SeriesRecord>,
         proposals: List<ProposalRecord>,
+        questions: List<Question>,
     ) {
         synchronized(lock) {
             val clubId = club.id
@@ -248,6 +261,7 @@ class InMemoryClubStore : ClubStore {
             }.toMutableMap()
             this.series[clubId] = series.associateBy { it.series.id }.toMutableMap()
             this.proposals[clubId] = proposals.associateBy { it.id }.toMutableMap()
+            this.questions[clubId] = questions.associateBy { it.id }.toMutableMap()
             this.bookItems[clubId] = books.associate { book ->
                 val providerId = book.mediaId.substringAfter(':')
                 media[book.mediaId] = MediaRecord(
@@ -518,6 +532,50 @@ class InMemoryClubStore : ClubStore {
         }
     }
 
+    override fun createQuestion(
+        clubId: String,
+        question: Question,
+        memberId: String,
+        now: Instant,
+    ) {
+        synchronized(lock) {
+            if (clubId !in clubs) throw QuestionConflictException("Club $clubId not found")
+            val clubQuestions = questions.getOrPut(clubId) { mutableMapOf() }
+            if (question.id in clubQuestions) {
+                throw QuestionConflictException("Question ${question.id} already exists")
+            }
+            try {
+                recordMemberWrite(clubId, memberId, now)
+            } catch (e: MeetingConflictException) {
+                throw QuestionConflictException(e.message ?: "Member is not active", e)
+            }
+            clubQuestions[question.id] = question
+        }
+    }
+
+    override fun updateQuestion(
+        clubId: String,
+        question: Question,
+        memberId: String,
+        now: Instant,
+    ) {
+        synchronized(lock) {
+            val clubQuestions = questions[clubId]
+                ?: throw QuestionConflictException("Club $clubId not found")
+            val existing = clubQuestions[question.id]
+                ?: throw QuestionConflictException("Question ${question.id} not found")
+            if (existing.archivedAt != null) {
+                throw QuestionConflictException("Question ${question.id} is archived")
+            }
+            try {
+                recordMemberWrite(clubId, memberId, now)
+            } catch (e: MeetingConflictException) {
+                throw QuestionConflictException(e.message ?: "Member is not active", e)
+            }
+            clubQuestions[question.id] = question
+        }
+    }
+
     private fun applyProposalUpdates(
         clubId: String,
         updates: List<ProposalUpdate>,
@@ -548,6 +606,7 @@ class InMemoryClubStore : ClubStore {
             meetings.remove(clubId)
             series.remove(clubId)
             proposals.remove(clubId)
+            questions.remove(clubId)
             invites.values.removeAll { it.clubId == clubId }
             return
         }

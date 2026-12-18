@@ -3,9 +3,11 @@ package com.flo.mediaclub.ui
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -51,6 +53,8 @@ import com.flo.mediaclub.domain.OngoingView
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
+import com.flo.mediaclub.domain.Question
+import com.flo.mediaclub.domain.Questions
 import com.flo.mediaclub.domain.Rating
 import java.time.Instant
 
@@ -71,8 +75,12 @@ fun ItemDetailScreen(
     }
     var showProgressDialog by remember { mutableStateOf(false) }
     var showRatingDialog by remember { mutableStateOf(false) }
+    var showCompleteDialog by remember { mutableStateOf(false) }
+    var showAnswersDialog by remember { mutableStateOf(false) }
     val now = Instant.now()
     val currentParticipation = book.participationOf(repository.currentMemberId)
+    val questions = repository.questions
+    val applicableQuestions = repository.applicableQuestions(book.id)
 
     Scaffold(
         topBar = {
@@ -122,6 +130,19 @@ fun ItemDetailScreen(
                         text = book.title,
                         style = MaterialTheme.typography.headlineSmall,
                     )
+                    if (book.needsAnswer(questions, repository.currentMemberId)) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            MissingAnswerDot()
+                            Text(
+                                text = "Questions need answers",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                     Text(
                         text = book.authorsLabel(),
                         style = MaterialTheme.typography.bodyLarge,
@@ -168,6 +189,7 @@ fun ItemDetailScreen(
                     member = member,
                     isCurrentMember = member.id == repository.currentMemberId,
                     participation = book.participationOf(member.id),
+                    needsAnswer = book.needsAnswer(questions, member.id),
                     selected = member.id == selectedMemberId,
                     onClick = { selectedMemberId = member.id },
                 )
@@ -199,10 +221,12 @@ fun ItemDetailScreen(
                 member = selectedMember,
                 isCurrentMember = selectedMember.id == repository.currentMemberId,
                 participation = book.participationOf(selectedMember.id),
+                questions = applicableQuestions,
                 onEditProgress = { showProgressDialog = true },
-                onMarkComplete = { repository.markComplete(book.id) },
+                onMarkComplete = { showCompleteDialog = true },
                 onRate = { showRatingDialog = true },
                 onClearRating = { repository.setRating(book.id, null) },
+                onEditAnswers = { showAnswersDialog = true },
                 onToggleHidden = {
                     repository.setHidden(book.id, !currentParticipation.hidden)
                 },
@@ -232,6 +256,35 @@ fun ItemDetailScreen(
             onSave = { rating ->
                 repository.setRating(book.id, rating)
                 showRatingDialog = false
+            },
+        )
+    }
+
+    if (showCompleteDialog) {
+        CompleteBookDialog(
+            questions = applicableQuestions,
+            existingRating = currentParticipation.rating,
+            existingAnswers = currentParticipation.answers,
+            onDismiss = { showCompleteDialog = false },
+            onSave = { rating, answers, onResult ->
+                repository.completeBook(book.id, rating, answers) { result ->
+                    if (result.isSuccess) showCompleteDialog = false
+                    onResult(result)
+                }
+            },
+        )
+    }
+
+    if (showAnswersDialog) {
+        AnswersDialog(
+            questions = applicableQuestions,
+            existingAnswers = currentParticipation.answers,
+            onDismiss = { showAnswersDialog = false },
+            onSave = { answers, onResult ->
+                repository.saveAnswers(book.id, answers) { result ->
+                    if (result.isSuccess) showAnswersDialog = false
+                    onResult(result)
+                }
             },
         )
     }
@@ -287,6 +340,7 @@ private fun MemberRow(
     member: Member,
     isCurrentMember: Boolean,
     participation: Participation,
+    needsAnswer: Boolean,
     selected: Boolean,
     onClick: () -> Unit,
 ) {
@@ -316,10 +370,18 @@ private fun MemberRow(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = if (isCurrentMember) "${member.name} (you)" else member.name,
-                style = MaterialTheme.typography.bodyLarge,
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = if (isCurrentMember) "${member.name} (you)" else member.name,
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                if (needsAnswer) {
+                    MissingAnswerDot()
+                }
+            }
             if (trailing.isNotEmpty()) {
                 Text(
                     text = trailing,
@@ -335,18 +397,28 @@ private fun SelectedMemberDetails(
     member: Member,
     isCurrentMember: Boolean,
     participation: Participation,
+    questions: List<Question>,
     onEditProgress: () -> Unit,
     onMarkComplete: () -> Unit,
     onRate: () -> Unit,
     onClearRating: () -> Unit,
+    onEditAnswers: () -> Unit,
     onToggleHidden: () -> Unit,
     onToggleSkipped: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            text = if (isCurrentMember) "${member.name} (you)" else member.name,
-            style = MaterialTheme.typography.titleMedium,
-        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = if (isCurrentMember) "${member.name} (you)" else member.name,
+                style = MaterialTheme.typography.titleMedium,
+            )
+            if (Questions.needsAnswer(questions, participation)) {
+                MissingAnswerDot()
+            }
+        }
 
         if (OngoingView.showsIntendingToSkip(participation)) {
             Text(
@@ -412,6 +484,36 @@ private fun SelectedMemberDetails(
             )
         }
 
+        if (participation.completed || participation.answers.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Questions",
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                questions.forEach { question ->
+                    val answer = participation.answers[question.id]
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() }
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = question.prompt,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = answer ?: "Not answered",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = if (answer == null) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
         if (isCurrentMember) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -433,12 +535,15 @@ private fun SelectedMemberDetails(
                 }
             }
             if (participation.completed) {
-                Row(
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     OutlinedButton(onClick = onRate) {
                         Text(if (participation.rating == null) "Rate" else "Change rating")
+                    }
+                    OutlinedButton(onClick = onEditAnswers) {
+                        Text("Add/Change answers")
                     }
                     if (participation.rating != null) {
                         TextButton(onClick = onClearRating) {
@@ -652,6 +757,246 @@ private fun RatingDialog(
             }
         },
     )
+}
+
+@Composable
+private fun CompleteBookDialog(
+    questions: List<Question>,
+    existingRating: Rating?,
+    existingAnswers: Map<String, String>,
+    onDismiss: () -> Unit,
+    onSave: (Rating?, Map<String, String?>, (Result<Unit>) -> Unit) -> Unit,
+) {
+    var ratingText by remember { mutableStateOf(existingRating?.let(::formatRating).orEmpty()) }
+    var answerTexts by remember {
+        mutableStateOf(
+            questions.associate { question ->
+                question.id to existingAnswers[question.id].orEmpty()
+            },
+        )
+    }
+    var error by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = { if (!saving) onDismiss() },
+        title = { Text("Mark complete") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "Rate from 0.0 to 10.0, with one decimal place. Answers are optional and can be changed later.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = ratingText,
+                    onValueChange = { input ->
+                        ratingText = input.filter { it.isDigit() || it == '.' }
+                        error = null
+                    },
+                    label = { Text("Rating (0.0–10.0, optional)") },
+                    singleLine = true,
+                    enabled = !saving,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (questions.isNotEmpty()) {
+                    Text(
+                        text = "Questions",
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                    questions.forEach { question ->
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = question.prompt,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            OutlinedTextField(
+                                value = answerTexts[question.id].orEmpty(),
+                                onValueChange = { input ->
+                                    answerTexts = answerTexts + (question.id to input)
+                                    error = null
+                                },
+                                label = { Text("Answer (optional)") },
+                                enabled = !saving,
+                                minLines = 2,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
+                error?.let { message ->
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !saving,
+                onClick = {
+                    if (saving) return@TextButton
+                    val rating = if (ratingText.isBlank()) {
+                        null
+                    } else {
+                        val parsed = runCatching { Rating.parse(ratingText) }
+                        val failure = parsed.exceptionOrNull()
+                        if (failure != null) {
+                            error = failure.message ?: "Enter a rating from 0.0 to 10.0."
+                            return@TextButton
+                        }
+                        parsed.getOrNull()
+                    }
+                    val (changed, message) = changedAnswers(
+                        questions = questions,
+                        answerTexts = answerTexts,
+                        existingAnswers = existingAnswers,
+                    )
+                    if (message != null || changed == null) {
+                        error = message ?: "Answers are invalid."
+                        return@TextButton
+                    }
+                    saving = true
+                    error = null
+                    onSave(rating, changed) { result ->
+                        saving = false
+                        result.onFailure { failure ->
+                            error = failure.message ?: "Could not mark the book complete."
+                        }
+                    }
+                },
+            ) {
+                Text(if (saving) "Saving..." else "Mark complete")
+            }
+        },
+        dismissButton = {
+            TextButton(enabled = !saving, onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
+}
+
+@Composable
+private fun AnswersDialog(
+    questions: List<Question>,
+    existingAnswers: Map<String, String>,
+    onDismiss: () -> Unit,
+    onSave: (Map<String, String?>, (Result<Unit>) -> Unit) -> Unit,
+) {
+    var answerTexts by remember {
+        mutableStateOf(
+            questions.associate { question ->
+                question.id to existingAnswers[question.id].orEmpty()
+            },
+        )
+    }
+    var error by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = { if (!saving) onDismiss() },
+        title = { Text("Answers") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "Answers are optional and can be changed or cleared at any time.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                questions.forEach { question ->
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = question.prompt,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        OutlinedTextField(
+                            value = answerTexts[question.id].orEmpty(),
+                            onValueChange = { input ->
+                                answerTexts = answerTexts + (question.id to input)
+                                error = null
+                            },
+                            label = { Text("Answer (optional)") },
+                            enabled = !saving,
+                            minLines = 2,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+                error?.let { message ->
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !saving,
+                onClick = {
+                    if (saving) return@TextButton
+                    val (changed, message) = changedAnswers(
+                        questions = questions,
+                        answerTexts = answerTexts,
+                        existingAnswers = existingAnswers,
+                    )
+                    if (message != null || changed == null) {
+                        error = message ?: "Answers are invalid."
+                        return@TextButton
+                    }
+                    saving = true
+                    error = null
+                    onSave(changed) { result ->
+                        saving = false
+                        result.onFailure { failure ->
+                            error = failure.message ?: "Could not save answers."
+                        }
+                    }
+                },
+            ) {
+                Text(if (saving) "Saving..." else "Save")
+            }
+        },
+        dismissButton = {
+            TextButton(enabled = !saving, onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
+}
+
+/** Returns only answers whose trimmed value differs from the saved answer. */
+private fun changedAnswers(
+    questions: List<Question>,
+    answerTexts: Map<String, String>,
+    existingAnswers: Map<String, String>,
+): Pair<Map<String, String?>?, String?> {
+    val changed = mutableMapOf<String, String?>()
+    for (question in questions) {
+        val normalized = try {
+            Questions.normalizeAnswer(answerTexts[question.id].orEmpty())
+        } catch (e: IllegalArgumentException) {
+            return null to (e.message ?: "Answer is too long.")
+        }
+        val existing = existingAnswers[question.id]?.trim()?.takeIf { it.isNotEmpty() }
+        if (normalized != existing) changed[question.id] = normalized
+    }
+    return changed to null
 }
 
 @Composable

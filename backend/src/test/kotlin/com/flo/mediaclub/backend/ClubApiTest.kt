@@ -1070,6 +1070,7 @@ class ClubApiTest {
                 participation: Participation,
                 activity: ItemActivity?,
                 newCompletionDate: Instant?,
+                recordWriteAt: Instant?,
             ) {
                 val current = store.loadClub(clubId)!!
                     .participations.first { it.bookId == bookId && it.memberId == memberId }
@@ -1082,6 +1083,7 @@ class ClubApiTest {
                     participation = current.participation,
                     activity = activity,
                     newCompletionDate = null,
+                    recordWriteAt = recordWriteAt,
                 )
                 store.updateParticipation(
                     clubId = clubId,
@@ -1091,6 +1093,7 @@ class ClubApiTest {
                     participation = participation,
                     activity = activity,
                     newCompletionDate = newCompletionDate,
+                    recordWriteAt = recordWriteAt,
                 )
             }
         }
