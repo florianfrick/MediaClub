@@ -125,9 +125,10 @@ data class VoteChange(
 )
 
 /**
- * The cascade applied when a DELETE_ITEM proposal is approved: archive the
- * club item and hard-delete its linked stored meetings and their RSVPs.
- * Member-owned participations and the shared media row stay untouched.
+ * The cascade applied when a DELETE_ITEM proposal is approved (or an item is
+ * archived by a revocation): archive the club item and hard-delete its linked
+ * stored meetings and their RSVPs. Member-owned participations and the shared
+ * media row stay untouched.
  */
 data class DeleteItemEffect(
     val bookId: String,
@@ -136,7 +137,31 @@ data class DeleteItemEffect(
     val archiveBook: Boolean,
     val meetingIds: List<String>,
     val rsvpKeys: List<Pair<String, String>>,
-)
+) : ProposalEffect
+
+/** Side effects applied atomically with an approved proposal. */
+sealed interface ProposalEffect
+
+/** Approval marks the target membership KICKED; data access is unchanged. */
+data class KickMemberEffect(
+    val targetId: String,
+    val kickedAt: Instant,
+) : ProposalEffect
+
+/**
+ * Approval revokes the club's access to the target's data and archives items
+ * that no other member with club-readable access still shares.
+ */
+data class RevokeMemberDataEffect(
+    val targetId: String,
+    val revokedAt: Instant,
+    val archivedItems: List<DeleteItemEffect> = emptyList(),
+) : ProposalEffect
+
+/** Approval hard-deletes the club's own rows; member-owned rows stay. */
+data class DeleteClubEffect(
+    val clubId: String,
+) : ProposalEffect
 
 /** A proposal row update paired with the version the caller read. */
 data class ProposalUpdate(
@@ -144,7 +169,7 @@ data class ProposalUpdate(
     val expectedVersion: Int,
     val voteChanges: List<VoteChange> = emptyList(),
     val removedVoterIds: List<String> = emptyList(),
-    val deleteItem: DeleteItemEffect? = null,
+    val effects: List<ProposalEffect> = emptyList(),
 )
 
 data class ClubRecords(
@@ -325,14 +350,27 @@ interface ClubStore {
 
     /**
      * Atomically replaces a proposal (expecting [ProposalUpdate.expectedVersion]),
-     * applies its vote row changes, removed-voter vote deletes, and optional
-     * DELETE_ITEM cascade, and records [now] as [memberId]'s last write when
-     * non-null (null is used for inactivity pruning). Throws
-     * [ProposalConflictException] on any version, membership, or effect conflict.
+     * applies its vote row changes, removed-voter vote deletes, and approved
+     * effects, and records [now] as [memberId]'s last write when non-null
+     * (null is used for inactivity pruning). Throws [ProposalConflictException]
+     * on any version, membership, or effect conflict.
      */
     fun updateProposal(
         clubId: String,
         update: ProposalUpdate,
+        memberId: String?,
+        now: Instant,
+    ) = updateProposals(clubId, listOf(update), memberId, now)
+
+    /**
+     * Applies several proposal updates and their effects in one transaction.
+     * Used when a single write decides more than one proposal (e.g. leaving
+     * removes a voter from several pending proposals). Throws
+     * [ProposalConflictException] on any version, membership, or effect conflict.
+     */
+    fun updateProposals(
+        clubId: String,
+        updates: List<ProposalUpdate>,
         memberId: String?,
         now: Instant,
     )

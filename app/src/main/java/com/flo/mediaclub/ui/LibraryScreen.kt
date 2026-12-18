@@ -73,6 +73,7 @@ fun LibraryScreen(
     onLeft: () -> Unit = {},
     onBackToClubs: (() -> Unit)? = null,
     onMeetings: (() -> Unit)? = null,
+    onSettings: (() -> Unit)? = null,
 ) {
     var showAddDialog by remember { mutableStateOf(false) }
     var showInviteDialog by remember { mutableStateOf(false) }
@@ -109,6 +110,14 @@ fun LibraryScreen(
                     }
                 },
                 actions = {
+                    if (onSettings != null) {
+                        IconButton(onClick = onSettings) {
+                            Icon(
+                                imageVector = ImageVector.vectorResource(R.drawable.settings),
+                                contentDescription = "Club settings",
+                            )
+                        }
+                    }
                     if (onMeetings != null) {
                         TextButton(onClick = onMeetings) {
                             Text("Meetings")

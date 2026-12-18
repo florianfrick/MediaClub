@@ -16,6 +16,7 @@ import com.flo.mediaclub.domain.Rsvp
 import com.flo.mediaclub.domain.Vote
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -24,6 +25,8 @@ import software.amazon.awssdk.services.dynamodb.model.AttributeValue
 import software.amazon.awssdk.services.dynamodb.model.BatchGetItemRequest
 import software.amazon.awssdk.services.dynamodb.model.BatchGetItemResponse
 import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException
+import software.amazon.awssdk.services.dynamodb.model.DeleteItemRequest
+import software.amazon.awssdk.services.dynamodb.model.DeleteItemResponse
 import software.amazon.awssdk.services.dynamodb.model.GetItemRequest
 import software.amazon.awssdk.services.dynamodb.model.GetItemResponse
 import software.amazon.awssdk.services.dynamodb.model.KeysAndAttributes
@@ -31,6 +34,8 @@ import software.amazon.awssdk.services.dynamodb.model.PutItemRequest
 import software.amazon.awssdk.services.dynamodb.model.PutItemResponse
 import software.amazon.awssdk.services.dynamodb.model.QueryRequest
 import software.amazon.awssdk.services.dynamodb.model.QueryResponse
+import software.amazon.awssdk.services.dynamodb.model.ScanRequest
+import software.amazon.awssdk.services.dynamodb.model.ScanResponse
 import software.amazon.awssdk.services.dynamodb.model.TransactWriteItemsRequest
 import software.amazon.awssdk.services.dynamodb.model.TransactWriteItemsResponse
 import software.amazon.awssdk.services.dynamodb.model.TransactionCanceledException
@@ -581,17 +586,19 @@ class DynamoClubStoreTest {
             meetingIds = listOf("meeting-linked"),
             rsvpKeys = listOf("meeting-linked" to "alex"),
         )
-        store.updateProposal(
+        store.updateProposals(
             "test",
-            ProposalUpdate(
-                proposal = record.copy(
-                    proposal = approved,
-                    updatedAt = now.plusSeconds(60),
-                    version = 2,
+            listOf(
+                ProposalUpdate(
+                    proposal = record.copy(
+                        proposal = approved,
+                        updatedAt = now.plusSeconds(60),
+                        version = 2,
+                    ),
+                    expectedVersion = 1,
+                    voteChanges = listOf(VoteChange("alex", Vote.YES)),
+                    effects = listOf(effect),
                 ),
-                expectedVersion = 1,
-                voteChanges = listOf(VoteChange("alex", Vote.YES)),
-                deleteItem = effect,
             ),
             memberId = "alex",
             now = now.plusSeconds(60),
@@ -619,16 +626,207 @@ class DynamoClubStoreTest {
         assertEquals(1, after.participations.size)
 
         assertThrows(ProposalConflictException::class.java) {
-            store.updateProposal(
+            store.updateProposals(
                 "test",
-                ProposalUpdate(
-                    proposal = record.copy(proposal = approved, version = 2),
-                    expectedVersion = 1,
+                listOf(
+                    ProposalUpdate(
+                        proposal = record.copy(proposal = approved, version = 2),
+                        expectedVersion = 1,
+                    ),
                 ),
                 memberId = "alex",
                 now = now.plusSeconds(120),
             )
         }
+    }
+
+    @Test
+    fun `updateProposals applies kick and revoke effects and delete club keeps member-owned rows`() {
+        val fake = FakeDynamoClient()
+        fake.putRaw(clubRow("test"))
+        fake.putRaw(memberRow("test", "alex"))
+        fake.putRaw(memberRow("test", "maya"))
+        fake.putRaw(
+            mapOf(
+                "PK" to s("USER#maya"),
+                "SK" to s("MEMBERSHIP#test"),
+                "entity" to s("MEMBERSHIP_INDEX"),
+                "clubId" to s("test"),
+                "userId" to s("maya"),
+                "status" to s("ACTIVE"),
+            ),
+        )
+        fake.putRaw(proposalRow("test", "kick-1", "KICK_MEMBER", targetId = "maya"))
+        fake.putRaw(mapOf("PK" to s("CLUB#test"), "SK" to s("VOTE#kick-1#alex"), "entity" to s("VOTE")))
+        fake.putRaw(mapOf("PK" to s("CLUB#test"), "SK" to s("BOOK#book-1"), "entity" to s("BOOK"), "bookId" to s("book-1")))
+        fake.putRaw(mapOf("PK" to s("CLUB#test"), "SK" to s("MEETING#m1"), "entity" to s("MEETING")))
+        fake.putRaw(mapOf("PK" to s("CLUB#test"), "SK" to s("RSVP#m1#alex"), "entity" to s("RSVP")))
+        fake.putRaw(mapOf("PK" to s("CLUB#test"), "SK" to s("RSVP#m2#maya"), "entity" to s("RSVP")))
+        fake.putRaw(mapOf("PK" to s("CLUB#test"), "SK" to s("PARTICIPATION#book-1#alex"), "entity" to s("PARTICIPATION")))
+        fake.putRaw(
+            mapOf(
+                "PK" to s("CLUB#test"),
+                "SK" to s("COMPLETION#book-1#alex#2026-01-01T00:00:00Z"),
+                "entity" to s("COMPLETION"),
+            ),
+        )
+        fake.putRaw(mapOf("PK" to s("INVITE#ABCD2345"), "SK" to s("META"), "entity" to s("INVITE"), "clubId" to s("test")))
+        fake.putRaw(mapOf("PK" to s("INVITE#WXYZ2345"), "SK" to s("META"), "entity" to s("INVITE"), "clubId" to s("other")))
+        fake.putRaw(mediaRow("hardcover:1"))
+
+        val store = DynamoClubStore(fake.client, tableName)
+        val now = start.plusSeconds(300)
+
+        val kick = Proposal.create(ProposalKind.KICK_MEMBER, setOf("alex"), targetId = "maya")
+            .castVote("alex", Vote.YES)
+        val kickRecord = ProposalRecord("kick-1", kick, "alex", start, start, version = 1)
+        store.updateProposals(
+            "test",
+            listOf(
+                ProposalUpdate(
+                    proposal = kickRecord.copy(updatedAt = now, version = 2),
+                    expectedVersion = 1,
+                    effects = listOf(KickMemberEffect("maya", now)),
+                ),
+            ),
+            memberId = "alex",
+            now = now,
+        )
+
+        val mayaRow = fake.items["CLUB#test|MEMBER#maya"]!!
+        assertEquals("KICKED", mayaRow["membershipStatus"]?.s())
+        assertEquals(now.toString(), mayaRow["lastWriteAt"]?.s())
+        assertNull(mayaRow["clubDataHiddenAt"])
+        assertEquals("KICKED", fake.items["USER#maya|MEMBERSHIP#test"]!!["status"]?.s())
+        assertEquals(now.toString(), fake.items["CLUB#test|MEMBER#alex"]!!["lastWriteAt"]?.s())
+        assertEquals("2", fake.items["CLUB#test|PROPOSAL#kick-1"]!!["version"]?.n())
+
+        fake.putRaw(proposalRow("test", "revoke-1", "REVOKE_MEMBER_DATA", targetId = "alex"))
+        val revoke = Proposal.create(
+            ProposalKind.REVOKE_MEMBER_DATA,
+            setOf("alex"),
+            targetId = "alex",
+            targetIsActive = true,
+        ).castVote("alex", Vote.YES)
+        val revokeRecord = ProposalRecord("revoke-1", revoke, "alex", now, now, version = 1)
+        val archive = DeleteItemEffect(
+            bookId = "book-1",
+            archivedAt = now,
+            archiveBook = true,
+            meetingIds = listOf("m1"),
+            rsvpKeys = listOf("m1" to "alex"),
+        )
+        store.updateProposals(
+            "test",
+            listOf(
+                ProposalUpdate(
+                    proposal = revokeRecord.copy(updatedAt = now, version = 2),
+                    expectedVersion = 1,
+                    effects = listOf(RevokeMemberDataEffect("alex", now, listOf(archive))),
+                ),
+            ),
+            memberId = null,
+            now = now,
+        )
+
+        assertEquals(now.toString(), fake.items["CLUB#test|MEMBER#alex"]!!["clubDataHiddenAt"]?.s())
+        assertEquals(now.toString(), fake.items["CLUB#test|BOOK#book-1"]!!["archivedAt"]?.s())
+        assertFalse(fake.items.containsKey("CLUB#test|MEETING#m1"))
+        assertFalse(fake.items.containsKey("CLUB#test|RSVP#m1#alex"))
+        assertTrue(fake.items.containsKey("CLUB#test|PARTICIPATION#book-1#alex"))
+        assertEquals("ACTIVE", fake.items["CLUB#test|MEMBER#alex"]!!["membershipStatus"]?.s())
+
+        // A second revocation fails the member's not-revoked condition.
+        assertThrows(ProposalConflictException::class.java) {
+            store.updateProposals(
+                "test",
+                listOf(
+                    ProposalUpdate(
+                        proposal = revokeRecord.copy(updatedAt = now, version = 3),
+                        expectedVersion = 2,
+                        effects = listOf(RevokeMemberDataEffect("alex", now, emptyList())),
+                    ),
+                ),
+                memberId = null,
+                now = now,
+            )
+        }
+
+        // A club can hold far more rows than DynamoDB's 100-item transaction
+        // limit: only the META gate is deleted atomically, the rest is cleaned up.
+        repeat(120) { index ->
+            fake.putRaw(
+                mapOf(
+                    "PK" to s("CLUB#test"),
+                    "SK" to s("MEETING#bulk-$index"),
+                    "entity" to s("MEETING"),
+                ),
+            )
+        }
+
+        fake.putRaw(proposalRow("test", "delete-1", "DELETE_CLUB"))
+        val deleteClub = Proposal.create(ProposalKind.DELETE_CLUB, setOf("maya")).castVote("maya", Vote.YES)
+        val deleteRecord = ProposalRecord("delete-1", deleteClub, "maya", now, now, version = 1)
+        store.updateProposals(
+            "test",
+            listOf(
+                ProposalUpdate(
+                    proposal = deleteRecord.copy(updatedAt = now, version = 2),
+                    expectedVersion = 1,
+                    effects = listOf(DeleteClubEffect("test")),
+                ),
+            ),
+            memberId = null,
+            now = now,
+        )
+
+        assertTrue(fake.transactRequests.last().transactItems().size <= 100)
+        assertFalse(fake.items.keys.any { it.startsWith("CLUB#test|MEETING#bulk-") })
+        assertFalse(fake.items.containsKey("CLUB#test|META"))
+        assertFalse(fake.items.containsKey("CLUB#test|BOOK#book-1"))
+        assertFalse(fake.items.containsKey("CLUB#test|PROPOSAL#kick-1"))
+        assertFalse(fake.items.containsKey("CLUB#test|PROPOSAL#revoke-1"))
+        assertFalse(fake.items.containsKey("CLUB#test|PROPOSAL#delete-1"))
+        assertFalse(fake.items.containsKey("CLUB#test|VOTE#kick-1#alex"))
+        assertFalse(fake.items.containsKey("CLUB#test|MEETING#m1"))
+        assertFalse(fake.items.containsKey("INVITE#ABCD2345|META"))
+        assertTrue(fake.items.containsKey("INVITE#WXYZ2345|META"))
+        assertTrue(fake.items.containsKey("CLUB#test|MEMBER#alex"))
+        assertTrue(fake.items.containsKey("CLUB#test|MEMBER#maya"))
+        assertTrue(fake.items.containsKey("CLUB#test|PARTICIPATION#book-1#alex"))
+        assertTrue(fake.items.containsKey("CLUB#test|COMPLETION#book-1#alex#2026-01-01T00:00:00Z"))
+        assertTrue(fake.items.containsKey("CLUB#test|RSVP#m2#maya"))
+        assertTrue(fake.items.containsKey("USER#maya|MEMBERSHIP#test"))
+        assertTrue(fake.items.containsKey("MEDIA#hardcover:1|META"))
+    }
+
+    private fun memberRow(clubId: String, memberId: String): Map<String, AttributeValue> = mapOf(
+        "PK" to s("CLUB#$clubId"),
+        "SK" to s("MEMBER#$memberId"),
+        "entity" to s("MEMBER"),
+        "memberId" to s(memberId),
+        "name" to s(memberId.replaceFirstChar { it.uppercase() }),
+        "membershipStatus" to s("ACTIVE"),
+        "lastWriteAt" to s(start.toString()),
+    )
+
+    private fun proposalRow(
+        clubId: String,
+        proposalId: String,
+        kind: String,
+        targetId: String? = null,
+    ): Map<String, AttributeValue> = buildMap {
+        put("PK", s("CLUB#$clubId"))
+        put("SK", s("PROPOSAL#$proposalId"))
+        put("entity", s("PROPOSAL"))
+        put("proposalId", s(proposalId))
+        put("kind", s(kind))
+        targetId?.let { put("targetId", s(it)) }
+        put("eligibleVoterIds", AttributeValue.builder().l(listOf(s("alex"))).build())
+        put("createdBy", s("alex"))
+        put("createdAt", s(start.toString()))
+        put("updatedAt", s(start.toString()))
+        put("version", n(1))
     }
 
     private fun clubRow(clubId: String): Map<String, AttributeValue> = mapOf(
@@ -704,6 +902,8 @@ class DynamoClubStoreTest {
                     "putItem" -> handlePut(args!![0] as PutItemRequest)
                     "getItem" -> handleGet(args!![0] as GetItemRequest)
                     "batchGetItem" -> handleBatchGet(args!![0] as BatchGetItemRequest)
+                    "deleteItem" -> handleDelete(args!![0] as DeleteItemRequest)
+                    "scan" -> handleScan(args!![0] as ScanRequest)
                     "transactWriteItems" -> handleTransact(args!![0] as TransactWriteItemsRequest)
                     "serviceName" -> "dynamodb"
                     "close" -> null
@@ -830,6 +1030,37 @@ class DynamoClubStoreTest {
             val found = items[keyOf(request.key())]
             return GetItemResponse.builder()
                 .item(found?.toMap() ?: emptyMap())
+                .build()
+        }
+
+        private fun handleDelete(request: DeleteItemRequest): DeleteItemResponse {
+            items.remove(keyOf(request.key()))
+            return DeleteItemResponse.builder().build()
+        }
+
+        private fun handleScan(request: ScanRequest): ScanResponse {
+            val values = request.expressionAttributeValues().orEmpty()
+            val filter = request.filterExpression().orEmpty()
+            val matched = items.values
+                .filter { item ->
+                    filter.split(" AND ").map { it.trim() }.all { part ->
+                        when {
+                            part.startsWith("begins_with(PK, ") -> {
+                                val placeholder = part.substringAfter(", ").removeSuffix(")")
+                                item["PK"]?.s()?.startsWith(values[placeholder]?.s().orEmpty()) == true
+                            }
+                            part.contains(" = ") -> {
+                                val (attr, placeholder) = part.split(" = ").map { it.trim() }
+                                item[attr]?.s() == values[placeholder]?.s()
+                            }
+                            else -> false
+                        }
+                    }
+                }
+                .map { it.toMap() }
+            return ScanResponse.builder()
+                .items(matched)
+                .count(matched.size)
                 .build()
         }
 

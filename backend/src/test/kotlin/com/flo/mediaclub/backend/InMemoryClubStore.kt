@@ -5,6 +5,7 @@ import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.Meeting
 import com.flo.mediaclub.domain.MeetingSeries
 import com.flo.mediaclub.domain.Membership
+import com.flo.mediaclub.domain.MembershipRules
 import com.flo.mediaclub.domain.MembershipStatus
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Rsvp
@@ -184,7 +185,7 @@ class InMemoryClubStore : ClubStore {
             clubMembers[memberId] = updated
             membershipIndex.getOrPut(memberId) { mutableMapOf() }[clubId] = updated.membership
             try {
-                proposalUpdates.forEach { applyProposalUpdate(clubId, it, now) }
+                applyProposalUpdates(clubId, proposalUpdates, now)
             } catch (e: ProposalConflictException) {
                 throw MembershipConflictException("Proposal changed concurrently", e)
             }
@@ -501,49 +502,110 @@ class InMemoryClubStore : ClubStore {
         }
     }
 
-    override fun updateProposal(
+    override fun updateProposals(
         clubId: String,
-        update: ProposalUpdate,
+        updates: List<ProposalUpdate>,
         memberId: String?,
         now: Instant,
     ) {
         synchronized(lock) {
             try {
                 if (memberId != null) recordMemberWrite(clubId, memberId, now)
-                applyProposalUpdate(clubId, update, now)
+                applyProposalUpdates(clubId, updates, now)
             } catch (e: MeetingConflictException) {
                 throw ProposalConflictException(e.message ?: "Member is not active", e)
             }
         }
     }
 
-    private fun applyProposalUpdate(clubId: String, update: ProposalUpdate, now: Instant) {
+    private fun applyProposalUpdates(
+        clubId: String,
+        updates: List<ProposalUpdate>,
+        now: Instant,
+    ) {
+        if (updates.isEmpty()) return
         val clubProposals = proposals[clubId]
             ?: throw ProposalConflictException("Club $clubId not found")
-        val existing = clubProposals[update.proposal.id]
-            ?: throw ProposalConflictException("Proposal ${update.proposal.id} not found")
-        if (existing.version != update.expectedVersion) {
-            throw ProposalConflictException(
-                "Expected proposal version ${update.expectedVersion} but found ${existing.version}",
-            )
+        updates.forEach { update ->
+            val existing = clubProposals[update.proposal.id]
+                ?: throw ProposalConflictException("Proposal ${update.proposal.id} not found")
+            if (existing.version != update.expectedVersion) {
+                throw ProposalConflictException(
+                    "Expected proposal version ${update.expectedVersion} but found ${existing.version}",
+                )
+            }
         }
-        update.deleteItem?.let { effect ->
-            if (effect.archiveBook) {
-                val clubBooks = bookItems[clubId]
+        val deleteClub = updates.any { update ->
+            update.effects.any { it is DeleteClubEffect }
+        }
+        updates.forEach { update ->
+            update.effects.forEach { effect -> applyEffect(clubId, effect) }
+        }
+        if (deleteClub) {
+            // Club-owned rows are hard-deleted; member-owned rows and memberships stay.
+            clubs.remove(clubId)
+            bookItems.remove(clubId)
+            meetings.remove(clubId)
+            series.remove(clubId)
+            proposals.remove(clubId)
+            invites.values.removeAll { it.clubId == clubId }
+            return
+        }
+        updates.forEach { update ->
+            clubProposals[update.proposal.id] =
+                update.proposal.copy(version = update.expectedVersion + 1)
+        }
+    }
+
+    private fun applyEffect(clubId: String, effect: ProposalEffect) {
+        when (effect) {
+            is DeleteItemEffect -> applyDeleteItemEffect(clubId, effect)
+            is KickMemberEffect -> {
+                val clubMembers = members[clubId]
                     ?: throw ProposalConflictException("Club $clubId not found")
-                val book = clubBooks[effect.bookId]
-                    ?: throw ProposalConflictException("Book ${effect.bookId} not found")
-                if (book.archivedAt != null) {
-                    throw ProposalConflictException("Book ${effect.bookId} is already archived")
+                val member = clubMembers[effect.targetId]
+                    ?: throw ProposalConflictException("Member ${effect.targetId} not found")
+                val updated = member.copy(
+                    membership = MembershipRules.kick(member.membership, effect.kickedAt),
+                )
+                clubMembers[effect.targetId] = updated
+                membershipIndex.getOrPut(effect.targetId) { mutableMapOf() }[clubId] =
+                    updated.membership
+            }
+            is RevokeMemberDataEffect -> {
+                val clubMembers = members[clubId]
+                    ?: throw ProposalConflictException("Club $clubId not found")
+                val member = clubMembers[effect.targetId]
+                    ?: throw ProposalConflictException("Member ${effect.targetId} not found")
+                if (member.membership.clubDataHiddenAt != null) {
+                    throw ProposalConflictException("Access to ${effect.targetId} is already revoked")
                 }
+                val updated = member.copy(
+                    membership = MembershipRules.revokeData(member.membership, effect.revokedAt),
+                )
+                clubMembers[effect.targetId] = updated
+                membershipIndex.getOrPut(effect.targetId) { mutableMapOf() }[clubId] =
+                    updated.membership
+                effect.archivedItems.forEach { applyDeleteItemEffect(clubId, it) }
+            }
+            is DeleteClubEffect -> Unit
+        }
+    }
+
+    private fun applyDeleteItemEffect(clubId: String, effect: DeleteItemEffect) {
+        if (effect.archiveBook) {
+            val clubBooks = bookItems[clubId]
+                ?: throw ProposalConflictException("Club $clubId not found")
+            val book = clubBooks[effect.bookId]
+                ?: throw ProposalConflictException("Book ${effect.bookId} not found")
+            if (book.archivedAt == null) {
                 clubBooks[effect.bookId] = book.copy(archivedAt = effect.archivedAt)
             }
-            val clubMeetings = meetings[clubId]
-            effect.meetingIds.forEach { clubMeetings?.remove(it) }
-            val clubRsvps = rsvps[clubId]
-            effect.rsvpKeys.forEach { clubRsvps?.remove(it) }
         }
-        clubProposals[update.proposal.id] = update.proposal.copy(version = update.expectedVersion + 1)
+        val clubMeetings = meetings[clubId]
+        effect.meetingIds.forEach { clubMeetings?.remove(it) }
+        val clubRsvps = rsvps[clubId]
+        effect.rsvpKeys.forEach { clubRsvps?.remove(it) }
     }
 
     private fun recordMemberWrite(clubId: String, memberId: String, now: Instant) {

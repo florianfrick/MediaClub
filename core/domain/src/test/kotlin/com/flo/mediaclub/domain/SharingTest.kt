@@ -69,6 +69,35 @@ class SharingTest {
     }
 
     @Test
+    fun `kicking marks the membership kicked without revoking club access`() {
+        val hiddenAt = Instant.parse("2026-06-01T00:00:00Z")
+        val existing = Membership(
+            status = MembershipStatus.ACTIVE,
+            lastWriteAt = Instant.parse("2026-05-01T00:00:00Z"),
+            clubDataHiddenAt = hiddenAt,
+        )
+
+        val kicked = MembershipRules.kick(existing, now)
+
+        assertEquals(MembershipStatus.KICKED, kicked.status)
+        assertEquals(now, kicked.lastWriteAt)
+        assertEquals(hiddenAt, kicked.clubDataHiddenAt)
+        assertFalse(MembershipRules.isActive(kicked))
+    }
+
+    @Test
+    fun `revoking data sets the hidden time once and keeps the first revocation`() {
+        val existing = Membership(status = MembershipStatus.ACTIVE, lastWriteAt = now)
+
+        val revoked = MembershipRules.revokeData(existing, now)
+
+        assertEquals(now, revoked.clubDataHiddenAt)
+        assertEquals(MembershipStatus.ACTIVE, revoked.status)
+        val later = Instant.parse("2026-08-01T00:00:00Z")
+        assertEquals(now, MembershipRules.revokeData(revoked, later).clubDataHiddenAt)
+    }
+
+    @Test
     fun `invite codes are normalized and validated`() {
         assertEquals("ABCD2345", Invites.normalizeCode("  abcd2345 "))
         assertEquals(8, Invites.CODE_LENGTH)

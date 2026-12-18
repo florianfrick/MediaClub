@@ -37,6 +37,20 @@ object MembershipRules {
     /** Self-leave marks the membership left; data and access flags are untouched. */
     fun leave(existing: Membership, now: Instant): Membership =
         existing.copy(status = MembershipStatus.LEFT, lastWriteAt = now)
+
+    /**
+     * A passed kick marks the membership kicked. Like leaving, it does not by
+     * itself revoke the club's access to the member's data.
+     */
+    fun kick(existing: Membership, now: Instant): Membership =
+        existing.copy(status = MembershipStatus.KICKED, lastWriteAt = now)
+
+    /**
+     * A passed club vote revokes the club's access to the member's data. The
+     * flag is permanent for the club; a first revocation time is kept.
+     */
+    fun revokeData(existing: Membership, now: Instant): Membership =
+        existing.copy(clubDataHiddenAt = existing.clubDataHiddenAt ?: now)
 }
 
 /** One invite link grant for a club. The code is the lookup key. */

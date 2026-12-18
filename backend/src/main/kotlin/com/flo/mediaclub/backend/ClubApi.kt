@@ -1,16 +1,19 @@
 package com.flo.mediaclub.backend
 
+import com.flo.mediaclub.domain.Access
 import com.flo.mediaclub.domain.ClubCreation
 import com.flo.mediaclub.domain.Completion
 import com.flo.mediaclub.domain.Invite
 import com.flo.mediaclub.domain.Invites
 import com.flo.mediaclub.domain.ItemActivity
+import com.flo.mediaclub.domain.ItemShare
 import com.flo.mediaclub.domain.ItemVisibility
 import com.flo.mediaclub.domain.Meeting
 import com.flo.mediaclub.domain.MeetingSeries
 import com.flo.mediaclub.domain.MeetingStatus
 import com.flo.mediaclub.domain.Meetings
 import com.flo.mediaclub.domain.MemberNames
+import com.flo.mediaclub.domain.Membership
 import com.flo.mediaclub.domain.MembershipRules
 import com.flo.mediaclub.domain.MembershipStatus
 import com.flo.mediaclub.domain.Outcome
@@ -402,18 +405,16 @@ class ClubApi(
                         updatedAt = now,
                         version = record.version + 1,
                     )
-                    val effect = if (pruned.outcome == Outcome.APPROVED &&
-                        pruned.kind == ProposalKind.DELETE_ITEM
-                    ) {
-                        deleteItemEffect(records, pruned.bookId!!, now)
+                    val effects = if (pruned.outcome == Outcome.APPROVED) {
+                        effectsForApproved(records, pruned, now)
                     } else {
-                        null
+                        emptyList()
                     }
                     ProposalUpdate(
                         proposal = updated,
                         expectedVersion = record.version,
                         removedVoterIds = listOf(userId),
-                        deleteItem = effect,
+                        effects = effects,
                     )
                 }
                 try {
@@ -1111,42 +1112,45 @@ class ClubApi(
     private fun listProposals(records: ClubRecords, userId: String): ApiResponse {
         val now = Instant.now(clock)
         val activeIds = activeVoterIds(records, now)
-        var changed = false
-        records.proposals.forEach { record ->
+        val updates = mutableListOf<ProposalUpdate>()
+        val updatedProposals = records.proposals.toMutableList()
+        records.proposals.forEachIndexed { index, record ->
             val (pruned, removed) = pruneProposal(record.proposal, activeIds)
-            if (removed.isNotEmpty()) {
-                changed = true
-                val updated = record.copy(
-                    proposal = pruned,
-                    updatedAt = now,
-                    version = record.version + 1,
-                )
-                val effect = if (pruned.outcome == Outcome.APPROVED &&
-                    pruned.kind == ProposalKind.DELETE_ITEM
-                ) {
-                    deleteItemEffect(records, pruned.bookId!!, now)
-                } else {
-                    null
-                }
-                try {
-                    store.updateProposal(
-                        clubId = records.club.id,
-                        update = ProposalUpdate(
-                            proposal = updated,
-                            expectedVersion = record.version,
-                            removedVoterIds = removed.toList(),
-                            deleteItem = effect,
-                        ),
-                        memberId = null,
-                        now = now,
-                    )
-                } catch (e: ProposalConflictException) {
-                    // Another request changed it; the reload below returns the latest state.
-                }
+            if (removed.isEmpty()) return@forEachIndexed
+            val updated = record.copy(
+                proposal = pruned,
+                updatedAt = now,
+                version = record.version + 1,
+            )
+            updatedProposals[index] = updated
+            val effects = if (pruned.outcome == Outcome.APPROVED) {
+                effectsForApproved(records, pruned, now)
+            } else {
+                emptyList()
             }
+            updates += ProposalUpdate(
+                proposal = updated,
+                expectedVersion = record.version,
+                removedVoterIds = removed.toList(),
+                effects = effects,
+            )
         }
-        val latest = if (changed) loadClubOrThrow(records.club.id) else records
-        return ok(encodeProposals(latest, userId))
+        if (updates.isEmpty()) return ok(encodeProposals(records, userId))
+        val snapshot = records.copy(proposals = updatedProposals)
+        val deletedClub = updates.any { update ->
+            update.effects.any { it is DeleteClubEffect }
+        }
+        return try {
+            store.updateProposals(records.club.id, updates, memberId = null, now = now)
+            if (deletedClub) {
+                ok(encodeProposals(snapshot, userId))
+            } else {
+                ok(encodeProposals(store.loadClub(records.club.id) ?: snapshot, userId))
+            }
+        } catch (e: ProposalConflictException) {
+            // Another request changed it; the reload below returns the latest state.
+            ok(encodeProposals(store.loadClub(records.club.id) ?: snapshot, userId))
+        }
     }
 
     private fun createProposal(
@@ -1163,26 +1167,122 @@ class ClubApi(
         val kind = when (payload.kind?.trim()) {
             null, "" -> return error(400, "kind is required")
             ProposalKind.DELETE_ITEM.name -> ProposalKind.DELETE_ITEM
+            ProposalKind.KICK_MEMBER.name -> ProposalKind.KICK_MEMBER
+            ProposalKind.REVOKE_MEMBER_DATA.name -> ProposalKind.REVOKE_MEMBER_DATA
+            ProposalKind.DELETE_CLUB.name -> ProposalKind.DELETE_CLUB
+            ProposalKind.DELETE_QUESTION.name ->
+                return error(400, "DELETE_QUESTION proposals are not supported yet")
             else -> return error(400, "Unsupported proposal kind")
         }
+        if (payload.bookId != null && payload.bookId.trim().isEmpty()) {
+            return error(400, "bookId must not be blank")
+        }
+        if (payload.targetId != null && payload.targetId.trim().isEmpty()) {
+            return error(400, "targetId must not be blank")
+        }
         val bookId = payload.bookId?.trim()?.takeIf { it.isNotEmpty() }
-            ?: return error(400, "bookId is required")
-        if (records.books.none { it.id == bookId }) return error(404, "Book not found")
+        val targetId = payload.targetId?.trim()?.takeIf { it.isNotEmpty() }
         val now = Instant.now(clock)
-        val duplicatePending = records.proposals.any { record ->
-            record.proposal.kind == ProposalKind.DELETE_ITEM &&
-                record.proposal.bookId == bookId &&
-                record.proposal.outcome == Outcome.PENDING
+
+        val proposal = when (kind) {
+            ProposalKind.DELETE_ITEM -> {
+                if (payload.targetId != null) {
+                    return error(400, "DELETE_ITEM does not take a targetId")
+                }
+                val itemId = bookId ?: return error(400, "bookId is required")
+                if (records.books.none { it.id == itemId }) return error(404, "Book not found")
+                val duplicate = records.proposals.any { record ->
+                    record.proposal.kind == ProposalKind.DELETE_ITEM &&
+                        record.proposal.bookId == itemId &&
+                        record.proposal.outcome == Outcome.PENDING
+                }
+                if (duplicate) {
+                    return error(409, "A deletion proposal for this book is already pending")
+                }
+                Proposal.create(
+                    kind = kind,
+                    relevantMemberIds = itemEligibleVoterIds(records, itemId, now, includeMemberId = userId),
+                    bookId = itemId,
+                )
+            }
+            ProposalKind.KICK_MEMBER -> {
+                if (payload.bookId != null) {
+                    return error(400, "KICK_MEMBER does not take a bookId")
+                }
+                val memberId = targetId ?: return error(400, "targetId is required")
+                val target = records.members.firstOrNull { it.id == memberId }
+                    ?: return error(404, "Member not found")
+                if (memberId == userId) {
+                    return error(400, "You cannot propose kicking yourself")
+                }
+                if (target.membership.status != MembershipStatus.ACTIVE) {
+                    return error(409, "Only active members can be kicked")
+                }
+                val duplicate = records.proposals.any { record ->
+                    record.proposal.kind == ProposalKind.KICK_MEMBER &&
+                        record.proposal.targetId == memberId &&
+                        record.proposal.outcome == Outcome.PENDING
+                }
+                if (duplicate) {
+                    return error(409, "A kick proposal for this member is already pending")
+                }
+                Proposal.create(
+                    kind = kind,
+                    relevantMemberIds = activeVoterIds(records, now, includeMemberId = userId),
+                    targetId = memberId,
+                )
+            }
+            ProposalKind.REVOKE_MEMBER_DATA -> {
+                if (payload.bookId != null) {
+                    return error(400, "REVOKE_MEMBER_DATA does not take a bookId")
+                }
+                val memberId = targetId ?: return error(400, "targetId is required")
+                val target = records.members.firstOrNull { it.id == memberId }
+                    ?: return error(404, "Member not found")
+                if (target.membership.clubDataHiddenAt != null) {
+                    return error(409, "Access to this member's data is already revoked")
+                }
+                if (target.membership.memberDeletedAt != null) {
+                    return error(409, "This member's data was deleted")
+                }
+                val duplicate = records.proposals.any { record ->
+                    record.proposal.kind == ProposalKind.REVOKE_MEMBER_DATA &&
+                        record.proposal.targetId == memberId &&
+                        record.proposal.outcome == Outcome.PENDING
+                }
+                if (duplicate) {
+                    return error(409, "A data revocation proposal for this member is already pending")
+                }
+                Proposal.create(
+                    kind = kind,
+                    relevantMemberIds = activeVoterIds(records, now, includeMemberId = userId),
+                    targetId = memberId,
+                    targetIsActive = memberId == userId ||
+                        VotingRules.isActive(target.membership, now),
+                )
+            }
+            ProposalKind.DELETE_CLUB -> {
+                if (payload.bookId != null) {
+                    return error(400, "DELETE_CLUB does not take a bookId")
+                }
+                if (payload.targetId != null) {
+                    return error(400, "DELETE_CLUB does not take a targetId")
+                }
+                val duplicate = records.proposals.any { record ->
+                    record.proposal.kind == ProposalKind.DELETE_CLUB &&
+                        record.proposal.outcome == Outcome.PENDING
+                }
+                if (duplicate) {
+                    return error(409, "A club deletion proposal is already pending")
+                }
+                Proposal.create(
+                    kind = kind,
+                    relevantMemberIds = activeVoterIds(records, now, includeMemberId = userId),
+                )
+            }
+            ProposalKind.DELETE_QUESTION -> return error(400, "DELETE_QUESTION proposals are not supported yet")
         }
-        if (duplicatePending) {
-            return error(409, "A deletion proposal for this book is already pending")
-        }
-        val eligible = itemEligibleVoterIds(records, bookId, now)
-        val proposal = Proposal.create(
-            kind = kind,
-            relevantMemberIds = eligible,
-            bookId = bookId,
-        )
+
         val record = ProposalRecord(
             id = "proposal-${UUID.randomUUID()}",
             proposal = proposal,
@@ -1247,25 +1347,35 @@ class ClubApi(
             updatedAt = now,
             version = record.version + 1,
         )
-        val effect = if (next.outcome == Outcome.APPROVED && next.kind == ProposalKind.DELETE_ITEM) {
-            deleteItemEffect(records, next.bookId!!, now)
+        val effects = if (next.outcome == Outcome.APPROVED) {
+            effectsForApproved(records, next, now)
         } else {
-            null
+            emptyList()
         }
+        val deletedClub = effects.any { it is DeleteClubEffect }
         return try {
-            store.updateProposal(
+            store.updateProposals(
                 clubId = records.club.id,
-                update = ProposalUpdate(
-                    proposal = updated,
-                    expectedVersion = record.version,
-                    voteChanges = listOf(VoteChange(userId, vote)),
-                    removedVoterIds = removed.toList(),
-                    deleteItem = effect,
+                updates = listOf(
+                    ProposalUpdate(
+                        proposal = updated,
+                        expectedVersion = record.version,
+                        voteChanges = listOf(VoteChange(userId, vote)),
+                        removedVoterIds = removed.toList(),
+                        effects = effects,
+                    ),
                 ),
                 memberId = userId,
                 now = now,
             )
-            ok(encodeProposals(loadClubOrThrow(records.club.id), userId))
+            if (deletedClub) {
+                val snapshot = records.copy(
+                    proposals = records.proposals.map { if (it.id == updated.id) updated else it },
+                )
+                ok(encodeProposals(snapshot, userId))
+            } else {
+                ok(encodeProposals(loadClubOrThrow(records.club.id), userId))
+            }
         } catch (e: ProposalConflictException) {
             error(409, "Proposal changed concurrently; reload and retry")
         }
@@ -1330,19 +1440,21 @@ class ClubApi(
             updatedAt = now,
             version = record.version + 1,
         )
-        val effect = if (pruned.outcome == Outcome.APPROVED && pruned.kind == ProposalKind.DELETE_ITEM) {
-            deleteItemEffect(records, pruned.bookId!!, now)
+        val effects = if (pruned.outcome == Outcome.APPROVED) {
+            effectsForApproved(records, pruned, now)
         } else {
-            null
+            emptyList()
         }
         try {
-            store.updateProposal(
+            store.updateProposals(
                 clubId = records.club.id,
-                update = ProposalUpdate(
-                    proposal = updated,
-                    expectedVersion = record.version,
-                    removedVoterIds = removed.toList(),
-                    deleteItem = effect,
+                updates = listOf(
+                    ProposalUpdate(
+                        proposal = updated,
+                        expectedVersion = record.version,
+                        removedVoterIds = removed.toList(),
+                        effects = effects,
+                    ),
                 ),
                 memberId = null,
                 now = now,
@@ -1352,9 +1464,17 @@ class ClubApi(
         }
     }
 
-    private fun activeVoterIds(records: ClubRecords, now: Instant): Set<String> =
+    private fun activeVoterIds(
+        records: ClubRecords,
+        now: Instant,
+        includeMemberId: String? = null,
+    ): Set<String> =
         records.members
-            .filter { VotingRules.isActive(it.membership, now) }
+            .filter { member ->
+                VotingRules.isActive(member.membership, now) ||
+                    (member.id == includeMemberId &&
+                        member.membership.status == MembershipStatus.ACTIVE)
+            }
             .map { it.id }
             .toSet()
 
@@ -1372,15 +1492,57 @@ class ClubApi(
         records: ClubRecords,
         bookId: String,
         now: Instant,
+        includeMemberId: String? = null,
     ): Set<String> {
         val participationByMember = records.participations
             .filter { it.bookId == bookId }
             .associate { it.memberId to it.participation }
+        val members = records.members.map { member ->
+            val membership = if (member.id == includeMemberId &&
+                member.membership.status == MembershipStatus.ACTIVE
+            ) {
+                member.membership.copy(lastWriteAt = now)
+            } else {
+                member.membership
+            }
+            member.id to membership
+        }
         return VotingRules.itemEligibleVoterIds(
-            members = records.members.map { it.id to it.membership },
+            members = members,
             participationByMember = participationByMember,
             now = now,
         )
+    }
+
+    private fun effectsForApproved(
+        records: ClubRecords,
+        proposal: Proposal,
+        now: Instant,
+    ): List<ProposalEffect> = when (proposal.kind) {
+        ProposalKind.DELETE_ITEM -> listOf(deleteItemEffect(records, proposal.bookId!!, now))
+        ProposalKind.KICK_MEMBER -> listOf(KickMemberEffect(proposal.targetId!!, now))
+        ProposalKind.REVOKE_MEMBER_DATA -> {
+            val targetId = proposal.targetId!!
+            val memberships = records.members.associate { it.id to it.membership }
+            val participantIdsByBook = records.participations
+                .groupBy({ it.bookId }, { it.memberId })
+                .mapValues { (_, ids) -> ids.toSet() }
+            val archiveIds = VotingRules.itemsToArchiveOnRevocation(
+                targetId = targetId,
+                bookIds = records.books.map { it.id },
+                participantIdsByBook = participantIdsByBook,
+                memberships = memberships,
+            )
+            listOf(
+                RevokeMemberDataEffect(
+                    targetId = targetId,
+                    revokedAt = now,
+                    archivedItems = archiveIds.map { deleteItemEffect(records, it, now) },
+                ),
+            )
+        }
+        ProposalKind.DELETE_CLUB -> listOf(DeleteClubEffect(records.club.id))
+        ProposalKind.DELETE_QUESTION -> emptyList()
     }
 
     private fun deleteItemEffect(
@@ -1414,6 +1576,7 @@ class ClubApi(
                     id = record.id,
                     kind = proposal.kind.name,
                     bookId = proposal.bookId,
+                    targetId = proposal.targetId,
                     outcome = proposal.outcome.name,
                     eligibleVoterIds = proposal.eligibleVoterIds.sorted(),
                     votes = proposal.votes.mapValues { it.value.name }.toSortedMap(),
@@ -1597,6 +1760,7 @@ class ClubApi(
         store.loadClub(clubId) ?: error("Club $clubId disappeared during request")
 
     private fun encodeSnapshot(records: ClubRecords, userId: String): String {
+        val memberships = records.members.associate { it.id to it.membership }
         val response = LibraryResponse(
             club = records.club.toDto(),
             members = records.members.map { MemberDto(it.id, it.name) },
@@ -1617,6 +1781,15 @@ class ClubApi(
                     ),
                     participation = records.participations
                         .filter { it.bookId == book.id }
+                        .filter { record ->
+                            val membership = memberships[record.memberId] ?: Membership()
+                            val share = ItemShare()
+                            if (record.memberId == userId) {
+                                Access.ownerCanRead(membership, share)
+                            } else {
+                                Access.clubCanRead(membership, share)
+                            }
+                        }
                         .associate { record ->
                             record.memberId to record.participation.toDto(
                                 hidden = ItemVisibility.hiddenForViewer(

@@ -1,8 +1,10 @@
 package com.flo.mediaclub.data
 
 import com.flo.mediaclub.domain.Progress
+import com.flo.mediaclub.domain.ProposalKind
 import com.flo.mediaclub.domain.Rating
 import com.flo.mediaclub.domain.Rsvp
+import com.flo.mediaclub.domain.Vote
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalTime
@@ -17,6 +19,10 @@ interface ClubRepository {
     val books: List<ClubBook>
     val meetings: List<ClubMeeting>
     val series: List<ClubSeries>
+    val proposals: List<ClubProposal>
+    /** True once an approved `DELETE_CLUB` proposal has deleted this club. */
+    val clubDeleted: Boolean
+        get() = false
     val currentMember: Member
     val isLoading: Boolean
     val errorMessage: String?
@@ -96,4 +102,28 @@ interface ClubRepository {
 
     /** Stops a series and removes its future occurrences. */
     fun deleteSeries(seriesId: String)
+
+    /** Loads the club's proposals (and current members) for the settings screen. */
+    fun loadProposals()
+
+    /**
+     * Creates a proposal: [bookId] for `DELETE_ITEM`, [targetId] for
+     * `KICK_MEMBER` / `REVOKE_MEMBER_DATA`, neither for `DELETE_CLUB`.
+     */
+    fun createProposal(
+        kind: ProposalKind,
+        bookId: String? = null,
+        targetId: String? = null,
+        onResult: (Result<Unit>) -> Unit,
+    )
+
+    /** Casts, changes, or (with null) withdraws the caller's vote on a proposal. */
+    fun setVote(
+        proposalId: String,
+        vote: Vote?,
+        onResult: (Result<Unit>) -> Unit,
+    )
+
+    /** Cancels a pending proposal as a blocking voter. */
+    fun cancelProposal(proposalId: String, onResult: (Result<Unit>) -> Unit)
 }

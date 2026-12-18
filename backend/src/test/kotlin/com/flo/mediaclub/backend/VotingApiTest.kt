@@ -1,5 +1,9 @@
 package com.flo.mediaclub.backend
 
+import com.flo.mediaclub.domain.ItemActivity
+import com.flo.mediaclub.domain.Participation
+import com.flo.mediaclub.domain.Progress
+import com.flo.mediaclub.domain.ProgressMethod
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -55,7 +59,11 @@ class VotingApiTest {
         assertEquals(listOf(created.id), decodeProposals(listed).proposals.map { it.id })
 
         assertEquals(409, createProposal("maya", "book-1").status)
-        assertEquals(400, api.send(createProposalRequest("alex", """{"kind":"DELETE_CLUB"}""")).status)
+        assertEquals(400, api.send(createProposalRequest("alex", """{"kind":"DELETE_CLUB","bookId":"book-1"}""")).status)
+        assertEquals(400, api.send(createProposalRequest("alex", """{"kind":"DELETE_QUESTION"}""")).status)
+        assertEquals(400, api.send(createProposalRequest("alex", """{"kind":"DELETE_QUESTION","bookId":"book-1"}""")).status)
+        assertEquals(400, api.send(createProposalRequest("alex", """{"kind":"UNKNOWN"}""")).status)
+        assertEquals(400, api.send(createProposalRequest("alex", """{"kind":"DELETE_ITEM","bookId":"book-1","targetId":"maya"}""")).status)
         assertEquals(400, api.send(createProposalRequest("alex", """{"kind":"DELETE_ITEM"}""")).status)
         assertEquals(400, api.send(createProposalRequest("alex", """{"kind":"DELETE_ITEM","bookId":" "}""")).status)
         assertEquals(400, api.send(createProposalRequest("alex", """{"kind":"DELETE_ITEM","bookId":"book-1","extra":true}""")).status)
@@ -228,6 +236,190 @@ class VotingApiTest {
         assertEquals(mapOf("alex" to "YES"), after.votes)
         val library = decodeLibrary(api.send(ApiRequest("GET", "/clubs/book-club/library", headers("alex"))))
         assertFalse(library.books.any { it.id == "book-1" })
+    }
+
+    @Test
+    fun `kick member proposal excludes the target and marks them kicked on unanimous approval`() {
+        val deleteItem = decodeProposals(createProposal("alex", "book-1")).proposals.single()
+        assertEquals(200, vote("alex", deleteItem.id, """"YES"""").status)
+
+        val response = api.send(
+            createProposalRequest("alex", """{"kind":"KICK_MEMBER","targetId":"maya"}"""),
+        )
+        assertEquals(201, response.status)
+        val kick = decodeProposals(response).proposals.first { it.kind == "KICK_MEMBER" }
+        assertEquals("maya", kick.targetId)
+        assertNull(kick.bookId)
+        assertEquals("PENDING", kick.outcome)
+        assertEquals(listOf("alex", "sam"), kick.eligibleVoterIds)
+        assertEquals("alex", kick.createdBy)
+
+        assertEquals(400, api.send(createProposalRequest("alex", """{"kind":"KICK_MEMBER","targetId":"alex"}""")).status)
+        assertEquals(400, api.send(createProposalRequest("alex", """{"kind":"KICK_MEMBER"}""")).status)
+        assertEquals(400, api.send(createProposalRequest("alex", """{"kind":"KICK_MEMBER","targetId":" "}""")).status)
+        assertEquals(400, api.send(createProposalRequest("alex", """{"kind":"KICK_MEMBER","targetId":"maya","bookId":"book-1"}""")).status)
+        assertEquals(404, api.send(createProposalRequest("alex", """{"kind":"KICK_MEMBER","targetId":"zoe"}""")).status)
+        assertEquals(409, api.send(createProposalRequest("sam", """{"kind":"KICK_MEMBER","targetId":"maya"}""")).status)
+
+        assertEquals(403, vote("maya", kick.id, """"YES"""").status)
+        assertEquals(403, api.send(ApiRequest("POST", "/clubs/book-club/proposals/${kick.id}/cancel", headers("maya"))).status)
+        assertEquals(200, vote("alex", kick.id, """"YES"""").status)
+        val approvedResponse = vote("sam", kick.id, """"YES"""")
+        assertEquals(200, approvedResponse.status)
+        val approved = decodeProposals(approvedResponse).proposals.first { it.id == kick.id }
+        assertEquals("APPROVED", approved.outcome)
+
+        val records = store.loadClub("book-club")!!
+        val maya = records.members.first { it.id == "maya" }
+        assertEquals("KICKED", maya.membership.status.name)
+        assertEquals(clock.now, maya.membership.lastWriteAt)
+        assertNull(maya.membership.clubDataHiddenAt)
+        assertTrue(records.participations.any { it.memberId == "maya" })
+
+        assertEquals(409, api.send(ApiRequest("POST", "/clubs/book-club/leave", headers("maya"))).status)
+        assertEquals(409, api.send(createProposalRequest("alex", """{"kind":"KICK_MEMBER","targetId":"maya"}""")).status)
+        val clubs = json.decodeFromString(
+            ClubsResponse.serializer(),
+            api.send(ApiRequest("GET", "/clubs", headers("maya"))).body,
+        )
+        assertTrue(clubs.clubs.isEmpty())
+
+        // The kicked member is pruned from the pending item proposal, which now passes.
+        val after = decodeProposals(api.send(ApiRequest("GET", "/clubs/book-club/proposals", headers("alex"))))
+            .proposals.first { it.id == deleteItem.id }
+        assertEquals("APPROVED", after.outcome)
+        assertEquals(listOf("alex"), after.eligibleVoterIds)
+        assertFalse(store.loadClub("book-club")!!.books.any { it.id == "book-1" })
+    }
+
+    @Test
+    fun `revoking a member's data needs their own yes and archives only items nobody else shares`() {
+        val records = store.loadClub("book-club")!!
+        store.seedClub(
+            club = records.club,
+            members = records.members,
+            books = records.books + BookRecord(
+                id = "book-4",
+                mediaId = "hardcover:seed-4",
+                title = "Maya Only",
+                authors = listOf("Someone"),
+                totalPages = 100,
+                totalChapters = 10,
+                releaseYear = 2000,
+                activity = ItemActivity(lastActivityAt = start.minus(Duration.ofDays(1))),
+                createdAt = start,
+            ),
+            participations = records.participations + ParticipationRecord(
+                bookId = "book-4",
+                memberId = "maya",
+                participation = Participation(
+                    progress = Progress.Tracked(ProgressMethod.PAGES, 10, 100),
+                ),
+                version = 1,
+            ),
+        )
+
+        val response = api.send(
+            createProposalRequest("alex", """{"kind":"REVOKE_MEMBER_DATA","targetId":"maya"}"""),
+        )
+        assertEquals(201, response.status)
+        val proposal = decodeProposals(response).proposals.single()
+        assertEquals("REVOKE_MEMBER_DATA", proposal.kind)
+        assertEquals("maya", proposal.targetId)
+        assertNull(proposal.bookId)
+        assertEquals(listOf("alex", "maya", "sam"), proposal.eligibleVoterIds)
+
+        assertEquals(400, api.send(createProposalRequest("alex", """{"kind":"REVOKE_MEMBER_DATA"}""")).status)
+        assertEquals(400, api.send(createProposalRequest("alex", """{"kind":"REVOKE_MEMBER_DATA","targetId":"maya","bookId":"book-1"}""")).status)
+        assertEquals(404, api.send(createProposalRequest("alex", """{"kind":"REVOKE_MEMBER_DATA","targetId":"zoe"}""")).status)
+        assertEquals(409, api.send(createProposalRequest("sam", """{"kind":"REVOKE_MEMBER_DATA","targetId":"maya"}""")).status)
+
+        assertEquals(200, vote("alex", proposal.id, """"YES"""").status)
+        assertEquals(200, vote("sam", proposal.id, """"YES"""").status)
+        val waiting = decodeProposals(api.send(ApiRequest("GET", "/clubs/book-club/proposals", headers("alex"))))
+            .proposals.single()
+        assertEquals("PENDING", waiting.outcome)
+
+        val approved = decodeProposals(vote("maya", proposal.id, """"YES""""))
+            .proposals.single()
+        assertEquals("APPROVED", approved.outcome)
+
+        val updated = store.loadClub("book-club")!!
+        val maya = updated.members.first { it.id == "maya" }
+        assertEquals(clock.now, maya.membership.clubDataHiddenAt)
+        assertEquals("ACTIVE", maya.membership.status.name)
+        assertTrue(updated.participations.any { it.memberId == "maya" && it.bookId == "book-1" })
+        assertTrue(updated.participations.any { it.memberId == "maya" && it.bookId == "book-4" })
+
+        val alexLibrary = decodeLibrary(api.send(ApiRequest("GET", "/clubs/book-club/library", headers("alex"))))
+        assertEquals(listOf("book-1", "book-2", "book-3"), alexLibrary.books.map { it.id })
+        val book1 = alexLibrary.books.first { it.id == "book-1" }
+        assertEquals(setOf("alex"), book1.participation.keys)
+        val mayaLibrary = decodeLibrary(api.send(ApiRequest("GET", "/clubs/book-club/library", headers("maya"))))
+        // Maya still sees her own rows and other members' club-readable rows.
+        assertEquals(setOf("alex", "maya"), mayaLibrary.books.first { it.id == "book-1" }.participation.keys)
+
+        assertEquals(409, api.send(createProposalRequest("alex", """{"kind":"REVOKE_MEMBER_DATA","targetId":"maya"}""")).status)
+
+        // A revoked member no longer counts toward item proposal eligibility.
+        val deleteBook1 = decodeProposals(createProposal("alex", "book-1"))
+            .proposals.single { it.kind == "DELETE_ITEM" }
+        assertEquals(listOf("alex"), deleteBook1.eligibleVoterIds)
+    }
+
+    @Test
+    fun `revoking a member who left does not need their vote and archives items only they shared`() {
+        assertEquals(200, api.send(ApiRequest("POST", "/clubs/book-club/leave", headers("sam"))).status)
+
+        val response = api.send(
+            createProposalRequest("alex", """{"kind":"REVOKE_MEMBER_DATA","targetId":"sam"}"""),
+        )
+        assertEquals(201, response.status)
+        val proposal = decodeProposals(response).proposals.single()
+        assertEquals(listOf("alex", "maya"), proposal.eligibleVoterIds)
+
+        assertEquals(200, vote("alex", proposal.id, """"YES"""").status)
+        val approved = decodeProposals(vote("maya", proposal.id, """"YES""""))
+            .proposals.single()
+        assertEquals("APPROVED", approved.outcome)
+
+        val updated = store.loadClub("book-club")!!
+        assertEquals(clock.now, updated.members.first { it.id == "sam" }.membership.clubDataHiddenAt)
+        val alexLibrary = decodeLibrary(api.send(ApiRequest("GET", "/clubs/book-club/library", headers("alex"))))
+        assertEquals(listOf("book-1", "book-2"), alexLibrary.books.map { it.id })
+    }
+
+    @Test
+    fun `delete club proposal needs unanimous active yes and hard-deletes club-owned rows`() {
+        val response = api.send(createProposalRequest("alex", """{"kind":"DELETE_CLUB"}"""))
+        assertEquals(201, response.status)
+        val proposal = decodeProposals(response).proposals.single()
+        assertEquals("DELETE_CLUB", proposal.kind)
+        assertNull(proposal.bookId)
+        assertNull(proposal.targetId)
+        assertEquals(listOf("alex", "maya", "sam"), proposal.eligibleVoterIds)
+
+        assertEquals(400, api.send(createProposalRequest("alex", """{"kind":"DELETE_CLUB","bookId":"book-1"}""")).status)
+        assertEquals(400, api.send(createProposalRequest("alex", """{"kind":"DELETE_CLUB","targetId":"maya"}""")).status)
+        assertEquals(409, api.send(createProposalRequest("sam", """{"kind":"DELETE_CLUB"}""")).status)
+
+        assertEquals(200, vote("alex", proposal.id, """"YES"""").status)
+        assertEquals(200, vote("maya", proposal.id, """"YES"""").status)
+        val approvedResponse = vote("sam", proposal.id, """"YES"""")
+        assertEquals(200, approvedResponse.status)
+        val approved = decodeProposals(approvedResponse).proposals.single()
+        assertEquals("APPROVED", approved.outcome)
+        assertEquals(mapOf("alex" to "YES", "maya" to "YES", "sam" to "YES"), approved.votes)
+
+        assertNull(store.loadClub("book-club"))
+        assertTrue(store.listActiveClubs("alex").isEmpty())
+        assertEquals(404, api.send(ApiRequest("GET", "/clubs/book-club/library", headers("alex"))).status)
+        assertEquals(404, api.send(ApiRequest("GET", "/clubs/book-club/proposals", headers("alex"))).status)
+        assertEquals(404, api.send(ApiRequest("GET", "/clubs/book-club/meetings", headers("alex"))).status)
+        assertEquals(
+            404,
+            api.send(createProposalRequest("alex", """{"kind":"DELETE_CLUB"}""")).status,
+        )
     }
 
     private fun createProposal(userId: String, bookId: String): ApiResponse =

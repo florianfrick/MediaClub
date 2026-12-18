@@ -235,8 +235,12 @@ can schedule/edit/cancel one-off meetings with an optional linked book and
 strictly yes/no RSVP (a linked meeting refreshes the book's activity window),
 configure weekly recurring meeting series with picker rotation (set/change
 order, exclude members, RSVP no advances the rotation and defers members,
-reschedule future occurrences on series edits), and prune stored meetings
-older than a 7-day grace period. Not yet implemented: movies/shows, answers,
-questions, goal-date-specific meeting UI, voting UI, public club views.
+reschedule future occurrences on series edits), prune stored meetings
+older than a 7-day grace period, and vote on club proposals from club
+settings (delete a book, kick a member, revoke a member's data, delete the
+club; unanimous yes, change/withdraw a vote, cancel as a blocking voter, see
+outcomes and who cancelled). Not yet implemented: movies/shows, answers,
+questions (`DELETE_QUESTION` proposals are rejected), goal-date-specific
+meeting UI, public club views.
 
 Read [AGENTS.md](AGENTS.md) before touching code.

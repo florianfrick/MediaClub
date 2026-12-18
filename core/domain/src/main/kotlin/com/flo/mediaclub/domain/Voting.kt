@@ -213,7 +213,8 @@ object VotingRules {
 
     /**
      * Computes the eligible voters for an item proposal: active members who
-     * also have a relevant participation in [bookId].
+     * also have a relevant participation in [bookId] that the club can read.
+     * Data the club's access was revoked from does not make a member eligible.
      */
     fun itemEligibleVoterIds(
         members: List<Pair<String, Membership>>,
@@ -222,8 +223,27 @@ object VotingRules {
     ): Set<String> = members
         .filter { (memberId, membership) ->
             isActive(membership, now) &&
+                Access.clubCanRead(membership, ItemShare()) &&
                 isRelevantParticipation(participationByMember[memberId])
         }
         .map { it.first }
         .toSet()
+
+    /**
+     * Items that [targetId] shared and that have no other club-readable
+     * participant after the club's access to [targetId] is revoked. These
+     * items become inactive/removed from the Club Library.
+     */
+    fun itemsToArchiveOnRevocation(
+        targetId: String,
+        bookIds: List<String>,
+        participantIdsByBook: Map<String, Set<String>>,
+        memberships: Map<String, Membership>,
+    ): List<String> = bookIds.filter { bookId ->
+        val participants = participantIdsByBook[bookId].orEmpty()
+        targetId in participants && participants.none { other ->
+            other != targetId &&
+                memberships[other]?.let { Access.clubCanRead(it, ItemShare()) } == true
+        }
+    }
 }

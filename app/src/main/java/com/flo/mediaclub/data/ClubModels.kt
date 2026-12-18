@@ -2,9 +2,12 @@ package com.flo.mediaclub.data
 
 import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.MeetingStatus
+import com.flo.mediaclub.domain.Outcome
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.ProgressMethod
+import com.flo.mediaclub.domain.ProposalKind
 import com.flo.mediaclub.domain.Rsvp
+import com.flo.mediaclub.domain.Vote
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalTime
@@ -98,3 +101,30 @@ data class ClubSeries(
     val timeZone: String,
     val rotation: List<String>,
 )
+
+/**
+ * A destructive club action waiting for a unanimous vote (or already decided).
+ * [bookId] is set for `DELETE_ITEM`; [targetId] is the member for
+ * `KICK_MEMBER` and `REVOKE_MEMBER_DATA`. [votes] maps member id to YES/NO.
+ */
+data class ClubProposal(
+    val id: String,
+    val kind: ProposalKind,
+    val bookId: String? = null,
+    val targetId: String? = null,
+    val outcome: Outcome = Outcome.PENDING,
+    val eligibleVoterIds: List<String> = emptyList(),
+    val votes: Map<String, Vote> = emptyMap(),
+    val cancelledBy: String? = null,
+    val createdBy: String = "",
+    val createdAt: String = "",
+    val updatedAt: String = "",
+) {
+    fun voteOf(memberId: String): Vote? = votes[memberId]
+
+    fun isEligible(memberId: String): Boolean = memberId in eligibleVoterIds
+
+    /** True while [memberId] is eligible and has not said yes, so they may cancel. */
+    fun isBlocking(memberId: String): Boolean =
+        outcome == Outcome.PENDING && isEligible(memberId) && votes[memberId] != Vote.YES
+}

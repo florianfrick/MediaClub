@@ -11,14 +11,19 @@ import com.flo.mediaclub.domain.Meeting
 import com.flo.mediaclub.domain.MeetingSeries
 import com.flo.mediaclub.domain.MeetingStatus
 import com.flo.mediaclub.domain.Meetings
+import com.flo.mediaclub.domain.Outcome
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
+import com.flo.mediaclub.domain.Proposal
+import com.flo.mediaclub.domain.ProposalKind
 import com.flo.mediaclub.domain.Rating
 import com.flo.mediaclub.domain.Ratings
 import com.flo.mediaclub.domain.Recurrence
 import com.flo.mediaclub.domain.Rsvp
 import com.flo.mediaclub.domain.SeriesOccurrence
+import com.flo.mediaclub.domain.Vote
+import com.flo.mediaclub.domain.VotingRules
 import java.time.DayOfWeek
 import java.time.Duration
 import java.time.Instant
@@ -46,6 +51,14 @@ class InMemoryClubRepository(
     )
 
     private var domainSeries by mutableStateOf<List<MeetingSeries>>(emptyList())
+
+    private var storedProposals by mutableStateOf<List<StoredProposal>>(emptyList())
+
+    override val proposals: List<ClubProposal>
+        get() = storedProposals.map { it.toClubProposal() }
+
+    override var clubDeleted by mutableStateOf(false)
+        private set
 
     private var calendarFrom: Instant? = null
     private var calendarTo: Instant? = null
@@ -391,6 +404,212 @@ class InMemoryClubRepository(
         val futureIds = Recurrence.futureStoredIds(existing, stored, Instant.now()).toSet()
         storedMeetings = storedMeetings.filter { it.id !in futureIds }
         domainSeries = domainSeries.filter { it.id != seriesId }
+    }
+
+    override fun loadProposals() = Unit
+
+    override fun createProposal(
+        kind: ProposalKind,
+        bookId: String?,
+        targetId: String?,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        val activeIds = members.map { it.id }.toSet()
+        val relevant: Set<String> = when (kind) {
+            ProposalKind.DELETE_ITEM -> {
+                val book = books.firstOrNull { it.id == bookId }
+                if (book == null) {
+                    onResult(Result.failure(IllegalArgumentException("Book not found")))
+                    return
+                }
+                book.participation
+                    .filterValues { VotingRules.isRelevantParticipation(it) }
+                    .keys
+            }
+            ProposalKind.KICK_MEMBER -> {
+                if (targetId == null || members.none { it.id == targetId }) {
+                    onResult(Result.failure(IllegalArgumentException("Member not found")))
+                    return
+                }
+                if (targetId == currentMemberId) {
+                    onResult(
+                        Result.failure(
+                            IllegalArgumentException("You cannot propose kicking yourself"),
+                        ),
+                    )
+                    return
+                }
+                activeIds
+            }
+            ProposalKind.REVOKE_MEMBER_DATA -> {
+                if (targetId == null || members.none { it.id == targetId }) {
+                    onResult(Result.failure(IllegalArgumentException("Member not found")))
+                    return
+                }
+                activeIds
+            }
+            ProposalKind.DELETE_CLUB -> activeIds
+            ProposalKind.DELETE_QUESTION -> {
+                onResult(
+                    Result.failure(
+                        IllegalArgumentException("DELETE_QUESTION proposals are not supported yet"),
+                    ),
+                )
+                return
+            }
+        }
+        val duplicate = storedProposals.any { record ->
+            record.proposal.outcome == Outcome.PENDING &&
+                record.proposal.kind == kind &&
+                when (kind) {
+                    ProposalKind.DELETE_ITEM -> record.proposal.bookId == bookId
+                    ProposalKind.KICK_MEMBER, ProposalKind.REVOKE_MEMBER_DATA ->
+                        record.proposal.targetId == targetId
+                    ProposalKind.DELETE_CLUB -> true
+                    ProposalKind.DELETE_QUESTION -> false
+                }
+        }
+        if (duplicate) {
+            onResult(Result.failure(IllegalStateException("A matching proposal is already pending")))
+            return
+        }
+        val now = Instant.now()
+        val proposal = Proposal.create(
+            kind = kind,
+            relevantMemberIds = relevant,
+            targetId = if (kind == ProposalKind.KICK_MEMBER || kind == ProposalKind.REVOKE_MEMBER_DATA) targetId else null,
+            targetIsActive = kind == ProposalKind.REVOKE_MEMBER_DATA,
+            bookId = if (kind == ProposalKind.DELETE_ITEM) bookId else null,
+        )
+        storedProposals = storedProposals + StoredProposal(
+            id = "proposal-${UUID.randomUUID()}",
+            proposal = proposal,
+            createdBy = currentMemberId,
+            createdAt = now,
+            updatedAt = now,
+        )
+        onResult(Result.success(Unit))
+    }
+
+    override fun setVote(
+        proposalId: String,
+        vote: Vote?,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        val existing = storedProposals.firstOrNull { it.id == proposalId }
+        if (existing == null) {
+            onResult(Result.failure(IllegalArgumentException("Proposal not found")))
+            return
+        }
+        if (existing.proposal.outcome != Outcome.PENDING) {
+            onResult(Result.failure(IllegalStateException("Proposal is already decided")))
+            return
+        }
+        if (currentMemberId !in existing.proposal.eligibleVoterIds) {
+            onResult(Result.failure(IllegalStateException("Not eligible to vote on this proposal")))
+            return
+        }
+        val next = try {
+            if (vote == null) {
+                existing.proposal.withdrawVote(currentMemberId)
+            } else {
+                existing.proposal.castVote(currentMemberId, vote)
+            }
+        } catch (e: IllegalArgumentException) {
+            onResult(Result.failure(IllegalStateException(e.message ?: "Vote cannot be changed")))
+            return
+        }
+        val updated = existing.copy(proposal = next, updatedAt = Instant.now())
+        storedProposals = storedProposals.map { if (it.id == proposalId) updated else it }
+        if (next.outcome == Outcome.APPROVED) applyProposalEffect(next)
+        onResult(Result.success(Unit))
+    }
+
+    override fun cancelProposal(proposalId: String, onResult: (Result<Unit>) -> Unit) {
+        val existing = storedProposals.firstOrNull { it.id == proposalId }
+        if (existing == null) {
+            onResult(Result.failure(IllegalArgumentException("Proposal not found")))
+            return
+        }
+        if (existing.proposal.outcome != Outcome.PENDING) {
+            onResult(Result.failure(IllegalStateException("Proposal is already decided")))
+            return
+        }
+        if (currentMemberId !in existing.proposal.eligibleVoterIds) {
+            onResult(Result.failure(IllegalStateException("Not eligible to cancel this proposal")))
+            return
+        }
+        if (existing.proposal.votes[currentMemberId] == Vote.YES) {
+            onResult(
+                Result.failure(
+                    IllegalStateException("You have voted yes and are not blocking this proposal"),
+                ),
+            )
+            return
+        }
+        val next = existing.proposal.cancel(currentMemberId)
+        storedProposals = storedProposals.map {
+            if (it.id == proposalId) it.copy(proposal = next, updatedAt = Instant.now()) else it
+        }
+        onResult(Result.success(Unit))
+    }
+
+    private fun applyProposalEffect(proposal: Proposal) {
+        when (proposal.kind) {
+            ProposalKind.DELETE_ITEM -> {
+                val bookId = proposal.bookId ?: return
+                books = books.filter { it.id != bookId }
+                storedMeetings = storedMeetings.filter { it.bookId != bookId }
+            }
+            ProposalKind.KICK_MEMBER -> {
+                val target = proposal.targetId ?: return
+                members = members.filter { it.id != target }
+            }
+            ProposalKind.REVOKE_MEMBER_DATA -> {
+                val target = proposal.targetId ?: return
+                books = books
+                    .filterNot { book ->
+                        val participants = book.participation.keys
+                        target in participants && participants.none { it != target }
+                    }
+                    .map { book ->
+                        if (book.participation.containsKey(target)) {
+                            book.copy(participation = book.participation - target)
+                        } else {
+                            book
+                        }
+                    }
+            }
+            ProposalKind.DELETE_CLUB -> {
+                books = emptyList()
+                storedMeetings = emptyList()
+                domainSeries = emptyList()
+                clubDeleted = true
+            }
+            ProposalKind.DELETE_QUESTION -> Unit
+        }
+    }
+
+    private data class StoredProposal(
+        val id: String,
+        val proposal: Proposal,
+        val createdBy: String,
+        val createdAt: Instant,
+        val updatedAt: Instant,
+    ) {
+        fun toClubProposal(): ClubProposal = ClubProposal(
+            id = id,
+            kind = proposal.kind,
+            bookId = proposal.bookId,
+            targetId = proposal.targetId,
+            outcome = proposal.outcome,
+            eligibleVoterIds = proposal.eligibleVoterIds.sorted(),
+            votes = proposal.votes,
+            cancelledBy = proposal.cancelledBy,
+            createdBy = createdBy,
+            createdAt = createdAt.toString(),
+            updatedAt = updatedAt.toString(),
+        )
     }
 
     private fun projectedMeetings(): List<ClubMeeting> {

@@ -5,11 +5,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.MeetingStatus
+import com.flo.mediaclub.domain.Outcome
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
+import com.flo.mediaclub.domain.ProposalKind
 import com.flo.mediaclub.domain.Rating
 import com.flo.mediaclub.domain.Rsvp
+import com.flo.mediaclub.domain.Vote
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -57,6 +60,12 @@ class HttpClubRepository(
         private set
 
     override var series by mutableStateOf<List<ClubSeries>>(emptyList())
+        private set
+
+    override var proposals by mutableStateOf<List<ClubProposal>>(emptyList())
+        private set
+
+    override var clubDeleted by mutableStateOf(false)
         private set
 
     override var isLoading by mutableStateOf(false)
@@ -385,6 +394,135 @@ class HttpClubRepository(
         }
     }
 
+    override fun loadProposals() {
+        scope.launch {
+            try {
+                applyProposals(parseProposals(api.request("GET", "/clubs/$clubId/proposals")))
+                errorMessage = null
+            } catch (e: Exception) {
+                errorMessage = e.message ?: "Could not load proposals."
+            }
+        }
+    }
+
+    override fun createProposal(
+        kind: ProposalKind,
+        bookId: String?,
+        targetId: String?,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        scope.launch {
+            try {
+                val body = JSONObject()
+                    .put("kind", kind.name)
+                    .apply {
+                        bookId?.let { put("bookId", it) }
+                        targetId?.let { put("targetId", it) }
+                    }
+                    .toString()
+                applyProposals(parseProposals(api.request("POST", "/clubs/$clubId/proposals", body)))
+                errorMessage = null
+                onResult(Result.success(Unit))
+            } catch (e: Exception) {
+                onResult(Result.failure(e))
+            }
+        }
+    }
+
+    override fun setVote(
+        proposalId: String,
+        vote: Vote?,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        scope.launch {
+            try {
+                val body = JSONObject()
+                    .put("vote", vote?.name ?: JSONObject.NULL)
+                    .toString()
+                applyProposals(
+                    parseProposals(
+                        api.request("PUT", "/clubs/$clubId/proposals/$proposalId/vote", body),
+                    ),
+                )
+                errorMessage = null
+                onResult(Result.success(Unit))
+            } catch (e: Exception) {
+                onResult(Result.failure(e))
+            }
+        }
+    }
+
+    override fun cancelProposal(proposalId: String, onResult: (Result<Unit>) -> Unit) {
+        scope.launch {
+            try {
+                applyProposals(
+                    parseProposals(
+                        api.request("POST", "/clubs/$clubId/proposals/$proposalId/cancel"),
+                    ),
+                )
+                errorMessage = null
+                onResult(Result.success(Unit))
+            } catch (e: Exception) {
+                onResult(Result.failure(e))
+            }
+        }
+    }
+
+    private fun applyProposals(snapshot: ProposalsSnapshot) {
+        members = snapshot.members
+        currentMemberId = snapshot.currentMemberId
+        proposals = snapshot.proposals
+        if (snapshot.proposals.any {
+                it.kind == ProposalKind.DELETE_CLUB && it.outcome == Outcome.APPROVED
+            }
+        ) {
+            clubDeleted = true
+        }
+    }
+
+    private fun parseProposals(text: String): ProposalsSnapshot {
+        val root = JSONObject(text)
+        val membersJson = root.getJSONArray("members")
+        val parsedMembers = (0 until membersJson.length()).map { index ->
+            val item = membersJson.getJSONObject(index)
+            Member(item.getString("id"), item.getString("name"))
+        }
+        val proposalsJson = root.optJSONArray("proposals") ?: JSONArray()
+        val parsedProposals = (0 until proposalsJson.length()).mapNotNull { index ->
+            val item = proposalsJson.getJSONObject(index)
+            val kind = runCatching { ProposalKind.valueOf(item.getString("kind")) }.getOrNull()
+                ?: return@mapNotNull null
+            val votesJson = item.optJSONObject("votes")
+            val votes = if (votesJson == null) {
+                emptyMap()
+            } else {
+                votesJson.keys().asSequence().mapNotNull { memberId ->
+                    val vote = runCatching { Vote.valueOf(votesJson.getString(memberId)) }.getOrNull()
+                        ?: return@mapNotNull null
+                    memberId to vote
+                }.toMap()
+            }
+            ClubProposal(
+                id = item.getString("id"),
+                kind = kind,
+                bookId = item.optNullableString("bookId"),
+                targetId = item.optNullableString("targetId"),
+                outcome = Outcome.valueOf(item.getString("outcome")),
+                eligibleVoterIds = item.optJSONArray("eligibleVoterIds").toStringList(),
+                votes = votes,
+                cancelledBy = item.optNullableString("cancelledBy"),
+                createdBy = item.optString("createdBy"),
+                createdAt = item.optString("createdAt"),
+                updatedAt = item.optString("updatedAt"),
+            )
+        }
+        return ProposalsSnapshot(
+            members = parsedMembers,
+            currentMemberId = root.getString("currentMemberId"),
+            proposals = parsedProposals,
+        )
+    }
+
     private suspend fun runMeetingMutation(block: suspend () -> String) {
         try {
             block()
@@ -558,5 +696,11 @@ class HttpClubRepository(
         val currentMemberId: String,
         val meetings: List<ClubMeeting>,
         val series: List<ClubSeries>,
+    )
+
+    private data class ProposalsSnapshot(
+        val members: List<Member>,
+        val currentMemberId: String,
+        val proposals: List<ClubProposal>,
     )
 }

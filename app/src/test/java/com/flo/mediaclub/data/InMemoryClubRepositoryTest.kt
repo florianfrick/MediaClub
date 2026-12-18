@@ -1,10 +1,15 @@
 package com.flo.mediaclub.data
 
 import com.flo.mediaclub.domain.ActivityWindow
+import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.MeetingStatus
 import com.flo.mediaclub.domain.OngoingView
+import com.flo.mediaclub.domain.Outcome
+import com.flo.mediaclub.domain.Participation
+import com.flo.mediaclub.domain.ProposalKind
 import com.flo.mediaclub.domain.Rating
 import com.flo.mediaclub.domain.Rsvp
+import com.flo.mediaclub.domain.Vote
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -289,5 +294,147 @@ class InMemoryClubRepositoryTest {
             listOf("2767052", "30183"),
             results!!.map { it.hardcoverId },
         )
+    }
+
+    @Test
+    fun `delete item proposal approves on unanimous yes and archives the book`() {
+        val seeded = InMemoryClubRepository.seeded(Instant.now())
+        val repository = InMemoryClubRepository(
+            initialMembers = seeded.members,
+            initialBooks = seeded.books,
+            currentMemberId = "sam",
+        )
+        repository.createProposal(ProposalKind.DELETE_ITEM, bookId = "book-3") {
+            assertTrue(it.isSuccess)
+        }
+        val proposal = repository.proposals.single()
+        assertEquals(Outcome.PENDING, proposal.outcome)
+        assertEquals(listOf("sam"), proposal.eligibleVoterIds)
+
+        var duplicate: Throwable? = null
+        repository.createProposal(ProposalKind.DELETE_ITEM, bookId = "book-3") {
+            duplicate = it.exceptionOrNull()
+        }
+        assertNotNull(duplicate)
+
+        repository.setVote(proposal.id, Vote.YES) { assertTrue(it.isSuccess) }
+        assertEquals(Outcome.APPROVED, repository.proposals.single().outcome)
+        assertFalse(repository.books.any { it.id == "book-3" })
+    }
+
+    @Test
+    fun `a voter can withdraw or change a vote and a blocking voter can cancel`() {
+        val repository = InMemoryClubRepository.seeded(Instant.now())
+        repository.createProposal(ProposalKind.DELETE_ITEM, bookId = "book-1") {
+            assertTrue(it.isSuccess)
+        }
+        val proposal = repository.proposals.single()
+        assertEquals(listOf("alex", "maya"), proposal.eligibleVoterIds)
+
+        repository.setVote(proposal.id, Vote.YES) { assertTrue(it.isSuccess) }
+        assertEquals(Outcome.PENDING, repository.proposals.single().outcome)
+        var cancelWhileYes: Throwable? = null
+        repository.cancelProposal(proposal.id) { cancelWhileYes = it.exceptionOrNull() }
+        assertNotNull(cancelWhileYes)
+
+        repository.setVote(proposal.id, null) { assertTrue(it.isSuccess) }
+        assertTrue(repository.proposals.single().votes.isEmpty())
+        repository.setVote(proposal.id, Vote.NO) { assertTrue(it.isSuccess) }
+        repository.cancelProposal(proposal.id) { assertTrue(it.isSuccess) }
+        val rejected = repository.proposals.single()
+        assertEquals(Outcome.REJECTED, rejected.outcome)
+        assertEquals("alex", rejected.cancelledBy)
+        assertTrue(repository.books.any { it.id == "book-1" })
+
+        var decided: Throwable? = null
+        repository.setVote(proposal.id, Vote.YES) { decided = it.exceptionOrNull() }
+        assertNotNull(decided)
+    }
+
+    @Test
+    fun `kick member proposal removes the target and excludes them from voting`() {
+        val alex = Member("alex", "Alex")
+        val maya = Member("maya", "Maya")
+        val repository = InMemoryClubRepository(
+            initialMembers = listOf(alex, maya),
+            initialBooks = emptyList(),
+            currentMemberId = alex.id,
+        )
+        repository.createProposal(ProposalKind.KICK_MEMBER, targetId = "maya") {
+            assertTrue(it.isSuccess)
+        }
+        val proposal = repository.proposals.single()
+        assertEquals(listOf("alex"), proposal.eligibleVoterIds)
+
+        repository.setVote(proposal.id, Vote.YES) { assertTrue(it.isSuccess) }
+        assertEquals(Outcome.APPROVED, repository.proposals.single().outcome)
+        assertEquals(listOf("alex"), repository.members.map { it.id })
+    }
+
+    @Test
+    fun `revoking a member's data archives items only they shared`() {
+        val alex = Member("alex", "Alex")
+        val books = listOf(
+            ClubBook(
+                id = "book-mine",
+                title = "Mine",
+                authors = listOf("Author"),
+                totalPages = 100,
+                totalChapters = 10,
+                activity = ItemActivity(lastActivityAt = Instant.now()),
+                participation = mapOf(
+                    "alex" to Participation(completed = true),
+                ),
+            ),
+            ClubBook(
+                id = "book-other",
+                title = "Other",
+                authors = listOf("Author"),
+                totalPages = 100,
+                totalChapters = 10,
+                activity = ItemActivity(lastActivityAt = Instant.now()),
+            ),
+        )
+        val repository = InMemoryClubRepository(
+            initialMembers = listOf(alex),
+            initialBooks = books,
+            currentMemberId = alex.id,
+        )
+        repository.createProposal(ProposalKind.REVOKE_MEMBER_DATA, targetId = "alex") {
+            assertTrue(it.isSuccess)
+        }
+        val proposal = repository.proposals.single()
+        assertEquals(listOf("alex"), proposal.eligibleVoterIds)
+
+        repository.setVote(proposal.id, Vote.YES) { assertTrue(it.isSuccess) }
+        assertEquals(Outcome.APPROVED, repository.proposals.single().outcome)
+        assertEquals(listOf("book-other"), repository.books.map { it.id })
+    }
+
+    @Test
+    fun `delete club proposal sets clubDeleted and clears club-owned data`() {
+        val alex = Member("alex", "Alex")
+        val repository = InMemoryClubRepository(
+            initialMembers = listOf(alex),
+            initialBooks = listOf(
+                ClubBook(
+                    id = "book-1",
+                    title = "Book",
+                    authors = listOf("Author"),
+                    totalPages = 100,
+                    totalChapters = 10,
+                    activity = ItemActivity(lastActivityAt = Instant.now()),
+                ),
+            ),
+            currentMemberId = alex.id,
+        )
+        repository.createProposal(ProposalKind.DELETE_CLUB) { assertTrue(it.isSuccess) }
+        val proposal = repository.proposals.single()
+        assertEquals(listOf("alex"), proposal.eligibleVoterIds)
+        assertFalse(repository.clubDeleted)
+
+        repository.setVote(proposal.id, Vote.YES) { assertTrue(it.isSuccess) }
+        assertTrue(repository.clubDeleted)
+        assertTrue(repository.books.isEmpty())
     }
 }

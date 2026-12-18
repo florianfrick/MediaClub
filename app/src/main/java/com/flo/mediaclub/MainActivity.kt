@@ -45,6 +45,7 @@ import com.flo.mediaclub.data.HttpClubRepository
 import com.flo.mediaclub.data.HttpClubsRepository
 import com.flo.mediaclub.data.InMemoryClubRepository
 import com.flo.mediaclub.data.InMemoryClubsRepository
+import com.flo.mediaclub.ui.ClubSettingsScreen
 import com.flo.mediaclub.ui.ClubsScreen
 import com.flo.mediaclub.ui.ItemDetailScreen
 import com.flo.mediaclub.ui.LibraryScreen
@@ -255,6 +256,7 @@ fun MediaClub(
     var openedClubId by rememberSaveable { mutableStateOf("") }
     var selectedBookId by rememberSaveable { mutableStateOf("") }
     var showingMeetings by rememberSaveable { mutableStateOf(false) }
+    var showingSettings by rememberSaveable { mutableStateOf(false) }
     var departedClubId by rememberSaveable { mutableStateOf("") }
     var showingClubList by rememberSaveable { mutableStateOf(false) }
     var joiningInvite by remember { mutableStateOf(false) }
@@ -284,6 +286,8 @@ fun MediaClub(
                 showingClubList = false
                 openedClubId = club.id
                 selectedBookId = ""
+                showingMeetings = false
+                showingSettings = false
             }.onFailure { error ->
                 joinInviteError = error.message ?: "Could not join the club."
             }
@@ -297,6 +301,9 @@ fun MediaClub(
     BackHandler(enabled = selectedBookId.isEmpty() && showingMeetings) {
         showingMeetings = false
     }
+    BackHandler(enabled = selectedBookId.isEmpty() && !showingMeetings && showingSettings) {
+        showingSettings = false
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         if (activeClubId.isEmpty()) {
@@ -305,6 +312,7 @@ fun MediaClub(
                 onOpenClub = {
                     departedClubId = ""
                     showingClubList = false
+                    showingSettings = false
                     openedClubId = it
                 },
                 onSignOut = onSignOut,
@@ -325,6 +333,24 @@ fun MediaClub(
                         onBack = { showingMeetings = false },
                     )
                 }
+                showingSettings -> {
+                    ClubSettingsScreen(
+                        repository = repository,
+                        onBack = {
+                            showingSettings = false
+                            repository.refresh()
+                        },
+                        onClubDeleted = {
+                            showingSettings = false
+                            departedClubId = activeClubId
+                            showingClubList = false
+                            openedClubId = ""
+                            selectedBookId = ""
+                            showingMeetings = false
+                            clubsRepository.refresh()
+                        },
+                    )
+                }
                 else -> {
                     LibraryScreen(
                         repository = repository,
@@ -336,6 +362,7 @@ fun MediaClub(
                             openedClubId = ""
                             selectedBookId = ""
                             showingMeetings = false
+                            showingSettings = false
                             clubsRepository.refresh()
                         },
                         onBackToClubs = {
@@ -343,8 +370,10 @@ fun MediaClub(
                             openedClubId = ""
                             selectedBookId = ""
                             showingMeetings = false
+                            showingSettings = false
                         },
                         onMeetings = { showingMeetings = true },
+                        onSettings = { showingSettings = true },
                     )
                 }
             }

@@ -460,4 +460,53 @@ class VotingTest {
 
         assertEquals(setOf("ana", "eve"), eligible)
     }
+
+    @Test
+    fun `item eligible voters exclude members whose data the club cannot read`() {
+        val now = Instant.parse("2026-03-01T18:00:00Z")
+        val active = Membership(lastWriteAt = now.minus(Duration.ofDays(1)))
+        val revoked = active.copy(clubDataHiddenAt = now.minus(Duration.ofDays(2)))
+        val members = listOf("ana" to active, "ben" to revoked)
+        val participations = mapOf(
+            "ana" to Participation(completed = true),
+            "ben" to Participation(completed = true),
+        )
+
+        assertEquals(
+            setOf("ana"),
+            VotingRules.itemEligibleVoterIds(members, participations, now),
+        )
+    }
+
+    @Test
+    fun `items to archive on revocation are those with no other club-readable participant`() {
+        val now = Instant.parse("2026-03-01T18:00:00Z")
+        val active = Membership(lastWriteAt = now)
+        val revoked = active.copy(clubDataHiddenAt = now)
+        val left = Membership(
+            status = MembershipStatus.LEFT,
+            lastWriteAt = now,
+            clubDataHiddenAt = now,
+        )
+        val memberships = mapOf(
+            "maya" to revoked,
+            "alex" to active,
+            "sam" to left,
+        )
+        val participants = mapOf(
+            "book-shared" to setOf("maya", "alex"),
+            "book-only-maya" to setOf("maya"),
+            "book-with-hidden" to setOf("maya", "sam"),
+            "book-other" to setOf("alex"),
+        )
+
+        val archived = VotingRules.itemsToArchiveOnRevocation(
+            targetId = "maya",
+            bookIds = listOf("book-shared", "book-only-maya", "book-with-hidden", "book-other"),
+            participantIdsByBook = participants,
+            memberships = memberships,
+        )
+
+        assertEquals(listOf("book-only-maya", "book-with-hidden"), archived)
+    }
 }
