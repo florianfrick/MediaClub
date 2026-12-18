@@ -1,6 +1,5 @@
 package com.flo.mediaclub.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -32,7 +30,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -45,13 +42,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.flo.mediaclub.R
@@ -67,16 +62,9 @@ import com.flo.mediaclub.domain.ProgressMethod
 import com.flo.mediaclub.domain.Question
 import com.flo.mediaclub.domain.Questions
 import com.flo.mediaclub.domain.Rating
-import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
-import java.time.LocalTime
-import java.time.YearMonth
 import java.time.ZoneId
-import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
-import java.time.format.DateTimeParseException
-import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -97,6 +85,10 @@ fun ItemDetailScreen(
     var showRatingDialog by remember { mutableStateOf(false) }
     var showCompleteDialog by remember { mutableStateOf(false) }
     var showAnswersDialog by remember { mutableStateOf(false) }
+    var showAddBook by remember { mutableStateOf(false) }
+    var meetingEditorTarget by remember { mutableStateOf<MeetingEditorTarget?>(null) }
+    var fabExpanded by remember { mutableStateOf(false) }
+    val zone = remember { ZoneId.systemDefault() }
     val now = Instant.now()
     val currentParticipation = book.participationOf(repository.currentMemberId)
     val questions = repository.questions
@@ -104,6 +96,16 @@ fun ItemDetailScreen(
 
     LaunchedEffect(bookId) {
         repository.loadMeetings()
+    }
+
+    val editorTarget = meetingEditorTarget
+    if (editorTarget != null) {
+        MeetingEditorScreen(
+            repository = repository,
+            target = editorTarget,
+            onDismiss = { meetingEditorTarget = null },
+        )
+        return
     }
 
     Scaffold(
@@ -123,6 +125,19 @@ fun ItemDetailScreen(
                             contentDescription = "Back",
                         )
                     }
+                },
+            )
+        },
+        floatingActionButton = {
+            AddFabMenu(
+                expanded = fabExpanded,
+                onExpandedChange = { fabExpanded = it },
+                onAddBook = { showAddBook = true },
+                onAddMeeting = {
+                    meetingEditorTarget = MeetingEditorTarget.New(
+                        date = LocalDate.now(zone),
+                        bookId = book.id,
+                    )
                 },
             )
         },
@@ -207,6 +222,7 @@ fun ItemDetailScreen(
             BookMeetingsSection(
                 book = book,
                 repository = repository,
+                onEditMeeting = { meeting -> meetingEditorTarget = MeetingEditorTarget.Meeting(meeting) },
             )
 
             HorizontalDivider()
@@ -316,6 +332,16 @@ fun ItemDetailScreen(
                     if (result.isSuccess) showAnswersDialog = false
                     onResult(result)
                 }
+            },
+        )
+    }
+
+    if (showAddBook) {
+        AddBookDialog(
+            onDismiss = { showAddBook = false },
+            onSearch = { query, onResult -> repository.searchBooks(query, onResult) },
+            onAdd = { candidate, chapters, onResult ->
+                repository.addBook(candidate.hardcoverId, chapters, onResult)
             },
         )
     }
@@ -1049,11 +1075,11 @@ private fun MethodOption(
         )
     }
 }
-
 @Composable
 private fun BookMeetingsSection(
     book: ClubBook,
     repository: ClubRepository,
+    onEditMeeting: (ClubMeeting) -> Unit,
 ) {
     val zone = remember { ZoneId.systemDefault() }
     val today = LocalDate.now(zone)
@@ -1068,33 +1094,15 @@ private fun BookMeetingsSection(
             ),
         )
     val targetMeeting = linkedMeetings.lastOrNull()
-    var showPicker by remember { mutableStateOf(false) }
-    var editingMeeting by remember { mutableStateOf<ClubMeeting?>(null) }
-    var actionError by remember { mutableStateOf<String?>(null) }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "Meetings & target date",
-                style = MaterialTheme.typography.titleMedium,
-            )
-            TextButton(
-                onClick = {
-                    actionError = null
-                    editingMeeting = null
-                    showPicker = true
-                },
-            ) {
-                Text("Add meeting")
-            }
-        }
+        Text(
+            text = "Meetings & target date",
+            style = MaterialTheme.typography.titleMedium,
+        )
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(
@@ -1139,383 +1147,13 @@ private fun BookMeetingsSection(
                                 style = MaterialTheme.typography.bodyMedium,
                                 modifier = Modifier.weight(1f),
                             )
-                            Row {
-                                TextButton(
-                                    onClick = {
-                                        actionError = null
-                                        editingMeeting = meeting
-                                        showPicker = true
-                                    },
-                                ) {
-                                    Text("Edit")
-                                }
-                                TextButton(
-                                    onClick = {
-                                        actionError = null
-                                        repository.updateMeeting(
-                                            meetingId = meeting.id,
-                                            startsAt = meeting.startsAt,
-                                            bookId = null,
-                                            hasTime = meeting.hasTime,
-                                        ) { result ->
-                                            actionError = result.exceptionOrNull()?.message
-                                        }
-                                    },
-                                ) {
-                                    Text("Unlink")
-                                }
+                            TextButton(onClick = { onEditMeeting(meeting) }) {
+                                Text("Edit")
                             }
                         }
                     }
-                }
-                actionError?.let { message ->
-                    Text(
-                        text = message,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
                 }
             }
         }
     }
-
-    if (showPicker) {
-        MeetingPickerDialog(
-            book = book,
-            editingMeeting = editingMeeting,
-            repository = repository,
-            onDismiss = {
-                showPicker = false
-                editingMeeting = null
-            },
-        )
-    }
 }
-
-@Composable
-private fun MeetingPickerDialog(
-    book: ClubBook,
-    editingMeeting: ClubMeeting?,
-    repository: ClubRepository,
-    onDismiss: () -> Unit,
-) {
-    val zone = remember { ZoneId.systemDefault() }
-    val series = repository.series
-    val initialDate = remember(editingMeeting?.id) {
-        editingMeeting?.displayDate(series, zone) ?: LocalDate.now(zone)
-    }
-    var currentMonth by remember { mutableStateOf(YearMonth.from(initialDate)) }
-    var selectedDate by remember { mutableStateOf(initialDate) }
-    var hasTime by remember(editingMeeting?.id) { mutableStateOf(editingMeeting?.hasTime ?: true) }
-    var timeText by remember(editingMeeting?.id) {
-        mutableStateOf(
-            if (editingMeeting?.hasTime == true) {
-                editingMeeting.startsAt.atZone(zone).toLocalTime().format(MEETING_TIME_FORMAT)
-            } else {
-                "19:30"
-            },
-        )
-    }
-    var saving by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-
-    val meetingsByDate = remember(repository.meetings, repository.series, zone) {
-        repository.meetings
-            .filter { it.status == MeetingStatus.ACTIVE }
-            .groupBy { it.displayDate(repository.series, zone) }
-    }
-    val dayMeetings = meetingsByDate[selectedDate].orEmpty()
-        .sortedWith(compareBy({ it.startsAt }, { it.id }))
-
-    fun submit(action: ((Result<Unit>) -> Unit) -> Unit) {
-        if (saving) return
-        saving = true
-        error = null
-        action { result ->
-            saving = false
-            result.onSuccess { onDismiss() }
-                .onFailure { error = it.message ?: "Could not save the meeting." }
-        }
-    }
-
-    AlertDialog(
-        onDismissRequest = { if (!saving) onDismiss() },
-        title = { Text(if (editingMeeting == null) "Add meeting" else "Edit meeting") },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 520.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TextButton(
-                        enabled = !saving,
-                        onClick = { currentMonth = currentMonth.minusMonths(1) },
-                    ) { Text("<") }
-                    Text(
-                        text = currentMonth.format(ITEM_MONTH_FORMAT),
-                        style = MaterialTheme.typography.titleSmall,
-                    )
-                    TextButton(
-                        enabled = !saving,
-                        onClick = { currentMonth = currentMonth.plusMonths(1) },
-                    ) { Text(">") }
-                }
-
-                val firstOfMonth = currentMonth.atDay(1)
-                val gridStart = firstOfMonth.minusDays(
-                    ((firstOfMonth.dayOfWeek.value - DayOfWeek.MONDAY.value + 7) % 7).toLong(),
-                )
-                val lastOfMonth = currentMonth.atEndOfMonth()
-                val gridEnd = lastOfMonth.plusDays(
-                    ((DayOfWeek.SUNDAY.value - lastOfMonth.dayOfWeek.value + 7) % 7).toLong(),
-                )
-                val days = generateSequence(gridStart) { it.plusDays(1) }
-                    .takeWhile { !it.isAfter(gridEnd) }
-                    .toList()
-
-                Row(modifier = Modifier.fillMaxWidth()) {
-                    listOf("M", "T", "W", "T", "F", "S", "S").forEach { label ->
-                        Text(
-                            text = label,
-                            modifier = Modifier.weight(1f),
-                            textAlign = TextAlign.Center,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-
-                days.chunked(7).forEach { week ->
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        week.forEach { day ->
-                            val isSelected = day == selectedDate
-                            val inMonth = YearMonth.from(day) == currentMonth
-                            val hasMeeting = meetingsByDate.containsKey(day)
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (isSelected) MaterialTheme.colorScheme.primaryContainer
-                                        else androidx.compose.ui.graphics.Color.Transparent,
-                                    )
-                                    .clickable(enabled = !saving) { selectedDate = day }
-                                    .padding(vertical = 6.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                Text(
-                                    text = day.dayOfMonth.toString(),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (inMonth) {
-                                        MaterialTheme.colorScheme.onSurface
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                                    },
-                                )
-                                if (hasMeeting) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(5.dp)
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.primary),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                HorizontalDivider()
-                Text(
-                    text = selectedDate.format(ITEM_DAY_FORMAT),
-                    style = MaterialTheme.typography.labelLarge,
-                )
-
-                if (editingMeeting == null) {
-                    if (dayMeetings.isNotEmpty()) {
-                        Text(
-                            text = "Existing meetings on this day:",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        dayMeetings.forEach { existing ->
-                            val linkedHere = existing.bookId == book.id
-                            val linkedElsewhere = existing.bookId != null && !linkedHere
-                            val timeLabel = if (existing.hasTime) {
-                                existing.startsAt.atZone(zone).toLocalTime().format(MEETING_TIME_FORMAT)
-                            } else {
-                                "No time"
-                            }
-                            val kindLabel = if (existing.seriesId != null) "Regular" else "One-off"
-                            Card(modifier = Modifier.fillMaxWidth()) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(10.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "$kindLabel · $timeLabel",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                        )
-                                        when {
-                                            linkedHere -> Text(
-                                                text = "Already linked to this item",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.primary,
-                                            )
-                                            linkedElsewhere -> {
-                                                val otherTitle = repository.books
-                                                    .firstOrNull { it.id == existing.bookId }
-                                                    ?.title ?: "another item"
-                                                Text(
-                                                    text = "Linked to $otherTitle",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                )
-                                            }
-                                        }
-                                    }
-                                    if (!linkedHere && !linkedElsewhere) {
-                                        TextButton(
-                                            enabled = !saving,
-                                            onClick = {
-                                                submit { cb ->
-                                                    repository.updateMeeting(
-                                                        meetingId = existing.id,
-                                                        startsAt = existing.startsAt,
-                                                        bookId = book.id,
-                                                        hasTime = existing.hasTime,
-                                                        onResult = cb,
-                                                    )
-                                                }
-                                            },
-                                        ) {
-                                            Text("Link")
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        HorizontalDivider()
-                    }
-                    Text(
-                        text = "Or create a new meeting on this day:",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text("Include time", style = MaterialTheme.typography.bodyMedium)
-                    Switch(
-                        checked = hasTime,
-                        onCheckedChange = {
-                            hasTime = it
-                            error = null
-                        },
-                        enabled = !saving,
-                    )
-                }
-                if (hasTime) {
-                    OutlinedTextField(
-                        value = timeText,
-                        onValueChange = {
-                            timeText = it
-                            error = null
-                        },
-                        label = { Text("Time (24h HH:mm)") },
-                        singleLine = true,
-                        enabled = !saving,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                error?.let {
-                    Text(
-                        text = it,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = !saving,
-                onClick = {
-                    if (saving) return@TextButton
-                    val parsedTime = if (hasTime) {
-                        try {
-                            LocalTime.parse(timeText.trim(), MEETING_TIME_FORMAT)
-                        } catch (e: DateTimeParseException) {
-                            error = "Use 24h HH:mm for the time."
-                            null
-                        }
-                    } else {
-                        null
-                    }
-                    if (!hasTime || parsedTime != null) {
-                        val startsAt = meetingStartsAt(
-                            date = selectedDate,
-                            time = parsedTime,
-                            deviceZone = zone,
-                            dateOnlyZone = editingMeeting?.dateOnlyZone(series) ?: ZoneOffset.UTC,
-                        )
-                        val editing = editingMeeting
-                        submit { cb ->
-                            if (editing == null) {
-                                repository.createMeeting(
-                                    startsAt = startsAt,
-                                    bookId = book.id,
-                                    hasTime = hasTime,
-                                    onResult = cb,
-                                )
-                            } else {
-                                repository.updateMeeting(
-                                    meetingId = editing.id,
-                                    startsAt = startsAt,
-                                    bookId = book.id,
-                                    hasTime = hasTime,
-                                    onResult = cb,
-                                )
-                            }
-                        }
-                    }
-                },
-            ) {
-                Text(
-                    when {
-                        saving -> "Saving..."
-                        editingMeeting == null -> "Create new"
-                        else -> "Save"
-                    },
-                )
-            }
-        },
-        dismissButton = {
-            TextButton(enabled = !saving, onClick = onDismiss) {
-                Text("Cancel")
-            }
-        },
-    )
-}
-
-private val ITEM_MONTH_FORMAT: DateTimeFormatter =
-    DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault())
-
-private val ITEM_DAY_FORMAT: DateTimeFormatter =
-    DateTimeFormatter.ofPattern("EEE, MMM d, yyyy", Locale.getDefault())

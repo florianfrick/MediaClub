@@ -1,0 +1,787 @@
+package com.flo.mediaclub.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimeInput
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.TimePickerDialog
+import androidx.compose.material3.TimePickerDialogDefaults
+import androidx.compose.material3.TimePickerDisplayMode
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.rememberTimePickerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.flo.mediaclub.R
+import com.flo.mediaclub.data.ClubBook
+import com.flo.mediaclub.data.ClubMeeting
+import com.flo.mediaclub.data.ClubRepository
+import com.flo.mediaclub.data.ClubSeries
+import com.flo.mediaclub.data.Member
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZoneOffset
+
+/** What the shared meeting editor is opened for. */
+internal sealed interface MeetingEditorTarget {
+    data class New(val date: LocalDate, val bookId: String? = null) : MeetingEditorTarget
+    data class Meeting(val meeting: ClubMeeting) : MeetingEditorTarget
+    data class Series(val series: ClubSeries) : MeetingEditorTarget
+}
+
+/**
+ * One editor for one-time meetings and weekly regular meetings, mirroring how
+ * calendar apps add both from the same screen. Editing a meeting also hosts
+ * Unlink and Delete so the item page stays uncluttered.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun MeetingEditorScreen(
+    repository: ClubRepository,
+    target: MeetingEditorTarget,
+    onDismiss: () -> Unit,
+) {
+    val zone = remember { ZoneId.systemDefault() }
+    val existingMeeting = (target as? MeetingEditorTarget.Meeting)?.meeting
+    val existingSeries = (target as? MeetingEditorTarget.Series)?.series
+    val newTarget = target as? MeetingEditorTarget.New
+    val books = repository.books
+    val members = repository.members
+
+    val initialDate = remember(target) {
+        existingMeeting?.displayDate(repository.series, zone)
+            ?: newTarget?.date
+            ?: LocalDate.now(zone)
+    }
+    var date by remember(target) { mutableStateOf(initialDate) }
+    var repeatWeekly by remember(target) { mutableStateOf(existingSeries != null) }
+    var dayOfWeek by remember(target) {
+        mutableStateOf(existingSeries?.dayOfWeek ?: initialDate.dayOfWeek)
+    }
+    var hasTime by remember(target) {
+        mutableStateOf(existingSeries?.hasTime ?: existingMeeting?.hasTime ?: true)
+    }
+    var time by remember(target) {
+        mutableStateOf(
+            when {
+                existingSeries != null ->
+                    if (existingSeries.hasTime) existingSeries.localTime else DEFAULT_MEETING_TIME
+                existingMeeting != null ->
+                    if (existingMeeting.hasTime) {
+                        existingMeeting.startsAt.atZone(zone).toLocalTime()
+                            .withSecond(0)
+                            .withNano(0)
+                    } else {
+                        DEFAULT_MEETING_TIME
+                    }
+                else -> defaultMeetingTime(zone)
+            },
+        )
+    }
+    var rotation by remember(target) {
+        mutableStateOf(existingSeries?.rotation ?: emptyList())
+    }
+    var linkedBookId by remember(target) {
+        mutableStateOf(existingMeeting?.bookId ?: newTarget?.bookId)
+    }
+    var showDatePicker by remember { mutableStateOf(false) }
+    var showTimePicker by remember { mutableStateOf(false) }
+    var showDeleteDialog by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    var unlinking by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val busy = saving || unlinking
+
+    val title = when {
+        existingSeries != null -> "Edit regular meeting"
+        existingMeeting != null -> "Edit meeting"
+        else -> "New meeting"
+    }
+
+    fun save() {
+        if (busy) return
+        error = null
+        if (repeatWeekly) {
+            val timeValue = if (hasTime) time else LocalTime.MIDNIGHT
+            if (existingSeries != null) {
+                val dayChange = dayOfWeek.takeIf { it != existingSeries.dayOfWeek }
+                val timeChange = if (
+                    hasTime && (!existingSeries.hasTime || time != existingSeries.localTime)
+                ) {
+                    time
+                } else {
+                    null
+                }
+                val rotationChange = rotation.takeIf { it != existingSeries.rotation }
+                val hasTimeChange = hasTime.takeIf { it != existingSeries.hasTime }
+                if (
+                    dayChange == null &&
+                    timeChange == null &&
+                    rotationChange == null &&
+                    hasTimeChange == null
+                ) {
+                    onDismiss()
+                } else {
+                    saving = true
+                    repository.updateSeries(
+                        seriesId = existingSeries.id,
+                        dayOfWeek = dayChange,
+                        localTime = timeChange,
+                        rotation = rotationChange,
+                        hasTime = hasTimeChange,
+                    ) { result ->
+                        saving = false
+                        result.onSuccess { onDismiss() }
+                            .onFailure {
+                                error = it.message ?: "Could not save the regular meeting."
+                            }
+                    }
+                }
+            } else {
+                saving = true
+                repository.createSeries(
+                    dayOfWeek = dayOfWeek,
+                    localTime = timeValue,
+                    timeZone = zone.id,
+                    rotation = rotation,
+                    hasTime = hasTime,
+                ) { result ->
+                    saving = false
+                    result.onSuccess { onDismiss() }
+                        .onFailure {
+                            error = it.message ?: "Could not create the regular meeting."
+                        }
+                }
+            }
+        } else {
+            val startsAt = meetingStartsAt(
+                date = date,
+                time = if (hasTime) time else null,
+                deviceZone = zone,
+                dateOnlyZone = existingMeeting?.dateOnlyZone(repository.series) ?: ZoneOffset.UTC,
+            )
+            saving = true
+            val callback: (Result<Unit>) -> Unit = { result ->
+                saving = false
+                result.onSuccess { onDismiss() }
+                    .onFailure { error = it.message ?: "Could not save the meeting." }
+            }
+            if (existingMeeting != null) {
+                repository.updateMeeting(
+                    meetingId = existingMeeting.id,
+                    startsAt = startsAt,
+                    bookId = linkedBookId,
+                    hasTime = hasTime,
+                    onResult = callback,
+                )
+            } else {
+                repository.createMeeting(
+                    startsAt = startsAt,
+                    bookId = linkedBookId,
+                    hasTime = hasTime,
+                    onResult = callback,
+                )
+            }
+        }
+    }
+
+    fun unlink() {
+        val meeting = existingMeeting ?: return
+        if (busy) return
+        unlinking = true
+        error = null
+        repository.updateMeeting(
+            meetingId = meeting.id,
+            startsAt = meeting.startsAt,
+            bookId = null,
+            hasTime = meeting.hasTime,
+        ) { result ->
+            unlinking = false
+            result.onSuccess { onDismiss() }
+                .onFailure { error = it.message ?: "Could not unlink the meeting." }
+        }
+    }
+
+    fun delete() {
+        if (busy) return
+        when {
+            existingSeries != null -> {
+                repository.deleteSeries(existingSeries.id)
+                onDismiss()
+            }
+            existingMeeting != null -> {
+                repository.cancelMeeting(existingMeeting.id)
+                onDismiss()
+            }
+        }
+    }
+
+    BackHandler {
+        if (!busy) onDismiss()
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(title) },
+                navigationIcon = {
+                    IconButton(onClick = { if (!busy) onDismiss() }, enabled = !busy) {
+                        Icon(
+                            imageVector = ImageVector.vectorResource(R.drawable.arrow_back),
+                            contentDescription = "Back",
+                        )
+                    }
+                },
+            )
+        },
+        bottomBar = {
+            Surface(tonalElevation = 3.dp) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Cancel")
+                    }
+                    Button(
+                        onClick = { save() },
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(if (saving) "Saving..." else "Save")
+                    }
+                }
+            }
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            if (!repeatWeekly) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Date",
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                    OutlinedButton(
+                        onClick = { showDatePicker = true },
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(date.format(MEETING_DAY_FORMAT))
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Repeat weekly",
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    Text(
+                        text = when {
+                            repeatWeekly -> "Meets weekly with no end date."
+                            existingMeeting != null -> "One-time meeting."
+                            else -> "One-time meeting."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = repeatWeekly,
+                    onCheckedChange = { checked ->
+                        repeatWeekly = checked
+                        if (checked) dayOfWeek = date.dayOfWeek
+                        error = null
+                    },
+                    // Existing meetings and series keep their kind; only new meetings choose.
+                    enabled = !busy && existingMeeting == null && existingSeries == null,
+                )
+            }
+
+            if (repeatWeekly) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Repeats on",
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        DayOfWeek.entries.forEach { day ->
+                            FilterChip(
+                                selected = dayOfWeek == day,
+                                onClick = { dayOfWeek = day },
+                                enabled = !busy,
+                                label = { Text(DAY_SHORT_LABELS.getValue(day)) },
+                            )
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "Include time",
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                Switch(
+                    checked = hasTime,
+                    onCheckedChange = {
+                        hasTime = it
+                        error = null
+                    },
+                    enabled = !busy,
+                )
+            }
+            if (hasTime) {
+                OutlinedButton(
+                    onClick = { showTimePicker = true },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Time: ${time.format(MEETING_TIME_FORMAT)}")
+                }
+            }
+            Text(
+                text = when {
+                    existingSeries != null -> "Timezone: ${existingSeries.timeZone}"
+                    repeatWeekly -> "Times use your device timezone ($zone)."
+                    else -> "Times use your device timezone ($zone)."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            if (!repeatWeekly) {
+                LinkedBookList(
+                    books = books,
+                    linkedBookId = linkedBookId,
+                    enabled = !busy,
+                    onSelect = {
+                        linkedBookId = it
+                        error = null
+                    },
+                )
+            }
+
+            if (repeatWeekly) {
+                RotationEditor(
+                    rotation = rotation,
+                    members = members,
+                    enabled = !busy,
+                    onChange = { rotation = it },
+                )
+            }
+
+            error?.let { message ->
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+
+            if (existingMeeting != null) {
+                HorizontalDivider()
+                if (existingMeeting.bookId != null) {
+                    OutlinedButton(
+                        onClick = { unlink() },
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(if (unlinking) "Unlinking..." else "Unlink")
+                    }
+                }
+                OutlinedButton(
+                    onClick = { showDeleteDialog = true },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "Delete",
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+
+            if (existingSeries != null) {
+                HorizontalDivider()
+                OutlinedButton(
+                    onClick = { showDeleteDialog = true },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "Delete regular meeting",
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        }
+    }
+
+    if (showDatePicker) {
+        val state = rememberDatePickerState(initialSelectedDateMillis = date.toPickerMillis())
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        state.selectedDateMillis?.let { date = pickerMillisToLocalDate(it) }
+                        showDatePicker = false
+                        error = null
+                    },
+                ) {
+                    Text("OK")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) {
+                    Text("Cancel")
+                }
+            },
+        ) {
+            DatePicker(state = state, showModeToggle = true)
+        }
+    }
+
+    if (showTimePicker) {
+        MeetingTimePickerDialog(
+            initialTime = time,
+            onDismiss = { showTimePicker = false },
+            onConfirm = {
+                time = it
+                showTimePicker = false
+                error = null
+            },
+        )
+    }
+
+    if (showDeleteDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteDialog = false },
+            title = {
+                Text(if (existingSeries != null) "Delete regular meeting?" else "Delete meeting?")
+            },
+            text = {
+                Text(
+                    if (existingSeries != null) {
+                        "This deletes the regular meeting and removes its future occurrences. Past meetings stay."
+                    } else {
+                        "Deleted meetings stay visible as canceled and cannot be edited or given RSVPs."
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteDialog = false
+                        delete()
+                    },
+                ) {
+                    Text(
+                        text = if (existingSeries != null) "Delete regular meeting" else "Delete",
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteDialog = false }) {
+                    Text("Keep")
+                }
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MeetingTimePickerDialog(
+    initialTime: LocalTime,
+    onDismiss: () -> Unit,
+    onConfirm: (LocalTime) -> Unit,
+) {
+    val state = rememberTimePickerState(
+        initialHour = initialTime.hour,
+        initialMinute = initialTime.minute,
+        is24Hour = true,
+    )
+    var displayMode by remember { mutableStateOf(TimePickerDisplayMode.Picker) }
+    TimePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(onClick = { onConfirm(LocalTime.of(state.hour, state.minute)) }) {
+                Text("OK")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+        title = { TimePickerDialogDefaults.Title(displayMode = displayMode) },
+        modeToggleButton = {
+            TimePickerDialogDefaults.DisplayModeToggle(
+                onDisplayModeChange = {
+                    displayMode = if (displayMode == TimePickerDisplayMode.Picker) {
+                        TimePickerDisplayMode.Input
+                    } else {
+                        TimePickerDisplayMode.Picker
+                    }
+                },
+                displayMode = displayMode,
+            )
+        },
+    ) {
+        if (displayMode == TimePickerDisplayMode.Input) {
+            TimeInput(state = state)
+        } else {
+            TimePicker(state = state)
+        }
+    }
+}
+
+@Composable
+private fun LinkedBookList(
+    books: List<ClubBook>,
+    linkedBookId: String?,
+    enabled: Boolean,
+    onSelect: (String?) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = "Linked book (optional)",
+            style = MaterialTheme.typography.labelLarge,
+        )
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+            ),
+        ) {
+            if (books.isEmpty()) {
+                Text(
+                    text = "No books in the library yet.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(12.dp),
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(180.dp)
+                        .padding(vertical = 4.dp),
+                ) {
+                    item(key = "none") {
+                        BookOptionRow(
+                            label = "No linked book",
+                            selected = linkedBookId == null,
+                            enabled = enabled,
+                            onSelect = { onSelect(null) },
+                        )
+                    }
+                    items(books, key = { it.id }) { book ->
+                        BookOptionRow(
+                            label = book.title,
+                            selected = linkedBookId == book.id,
+                            enabled = enabled,
+                            onSelect = { onSelect(book.id) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BookOptionRow(
+    label: String,
+    selected: Boolean,
+    enabled: Boolean,
+    onSelect: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .selectable(
+                selected = selected,
+                enabled = enabled,
+                onClick = onSelect,
+                role = Role.RadioButton,
+            )
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        RadioButton(selected = selected, onClick = null, enabled = enabled)
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun RotationEditor(
+    rotation: List<String>,
+    members: List<Member>,
+    enabled: Boolean,
+    onChange: (List<String>) -> Unit,
+) {
+    val names = members.associate { it.id to it.name }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = "Picker rotation",
+            style = MaterialTheme.typography.labelLarge,
+        )
+        if (rotation.isEmpty()) {
+            Text(
+                text = "No one is in the rotation yet.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        rotation.forEachIndexed { index, memberId ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = names[memberId] ?: memberId,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    onClick = {
+                        val next = rotation.toMutableList()
+                        val moved = next.removeAt(index)
+                        next.add(index - 1, moved)
+                        onChange(next)
+                    },
+                    enabled = enabled && index > 0,
+                ) {
+                    Text("Up")
+                }
+                TextButton(
+                    onClick = {
+                        val next = rotation.toMutableList()
+                        val moved = next.removeAt(index)
+                        next.add(index + 1, moved)
+                        onChange(next)
+                    },
+                    enabled = enabled && index < rotation.lastIndex,
+                ) {
+                    Text("Down")
+                }
+                TextButton(
+                    onClick = { onChange(rotation - memberId) },
+                    enabled = enabled,
+                ) {
+                    Text("Remove")
+                }
+            }
+        }
+        val available = members.filter { it.id !in rotation }
+        if (available.isNotEmpty()) {
+            Text(
+                text = "Add member",
+                style = MaterialTheme.typography.labelLarge,
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                available.forEach { member ->
+                    FilterChip(
+                        selected = false,
+                        onClick = { onChange(rotation + member.id) },
+                        enabled = enabled,
+                        label = { Text(member.name) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+private val DEFAULT_MEETING_TIME: LocalTime = LocalTime.of(19, 30)
+
+private fun defaultMeetingTime(zone: ZoneId): LocalTime {
+    val now = LocalTime.now(zone)
+    val next = now.plusHours(1)
+    return if (next.hour == 0) DEFAULT_MEETING_TIME else next.withMinute(0).withSecond(0).withNano(0)
+}

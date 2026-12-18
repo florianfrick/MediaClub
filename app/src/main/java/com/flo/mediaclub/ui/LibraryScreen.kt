@@ -12,33 +12,24 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,12 +40,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.vectorResource
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.flo.mediaclub.R
-import com.flo.mediaclub.data.BookCandidate
 import com.flo.mediaclub.data.ClubBook
 import com.flo.mediaclub.data.ClubRepository
 import com.flo.mediaclub.data.InviteInfo
@@ -62,6 +50,8 @@ import com.flo.mediaclub.data.Member
 import com.flo.mediaclub.domain.OngoingView
 import com.flo.mediaclub.domain.Question
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 
 private enum class LibraryView { ONGOING, CLUB_LIBRARY }
 
@@ -76,7 +66,9 @@ fun LibraryScreen(
     onMeetings: (() -> Unit)? = null,
     onSettings: (() -> Unit)? = null,
 ) {
-    var showAddDialog by remember { mutableStateOf(false) }
+    var showAddBook by remember { mutableStateOf(false) }
+    var showMeetingEditor by remember { mutableStateOf(false) }
+    var fabExpanded by remember { mutableStateOf(false) }
     var showInviteDialog by remember { mutableStateOf(false) }
     var inviteLoading by remember { mutableStateOf(false) }
     var inviteInfo by remember { mutableStateOf<InviteInfo?>(null) }
@@ -94,6 +86,15 @@ fun LibraryScreen(
             viewerParticipationOf = { it.participationOf(repository.currentMemberId) },
         )
         LibraryView.CLUB_LIBRARY -> repository.books
+    }
+
+    if (showMeetingEditor) {
+        MeetingEditorScreen(
+            repository = repository,
+            target = MeetingEditorTarget.New(LocalDate.now(ZoneId.systemDefault())),
+            onDismiss = { showMeetingEditor = false },
+        )
+        return
     }
 
     Scaffold(
@@ -150,12 +151,12 @@ fun LibraryScreen(
             )
         },
         floatingActionButton = {
-            FloatingActionButton(onClick = { showAddDialog = true }) {
-                Icon(
-                    imageVector = ImageVector.vectorResource(R.drawable.add),
-                    contentDescription = "Add book",
-                )
-            }
+            AddFabMenu(
+                expanded = fabExpanded,
+                onExpandedChange = { fabExpanded = it },
+                onAddBook = { showAddBook = true },
+                onAddMeeting = { showMeetingEditor = true },
+            )
         },
     ) { innerPadding ->
         LazyColumn(
@@ -273,9 +274,9 @@ fun LibraryScreen(
         }
     }
 
-    if (showAddDialog) {
+    if (showAddBook) {
         AddBookDialog(
-            onDismiss = { showAddDialog = false },
+            onDismiss = { showAddBook = false },
             onSearch = { query, onResult -> repository.searchBooks(query, onResult) },
             onAdd = { candidate, chapters, onResult ->
                 repository.addBook(candidate.hardcoverId, chapters, onResult)
@@ -550,237 +551,6 @@ private fun BookCard(
             }
         }
     }
-}
-
-@Composable
-private fun AddBookDialog(
-    onDismiss: () -> Unit,
-    onSearch: (String, (Result<List<BookCandidate>>) -> Unit) -> Unit,
-    onAdd: (BookCandidate, Int?, (Result<Unit>) -> Unit) -> Unit,
-) {
-    var query by remember { mutableStateOf("") }
-    var results by remember { mutableStateOf<List<BookCandidate>>(emptyList()) }
-    var searching by remember { mutableStateOf(false) }
-    var hasSearched by remember { mutableStateOf(false) }
-    var searchError by remember { mutableStateOf<String?>(null) }
-    var selected by remember { mutableStateOf<BookCandidate?>(null) }
-    var chapters by remember { mutableStateOf("") }
-    var adding by remember { mutableStateOf(false) }
-    var addError by remember { mutableStateOf<String?>(null) }
-    val requestGate = remember { UiRequestGate() }
-    DisposableEffect(requestGate) {
-        onDispose { requestGate.close() }
-    }
-
-    val runSearch = {
-        val trimmed = query.trim()
-        when {
-            searching || adding -> Unit
-            trimmed.isEmpty() -> {
-                searchError = "Enter a title or author."
-            }
-            else -> {
-                val token = requestGate.begin()
-                searching = true
-                hasSearched = false
-                searchError = null
-                addError = null
-                selected = null
-                results = emptyList()
-                onSearch(trimmed) { result ->
-                    if (!requestGate.isCurrent(token)) return@onSearch
-                    searching = false
-                    hasSearched = true
-                    result.onSuccess { results = it }
-                        .onFailure { searchError = it.message ?: "Search failed." }
-                }
-            }
-        }
-    }
-
-    AlertDialog(
-        onDismissRequest = {
-            if (!adding) onDismiss()
-        },
-        title = { Text("Add a book") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    OutlinedTextField(
-                        value = query,
-                        onValueChange = {
-                            query = it
-                            searchError = null
-                            if (searching) {
-                                // Typing a new query invalidates the in-flight search result.
-                                requestGate.cancel()
-                                searching = false
-                            }
-                        },
-                        label = { Text("Search books") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { runSearch() }),
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(
-                        onClick = runSearch,
-                        enabled = !searching && !adding,
-                    ) {
-                        Text(if (searching) "Searching..." else "Search")
-                    }
-                }
-                if (searching) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp))
-                }
-                searchError?.let { message ->
-                    Text(
-                        text = message,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-                if (hasSearched && !searching && searchError == null && results.isEmpty()) {
-                    Text(
-                        text = "No books found.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (results.isNotEmpty()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 260.dp)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        results.forEach { candidate ->
-                            val isSelected = selected?.hardcoverId == candidate.hardcoverId
-                            Card(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable(enabled = !adding) {
-                                        selected = candidate
-                                        addError = null
-                                    },
-                                colors = CardDefaults.cardColors(
-                                    containerColor = if (isSelected) {
-                                        MaterialTheme.colorScheme.primaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceVariant
-                                    },
-                                ),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(8.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.Top,
-                                ) {
-                                    BookCover(
-                                        coverUrl = candidate.coverUrl,
-                                        title = candidate.title,
-                                        width = 40.dp,
-                                        height = 60.dp,
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = candidate.title,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        val authors = candidate.authors.joinToString(", ")
-                                        if (authors.isNotBlank()) {
-                                            Text(
-                                                text = authors,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                        val meta = candidate.metadataLabel()
-                                        if (meta.isNotBlank()) {
-                                            Text(
-                                                text = meta,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                selected?.let { candidate ->
-                    Text(
-                        text = "Selected: ${candidate.title}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                OutlinedTextField(
-                    value = chapters,
-                    onValueChange = { input ->
-                        chapters = input.filter { ch -> ch.isDigit() }
-                        addError = null
-                    },
-                    label = { Text("Total chapters (optional)") },
-                    singleLine = true,
-                    enabled = !adding,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                addError?.let { message ->
-                    Text(
-                        text = message,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = selected != null && !adding && !searching,
-                onClick = {
-                    if (adding || searching) return@TextButton
-                    val candidate = selected ?: return@TextButton
-                    val totalChapters = chapters.toIntOrNull()
-                    if (chapters.isNotEmpty() && (totalChapters == null || totalChapters <= 0)) {
-                        addError = "Total chapters must be a positive number."
-                        return@TextButton
-                    }
-                    val token = requestGate.begin()
-                    adding = true
-                    addError = null
-                    onAdd(candidate, totalChapters) { result ->
-                        if (!requestGate.isCurrent(token)) return@onAdd
-                        adding = false
-                        result.onSuccess { onDismiss() }
-                            .onFailure { addError = it.message ?: "Could not add the book." }
-                    }
-                },
-            ) {
-                Text(if (adding) "Adding..." else "Add")
-            }
-        },
-        dismissButton = {
-            TextButton(
-                enabled = !adding,
-                onClick = onDismiss,
-            ) {
-                Text("Cancel")
-            }
-        },
-    )
 }
 
 /** Ignores stale search/add callbacks after a newer request, cancel, or dialog disposal. */

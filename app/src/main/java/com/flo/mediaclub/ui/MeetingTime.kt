@@ -16,6 +16,16 @@ internal val MEETING_TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPatter
 internal val MEETING_DAY_FORMAT: DateTimeFormatter =
     DateTimeFormatter.ofPattern("EEE, MMM d, yyyy", Locale.getDefault())
 
+internal val DAY_SHORT_LABELS: Map<java.time.DayOfWeek, String> = mapOf(
+    java.time.DayOfWeek.MONDAY to "Mon",
+    java.time.DayOfWeek.TUESDAY to "Tue",
+    java.time.DayOfWeek.WEDNESDAY to "Wed",
+    java.time.DayOfWeek.THURSDAY to "Thu",
+    java.time.DayOfWeek.FRIDAY to "Fri",
+    java.time.DayOfWeek.SATURDAY to "Sat",
+    java.time.DayOfWeek.SUNDAY to "Sun",
+)
+
 /**
  * Date-only meetings carry no wall-clock time. One-off date-only meetings are
  * stored at 00:00 UTC and date-only regular occurrences at 00:00 in the series
@@ -62,3 +72,14 @@ internal fun formatMeetingDate(meeting: ClubMeeting, series: List<ClubSeries>, d
     if (meeting.hasTime) return formatMeetingDateTime(meeting.startsAt)
     return meeting.displayDate(series, deviceZone).format(MEETING_DAY_FORMAT)
 }
+
+/**
+ * Material3 date pickers represent a calendar date as midnight UTC millis.
+ * These helpers keep the conversion explicit so device timezone offsets never
+ * shift the selected day.
+ */
+internal fun LocalDate.toPickerMillis(): Long =
+    atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+
+internal fun pickerMillisToLocalDate(millis: Long): LocalDate =
+    Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
