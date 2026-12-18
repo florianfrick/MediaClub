@@ -9,6 +9,7 @@ import org.junit.Test
 import java.time.DayOfWeek
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 
@@ -518,5 +519,113 @@ class SeriesTest {
 
         val stored = listOf(row, row.copy(id = "old", occurrenceSlot = now.minusSeconds(3600), startsAt = now.minusSeconds(3600)))
         assertEquals(listOf(row.id), Recurrence.futureStoredIds(created, stored, now))
+    }
+
+    @Test
+    fun `monthly series repeats on the start dates ordinal weekday and skips missing months`() {
+        val created = Recurrence.create(
+            id = "series-monthly",
+            rawDayOfWeek = null,
+            rawLocalTime = "19:30",
+            rawTimeZone = denver,
+            rotation = listOf("alex", "maya"),
+            now = Instant.parse("2026-12-01T00:00:00Z"),
+            rawStartDate = "2026-12-18",
+            rawFrequency = "MONTHLY",
+        )
+        assertEquals(LocalDate.of(2026, 12, 18), created.startDate)
+        assertEquals(SeriesFrequency.MONTHLY, created.frequency)
+        assertEquals(3, created.monthlyOrdinal)
+        // Friday Dec 18 2026 19:30 MST (UTC-7) = Saturday Dec 19 02:30Z.
+        assertEquals(Instant.parse("2026-12-19T02:30:00Z"), created.rotationStartSlot)
+
+        val occurrences = Recurrence.projectRange(
+            created,
+            emptyList(),
+            Instant.parse("2026-12-01T00:00:00Z"),
+            Instant.parse("2026-12-01T00:00:00Z"),
+            Instant.parse("2027-03-01T00:00:00Z"),
+        )
+        assertEquals(
+            listOf(
+                "meeting-monthly-20261218",
+                "meeting-monthly-20270115",
+                "meeting-monthly-20270219",
+            ),
+            occurrences.map { it.id },
+        )
+        assertEquals(listOf("alex", "maya", "alex"), occurrences.map { it.pickerId })
+        assertNull(Recurrence.occurrenceSlotForId(created, "meeting-monthly-20261211"))
+        assertEquals(
+            created.rotationStartSlot,
+            Recurrence.occurrenceSlotForId(created, "meeting-monthly-20261218"),
+        )
+    }
+
+    @Test
+    fun `monthly fifth weekday skips months without a fifth occurrence`() {
+        // Jan 30 2026 is the fifth Friday; the next fifth Friday is May 29 2026.
+        val created = Recurrence.create(
+            id = "series-fifth",
+            rawDayOfWeek = null,
+            rawLocalTime = "19:30",
+            rawTimeZone = denver,
+            rotation = listOf("alex"),
+            now = Instant.parse("2026-01-01T00:00:00Z"),
+            rawStartDate = "2026-01-30",
+            rawFrequency = "MONTHLY",
+        )
+        val occurrences = Recurrence.projectRange(
+            created,
+            emptyList(),
+            Instant.parse("2026-01-01T00:00:00Z"),
+            Instant.parse("2026-01-01T00:00:00Z"),
+            Instant.parse("2026-06-01T00:00:00Z"),
+        )
+        assertEquals(
+            listOf("meeting-fifth-20260130", "meeting-fifth-20260529"),
+            occurrences.map { it.id },
+        )
+        assertEquals(5, created.monthlyOrdinal)
+    }
+
+    @Test
+    fun `series start date prevents earlier occurrences and frequency can change`() {
+        val created = Recurrence.create(
+            id = "series-start",
+            rawDayOfWeek = null,
+            rawLocalTime = "19:30",
+            rawTimeZone = denver,
+            rotation = listOf("alex"),
+            now = Instant.parse("2026-12-01T00:00:00Z"),
+            rawStartDate = "2026-12-18",
+            rawFrequency = "WEEKLY",
+        )
+        val beforeStart = Recurrence.projectRange(
+            created,
+            emptyList(),
+            Instant.parse("2026-12-01T00:00:00Z"),
+            Instant.parse("2026-11-01T00:00:00Z"),
+            Instant.parse("2027-01-01T00:00:00Z"),
+        )
+        // Only Dec 18 (and Dec 25) are on/after the start date; November Fridays are excluded.
+        assertEquals(
+            listOf("meeting-start-20261218", "meeting-start-20261225"),
+            beforeStart.map { it.id },
+        )
+
+        val editTime = Instant.parse("2026-12-20T00:00:00Z")
+        val edited = Recurrence.edit(
+            series = created,
+            newDayOfWeek = null,
+            newLocalTime = null,
+            newRotation = null,
+            stored = emptyList(),
+            now = editTime,
+            newFrequency = SeriesFrequency.MONTHLY,
+        )
+        assertEquals(SeriesFrequency.MONTHLY, edited.series.frequency)
+        // Next third Friday after Dec 20 is Jan 15 2027.
+        assertEquals(Instant.parse("2027-01-16T02:30:00Z"), edited.series.rotationStartSlot)
     }
 }

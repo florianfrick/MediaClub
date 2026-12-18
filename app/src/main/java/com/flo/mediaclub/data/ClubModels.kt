@@ -7,9 +7,11 @@ import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.ProgressMethod
 import com.flo.mediaclub.domain.ProposalKind
 import com.flo.mediaclub.domain.Rsvp
+import com.flo.mediaclub.domain.SeriesFrequency
 import com.flo.mediaclub.domain.Vote
 import java.time.DayOfWeek
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalTime
 
 data class Member(
@@ -95,7 +97,7 @@ data class ClubMeeting(
     fun rsvpOf(memberId: String): Rsvp? = rsvps[memberId]
 }
 
-/** A weekly, open-ended recurring meeting series with an ordered picker rotation. */
+/** An open-ended recurring meeting series (weekly or monthly) with an ordered picker rotation. */
 data class ClubSeries(
     val id: String,
     val dayOfWeek: DayOfWeek,
@@ -103,6 +105,8 @@ data class ClubSeries(
     val timeZone: String,
     val rotation: List<String>,
     val hasTime: Boolean = true,
+    val startDate: LocalDate,
+    val frequency: SeriesFrequency = SeriesFrequency.WEEKLY,
 )
 
 /**

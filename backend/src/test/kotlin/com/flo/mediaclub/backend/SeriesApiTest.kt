@@ -745,6 +745,63 @@ class SeriesApiTest {
         assertTrue(records.rsvps.none { it.meetingId == occ1 })
     }
 
+
+    @Test
+    fun `start date and monthly recurrence create and update series`() {
+        val response = api.send(
+            ApiRequest(
+                "POST",
+                "/clubs/book-club/series",
+                headers("alex"),
+                """{"startDate":"2026-03-20","frequency":"MONTHLY","localTime":"19:30","timeZone":"America/Denver","rotation":["alex","maya"]}""",
+            ),
+        )
+        assertEquals(201, response.status)
+        val meetings = decodeMeetings(response)
+        val series = meetings.series.single()
+        assertEquals("FRIDAY", series.dayOfWeek)
+        assertEquals("2026-03-20", series.startDate)
+        assertEquals("MONTHLY", series.frequency)
+        val occurrences = meetings.meetings
+        // Third Fridays: Mar 20 and Apr 17 2026 (19:30 MDT = 01:30Z next day).
+        assertEquals(
+            listOf("2026-03-21T01:30:00Z", "2026-04-18T01:30:00Z"),
+            occurrences.map { it.startsAt },
+        )
+        assertEquals(listOf("alex", "maya"), occurrences.map { it.pickerId })
+
+        // Switch the same series to weekly: Fridays starting from the next one.
+        val updated = api.send(
+            ApiRequest(
+                "PUT",
+                "/clubs/book-club/series/${series.id}",
+                headers("alex"),
+                """{"frequency":"WEEKLY","startDate":"2026-03-06"}""",
+            ),
+        )
+        assertEquals(200, updated.status)
+        val weekly = decodeMeetings(updated).series.single()
+        assertEquals("WEEKLY", weekly.frequency)
+        assertEquals("2026-03-06", weekly.startDate)
+        assertEquals(
+            listOf("2026-03-07T02:30:00Z", "2026-03-14T01:30:00Z"),
+            decodeMeetings(updated).meetings.filter { it.seriesId == series.id }.take(2).map { it.startsAt },
+        )
+
+        val invalidBodies = listOf(
+            """{"startDate":"20-03-2026","localTime":"19:30","timeZone":"America/Denver"}""",
+            """{"startDate":"2026-03-20","frequency":"DAILY","localTime":"19:30","timeZone":"America/Denver"}""",
+            """{"dayOfWeek":"FRIDAY","frequency":"MONTHLY","localTime":"19:30","timeZone":"America/Denver"}""",
+            """{"startDate":"2026-03-20","dayOfWeek":"THURSDAY","localTime":"19:30","timeZone":"America/Denver"}""",
+        )
+        invalidBodies.forEach { body ->
+            val bad = api.send(
+                ApiRequest("POST", "/clubs/book-club/series", headers("alex"), body),
+            )
+            assertEquals("body=$body", 400, bad.status)
+        }
+    }
+
     private fun createSeries(): String {
         val response = api.send(
             ApiRequest(

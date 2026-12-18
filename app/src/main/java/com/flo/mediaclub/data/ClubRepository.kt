@@ -7,9 +7,10 @@ import com.flo.mediaclub.domain.QuestionScope
 import com.flo.mediaclub.domain.Questions
 import com.flo.mediaclub.domain.Rating
 import com.flo.mediaclub.domain.Rsvp
+import com.flo.mediaclub.domain.SeriesFrequency
 import com.flo.mediaclub.domain.Vote
-import java.time.DayOfWeek
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalTime
 
 /**
@@ -129,9 +130,13 @@ interface ClubRepository {
     /** Sets, changes, or clears the caller's own RSVP; null means no response. */
     fun setRsvp(meetingId: String, response: Rsvp?)
 
-    /** Creates a weekly open-ended series with an optional ordered picker rotation. */
+    /**
+     * Creates an open-ended series starting on [startDate] (weekly, or monthly
+     * on that date's ordinal weekday) with an optional ordered picker rotation.
+     */
     fun createSeries(
-        dayOfWeek: DayOfWeek,
+        startDate: LocalDate,
+        frequency: SeriesFrequency,
         localTime: LocalTime,
         timeZone: String,
         rotation: List<String>,
@@ -142,7 +147,8 @@ interface ClubRepository {
     /** Changes the schedule and/or rotation of a series; omitted fields stay unchanged. */
     fun updateSeries(
         seriesId: String,
-        dayOfWeek: DayOfWeek?,
+        startDate: LocalDate?,
+        frequency: SeriesFrequency?,
         localTime: LocalTime?,
         rotation: List<String>?,
         hasTime: Boolean? = null,

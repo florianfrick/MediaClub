@@ -125,7 +125,9 @@ Series = {
   "rotation": ["<memberId>", ...],
   "createdAt": "<instant>",
   "updatedAt": "<instant>",
-  "hasTime": true | false
+  "hasTime": true | false,
+  "startDate": "2026-12-18",
+  "frequency": "WEEKLY" | "MONTHLY"
 }
 
 MeetingsResponse = {
@@ -469,15 +471,21 @@ Body: `{ "response": "YES" | "NO" | null }`
 
 ### POST /clubs/{clubId}/series
 
-Body: `{ "dayOfWeek": "FRIDAY", "localTime": "19:30", "timeZone": "America/Denver", "rotation": ["<memberId>"]?, "hasTime"?: true | false }`
+Body: `{ "startDate": "2026-12-18", "frequency": "WEEKLY" | "MONTHLY"?, "localTime": "19:30", "timeZone": "America/Denver", "rotation": ["<memberId>"]?, "hasTime"?: true | false }`
 
-- Creates a weekly, open-ended recurring series (`series-<uuid>`). `dayOfWeek`
-  is a weekday name; `localTime` is 24h `HH:mm`; `timeZone` is a valid IANA
-  region id. `rotation` is an optional ordered list of unique `ACTIVE` member
-  ids (empty or omitted means no picker; unknown/inactive/blank/duplicate ids
-  are `400`). `hasTime` defaults to `true`; when `false` the series is
-  date-only and `localTime` is optional and stored as `00:00`. Unknown JSON
-  keys are `400`.
+- Creates an open-ended recurring series (`series-<uuid>`) starting on
+  `startDate` (YYYY-MM-DD in `timeZone`); no occurrence is projected before
+  the start date. `frequency` defaults to `WEEKLY` (same weekday as
+  `startDate`); `MONTHLY` repeats on the ordinal weekday of `startDate` (e.g.
+  `2026-12-18` is the third Friday, so occurrences are the third Friday of each
+  month; months without that ordinal weekday are skipped). `dayOfWeek` is
+  accepted as a legacy alternative when `startDate` is omitted (the start date
+  is then the first occurrence date); when both are sent they must agree.
+  `localTime` is 24h `HH:mm`; `timeZone` is a valid IANA region id. `rotation`
+  is an optional ordered list of unique `ACTIVE` member ids (empty or omitted
+  means no picker; unknown/inactive/blank/duplicate ids are `400`). `hasTime`
+  defaults to `true`; when `false` the series is date-only and `localTime` is
+  optional and stored as `00:00`. Unknown JSON keys are `400`.
 - Occurrences are not stored: the response projects upcoming occurrences as
   `virtual: true` with deterministic ids. Picker rotation: occurrences are
   processed in order against the rotation queue. A canceled occurrence consumes
@@ -497,18 +505,20 @@ Body: `{ "dayOfWeek": "FRIDAY", "localTime": "19:30", "timeZone": "America/Denve
 
 ### PUT /clubs/{clubId}/series/{seriesId}
 
-Body: `{ "dayOfWeek"?: "...", "localTime"?: "HH:mm", "rotation"?: ["<memberId>"], "hasTime"?: true | false }`
+Body: `{ "startDate"?: "YYYY-MM-DD", "frequency"?: "WEEKLY" | "MONTHLY", "dayOfWeek"?: "...", "localTime"?: "HH:mm", "rotation"?: ["<memberId>"], "hasTime"?: true | false }`
 
 - Omitted fields stay unchanged; an empty body (no field at all) is `400`.
   `hasTime: false` normalizes `localTime` to `00:00`; switching back to `true`
   without `localTime` keeps the current time (so callers should send a time
   when enabling it).
-- Changing `dayOfWeek`/`localTime` (or switching `hasTime` to `false`, which
-  moves the time to `00:00`) reschedules every stored future occurrence
-  of the series to the new schedule by preserving its week offset from the
-  next occurrence (status, book, RSVPs and rotation queue are kept); stored
-  future occurrences take the series' new `hasTime`. Past stored occurrences
-  are never rewritten.
+- Changing `startDate`/`frequency`/`dayOfWeek`/`localTime` (or switching
+  `hasTime` to `false`, which moves the time to `00:00`) reschedules every
+  stored future occurrence of the series to the new schedule by preserving its
+  occurrence offset from the next occurrence (status, book, RSVPs and rotation
+  queue are kept); stored future occurrences take the series' new `hasTime`.
+  `dayOfWeek` is a legacy alias that shifts the start date within the same
+  week (weekly) or to the same ordinal weekday (monthly). Past stored
+  occurrences are never rewritten.
   Changing `rotation` resets the queue to the new order starting with its
   first member at the next upcoming occurrence and recomputes future pickers.
   No item activity is refreshed.

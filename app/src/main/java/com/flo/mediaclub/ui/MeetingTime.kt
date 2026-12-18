@@ -2,6 +2,9 @@ package com.flo.mediaclub.ui
 
 import com.flo.mediaclub.data.ClubMeeting
 import com.flo.mediaclub.data.ClubSeries
+import com.flo.mediaclub.domain.SeriesFrequency
+import com.flo.mediaclub.domain.ordinalOfDayOfMonth
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -9,6 +12,7 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
 import java.util.Locale
 
 internal val MEETING_TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
@@ -16,15 +20,32 @@ internal val MEETING_TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPatter
 internal val MEETING_DAY_FORMAT: DateTimeFormatter =
     DateTimeFormatter.ofPattern("EEE, MMM d, yyyy", Locale.getDefault())
 
-internal val DAY_SHORT_LABELS: Map<java.time.DayOfWeek, String> = mapOf(
-    java.time.DayOfWeek.MONDAY to "Mon",
-    java.time.DayOfWeek.TUESDAY to "Tue",
-    java.time.DayOfWeek.WEDNESDAY to "Wed",
-    java.time.DayOfWeek.THURSDAY to "Thu",
-    java.time.DayOfWeek.FRIDAY to "Fri",
-    java.time.DayOfWeek.SATURDAY to "Sat",
-    java.time.DayOfWeek.SUNDAY to "Sun",
-)
+internal fun weekdayName(dayOfWeek: DayOfWeek): String =
+    dayOfWeek.getDisplayName(TextStyle.FULL, Locale.US)
+
+internal fun ordinalWord(ordinal: Int): String = when (ordinal) {
+    1 -> "first"
+    2 -> "second"
+    3 -> "third"
+    4 -> "fourth"
+    5 -> "fifth"
+    else -> ordinal.toString()
+}
+
+/** Dropdown label for a weekly series anchored on [date]. */
+internal fun weeklyRecurrenceLabel(date: LocalDate): String =
+    "Weekly on ${weekdayName(date.dayOfWeek)}"
+
+/** Dropdown label for a monthly series anchored on [date] (e.g. third Friday). */
+internal fun monthlyRecurrenceLabel(date: LocalDate): String =
+    "Monthly on the ${ordinalWord(ordinalOfDayOfMonth(date))} " +
+        weekdayName(date.dayOfWeek).lowercase(Locale.US)
+
+/** Human label for a series card, e.g. "Weekly on Friday" or "Monthly on the third friday". */
+internal fun ClubSeries.recurrenceLabel(): String = when (frequency) {
+    SeriesFrequency.WEEKLY -> weeklyRecurrenceLabel(startDate)
+    SeriesFrequency.MONTHLY -> monthlyRecurrenceLabel(startDate)
+}
 
 /**
  * Date-only meetings carry no wall-clock time. One-off date-only meetings are

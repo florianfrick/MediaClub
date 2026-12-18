@@ -73,6 +73,7 @@ internal fun AddBookDialog(
     var chapters by remember { mutableStateOf("") }
     var adding by remember { mutableStateOf(false) }
     var addError by remember { mutableStateOf<String?>(null) }
+    var addedMessage by remember { mutableStateOf<String?>(null) }
     val requestGate = remember { UiRequestGate() }
     DisposableEffect(requestGate) {
         onDispose { requestGate.close() }
@@ -83,6 +84,7 @@ internal fun AddBookDialog(
             .collect {
                 searchError = null
                 addError = null
+                addedMessage = null
                 if (searching) {
                     requestGate.cancel()
                     searching = false
@@ -103,6 +105,7 @@ internal fun AddBookDialog(
                 hasSearched = false
                 searchError = null
                 addError = null
+                addedMessage = null
                 selected = null
                 results = emptyList()
                 onSearch(trimmed) { result ->
@@ -243,6 +246,7 @@ internal fun AddBookDialog(
                                 .clickable(enabled = !adding) {
                                     selected = candidate
                                     addError = null
+                                    addedMessage = null
                                 },
                             colors = CardDefaults.cardColors(
                                 containerColor = if (isSelected) {
@@ -339,6 +343,15 @@ internal fun AddBookDialog(
                     )
                 }
 
+                addedMessage?.let { message ->
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                }
+
                 Button(
                     enabled = selected != null && !adding && !searching,
                     modifier = Modifier
@@ -355,11 +368,16 @@ internal fun AddBookDialog(
                         val token = requestGate.begin()
                         adding = true
                         addError = null
+                        addedMessage = null
                         onAdd(candidate, totalChapters) { result ->
                             if (!requestGate.isCurrent(token)) return@onAdd
                             adding = false
-                            result.onSuccess { onDismiss() }
-                                .onFailure { addError = it.message ?: "Could not add the book." }
+                            result.onSuccess {
+                                addedMessage = "Added \"${candidate.title}\". You can add another."
+                                selected = null
+                                chapters = ""
+                                addError = null
+                            }.onFailure { addError = it.message ?: "Could not add the book." }
                         }
                     },
                 ) {

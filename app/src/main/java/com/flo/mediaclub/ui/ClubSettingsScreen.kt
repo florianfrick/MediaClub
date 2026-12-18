@@ -54,9 +54,9 @@ import com.flo.mediaclub.domain.Questions
 import com.flo.mediaclub.domain.Vote
 
 /**
- * Club settings: members, custom questions, proposals, and the actions to
- * propose deleting a book or question, kicking a member, revoking a member's
- * data, or deleting the club. Voting and outcomes follow
+ * Club settings: members, custom questions, proposals, leaving the club, and
+ * the actions to propose deleting a book or question, kicking a member,
+ * revoking a member's data, or deleting the club. Voting and outcomes follow
  * `docs/decisions/0001-voting-lifecycle.md`,
  * `docs/decisions/0019-remaining-proposals-and-club-settings.md`, and
  * `docs/decisions/0021-delete-question.md`; questions follow
@@ -67,6 +67,7 @@ import com.flo.mediaclub.domain.Vote
 fun ClubSettingsScreen(
     repository: ClubRepository,
     onBack: () -> Unit,
+    onLeft: () -> Unit,
     onClubDeleted: () -> Unit,
 ) {
     var busy by remember { mutableStateOf(false) }
@@ -74,6 +75,9 @@ fun ClubSettingsScreen(
     var pickerKind by remember { mutableStateOf<ProposalKind?>(null) }
     var showDeleteClubDialog by remember { mutableStateOf(false) }
     var questionDialog by remember { mutableStateOf<QuestionDialogState?>(null) }
+    var showLeaveDialog by remember { mutableStateOf(false) }
+    var leaving by remember { mutableStateOf(false) }
+    var leaveError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         repository.loadProposals()
@@ -107,6 +111,20 @@ fun ClubSettingsScreen(
                         Icon(
                             imageVector = ImageVector.vectorResource(R.drawable.arrow_back),
                             contentDescription = "Back",
+                        )
+                    }
+                },
+                actions = {
+                    TextButton(
+                        onClick = {
+                            leaveError = null
+                            showLeaveDialog = true
+                        },
+                        enabled = !busy && !leaving,
+                    ) {
+                        Text(
+                            text = "Leave club",
+                            color = MaterialTheme.colorScheme.error,
                         )
                     }
                 },
@@ -402,6 +420,57 @@ fun ClubSettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteClubDialog = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
+    if (showLeaveDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                if (!leaving) showLeaveDialog = false
+            },
+            title = { Text("Leave club?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Your progress and data stay in the club library, and you can rejoin later with an invite.",
+                    )
+                    leaveError?.let { message ->
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !leaving,
+                    onClick = {
+                        leaving = true
+                        leaveError = null
+                        repository.leaveClub { result ->
+                            leaving = false
+                            result.onSuccess {
+                                showLeaveDialog = false
+                                onLeft()
+                            }.onFailure { error ->
+                                leaveError = error.message ?: "Could not leave the club."
+                            }
+                        }
+                    },
+                ) {
+                    Text(if (leaving) "Leaving..." else "Leave")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !leaving,
+                    onClick = { showLeaveDialog = false },
+                ) {
                     Text("Cancel")
                 }
             },

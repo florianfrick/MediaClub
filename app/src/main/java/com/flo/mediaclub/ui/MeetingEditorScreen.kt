@@ -3,6 +3,7 @@ package com.flo.mediaclub.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,6 +21,8 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -51,6 +54,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.flo.mediaclub.R
@@ -59,11 +63,26 @@ import com.flo.mediaclub.data.ClubMeeting
 import com.flo.mediaclub.data.ClubRepository
 import com.flo.mediaclub.data.ClubSeries
 import com.flo.mediaclub.data.Member
-import java.time.DayOfWeek
+import com.flo.mediaclub.domain.SeriesFrequency
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZoneOffset
+
+/** The repeat choices offered by the meeting editor. */
+internal enum class MeetingRecurrence { NONE, WEEKLY, MONTHLY }
+
+private fun MeetingRecurrence.toFrequency(): SeriesFrequency? = when (this) {
+    MeetingRecurrence.NONE -> null
+    MeetingRecurrence.WEEKLY -> SeriesFrequency.WEEKLY
+    MeetingRecurrence.MONTHLY -> SeriesFrequency.MONTHLY
+}
+
+internal fun recurrenceOptionLabel(choice: MeetingRecurrence, date: LocalDate): String = when (choice) {
+    MeetingRecurrence.NONE -> "Does not repeat"
+    MeetingRecurrence.WEEKLY -> weeklyRecurrenceLabel(date)
+    MeetingRecurrence.MONTHLY -> monthlyRecurrenceLabel(date)
+}
 
 /** What the shared meeting editor is opened for. */
 internal sealed interface MeetingEditorTarget {
@@ -92,14 +111,31 @@ internal fun MeetingEditorScreen(
     val members = repository.members
 
     val initialDate = remember(target) {
-        existingMeeting?.displayDate(repository.series, zone)
+        existingSeries?.startDate
+            ?: existingMeeting?.displayDate(repository.series, zone)
             ?: newTarget?.date
             ?: LocalDate.now(zone)
     }
     var date by remember(target) { mutableStateOf(initialDate) }
-    var repeatWeekly by remember(target) { mutableStateOf(existingSeries != null) }
-    var dayOfWeek by remember(target) {
-        mutableStateOf(existingSeries?.dayOfWeek ?: initialDate.dayOfWeek)
+    var recurrence by remember(target) {
+        mutableStateOf(
+            when (existingSeries?.frequency) {
+                SeriesFrequency.WEEKLY -> MeetingRecurrence.WEEKLY
+                SeriesFrequency.MONTHLY -> MeetingRecurrence.MONTHLY
+                null -> MeetingRecurrence.NONE
+            },
+        )
+    }
+    val recurrenceOptions = remember(target) {
+        when {
+            existingSeries != null -> listOf(MeetingRecurrence.WEEKLY, MeetingRecurrence.MONTHLY)
+            existingMeeting != null -> listOf(MeetingRecurrence.NONE)
+            else -> listOf(
+                MeetingRecurrence.NONE,
+                MeetingRecurrence.WEEKLY,
+                MeetingRecurrence.MONTHLY,
+            )
+        }
     }
     var hasTime by remember(target) {
         mutableStateOf(existingSeries?.hasTime ?: existingMeeting?.hasTime ?: true)
@@ -129,6 +165,7 @@ internal fun MeetingEditorScreen(
     }
     var showDatePicker by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
+    var showRecurrenceMenu by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var unlinking by remember { mutableStateOf(false) }
@@ -144,10 +181,12 @@ internal fun MeetingEditorScreen(
     fun save() {
         if (busy) return
         error = null
-        if (repeatWeekly) {
+        val frequency = recurrence.toFrequency()
+        if (frequency != null) {
             val timeValue = if (hasTime) time else LocalTime.MIDNIGHT
             if (existingSeries != null) {
-                val dayChange = dayOfWeek.takeIf { it != existingSeries.dayOfWeek }
+                val startDateChange = date.takeIf { it != existingSeries.startDate }
+                val frequencyChange = frequency.takeIf { it != existingSeries.frequency }
                 val timeChange = if (
                     hasTime && (!existingSeries.hasTime || time != existingSeries.localTime)
                 ) {
@@ -158,7 +197,8 @@ internal fun MeetingEditorScreen(
                 val rotationChange = rotation.takeIf { it != existingSeries.rotation }
                 val hasTimeChange = hasTime.takeIf { it != existingSeries.hasTime }
                 if (
-                    dayChange == null &&
+                    startDateChange == null &&
+                    frequencyChange == null &&
                     timeChange == null &&
                     rotationChange == null &&
                     hasTimeChange == null
@@ -168,7 +208,8 @@ internal fun MeetingEditorScreen(
                     saving = true
                     repository.updateSeries(
                         seriesId = existingSeries.id,
-                        dayOfWeek = dayChange,
+                        startDate = startDateChange,
+                        frequency = frequencyChange,
                         localTime = timeChange,
                         rotation = rotationChange,
                         hasTime = hasTimeChange,
@@ -183,7 +224,8 @@ internal fun MeetingEditorScreen(
             } else {
                 saving = true
                 repository.createSeries(
-                    dayOfWeek = dayOfWeek,
+                    startDate = date,
+                    frequency = frequency,
                     localTime = timeValue,
                     timeZone = zone.id,
                     rotation = rotation,
@@ -311,76 +353,61 @@ internal fun MeetingEditorScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            if (!repeatWeekly) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "Date",
-                        style = MaterialTheme.typography.labelLarge,
-                    )
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = if (recurrence == MeetingRecurrence.NONE) "Date" else "Start date",
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                OutlinedButton(
+                    onClick = { showDatePicker = true },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(date.format(MEETING_DAY_FORMAT))
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Repeat",
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                Box {
                     OutlinedButton(
-                        onClick = { showDatePicker = true },
-                        enabled = !busy,
+                        onClick = { showRecurrenceMenu = true },
+                        enabled = !busy && recurrenceOptions.size > 1,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text(date.format(MEETING_DAY_FORMAT))
+                        Text(
+                            text = recurrenceOptionLabel(recurrence, date),
+                            modifier = Modifier.weight(1f),
+                            textAlign = TextAlign.Start,
+                        )
                     }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Repeat weekly",
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
-                    Text(
-                        text = when {
-                            repeatWeekly -> "Meets weekly with no end date."
-                            existingMeeting != null -> "One-time meeting."
-                            else -> "One-time meeting."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(
-                    checked = repeatWeekly,
-                    onCheckedChange = { checked ->
-                        repeatWeekly = checked
-                        if (checked) dayOfWeek = date.dayOfWeek
-                        error = null
-                    },
-                    // Existing meetings and series keep their kind; only new meetings choose.
-                    enabled = !busy && existingMeeting == null && existingSeries == null,
-                )
-            }
-
-            if (repeatWeekly) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "Repeats on",
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    DropdownMenu(
+                        expanded = showRecurrenceMenu,
+                        onDismissRequest = { showRecurrenceMenu = false },
                     ) {
-                        DayOfWeek.entries.forEach { day ->
-                            FilterChip(
-                                selected = dayOfWeek == day,
-                                onClick = { dayOfWeek = day },
-                                enabled = !busy,
-                                label = { Text(DAY_SHORT_LABELS.getValue(day)) },
+                        recurrenceOptions.forEach { option ->
+                            DropdownMenuItem(
+                                text = { Text(recurrenceOptionLabel(option, date)) },
+                                onClick = {
+                                    recurrence = option
+                                    showRecurrenceMenu = false
+                                    error = null
+                                },
                             )
                         }
                     }
                 }
+                Text(
+                    text = when (recurrence) {
+                        MeetingRecurrence.NONE -> "One-time meeting."
+                        else -> "Starts on the selected date and repeats with no end date."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
 
             Row(
@@ -413,14 +440,13 @@ internal fun MeetingEditorScreen(
             Text(
                 text = when {
                     existingSeries != null -> "Timezone: ${existingSeries.timeZone}"
-                    repeatWeekly -> "Times use your device timezone ($zone)."
                     else -> "Times use your device timezone ($zone)."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            if (!repeatWeekly) {
+            if (recurrence == MeetingRecurrence.NONE) {
                 LinkedBookList(
                     books = books,
                     linkedBookId = linkedBookId,
@@ -432,7 +458,7 @@ internal fun MeetingEditorScreen(
                 )
             }
 
-            if (repeatWeekly) {
+            if (recurrence != MeetingRecurrence.NONE) {
                 RotationEditor(
                     rotation = rotation,
                     members = members,

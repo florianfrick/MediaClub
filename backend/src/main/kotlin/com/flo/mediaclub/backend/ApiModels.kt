@@ -136,6 +136,10 @@ data class SeriesDto(
     val updatedAt: String,
     /** False for a date-only regular meeting. */
     val hasTime: Boolean = true,
+    /** Local start date (YYYY-MM-DD) in the series timezone; no occurrence before it. */
+    val startDate: String,
+    /** WEEKLY or MONTHLY (on the start date's ordinal weekday). */
+    val frequency: String = "WEEKLY",
 )
 
 @Serializable
@@ -164,7 +168,10 @@ data class UpdateMeetingRequest(
 
 @Serializable
 data class CreateSeriesRequest(
+    /** Legacy clients may send dayOfWeek instead of startDate. */
     val dayOfWeek: String? = null,
+    val startDate: String? = null,
+    val frequency: String? = null,
     val localTime: String? = null,
     val timeZone: String? = null,
     val rotation: List<String>? = null,
@@ -174,6 +181,8 @@ data class CreateSeriesRequest(
 @Serializable
 data class UpdateSeriesRequest(
     val dayOfWeek: String? = null,
+    val startDate: String? = null,
+    val frequency: String? = null,
     val localTime: String? = null,
     val rotation: List<String>? = null,
     val hasTime: Boolean? = null,

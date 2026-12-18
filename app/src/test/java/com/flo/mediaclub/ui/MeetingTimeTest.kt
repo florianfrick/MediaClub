@@ -25,4 +25,21 @@ class MeetingTimeTest {
             LocalDate.of(2026, 12, 17).toPickerMillis(),
         )
     }
+
+    @Test
+    fun `recurrence dropdown labels derive from the selected date`() {
+        val thirdFriday = LocalDate.of(2026, 12, 18)
+        assertEquals("Does not repeat", recurrenceOptionLabel(MeetingRecurrence.NONE, thirdFriday))
+        assertEquals("Weekly on Friday", recurrenceOptionLabel(MeetingRecurrence.WEEKLY, thirdFriday))
+        assertEquals(
+            "Monthly on the third friday",
+            recurrenceOptionLabel(MeetingRecurrence.MONTHLY, thirdFriday),
+        )
+        val monday = LocalDate.of(2026, 12, 7)
+        assertEquals("Weekly on Monday", recurrenceOptionLabel(MeetingRecurrence.WEEKLY, monday))
+        assertEquals(
+            "Monthly on the first monday",
+            recurrenceOptionLabel(MeetingRecurrence.MONTHLY, monday),
+        )
+    }
 }

@@ -1,11 +1,14 @@
 package com.flo.mediaclub.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -13,15 +16,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -42,6 +44,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.Role
@@ -62,7 +65,6 @@ import com.flo.mediaclub.domain.ProgressMethod
 import com.flo.mediaclub.domain.Question
 import com.flo.mediaclub.domain.Questions
 import com.flo.mediaclub.domain.Rating
-import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 
@@ -85,14 +87,17 @@ fun ItemDetailScreen(
     var showRatingDialog by remember { mutableStateOf(false) }
     var showCompleteDialog by remember { mutableStateOf(false) }
     var showAnswersDialog by remember { mutableStateOf(false) }
-    var showAddBook by remember { mutableStateOf(false) }
     var meetingEditorTarget by remember { mutableStateOf<MeetingEditorTarget?>(null) }
     var fabExpanded by remember { mutableStateOf(false) }
     val zone = remember { ZoneId.systemDefault() }
-    val now = Instant.now()
     val currentParticipation = book.participationOf(repository.currentMemberId)
     val questions = repository.questions
     val applicableQuestions = repository.applicableQuestions(book.id)
+    val onMarkComplete: (() -> Unit)? = if (currentParticipation.completed) {
+        null
+    } else {
+        ({ showCompleteDialog = true })
+    }
 
     LaunchedEffect(bookId) {
         repository.loadMeetings()
@@ -129,16 +134,25 @@ fun ItemDetailScreen(
             )
         },
         floatingActionButton = {
-            AddFabMenu(
+            EditFabMenu(
                 expanded = fabExpanded,
                 onExpandedChange = { fabExpanded = it },
-                onAddBook = { showAddBook = true },
+                onUpdateProgress = { showProgressDialog = true },
                 onAddMeeting = {
                     meetingEditorTarget = MeetingEditorTarget.New(
                         date = LocalDate.now(zone),
                         bookId = book.id,
                     )
                 },
+                onMarkComplete = onMarkComplete,
+                onToggleHidden = {
+                    repository.setHidden(book.id, !currentParticipation.hidden)
+                },
+                hidden = currentParticipation.hidden,
+                onToggleSkipped = {
+                    repository.setSkipped(book.id, !currentParticipation.skipped)
+                },
+                skipped = currentParticipation.skipped,
             )
         },
     ) { innerPadding ->
@@ -203,9 +217,6 @@ fun ItemDetailScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        if (book.activity.isOngoing(now)) {
-                            OngoingBadge()
-                        }
                     }
                     if (currentParticipation.hidden) {
                         Text(
@@ -231,10 +242,13 @@ fun ItemDetailScreen(
                 text = "Members",
                 style = MaterialTheme.typography.titleMedium,
             )
-            repository.members.forEach { member ->
+            val orderedMembers = remember(repository.members, repository.currentMemberId) {
+                val current = repository.members.filter { it.id == repository.currentMemberId }
+                current + repository.members.filter { it.id != repository.currentMemberId }
+            }
+            orderedMembers.forEach { member ->
                 MemberRow(
                     member = member,
-                    isCurrentMember = member.id == repository.currentMemberId,
                     participation = book.participationOf(member.id),
                     needsAnswer = book.needsAnswer(questions, member.id),
                     selected = member.id == selectedMemberId,
@@ -269,17 +283,9 @@ fun ItemDetailScreen(
                 isCurrentMember = selectedMember.id == repository.currentMemberId,
                 participation = book.participationOf(selectedMember.id),
                 questions = applicableQuestions,
-                onEditProgress = { showProgressDialog = true },
-                onMarkComplete = { showCompleteDialog = true },
                 onRate = { showRatingDialog = true },
                 onClearRating = { repository.setRating(book.id, null) },
                 onEditAnswers = { showAnswersDialog = true },
-                onToggleHidden = {
-                    repository.setHidden(book.id, !currentParticipation.hidden)
-                },
-                onToggleSkipped = {
-                    repository.setSkipped(book.id, !currentParticipation.skipped)
-                },
             )
         }
     }
@@ -336,15 +342,6 @@ fun ItemDetailScreen(
         )
     }
 
-    if (showAddBook) {
-        AddBookDialog(
-            onDismiss = { showAddBook = false },
-            onSearch = { query, onResult -> repository.searchBooks(query, onResult) },
-            onAdd = { candidate, chapters, onResult ->
-                repository.addBook(candidate.hardcoverId, chapters, onResult)
-            },
-        )
-    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -395,35 +392,59 @@ private fun DetailUnavailable(
 @Composable
 private fun MemberRow(
     member: Member,
-    isCurrentMember: Boolean,
     participation: Participation,
     needsAnswer: Boolean,
     selected: Boolean,
     onClick: () -> Unit,
 ) {
+    val skipped = OngoingView.showsIntendingToSkip(participation)
+    val fillFraction = if (skipped) {
+        0f
+    } else {
+        ((participation.displayPercent ?: 0) / 100f).coerceIn(0f, 1f)
+    }
     val trailing = when {
-        OngoingView.showsIntendingToSkip(participation) -> "Intending to skip"
+        skipped -> "Intending to skip"
         else -> listOfNotNull(
             participation.displayPercent?.let { "$it%" },
             participation.rating?.let { "★ ${formatRating(it)}" },
         ).joinToString(" · ")
     }
-    Card(
+    val shape = RoundedCornerShape(12.dp)
+    Box(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceVariant, shape)
+            .border(
+                width = if (selected) 2.dp else 1.dp,
+                color = if (selected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.outlineVariant
+                },
+                shape = shape,
+            )
             .clickable(onClick = onClick),
-        colors = CardDefaults.cardColors(
-            containerColor = if (selected) {
-                MaterialTheme.colorScheme.secondaryContainer
-            } else {
-                MaterialTheme.colorScheme.surfaceVariant
-            },
-        ),
     ) {
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .clip(shape),
+        ) {
+            if (fillFraction > 0f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(fillFraction)
+                        .fillMaxHeight()
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.32f)),
+                )
+            }
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -432,8 +453,9 @@ private fun MemberRow(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = if (isCurrentMember) "${member.name} (you)" else member.name,
+                    text = member.name,
                     style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                 )
                 if (needsAnswer) {
                     MissingAnswerDot()
@@ -455,13 +477,9 @@ private fun SelectedMemberDetails(
     isCurrentMember: Boolean,
     participation: Participation,
     questions: List<Question>,
-    onEditProgress: () -> Unit,
-    onMarkComplete: () -> Unit,
     onRate: () -> Unit,
     onClearRating: () -> Unit,
     onEditAnswers: () -> Unit,
-    onToggleHidden: () -> Unit,
-    onToggleSkipped: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
@@ -469,7 +487,7 @@ private fun SelectedMemberDetails(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = if (isCurrentMember) "${member.name} (you)" else member.name,
+                text = member.name,
                 style = MaterialTheme.typography.titleMedium,
             )
             if (Questions.needsAnswer(questions, participation)) {
@@ -511,14 +529,6 @@ private fun SelectedMemberDetails(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-            }
-
-            participation.displayPercent?.let { percent ->
-                Text(
-                    text = "Shown to the club as $percent%",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
 
             if (participation.completed) {
@@ -572,25 +582,6 @@ private fun SelectedMemberDetails(
         }
 
         if (isCurrentMember) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Button(onClick = onEditProgress) {
-                    Text(
-                        if (participation.progress is Progress.Untracked && !participation.completed) {
-                            "Track progress"
-                        } else {
-                            "Update progress"
-                        },
-                    )
-                }
-                if (!participation.completed) {
-                    FilledTonalButton(onClick = onMarkComplete) {
-                        Text("Mark complete")
-                    }
-                }
-            }
             if (participation.completed) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -608,34 +599,6 @@ private fun SelectedMemberDetails(
                         }
                     }
                 }
-                Text(
-                    text = "Editing progress below 100% starts a new read and keeps your rating and read history.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                OutlinedButton(onClick = onToggleHidden) {
-                    Text(
-                        if (participation.hidden) {
-                            "Unhide from Ongoing"
-                        } else {
-                            "Hide from Ongoing"
-                        },
-                    )
-                }
-                OutlinedButton(onClick = onToggleSkipped) {
-                    Text(
-                        if (participation.skipped) {
-                            "Undo skip"
-                        } else {
-                            "Intending to skip"
-                        },
-                    )
-                }
             }
             if (participation.hidden) {
                 Text(
@@ -649,7 +612,7 @@ private fun SelectedMemberDetails(
 }
 
 @Composable
-private fun ProgressDialog(
+internal fun ProgressDialog(
     book: ClubBook,
     participation: Participation,
     onDismiss: () -> Unit,

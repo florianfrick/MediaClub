@@ -6,16 +6,25 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.YearMonth
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
 import java.time.format.ResolverStyle
 import java.time.temporal.TemporalAdjusters
 
+/** How often a recurring series repeats: weekly or monthly on an ordinal weekday. */
+enum class SeriesFrequency { WEEKLY, MONTHLY }
+
+/** Which occurrence of its weekday a date is within its month (1..5). */
+fun ordinalOfDayOfMonth(date: LocalDate): Int = ((date.dayOfMonth - 1) / 7) + 1
+
 /**
- * A club-owned recurring meeting series: weekly, open-ended, at a local
- * wall-clock day and time in an IANA timezone. [rotation] is the ordered list
- * of member ids whose turn it is to pick the media; empty means no picker.
+ * A club-owned recurring meeting series: weekly, or monthly on the start
+ * date's ordinal weekday, open-ended, at a local wall-clock time in an IANA
+ * timezone. [startDate] is the selected start date; no occurrence is projected
+ * before it. [rotation] is the ordered list of member ids whose turn it is to
+ * pick the media; empty means no picker.
  *
  * Occurrences are logical: only occurrences a member changed (RSVP, linked
  * media, date, cancel) have stored [Meeting] rows. [rotationOrder] is the
@@ -37,7 +46,14 @@ data class MeetingSeries(
     val updatedAt: Instant = createdAt,
     /** False for a date-only series (localTime is midnight). */
     val hasTime: Boolean = true,
-)
+    /** Local calendar date the series starts on (never projected before it). */
+    val startDate: LocalDate = rotationStartSlot.atZone(timeZone).toLocalDate(),
+    /** Weekly or monthly on the start date's ordinal weekday. */
+    val frequency: SeriesFrequency = SeriesFrequency.WEEKLY,
+) {
+    /** The ordinal weekday of [startDate] (1..5) used for monthly recurrence. */
+    val monthlyOrdinal: Int get() = ordinalOfDayOfMonth(startDate)
+}
 
 /**
  * One projected occurrence of a series. [stored] is null for a virtual
@@ -71,8 +87,6 @@ object Recurrence {
     private val TIME_FORMAT: DateTimeFormatter =
         DateTimeFormatter.ofPattern("HH:mm").withResolverStyle(ResolverStyle.STRICT)
 
-    private const val WEEK_SECONDS = 7L * 24L * 60L * 60L
-
     fun parseDayOfWeek(raw: String?): DayOfWeek {
         val value = raw?.trim().orEmpty()
         require(value.isNotEmpty()) { "dayOfWeek is required" }
@@ -81,6 +95,23 @@ object Recurrence {
         } catch (e: IllegalArgumentException) {
             throw IllegalArgumentException("dayOfWeek must be MONDAY..SUNDAY")
         }
+    }
+
+    fun parseStartDate(raw: String?): LocalDate {
+        val value = raw?.trim().orEmpty()
+        require(value.isNotEmpty()) { "startDate is required" }
+        return try {
+            LocalDate.parse(value, DateTimeFormatter.ISO_LOCAL_DATE)
+        } catch (e: DateTimeParseException) {
+            throw IllegalArgumentException("startDate must be YYYY-MM-DD")
+        }
+    }
+
+    fun parseFrequency(raw: String?): SeriesFrequency {
+        val value = raw?.trim().orEmpty()
+        require(value.isNotEmpty()) { "frequency must be WEEKLY or MONTHLY" }
+        return SeriesFrequency.entries.firstOrNull { it.name == value }
+            ?: throw IllegalArgumentException("frequency must be WEEKLY or MONTHLY")
     }
 
     fun parseLocalTime(raw: String?): LocalTime {
@@ -119,26 +150,55 @@ object Recurrence {
         rotation: List<String>?,
         now: Instant,
         hasTime: Boolean = true,
+        rawStartDate: String? = null,
+        rawFrequency: String? = null,
     ): MeetingSeries {
         require(id.isNotBlank()) { "Series id is required" }
-        val day = parseDayOfWeek(rawDayOfWeek)
+        val frequency = if (rawFrequency == null) {
+            SeriesFrequency.WEEKLY
+        } else {
+            parseFrequency(rawFrequency)
+        }
+        val startDate = if (rawStartDate != null) parseStartDate(rawStartDate) else null
+        val day = when {
+            startDate != null -> {
+                if (rawDayOfWeek != null) {
+                    val parsed = parseDayOfWeek(rawDayOfWeek)
+                    require(parsed == startDate.dayOfWeek) {
+                        "dayOfWeek must match startDate"
+                    }
+                    parsed
+                } else {
+                    startDate.dayOfWeek
+                }
+            }
+            else -> parseDayOfWeek(rawDayOfWeek)
+        }
+        require(frequency != SeriesFrequency.MONTHLY || startDate != null) {
+            "startDate is required for monthly series"
+        }
         // Date-only series always use midnight; localTime is ignored/optional.
         val time = if (hasTime) parseLocalTime(rawLocalTime) else LocalTime.MIDNIGHT
         val zone = parseTimeZone(rawTimeZone)
         val normalizedRotation = normalizeRotation(rotation)
-        val first = firstOccurrenceAfter(day, time, zone, now)
-        return MeetingSeries(
+        val effectiveStartDate = startDate
+            ?: firstOccurrenceAfter(day, time, zone, now).atZone(zone).toLocalDate()
+        val provisional = MeetingSeries(
             id = id,
             dayOfWeek = day,
             localTime = time,
             timeZone = zone,
             rotation = normalizedRotation,
             rotationOrder = normalizedRotation,
-            rotationStartSlot = first,
+            rotationStartSlot = ZonedDateTime.of(effectiveStartDate, time, zone).toInstant(),
             createdAt = now,
             updatedAt = now,
             hasTime = hasTime,
+            startDate = effectiveStartDate,
+            frequency = frequency,
         )
+        val first = firstOccurrenceAfter(provisional, now)
+        return provisional.copy(rotationStartSlot = first)
     }
 
     /** First occurrence of the schedule strictly after [after]. */
@@ -158,10 +218,43 @@ object Recurrence {
         return candidate
     }
 
-    fun firstOccurrenceAfter(series: MeetingSeries, after: Instant): Instant =
-        firstOccurrenceAfter(series.dayOfWeek, series.localTime, series.timeZone, after)
+    fun firstOccurrenceAfter(series: MeetingSeries, after: Instant): Instant {
+        val startSlot = ZonedDateTime.of(series.startDate, series.localTime, series.timeZone).toInstant()
+        if (startSlot.isAfter(after)) return startSlot
+        return when (series.frequency) {
+            SeriesFrequency.WEEKLY ->
+                firstOccurrenceAfter(series.dayOfWeek, series.localTime, series.timeZone, after)
+            SeriesFrequency.MONTHLY -> firstMonthlyAfter(series, after)
+        }
+    }
 
-    /** Next weekly occurrence after a series slot. */
+    private fun firstMonthlyAfter(series: MeetingSeries, after: Instant): Instant {
+        val ordinal = series.monthlyOrdinal
+        val startDate = series.startDate
+        val afterDate = after.atZone(series.timeZone).toLocalDate()
+        var month = YearMonth.from(if (afterDate.isBefore(startDate)) startDate else afterDate)
+        while (true) {
+            val date = nthWeekdayOfMonth(month, series.dayOfWeek, ordinal)
+            if (date != null && !date.isBefore(startDate)) {
+                val candidate = ZonedDateTime.of(date, series.localTime, series.timeZone).toInstant()
+                if (candidate.isAfter(after)) return candidate
+            }
+            month = month.plusMonths(1)
+        }
+    }
+
+    private fun nthWeekdayOfMonth(
+        month: YearMonth,
+        dayOfWeek: DayOfWeek,
+        ordinal: Int,
+    ): LocalDate? {
+        val first = month.atDay(1)
+        val firstMatch = first.with(TemporalAdjusters.nextOrSame(dayOfWeek))
+        val date = firstMatch.plusWeeks((ordinal - 1).toLong())
+        return date.takeIf { YearMonth.from(it) == month }
+    }
+
+    /** Next occurrence after a series slot (weekly or monthly). */
     fun nextSlot(series: MeetingSeries, slot: Instant): Instant =
         firstOccurrenceAfter(series, slot)
 
@@ -185,7 +278,14 @@ object Recurrence {
         } catch (e: DateTimeParseException) {
             return null
         }
+        if (date.isBefore(series.startDate)) return null
         if (date.dayOfWeek != series.dayOfWeek) return null
+        if (
+            series.frequency == SeriesFrequency.MONTHLY &&
+            ordinalOfDayOfMonth(date) != series.monthlyOrdinal
+        ) {
+            return null
+        }
         val slot = ZonedDateTime.of(date, series.localTime, series.timeZone).toInstant()
         return slot.takeIf { occurrenceId(series.id, slot, series.timeZone) == meetingId }
     }
@@ -423,9 +523,23 @@ object Recurrence {
         now: Instant,
         noRsvps: Map<String, Set<String>> = emptyMap(),
         newHasTime: Boolean? = null,
+        newStartDate: LocalDate? = null,
+        newFrequency: SeriesFrequency? = null,
     ): SeriesEdit {
         val targetHasTime = newHasTime ?: series.hasTime
-        val targetDay = newDayOfWeek ?: series.dayOfWeek
+        val targetFrequency = newFrequency ?: series.frequency
+        val targetStartDate = when {
+            newStartDate != null -> newStartDate
+            newDayOfWeek != null && newDayOfWeek != series.dayOfWeek ->
+                shiftStartDateToWeekday(
+                    startDate = series.startDate,
+                    frequency = targetFrequency,
+                    dayOfWeek = newDayOfWeek,
+                    ordinal = series.monthlyOrdinal,
+                )
+            else -> series.startDate
+        }
+        val targetDay = targetStartDate.dayOfWeek
         val targetTime = if (targetHasTime) {
             newLocalTime ?: series.localTime
         } else {
@@ -436,7 +550,10 @@ object Recurrence {
         val storedForSeries = stored.filter {
             it.seriesId == series.id && it.occurrenceSlot != null
         }
-        val scheduleChanged = targetDay != series.dayOfWeek || targetTime != series.localTime
+        val scheduleChanged = targetDay != series.dayOfWeek ||
+            targetTime != series.localTime ||
+            targetStartDate != series.startDate ||
+            targetFrequency != series.frequency
         val hasTimeChanged = targetHasTime != series.hasTime
 
         if (scheduleChanged) {
@@ -447,6 +564,8 @@ object Recurrence {
                 localTime = targetTime,
                 updatedAt = now,
                 hasTime = targetHasTime,
+                startDate = targetStartDate,
+                frequency = targetFrequency,
             )
             val newFirst = firstOccurrenceAfter(rescheduled, now)
             rescheduled = rescheduled.copy(
@@ -456,10 +575,8 @@ object Recurrence {
             storedForSeries
                 .filter { !it.occurrenceSlot!!.isBefore(oldFirst) }
                 .forEach { row ->
-                    val weeks = Math.round(
-                        Duration.between(oldFirst, row.occurrenceSlot).toSeconds() / WEEK_SECONDS.toDouble(),
-                    )
-                    val newSlot = addWeeks(rescheduled, newFirst, weeks)
+                    val offset = occurrenceOffset(series, oldFirst, row.occurrenceSlot!!)
+                    val newSlot = advanceSlots(rescheduled, newFirst, offset)
                     changed[row.id] = row.copy(
                         occurrenceSlot = newSlot,
                         startsAt = newSlot,
@@ -534,8 +651,45 @@ object Recurrence {
             .filter { it.seriesId == series.id && it.occurrenceSlot != null }
             .associateBy { it.occurrenceSlot!! }
 
-    private fun addWeeks(series: MeetingSeries, firstSlot: Instant, weeks: Long): Instant {
-        val date = firstSlot.atZone(series.timeZone).toLocalDate().plusWeeks(weeks)
-        return ZonedDateTime.of(date, series.localTime, series.timeZone).toInstant()
+    private fun shiftStartDateToWeekday(
+        startDate: LocalDate,
+        frequency: SeriesFrequency,
+        dayOfWeek: DayOfWeek,
+        ordinal: Int,
+    ): LocalDate {
+        if (frequency == SeriesFrequency.WEEKLY) {
+            val weekStart = startDate.minusDays((startDate.dayOfWeek.value - 1).toLong())
+            return weekStart.plusDays((dayOfWeek.value - 1).toLong())
+        }
+        var month = YearMonth.from(startDate)
+        while (true) {
+            val date = nthWeekdayOfMonth(month, dayOfWeek, ordinal)
+            if (date != null && !date.isBefore(startDate)) return date
+            month = month.plusMonths(1)
+        }
+    }
+
+    private fun occurrenceOffset(
+        series: MeetingSeries,
+        fromSlot: Instant,
+        targetSlot: Instant,
+    ): Int {
+        var slot = fromSlot
+        var count = 0
+        while (slot.isBefore(targetSlot) && count < 10_000) {
+            slot = nextSlot(series, slot)
+            count += 1
+        }
+        return count
+    }
+
+    private fun advanceSlots(
+        series: MeetingSeries,
+        fromSlot: Instant,
+        count: Int,
+    ): Instant {
+        var slot = fromSlot
+        repeat(count) { slot = nextSlot(series, slot) }
+        return slot
     }
 }

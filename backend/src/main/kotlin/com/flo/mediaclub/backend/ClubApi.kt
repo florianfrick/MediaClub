@@ -1180,6 +1180,8 @@ class ClubApi(
                 rotation = payload.rotation,
                 now = now,
                 hasTime = payload.hasTime,
+                rawStartDate = payload.startDate,
+                rawFrequency = payload.frequency,
             )
         } catch (e: IllegalArgumentException) {
             return error(400, e.message ?: "Invalid series")
@@ -1207,6 +1209,8 @@ class ClubApi(
         }
         if (
             payload.dayOfWeek == null &&
+            payload.startDate == null &&
+            payload.frequency == null &&
             payload.localTime == null &&
             payload.rotation == null &&
             payload.hasTime == null
@@ -1220,6 +1224,20 @@ class ClubApi(
                 Recurrence.parseDayOfWeek(it)
             } catch (e: IllegalArgumentException) {
                 return error(400, e.message ?: "Invalid dayOfWeek")
+            }
+        }
+        val startDate = payload.startDate?.let {
+            try {
+                Recurrence.parseStartDate(it)
+            } catch (e: IllegalArgumentException) {
+                return error(400, e.message ?: "Invalid startDate")
+            }
+        }
+        val frequency = payload.frequency?.let {
+            try {
+                Recurrence.parseFrequency(it)
+            } catch (e: IllegalArgumentException) {
+                return error(400, e.message ?: "Invalid frequency")
             }
         }
         val time = payload.localTime?.let {
@@ -1251,6 +1269,8 @@ class ClubApi(
             now,
             noRsvpsByMeeting(records),
             newHasTime = payload.hasTime,
+            newStartDate = startDate,
+            newFrequency = frequency,
         )
         val writes = edit.updatedMeetings.map { updated ->
             val existing = records.meetings.firstOrNull { it.meeting.id == updated.id }
@@ -2005,6 +2025,8 @@ class ClubApi(
                     createdAt = record.series.createdAt.toString(),
                     updatedAt = record.series.updatedAt.toString(),
                     hasTime = record.series.hasTime,
+                    startDate = record.series.startDate.toString(),
+                    frequency = record.series.frequency.name,
                 )
             },
         )

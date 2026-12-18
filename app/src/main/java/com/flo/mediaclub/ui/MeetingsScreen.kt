@@ -552,12 +552,12 @@ private fun SeriesCard(
     onDelete: () -> Unit,
 ) {
     val names = members.associate { it.id to it.name }
-    val dayLabel = DAY_SHORT_LABELS.getValue(series.dayOfWeek)
     val rotationLabel = if (series.rotation.isEmpty()) {
         "No picker rotation"
     } else {
         series.rotation.joinToString(" → ") { id -> names[id] ?: id }
     }
+    val recurrenceText = series.recurrenceLabel()
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -565,9 +565,9 @@ private fun SeriesCard(
         ) {
             Text(
                 text = if (series.hasTime) {
-                    "Every $dayLabel at ${series.localTime.format(MEETING_TIME_FORMAT)}"
+                    "$recurrenceText at ${series.localTime.format(MEETING_TIME_FORMAT)}"
                 } else {
-                    "Every $dayLabel"
+                    recurrenceText
                 },
                 style = MaterialTheme.typography.titleMedium,
             )

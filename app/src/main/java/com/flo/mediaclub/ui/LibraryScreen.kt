@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -37,9 +38,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.flo.mediaclub.R
@@ -48,6 +51,7 @@ import com.flo.mediaclub.data.ClubRepository
 import com.flo.mediaclub.data.InviteInfo
 import com.flo.mediaclub.data.Member
 import com.flo.mediaclub.domain.OngoingView
+import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Question
 import java.time.Instant
 import java.time.LocalDate
@@ -61,21 +65,18 @@ fun LibraryScreen(
     repository: ClubRepository,
     onBookClick: (String) -> Unit,
     onSignOut: (() -> Unit)? = null,
-    onLeft: () -> Unit = {},
     onBackToClubs: (() -> Unit)? = null,
     onMeetings: (() -> Unit)? = null,
     onSettings: (() -> Unit)? = null,
 ) {
     var showAddBook by remember { mutableStateOf(false) }
+    var progressBookId by remember { mutableStateOf<String?>(null) }
     var showMeetingEditor by remember { mutableStateOf(false) }
     var fabExpanded by remember { mutableStateOf(false) }
     var showInviteDialog by remember { mutableStateOf(false) }
     var inviteLoading by remember { mutableStateOf(false) }
     var inviteInfo by remember { mutableStateOf<InviteInfo?>(null) }
     var inviteError by remember { mutableStateOf<String?>(null) }
-    var showLeaveDialog by remember { mutableStateOf(false) }
-    var leaving by remember { mutableStateOf(false) }
-    var leaveError by remember { mutableStateOf<String?>(null) }
     var libraryView by rememberSaveable { mutableStateOf(LibraryView.ONGOING) }
     val now = Instant.now()
     val visibleBooks = when (libraryView) {
@@ -254,22 +255,9 @@ fun LibraryScreen(
                     members = repository.members,
                     currentMemberId = repository.currentMemberId,
                     questions = repository.questions,
-                    now = now,
                     onClick = { onBookClick(book.id) },
+                    onEditProgress = { progressBookId = book.id },
                 )
-            }
-            item {
-                TextButton(
-                    onClick = {
-                        leaveError = null
-                        showLeaveDialog = true
-                    },
-                ) {
-                    Text(
-                        text = "Leave club",
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
             }
         }
     }
@@ -284,6 +272,19 @@ fun LibraryScreen(
         )
     }
 
+    val progressBook = progressBookId?.let { id -> repository.books.firstOrNull { it.id == id } }
+    if (progressBook != null) {
+        ProgressDialog(
+            book = progressBook,
+            participation = progressBook.participationOf(repository.currentMemberId),
+            onDismiss = { progressBookId = null },
+            onSave = { progress ->
+                repository.updateProgress(progressBook.id, progress)
+                progressBookId = null
+            },
+        )
+    }
+
     if (showInviteDialog) {
         InviteDialog(
             isLoading = inviteLoading,
@@ -292,57 +293,29 @@ fun LibraryScreen(
             onDismiss = { showInviteDialog = false },
         )
     }
+}
 
-    if (showLeaveDialog) {
-        AlertDialog(
-            onDismissRequest = {
-                if (!leaving) showLeaveDialog = false
-            },
-            title = { Text("Leave club?") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Your progress and data stay in the club library, and you can rejoin later with an invite.",
-                    )
-                    leaveError?.let { message ->
-                        Text(
-                            text = message,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = !leaving,
-                    onClick = {
-                        leaving = true
-                        leaveError = null
-                        repository.leaveClub { result ->
-                            leaving = false
-                            result.onSuccess {
-                                showLeaveDialog = false
-                                onLeft()
-                            }.onFailure { error ->
-                                leaveError = error.message ?: "Could not leave the club."
-                            }
-                        }
-                    },
-                ) {
-                    Text(if (leaving) "Leaving..." else "Leave")
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    enabled = !leaving,
-                    onClick = { showLeaveDialog = false },
-                ) {
-                    Text("Cancel")
-                }
-            },
-        )
+@Composable
+private fun OwnProgressText(
+    participation: Participation,
+    onClick: () -> Unit,
+) {
+    val label = when {
+        OngoingView.showsIntendingToSkip(participation) -> "Intending to skip"
+        participation.displayPercent != null -> "${participation.displayPercent}%"
+        else -> "0%"
     }
+    Text(
+        text = label,
+        style = MaterialTheme.typography.titleLarge,
+        color = MaterialTheme.colorScheme.primary,
+        textAlign = TextAlign.End,
+        maxLines = 2,
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+    )
 }
 
 @Composable
@@ -450,8 +423,8 @@ private fun BookCard(
     members: List<Member>,
     currentMemberId: String,
     questions: List<Question>,
-    now: Instant,
     onClick: () -> Unit,
+    onEditProgress: () -> Unit,
 ) {
     Card(
         modifier = Modifier
@@ -486,18 +459,17 @@ private fun BookCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                if (book.activity.isOngoing(now) || book.needsAnswer(questions, currentMemberId)) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (book.activity.isOngoing(now)) {
-                            OngoingBadge()
-                        }
-                        if (book.needsAnswer(questions, currentMemberId)) {
-                            MissingAnswerDot()
-                        }
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (book.needsAnswer(questions, currentMemberId)) {
+                        MissingAnswerDot()
                     }
+                    OwnProgressText(
+                        participation = book.participationOf(currentMemberId),
+                        onClick = onEditProgress,
+                    )
                 }
             }
 
@@ -517,35 +489,42 @@ private fun BookCard(
                 )
             }
 
-            HorizontalDivider()
-
-            members.forEach { member ->
+            // The viewer's own progress is already shown at the top of the card,
+            // and members with nothing to show (no progress, rating, or skip) are
+            // omitted to keep the card compact.
+            val shownMembers = members.filter { member ->
+                if (member.id == currentMemberId) return@filter false
                 val participation = book.participationOf(member.id)
-                val trailing = when {
-                    OngoingView.showsIntendingToSkip(participation) -> "Intending to skip"
-                    else -> listOfNotNull(
-                        participation.displayPercent?.let { "$it%" },
-                        participation.rating?.let { "★ ${formatRating(it)}" },
-                    ).joinToString(" · ")
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = if (member.id == currentMemberId) {
-                            "${member.name} (you)"
-                        } else {
-                            member.name
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    if (trailing.isNotEmpty()) {
+                OngoingView.showsIntendingToSkip(participation) ||
+                    participation.displayPercent != null ||
+                    participation.rating != null
+            }
+            if (shownMembers.isNotEmpty()) {
+                HorizontalDivider()
+                shownMembers.forEach { member ->
+                    val participation = book.participationOf(member.id)
+                    val trailing = when {
+                        OngoingView.showsIntendingToSkip(participation) -> "Intending to skip"
+                        else -> listOfNotNull(
+                            participation.displayPercent?.let { "$it%" },
+                            participation.rating?.let { "★ ${formatRating(it)}" },
+                        ).joinToString(" · ")
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Text(
-                            text = trailing,
+                            text = member.name,
                             style = MaterialTheme.typography.bodyMedium,
                         )
+                        if (trailing.isNotEmpty()) {
+                            Text(
+                                text = trailing,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
                     }
                 }
             }

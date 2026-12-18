@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.unit.dp
 import com.flo.mediaclub.R
+import androidx.annotation.DrawableRes
 
 /**
  * Expandable add menu shared by the club screens: the main FAB keeps the add
@@ -85,4 +86,108 @@ internal fun AddFabMenu(
             )
         }
     }
+}
+
+/**
+ * Item detail edit menu: the main FAB shows the edit icon and reveals the
+ * caller's own actions (progress, meeting, completion, hide, skip) above it.
+ */
+@Composable
+internal fun EditFabMenu(
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    onUpdateProgress: () -> Unit,
+    onAddMeeting: () -> Unit,
+    onMarkComplete: (() -> Unit)?,
+    onToggleHidden: () -> Unit,
+    hidden: Boolean,
+    onToggleSkipped: () -> Unit,
+    skipped: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        AnimatedVisibility(
+            visible = expanded,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically(),
+        ) {
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                EditFabAction(
+                    iconRes = R.drawable.book,
+                    label = "Update progress",
+                    onClick = {
+                        onExpandedChange(false)
+                        onUpdateProgress()
+                    },
+                )
+                EditFabAction(
+                    iconRes = R.drawable.event,
+                    label = "Add meeting",
+                    onClick = {
+                        onExpandedChange(false)
+                        onAddMeeting()
+                    },
+                )
+                if (onMarkComplete != null) {
+                    EditFabAction(
+                        iconRes = R.drawable.check,
+                        label = "Mark complete",
+                        onClick = {
+                            onExpandedChange(false)
+                            onMarkComplete()
+                        },
+                    )
+                }
+                EditFabAction(
+                    iconRes = R.drawable.visibility_off,
+                    label = if (hidden) "Unhide from Ongoing" else "Hide from Ongoing",
+                    onClick = {
+                        onExpandedChange(false)
+                        onToggleHidden()
+                    },
+                )
+                EditFabAction(
+                    iconRes = R.drawable.skip_next,
+                    label = if (skipped) "Undo skip" else "Intending to skip",
+                    onClick = {
+                        onExpandedChange(false)
+                        onToggleSkipped()
+                    },
+                )
+            }
+        }
+        FloatingActionButton(onClick = { onExpandedChange(!expanded) }) {
+            Icon(
+                imageVector = ImageVector.vectorResource(R.drawable.edit),
+                contentDescription = "Edit",
+            )
+        }
+    }
+}
+
+@Composable
+private fun EditFabAction(
+    @DrawableRes iconRes: Int,
+    label: String,
+    onClick: () -> Unit,
+) {
+    ExtendedFloatingActionButton(
+        onClick = onClick,
+        icon = {
+            Icon(
+                imageVector = ImageVector.vectorResource(iconRes),
+                contentDescription = null,
+            )
+        },
+        text = { Text(label) },
+        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+    )
 }

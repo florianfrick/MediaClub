@@ -5,6 +5,7 @@ import com.flo.mediaclub.domain.Invite
 import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.Meeting
 import com.flo.mediaclub.domain.MeetingSeries
+import com.flo.mediaclub.domain.SeriesFrequency
 import com.flo.mediaclub.domain.MeetingStatus
 import com.flo.mediaclub.domain.Membership
 import com.flo.mediaclub.domain.MembershipStatus
@@ -38,6 +39,7 @@ import software.amazon.awssdk.services.dynamodb.model.Update
 import java.time.DayOfWeek
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 
@@ -333,6 +335,12 @@ class DynamoClubStore(
             ?.takeIf { it.isNotEmpty() }
             ?: rotation
         val startSlot = parseInstantOrThrow("$row rotationStartSlot", item.string("rotationStartSlot"))
+        val startDate = item.string("startDate")?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            runCatching { LocalDate.parse(it) }.getOrNull()
+        } ?: startSlot.atZone(zone).toLocalDate()
+        val frequency = item.string("frequency")?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            runCatching { SeriesFrequency.valueOf(it) }.getOrNull()
+        } ?: SeriesFrequency.WEEKLY
         val createdAt = parseInstantOrThrow("$row createdAt", item.string("createdAt"))
         val updatedAt = item.string("updatedAt")?.let {
             parseInstantOrThrow("$row updatedAt", it)
@@ -349,6 +357,8 @@ class DynamoClubStore(
                 createdAt = createdAt,
                 updatedAt = updatedAt,
                 hasTime = item.bool("hasTime") ?: true,
+                startDate = startDate,
+                frequency = frequency,
             ),
             version = item.int("version") ?: 1,
         )
@@ -1786,6 +1796,8 @@ class DynamoClubStore(
         "createdAt" to s(series.createdAt.toString()),
         "updatedAt" to s(series.updatedAt.toString()),
         "hasTime" to AttributeValue.builder().bool(series.hasTime).build(),
+        "startDate" to s(series.startDate.toString()),
+        "frequency" to s(series.frequency.name),
         "version" to n(version.toString()),
     )
 

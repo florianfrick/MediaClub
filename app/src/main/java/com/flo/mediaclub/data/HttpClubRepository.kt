@@ -15,6 +15,7 @@ import com.flo.mediaclub.domain.QuestionScope
 import com.flo.mediaclub.domain.Questions
 import com.flo.mediaclub.domain.Rating
 import com.flo.mediaclub.domain.Rsvp
+import com.flo.mediaclub.domain.SeriesFrequency
 import com.flo.mediaclub.domain.Vote
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,6 +27,7 @@ import java.net.URLEncoder
 import java.time.DayOfWeek
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalTime
 
 /**
@@ -502,7 +504,8 @@ class HttpClubRepository(
     }
 
     override fun createSeries(
-        dayOfWeek: DayOfWeek,
+        startDate: LocalDate,
+        frequency: SeriesFrequency,
         localTime: LocalTime,
         timeZone: String,
         rotation: List<String>,
@@ -512,7 +515,8 @@ class HttpClubRepository(
         scope.launch {
             try {
                 val body = JSONObject()
-                    .put("dayOfWeek", dayOfWeek.name)
+                    .put("startDate", startDate.toString())
+                    .put("frequency", frequency.name)
                     .put("localTime", localTime.toString())
                     .put("timeZone", timeZone)
                     .put("rotation", JSONArray(rotation))
@@ -531,7 +535,8 @@ class HttpClubRepository(
 
     override fun updateSeries(
         seriesId: String,
-        dayOfWeek: DayOfWeek?,
+        startDate: LocalDate?,
+        frequency: SeriesFrequency?,
         localTime: LocalTime?,
         rotation: List<String>?,
         hasTime: Boolean?,
@@ -540,7 +545,8 @@ class HttpClubRepository(
         scope.launch {
             try {
                 val body = JSONObject().apply {
-                    dayOfWeek?.let { put("dayOfWeek", it.name) }
+                    startDate?.let { put("startDate", it.toString()) }
+                    frequency?.let { put("frequency", it.name) }
                     localTime?.let { put("localTime", it.toString()) }
                     rotation?.let { put("rotation", JSONArray(it)) }
                     hasTime?.let { put("hasTime", it) }
@@ -880,6 +886,11 @@ class HttpClubRepository(
                 timeZone = item.getString("timeZone"),
                 rotation = item.optJSONArray("rotation").toStringList(),
                 hasTime = item.optBoolean("hasTime", true),
+                startDate = item.optNullableString("startDate")?.let { LocalDate.parse(it) }
+                    ?: LocalDate.now(),
+                frequency = runCatching {
+                    SeriesFrequency.valueOf(item.optString("frequency", "WEEKLY"))
+                }.getOrDefault(SeriesFrequency.WEEKLY),
             )
         }
         return MeetingsSnapshot(

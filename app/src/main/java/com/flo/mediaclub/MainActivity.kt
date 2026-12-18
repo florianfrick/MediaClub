@@ -340,6 +340,15 @@ fun MediaClub(
                             showingSettings = false
                             repository.refresh()
                         },
+                        onLeft = {
+                            departedClubId = activeClubId
+                            showingClubList = false
+                            openedClubId = ""
+                            selectedBookId = ""
+                            showingMeetings = false
+                            showingSettings = false
+                            clubsRepository.refresh()
+                        },
                         onClubDeleted = {
                             showingSettings = false
                             departedClubId = activeClubId
@@ -356,15 +365,6 @@ fun MediaClub(
                         repository = repository,
                         onBookClick = { selectedBookId = it },
                         onSignOut = onSignOut,
-                        onLeft = {
-                            departedClubId = activeClubId
-                            showingClubList = false
-                            openedClubId = ""
-                            selectedBookId = ""
-                            showingMeetings = false
-                            showingSettings = false
-                            clubsRepository.refresh()
-                        },
                         onBackToClubs = {
                             showingClubList = true
                             openedClubId = ""

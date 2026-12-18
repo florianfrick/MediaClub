@@ -24,12 +24,13 @@ import com.flo.mediaclub.domain.Rating
 import com.flo.mediaclub.domain.Ratings
 import com.flo.mediaclub.domain.Recurrence
 import com.flo.mediaclub.domain.Rsvp
+import com.flo.mediaclub.domain.SeriesFrequency
 import com.flo.mediaclub.domain.SeriesOccurrence
 import com.flo.mediaclub.domain.Vote
 import com.flo.mediaclub.domain.VotingRules
-import java.time.DayOfWeek
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneOffset
 import java.util.UUID
@@ -618,7 +619,8 @@ class InMemoryClubRepository(
     }
 
     override fun createSeries(
-        dayOfWeek: DayOfWeek,
+        startDate: LocalDate,
+        frequency: SeriesFrequency,
         localTime: LocalTime,
         timeZone: String,
         rotation: List<String>,
@@ -628,12 +630,14 @@ class InMemoryClubRepository(
         try {
             val created = Recurrence.create(
                 id = "series-${UUID.randomUUID()}",
-                rawDayOfWeek = dayOfWeek.name,
+                rawDayOfWeek = null,
                 rawLocalTime = localTime.toString(),
                 rawTimeZone = timeZone,
                 rotation = rotation,
                 now = Instant.now(),
                 hasTime = hasTime,
+                rawStartDate = startDate.toString(),
+                rawFrequency = frequency.name,
             )
             domainSeries = domainSeries + created
             onResult(Result.success(Unit))
@@ -644,7 +648,8 @@ class InMemoryClubRepository(
 
     override fun updateSeries(
         seriesId: String,
-        dayOfWeek: DayOfWeek?,
+        startDate: LocalDate?,
+        frequency: SeriesFrequency?,
         localTime: LocalTime?,
         rotation: List<String>?,
         hasTime: Boolean?,
@@ -659,13 +664,15 @@ class InMemoryClubRepository(
             val stored = storedMeetings.filter { it.seriesId == seriesId }.map { it.toDomain() }
             val edit = Recurrence.edit(
                 series = existing,
-                newDayOfWeek = dayOfWeek,
+                newDayOfWeek = null,
                 newLocalTime = localTime,
                 newRotation = rotation,
                 stored = stored,
                 now = Instant.now(),
                 noRsvps = noRsvpsByMeeting(),
                 newHasTime = hasTime,
+                newStartDate = startDate,
+                newFrequency = frequency,
             )
             val updates = edit.updatedMeetings.associateBy { it.id }
             storedMeetings = storedMeetings.map { meeting ->
@@ -1030,6 +1037,8 @@ class InMemoryClubRepository(
         timeZone = timeZone.id,
         rotation = rotation,
         hasTime = hasTime,
+        startDate = startDate,
+        frequency = frequency,
     )
 
     private fun updateCurrentMember(

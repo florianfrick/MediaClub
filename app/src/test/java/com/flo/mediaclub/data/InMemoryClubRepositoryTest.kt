@@ -12,6 +12,7 @@ import com.flo.mediaclub.domain.QuestionScope
 import com.flo.mediaclub.domain.Questions
 import com.flo.mediaclub.domain.Rating
 import com.flo.mediaclub.domain.Rsvp
+import com.flo.mediaclub.domain.SeriesFrequency
 import com.flo.mediaclub.domain.Vote
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -22,6 +23,7 @@ import org.junit.Test
 import java.time.DayOfWeek
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalTime
 
 class InMemoryClubRepositoryTest {
@@ -209,7 +211,8 @@ class InMemoryClubRepositoryTest {
         val repository = InMemoryClubRepository.seeded(Instant.now())
         var failure: Throwable? = null
         repository.createSeries(
-            dayOfWeek = DayOfWeek.FRIDAY,
+            startDate = LocalDate.now().plusDays(1),
+            frequency = SeriesFrequency.WEEKLY,
             localTime = LocalTime.of(19, 30),
             timeZone = "America/Denver",
             rotation = listOf("alex", "maya", "sam"),
@@ -241,7 +244,8 @@ class InMemoryClubRepositoryTest {
         var updateFailure: Throwable? = null
         repository.updateSeries(
             seriesId = repository.series.single().id,
-            dayOfWeek = null,
+            startDate = null,
+            frequency = null,
             localTime = null,
             rotation = listOf("sam", "alex"),
         ) { updateFailure = it.exceptionOrNull() }
@@ -259,7 +263,8 @@ class InMemoryClubRepositoryTest {
     fun `calendar range projects future months without storing occurrences`() {
         val repository = InMemoryClubRepository.seeded(Instant.now())
         repository.createSeries(
-            dayOfWeek = DayOfWeek.FRIDAY,
+            startDate = LocalDate.now().plusDays(1),
+            frequency = SeriesFrequency.WEEKLY,
             localTime = LocalTime.of(19, 30),
             timeZone = "America/Denver",
             rotation = listOf("alex", "maya", "sam"),
@@ -721,7 +726,8 @@ class InMemoryClubRepositoryTest {
         assertEquals("book-1", updated.bookId)
 
         repository.createSeries(
-            dayOfWeek = DayOfWeek.FRIDAY,
+            startDate = LocalDate.now().plusDays(1),
+            frequency = SeriesFrequency.WEEKLY,
             localTime = LocalTime.of(19, 30),
             timeZone = "America/Denver",
             rotation = emptyList(),
@@ -743,7 +749,8 @@ class InMemoryClubRepositoryTest {
         // hasTime-only series update works and updates stored future occurrences.
         repository.updateSeries(
             seriesId = series.id,
-            dayOfWeek = null,
+            startDate = null,
+            frequency = null,
             localTime = LocalTime.of(19, 30),
             rotation = null,
             hasTime = true,

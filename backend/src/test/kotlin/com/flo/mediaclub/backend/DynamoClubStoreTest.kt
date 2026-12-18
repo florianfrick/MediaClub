@@ -302,7 +302,10 @@ class DynamoClubStoreTest {
         val records = DynamoClubStore(fake.client, tableName).loadClub("test")!!
 
         assertTrue(records.meetings.single().meeting.hasTime)
-        assertTrue(records.series.single().series.hasTime)
+        val legacySeries = records.series.single().series
+        assertTrue(legacySeries.hasTime)
+        assertEquals(com.flo.mediaclub.domain.SeriesFrequency.WEEKLY, legacySeries.frequency)
+        assertEquals(java.time.LocalDate.of(2026, 3, 1), legacySeries.startDate)
     }
 
     @Test
