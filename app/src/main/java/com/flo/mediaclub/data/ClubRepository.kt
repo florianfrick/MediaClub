@@ -103,18 +103,23 @@ interface ClubRepository {
     /** Loads meetings and projected series occurrences whose time falls in [from]..[to]. */
     fun loadCalendar(from: Instant, to: Instant)
 
+    /** Loads the default meetings snapshot: all stored meetings plus upcoming projections. */
+    fun loadMeetings()
+
     /** Schedules a one-off meeting, optionally linked to a book. */
     fun createMeeting(
         startsAt: Instant,
         bookId: String?,
+        hasTime: Boolean = true,
         onResult: (Result<Unit>) -> Unit,
     )
 
-    /** Replaces a one-off meeting's schedule and optional linked book. */
+    /** Replaces a meeting's schedule and optional linked book; null hasTime keeps it unchanged. */
     fun updateMeeting(
         meetingId: String,
         startsAt: Instant,
         bookId: String?,
+        hasTime: Boolean? = null,
         onResult: (Result<Unit>) -> Unit,
     )
 
@@ -130,6 +135,7 @@ interface ClubRepository {
         localTime: LocalTime,
         timeZone: String,
         rotation: List<String>,
+        hasTime: Boolean = true,
         onResult: (Result<Unit>) -> Unit,
     )
 
@@ -139,6 +145,7 @@ interface ClubRepository {
         dayOfWeek: DayOfWeek?,
         localTime: LocalTime?,
         rotation: List<String>?,
+        hasTime: Boolean? = null,
         onResult: (Result<Unit>) -> Unit,
     )
 

@@ -35,6 +35,8 @@ data class MeetingSeries(
     val rotationStartSlot: Instant,
     val createdAt: Instant,
     val updatedAt: Instant = createdAt,
+    /** False for a date-only series (localTime is midnight). */
+    val hasTime: Boolean = true,
 )
 
 /**
@@ -49,6 +51,8 @@ data class SeriesOccurrence(
     val pickerId: String?,
     val stored: Meeting? = null,
     val status: MeetingStatus = MeetingStatus.ACTIVE,
+    /** False when this occurrence is date-only (stored row flag, else series flag). */
+    val hasTime: Boolean = true,
 ) {
     val isVirtual: Boolean get() = stored == null
 }
@@ -114,10 +118,12 @@ object Recurrence {
         rawTimeZone: String?,
         rotation: List<String>?,
         now: Instant,
+        hasTime: Boolean = true,
     ): MeetingSeries {
         require(id.isNotBlank()) { "Series id is required" }
         val day = parseDayOfWeek(rawDayOfWeek)
-        val time = parseLocalTime(rawLocalTime)
+        // Date-only series always use midnight; localTime is ignored/optional.
+        val time = if (hasTime) parseLocalTime(rawLocalTime) else LocalTime.MIDNIGHT
         val zone = parseTimeZone(rawTimeZone)
         val normalizedRotation = normalizeRotation(rotation)
         val first = firstOccurrenceAfter(day, time, zone, now)
@@ -131,6 +137,7 @@ object Recurrence {
             rotationStartSlot = first,
             createdAt = now,
             updatedAt = now,
+            hasTime = hasTime,
         )
     }
 
@@ -240,6 +247,7 @@ object Recurrence {
                 pickerId = picker,
                 stored = row,
                 status = status,
+                hasTime = row.hasTime,
             )
         } else {
             SeriesOccurrence(
@@ -248,6 +256,7 @@ object Recurrence {
                 startsAt = slot,
                 pickerId = picker,
                 status = status,
+                hasTime = series.hasTime,
             )
         }
     }
@@ -335,6 +344,7 @@ object Recurrence {
                     } else {
                         MeetingStatus.ACTIVE
                     },
+                    hasTime = row.hasTime,
                 )
             }
         return result.sortedWith(compareBy({ it.startsAt }, { it.id }))
@@ -387,6 +397,7 @@ object Recurrence {
                     } else {
                         MeetingStatus.ACTIVE
                     },
+                    hasTime = row.hasTime,
                 )
             }
         return result.sortedWith(compareBy({ it.startsAt }, { it.id }))
@@ -411,22 +422,31 @@ object Recurrence {
         stored: List<Meeting>,
         now: Instant,
         noRsvps: Map<String, Set<String>> = emptyMap(),
+        newHasTime: Boolean? = null,
     ): SeriesEdit {
+        val targetHasTime = newHasTime ?: series.hasTime
+        val targetDay = newDayOfWeek ?: series.dayOfWeek
+        val targetTime = if (targetHasTime) {
+            newLocalTime ?: series.localTime
+        } else {
+            LocalTime.MIDNIGHT
+        }
         var updated = series
         val changed = mutableMapOf<String, Meeting>()
         val storedForSeries = stored.filter {
             it.seriesId == series.id && it.occurrenceSlot != null
         }
+        val scheduleChanged = targetDay != series.dayOfWeek || targetTime != series.localTime
+        val hasTimeChanged = targetHasTime != series.hasTime
 
-        val targetDay = newDayOfWeek ?: series.dayOfWeek
-        val targetTime = newLocalTime ?: series.localTime
-        if (targetDay != series.dayOfWeek || targetTime != series.localTime) {
+        if (scheduleChanged) {
             val oldFirst = firstOccurrenceAfter(series, now)
             val nextOrder = effectiveOrder(normalizeAt(series, storedForSeries, now, noRsvps))
             var rescheduled = series.copy(
                 dayOfWeek = targetDay,
                 localTime = targetTime,
                 updatedAt = now,
+                hasTime = targetHasTime,
             )
             val newFirst = firstOccurrenceAfter(rescheduled, now)
             rescheduled = rescheduled.copy(
@@ -444,9 +464,18 @@ object Recurrence {
                         occurrenceSlot = newSlot,
                         startsAt = newSlot,
                         updatedAt = now,
+                        hasTime = targetHasTime,
                     )
                 }
             updated = rescheduled
+        } else if (hasTimeChanged) {
+            updated = series.copy(hasTime = targetHasTime, updatedAt = now)
+            val first = firstOccurrenceAfter(series, now)
+            storedForSeries
+                .filter { !it.occurrenceSlot!!.isBefore(first) && it.hasTime != targetHasTime }
+                .forEach { row ->
+                    changed[row.id] = row.copy(hasTime = targetHasTime, updatedAt = now)
+                }
         }
 
         val normalizedRotation = newRotation?.let(::normalizeRotation)
@@ -497,6 +526,7 @@ object Recurrence {
             seriesId = series.id,
             occurrenceSlot = occurrence.slot,
             pickerId = occurrence.pickerId,
+            hasTime = occurrence.hasTime,
         )
 
     private fun storedBySlot(series: MeetingSeries, stored: List<Meeting>): Map<Instant, Meeting> =

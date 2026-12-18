@@ -89,6 +89,8 @@ data class ClubMeeting(
     val virtual: Boolean = false,
     /** Series slot overridden by a stored occurrence (in-memory repository only). */
     val occurrenceSlot: Instant? = null,
+    /** False for a date-only meeting (stored at 00:00 UTC; series at 00:00 local). */
+    val hasTime: Boolean = true,
 ) {
     fun rsvpOf(memberId: String): Rsvp? = rsvps[memberId]
 }
@@ -100,6 +102,7 @@ data class ClubSeries(
     val localTime: LocalTime,
     val timeZone: String,
     val rotation: List<String>,
+    val hasTime: Boolean = true,
 )
 
 /**

@@ -67,6 +67,40 @@ class MeetingTest {
     }
 
     @Test
+    fun `date-only meetings require midnight UTC and edit preserves or changes hasTime`() {
+        val dateOnly = Meetings.create("meeting-1", "2026-03-08T00:00:00Z", null, now, hasTime = false)
+        assertFalse(dateOnly.hasTime)
+        assertEquals(Instant.parse("2026-03-08T00:00:00Z"), dateOnly.startsAt)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            Meetings.create("meeting-1", "2026-03-08T19:30:00Z", null, now, hasTime = false)
+        }
+
+        val editedDate = Meetings.edit(
+            dateOnly,
+            "2026-03-09T00:00:00Z",
+            "book-1",
+            now.plusSeconds(60),
+        )
+        assertFalse(editedDate.hasTime)
+        assertEquals("book-1", editedDate.bookId)
+
+        val timed = Meetings.edit(
+            editedDate,
+            "2026-03-10T19:30:00Z",
+            null,
+            now.plusSeconds(120),
+            hasTime = true,
+        )
+        assertTrue(timed.hasTime)
+        assertNull(timed.bookId)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            Meetings.edit(timed, "2026-03-11T19:30:00Z", null, now, hasTime = false)
+        }
+    }
+
+    @Test
     fun `cancel is terminal and blocks edits`() {
         val meeting = Meetings.create("meeting-1", startsAt, "book-1", now)
         val canceled = Meetings.cancel(meeting, now.plusSeconds(30))

@@ -421,6 +421,91 @@ class SeriesTest {
     }
 
     @Test
+    fun `date-only series projects and materializes date-only occurrences`() {
+        val dateOnly = Recurrence.create(
+            id = "series-date",
+            rawDayOfWeek = "FRIDAY",
+            rawLocalTime = null,
+            rawTimeZone = denver,
+            rotation = listOf("alex"),
+            now = now,
+            hasTime = false,
+        )
+        assertFalse(dateOnly.hasTime)
+        assertEquals(LocalTime.MIDNIGHT, dateOnly.localTime)
+        // Friday Mar 6 2026, 00:00 MST (UTC-7) = 07:00Z.
+        assertEquals(Instant.parse("2026-03-06T07:00:00Z"), dateOnly.rotationStartSlot)
+
+        val occurrences = Recurrence.project(dateOnly, emptyList(), now)
+        assertTrue(occurrences.all { !it.hasTime })
+        val row = Recurrence.materialize(occurrences.first(), dateOnly, now)
+        assertFalse(row.hasTime)
+        assertEquals("alex", row.pickerId)
+
+        val edit = Recurrence.edit(
+            series = dateOnly,
+            newDayOfWeek = null,
+            newLocalTime = LocalTime.of(19, 30),
+            newRotation = null,
+            stored = listOf(row),
+            now = now.plusSeconds(60),
+            newHasTime = true,
+        )
+        assertTrue(edit.series.hasTime)
+        assertEquals(LocalTime.of(19, 30), edit.series.localTime)
+        val updatedRow = edit.updatedMeetings.single()
+        assertTrue(updatedRow.hasTime)
+        // Friday Mar 6 19:30 MST = Saturday Mar 7 02:30Z.
+        assertEquals(Instant.parse("2026-03-07T02:30:00Z"), updatedRow.startsAt)
+        assertEquals(Instant.parse("2026-03-07T02:30:00Z"), updatedRow.occurrenceSlot)
+    }
+
+    @Test
+    fun `switching a timed series to date-only updates future rows but not past rows`() {
+        val created = series()
+        val first = created.rotationStartSlot
+        val second = Recurrence.nextSlot(created, first)
+        val pastRow = Meeting(
+            id = "meeting-abc-20260306",
+            startsAt = first,
+            status = MeetingStatus.ACTIVE,
+            createdAt = now,
+            updatedAt = now,
+            seriesId = created.id,
+            occurrenceSlot = first,
+            pickerId = "alex",
+        )
+        val futureRow = Meeting(
+            id = "meeting-abc-20260313",
+            startsAt = second,
+            status = MeetingStatus.ACTIVE,
+            createdAt = now,
+            updatedAt = now,
+            seriesId = created.id,
+            occurrenceSlot = second,
+            pickerId = "maya",
+        )
+        val edit = Recurrence.edit(
+            series = created,
+            newDayOfWeek = null,
+            newLocalTime = null,
+            newRotation = null,
+            stored = listOf(pastRow, futureRow),
+            now = Instant.parse("2026-03-10T00:00:00Z"),
+            newHasTime = false,
+        )
+        assertFalse(edit.series.hasTime)
+        assertEquals(LocalTime.MIDNIGHT, edit.series.localTime)
+        val changed = edit.updatedMeetings.associateBy { it.id }
+        assertFalse(changed.containsKey(pastRow.id))
+        val updatedFuture = changed.getValue(futureRow.id)
+        assertFalse(updatedFuture.hasTime)
+        // Friday Mar 13 00:00 MDT (UTC-6) = 06:00Z.
+        assertEquals(Instant.parse("2026-03-13T06:00:00Z"), updatedFuture.startsAt)
+        assertEquals(Instant.parse("2026-03-13T06:00:00Z"), updatedFuture.occurrenceSlot)
+    }
+
+    @Test
     fun `materialize builds an active occurrence row and future ids are listed for deletion`() {
         val created = series()
         val occurrences = Recurrence.project(created, emptyList(), now)

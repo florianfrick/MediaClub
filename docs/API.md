@@ -124,7 +124,8 @@ Series = {
   "timeZone": "America/Denver",
   "rotation": ["<memberId>", ...],
   "createdAt": "<instant>",
-  "updatedAt": "<instant>"
+  "updatedAt": "<instant>",
+  "hasTime": true | false
 }
 
 MeetingsResponse = {
@@ -142,7 +143,8 @@ MeetingsResponse = {
       "updatedAt": "<instant>",
       "seriesId": "series-<uuid>" | null,
       "pickerId": "<memberId>" | null,
-      "virtual": true | false
+      "virtual": true | false,
+      "hasTime": true | false
     }
   ],
   "series": [Series]
@@ -183,6 +185,18 @@ projected occurrence id and materialize it on write (except clearing an RSVP,
 which is a no-op on a projected occurrence). See
 `docs/decisions/0016-meeting-series-picker-rotation.md` and
 `docs/decisions/0017-meetings-calendar-and-logical-recurrence.md`.
+
+`hasTime: false` marks a date-only meeting. A date-only one-off meeting stores
+its calendar date as 00:00 UTC in `startsAt`; a date-only regular occurrence
+uses 00:00 in its series timezone (`localTime` is `"00:00"`). Clients display
+only the date, using UTC for one-off meetings and the series timezone for
+occurrences so the date is the same for every member. Legacy rows without the
+field load as `hasTime: true`.
+
+A meeting links to at most one book through `bookId`; a book can have any
+number of linked meetings. There is no goal/intermediate role on meetings: the
+target date shown for an item is derived as the furthest-future active linked
+meeting (past and canceled meetings are excluded).
 
 `totalPages`, `totalChapters`, `audioSeconds`, `coverUrl`, `releaseYear`,
 `progress`, and `rating` may be `null` when unset. `authors` is a list of
@@ -390,12 +404,14 @@ to select a calendar window; omit both for the default view.
 
 ### POST /clubs/{clubId}/meetings
 
-Body: `{ "startsAt": "<ISO-8601 UTC instant>", "bookId": "<bookId>"? }`
+Body: `{ "startsAt": "<ISO-8601 UTC instant>", "bookId": "<bookId>"?, "hasTime": true | false? }`
 
 - One-off meetings only; multiple per club and per book are allowed. No title
   or owner field; the server generates `meeting-<uuid>` with `ACTIVE` status.
 - `startsAt` is required and must be an ISO-8601 instant; invalid/missing is
-  `400`. Unknown JSON keys are rejected with `400`. `bookId`, when non-null,
+  `400`. `hasTime` defaults to `true`; when `false`, `startsAt` must be
+  midnight UTC (`00:00:00Z`) representing the calendar date (`400` otherwise).
+  Unknown JSON keys are rejected with `400`. `bookId`, when non-null,
   must be a non-blank id of a book in the club (`404` otherwise).
 - If linked, the book's activity window is refreshed to 7 days at creation time
   (reviving stale items) atomically with the meeting write. Unlinked meetings
@@ -405,10 +421,13 @@ Body: `{ "startsAt": "<ISO-8601 UTC instant>", "bookId": "<bookId>"? }`
 
 ### PUT /clubs/{clubId}/meetings/{meetingId}
 
-Body: `{ "startsAt": "<ISO-8601 UTC instant>", "bookId": "<bookId>" | null }`
+Body: `{ "startsAt": "<ISO-8601 UTC instant>", "bookId": "<bookId>" | null, "hasTime"?: true | false }`
 
 - Replaces the schedule and optional link; omitting `bookId` or sending `null`
-  unlinks the meeting. Edits never refresh or rewind item activity, including
+  unlinks the meeting. Omitting `hasTime` or sending `null` keeps the meeting's
+  current value; when `hasTime` is `false`, `startsAt` must be midnight UTC
+  for one-off meetings or 00:00 in the series timezone for regular
+  occurrences (`400` otherwise). Edits never refresh or rewind item activity, including
   when they add or change a link. Unknown keys/fields are `400`. Editing a
   projected series occurrence materializes it; editing a stored occurrence
   overrides its `startsAt`/`bookId` while keeping its series slot and picker.
@@ -450,13 +469,15 @@ Body: `{ "response": "YES" | "NO" | null }`
 
 ### POST /clubs/{clubId}/series
 
-Body: `{ "dayOfWeek": "FRIDAY", "localTime": "19:30", "timeZone": "America/Denver", "rotation": ["<memberId>"]? }`
+Body: `{ "dayOfWeek": "FRIDAY", "localTime": "19:30", "timeZone": "America/Denver", "rotation": ["<memberId>"]?, "hasTime"?: true | false }`
 
 - Creates a weekly, open-ended recurring series (`series-<uuid>`). `dayOfWeek`
   is a weekday name; `localTime` is 24h `HH:mm`; `timeZone` is a valid IANA
   region id. `rotation` is an optional ordered list of unique `ACTIVE` member
   ids (empty or omitted means no picker; unknown/inactive/blank/duplicate ids
-  are `400`). Unknown JSON keys are `400`.
+  are `400`). `hasTime` defaults to `true`; when `false` the series is
+  date-only and `localTime` is optional and stored as `00:00`. Unknown JSON
+  keys are `400`.
 - Occurrences are not stored: the response projects upcoming occurrences as
   `virtual: true` with deterministic ids. Picker rotation: occurrences are
   processed in order against the rotation queue. A canceled occurrence consumes
@@ -476,15 +497,21 @@ Body: `{ "dayOfWeek": "FRIDAY", "localTime": "19:30", "timeZone": "America/Denve
 
 ### PUT /clubs/{clubId}/series/{seriesId}
 
-Body: `{ "dayOfWeek"?: "...", "localTime"?: "HH:mm", "rotation"?: ["<memberId>"] }`
+Body: `{ "dayOfWeek"?: "...", "localTime"?: "HH:mm", "rotation"?: ["<memberId>"], "hasTime"?: true | false }`
 
-- Omitted fields stay unchanged; an empty body is `400`.
-- Changing `dayOfWeek`/`localTime` reschedules every stored future occurrence
+- Omitted fields stay unchanged; an empty body (no field at all) is `400`.
+  `hasTime: false` normalizes `localTime` to `00:00`; switching back to `true`
+  without `localTime` keeps the current time (so callers should send a time
+  when enabling it).
+- Changing `dayOfWeek`/`localTime` (or switching `hasTime` to `false`, which
+  moves the time to `00:00`) reschedules every stored future occurrence
   of the series to the new schedule by preserving its week offset from the
-  next occurrence (status, book, RSVPs and rotation queue are kept).
+  next occurrence (status, book, RSVPs and rotation queue are kept); stored
+  future occurrences take the series' new `hasTime`. Past stored occurrences
+  are never rewritten.
   Changing `rotation` resets the queue to the new order starting with its
   first member at the next upcoming occurrence and recomputes future pickers.
-  Past stored occurrences are never rewritten. No item activity is refreshed.
+  No item activity is refreshed.
 - `400` invalid fields/rotation; `403` non-member/inactive; `404` unknown
   club/series; `409` concurrent change. Returns `200` `MeetingsResponse`.
 

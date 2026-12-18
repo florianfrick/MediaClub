@@ -308,6 +308,7 @@ class DynamoClubStore(
                 parseInstantOrThrow("MEETING row $sk occurrenceSlot", it)
             },
             pickerId = item.string("pickerId")?.takeIf { it.isNotBlank() },
+            hasTime = item.bool("hasTime") ?: true,
         )
         return MeetingRecord(meeting = meeting, version = item.int("version") ?: 1)
     }
@@ -347,6 +348,7 @@ class DynamoClubStore(
                 rotationStartSlot = startSlot,
                 createdAt = createdAt,
                 updatedAt = updatedAt,
+                hasTime = item.bool("hasTime") ?: true,
             ),
             version = item.int("version") ?: 1,
         )
@@ -1760,6 +1762,7 @@ class DynamoClubStore(
         meeting.seriesId?.let { put("seriesId", s(it)) }
         meeting.occurrenceSlot?.let { put("occurrenceSlot", s(it.toString())) }
         meeting.pickerId?.let { put("pickerId", s(it)) }
+        put("hasTime", AttributeValue.builder().bool(meeting.hasTime).build())
         put("createdAt", s(meeting.createdAt.toString()))
         put("updatedAt", s(meeting.updatedAt.toString()))
         put("version", n(version.toString()))
@@ -1782,6 +1785,7 @@ class DynamoClubStore(
         "rotationStartSlot" to s(series.rotationStartSlot.toString()),
         "createdAt" to s(series.createdAt.toString()),
         "updatedAt" to s(series.updatedAt.toString()),
+        "hasTime" to AttributeValue.builder().bool(series.hasTime).build(),
         "version" to n(version.toString()),
     )
 

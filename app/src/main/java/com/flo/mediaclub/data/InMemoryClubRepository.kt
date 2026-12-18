@@ -31,6 +31,7 @@ import java.time.DayOfWeek
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalTime
+import java.time.ZoneOffset
 import java.util.UUID
 
 /**
@@ -94,6 +95,11 @@ class InMemoryClubRepository(
     override fun loadCalendar(from: Instant, to: Instant) {
         calendarFrom = from
         calendarTo = to
+    }
+
+    override fun loadMeetings() {
+        calendarFrom = null
+        calendarTo = null
     }
 
     override fun searchBooks(query: String, onResult: (Result<List<BookCandidate>>) -> Unit) {
@@ -432,6 +438,7 @@ class InMemoryClubRepository(
     override fun createMeeting(
         startsAt: Instant,
         bookId: String?,
+        hasTime: Boolean,
         onResult: (Result<Unit>) -> Unit,
     ) {
         val now = Instant.now()
@@ -440,11 +447,20 @@ class InMemoryClubRepository(
             onResult(Result.failure(IllegalArgumentException("Book not found")))
             return
         }
+        if (!hasTime && (startsAt.atZone(ZoneOffset.UTC).toLocalTime() != LocalTime.MIDNIGHT)) {
+            onResult(
+                Result.failure(
+                    IllegalArgumentException("startsAt for a date-only meeting must be midnight UTC"),
+                ),
+            )
+            return
+        }
         val meeting = ClubMeeting(
             id = "meeting-${UUID.randomUUID()}",
             startsAt = startsAt,
             bookId = bookId,
             status = MeetingStatus.ACTIVE,
+            hasTime = hasTime,
         )
         storedMeetings = (storedMeetings + meeting)
             .sortedWith(compareBy({ it.startsAt }, { it.id }))
@@ -463,6 +479,7 @@ class InMemoryClubRepository(
         meetingId: String,
         startsAt: Instant,
         bookId: String?,
+        hasTime: Boolean?,
         onResult: (Result<Unit>) -> Unit,
     ) {
         val existing = storedMeetings.firstOrNull { it.id == meetingId }
@@ -475,9 +492,29 @@ class InMemoryClubRepository(
                 onResult(Result.failure(IllegalArgumentException("Book not found")))
                 return
             }
+            val newHasTime = hasTime ?: existing.hasTime
+            if (!newHasTime) {
+                val invalid = if (existing.seriesId == null) {
+                    startsAt.atZone(ZoneOffset.UTC).toLocalTime() != LocalTime.MIDNIGHT
+                } else {
+                    val series = domainSeries.firstOrNull { it.id == existing.seriesId }
+                    series != null &&
+                        startsAt.atZone(series.timeZone).toLocalTime() != LocalTime.MIDNIGHT
+                }
+                if (invalid) {
+                    onResult(
+                        Result.failure(
+                            IllegalArgumentException(
+                                "startsAt for a date-only meeting must be midnight in its timezone",
+                            ),
+                        ),
+                    )
+                    return
+                }
+            }
             storedMeetings = storedMeetings.map { meeting ->
                 if (meeting.id == meetingId) {
-                    meeting.copy(startsAt = startsAt, bookId = bookId)
+                    meeting.copy(startsAt = startsAt, bookId = bookId, hasTime = newHasTime)
                 } else {
                     meeting
                 }
@@ -494,6 +531,17 @@ class InMemoryClubRepository(
             onResult(Result.failure(IllegalArgumentException("Book not found")))
             return
         }
+        val newHasTime = hasTime ?: occurrence.hasTime
+        if (!newHasTime && startsAt.atZone(series.timeZone).toLocalTime() != LocalTime.MIDNIGHT) {
+            onResult(
+                Result.failure(
+                    IllegalArgumentException(
+                        "startsAt for a date-only occurrence must be midnight in the series timezone",
+                    ),
+                ),
+            )
+            return
+        }
         val materialized = ClubMeeting(
             id = occurrence.id,
             startsAt = startsAt,
@@ -502,6 +550,7 @@ class InMemoryClubRepository(
             seriesId = series.id,
             pickerId = occurrence.pickerId,
             occurrenceSlot = occurrence.slot,
+            hasTime = newHasTime,
         )
         storedMeetings = (storedMeetings + materialized)
             .sortedWith(compareBy({ it.startsAt }, { it.id }))
@@ -528,6 +577,7 @@ class InMemoryClubRepository(
             seriesId = series.id,
             pickerId = occurrence.pickerId,
             occurrenceSlot = occurrence.slot,
+            hasTime = occurrence.hasTime,
         )
         storedMeetings = (storedMeetings + materialized)
             .sortedWith(compareBy({ it.startsAt }, { it.id }))
@@ -561,6 +611,7 @@ class InMemoryClubRepository(
             seriesId = series.id,
             pickerId = occurrence.pickerId,
             occurrenceSlot = occurrence.slot,
+            hasTime = occurrence.hasTime,
         )
         storedMeetings = (storedMeetings + materialized)
             .sortedWith(compareBy({ it.startsAt }, { it.id }))
@@ -571,6 +622,7 @@ class InMemoryClubRepository(
         localTime: LocalTime,
         timeZone: String,
         rotation: List<String>,
+        hasTime: Boolean,
         onResult: (Result<Unit>) -> Unit,
     ) {
         try {
@@ -581,6 +633,7 @@ class InMemoryClubRepository(
                 rawTimeZone = timeZone,
                 rotation = rotation,
                 now = Instant.now(),
+                hasTime = hasTime,
             )
             domainSeries = domainSeries + created
             onResult(Result.success(Unit))
@@ -594,6 +647,7 @@ class InMemoryClubRepository(
         dayOfWeek: DayOfWeek?,
         localTime: LocalTime?,
         rotation: List<String>?,
+        hasTime: Boolean?,
         onResult: (Result<Unit>) -> Unit,
     ) {
         val existing = domainSeries.firstOrNull { it.id == seriesId }
@@ -611,6 +665,7 @@ class InMemoryClubRepository(
                 stored = stored,
                 now = Instant.now(),
                 noRsvps = noRsvpsByMeeting(),
+                newHasTime = hasTime,
             )
             val updates = edit.updatedMeetings.associateBy { it.id }
             storedMeetings = storedMeetings.map { meeting ->
@@ -623,6 +678,7 @@ class InMemoryClubRepository(
                         occurrenceSlot = updated.occurrenceSlot,
                         pickerId = updated.pickerId,
                         status = updated.status,
+                        hasTime = updated.hasTime,
                     )
                 }
             }.sortedWith(compareBy({ it.startsAt }, { it.id }))
@@ -905,6 +961,7 @@ class InMemoryClubRepository(
                         pickerId = occurrence.pickerId,
                         virtual = true,
                         occurrenceSlot = occurrence.slot,
+                        hasTime = occurrence.hasTime,
                     )
                 } else {
                     projectedById[occurrence.id] = occurrence
@@ -963,6 +1020,7 @@ class InMemoryClubRepository(
         seriesId = seriesId,
         occurrenceSlot = occurrenceSlot,
         pickerId = pickerId,
+        hasTime = hasTime,
     )
 
     private fun MeetingSeries.toClubSeries(): ClubSeries = ClubSeries(
@@ -971,6 +1029,7 @@ class InMemoryClubRepository(
         localTime = localTime,
         timeZone = timeZone.id,
         rotation = rotation,
+        hasTime = hasTime,
     )
 
     private fun updateCurrentMember(

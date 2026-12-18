@@ -267,6 +267,45 @@ class DynamoClubStoreTest {
     }
 
     @Test
+    fun `legacy meeting and series rows without hasTime load as timed`() {
+        val fake = FakeDynamoClient()
+        fake.putRaw(clubRow("test"))
+        fake.putRaw(
+            mapOf(
+                "PK" to s("CLUB#test"),
+                "SK" to s("MEETING#meeting-legacy"),
+                "entity" to s("MEETING"),
+                "meetingId" to s("meeting-legacy"),
+                "startsAt" to s(start.toString()),
+                "status" to s("ACTIVE"),
+                "createdAt" to s(start.toString()),
+                "updatedAt" to s(start.toString()),
+                "version" to n(1),
+            ),
+        )
+        fake.putRaw(
+            mapOf(
+                "PK" to s("CLUB#test"),
+                "SK" to s("SERIES#series-legacy"),
+                "entity" to s("SERIES"),
+                "seriesId" to s("series-legacy"),
+                "dayOfWeek" to s("FRIDAY"),
+                "localTime" to s("19:30"),
+                "timeZone" to s("America/Denver"),
+                "rotationStartSlot" to s(start.toString()),
+                "createdAt" to s(start.toString()),
+                "updatedAt" to s(start.toString()),
+                "version" to n(1),
+            ),
+        )
+
+        val records = DynamoClubStore(fake.client, tableName).loadClub("test")!!
+
+        assertTrue(records.meetings.single().meeting.hasTime)
+        assertTrue(records.series.single().series.hasTime)
+    }
+
+    @Test
     fun `createMeeting writes meeting linked activity and member lastWriteAt atomically`() {
         val fake = FakeDynamoClient()
         fake.putRaw(clubRow("test"))

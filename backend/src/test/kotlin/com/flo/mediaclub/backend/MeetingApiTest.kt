@@ -194,6 +194,74 @@ class MeetingApiTest {
     }
 
     @Test
+    fun `date-only meeting round trips and edits preserve or change hasTime`() {
+        val response = api.send(
+            ApiRequest(
+                "POST",
+                "/clubs/book-club/meetings",
+                headers("alex"),
+                """{"startsAt":"2026-04-01T00:00:00Z","bookId":"book-1","hasTime":false}""",
+            ),
+        )
+        assertEquals(201, response.status)
+        val meeting = decodeMeetings(response).meetings.single()
+        assertFalse(meeting.hasTime)
+        assertEquals("2026-04-01T00:00:00Z", meeting.startsAt)
+        assertEquals("book-1", meeting.bookId)
+
+        assertEquals(
+            400,
+            api.send(
+                ApiRequest(
+                    "POST",
+                    "/clubs/book-club/meetings",
+                    headers("alex"),
+                    """{"startsAt":"2026-04-01T18:00:00Z","hasTime":false}""",
+                ),
+            ).status,
+        )
+
+        // Omitting hasTime keeps the existing date-only flag.
+        val editedDate = api.send(
+            ApiRequest(
+                "PUT",
+                "/clubs/book-club/meetings/${meeting.id}",
+                headers("alex"),
+                """{"startsAt":"2026-04-02T00:00:00Z","bookId":"book-1"}""",
+            ),
+        )
+        assertEquals(200, editedDate.status)
+        val kept = decodeMeetings(editedDate).meetings.single()
+        assertFalse(kept.hasTime)
+        assertEquals("2026-04-02T00:00:00Z", kept.startsAt)
+
+        // Explicit hasTime true makes it a timed meeting.
+        val timed = api.send(
+            ApiRequest(
+                "PUT",
+                "/clubs/book-club/meetings/${meeting.id}",
+                headers("alex"),
+                """{"startsAt":"2026-04-03T18:00:00Z","bookId":"book-1","hasTime":true}""",
+            ),
+        )
+        assertEquals(200, timed.status)
+        assertTrue(decodeMeetings(timed).meetings.single().hasTime)
+
+        // A date-only edit with a non-midnight UTC instant is rejected.
+        assertEquals(
+            400,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/book-club/meetings/${meeting.id}",
+                    headers("alex"),
+                    """{"startsAt":"2026-04-04T18:00:00Z","hasTime":false}""",
+                ),
+            ).status,
+        )
+    }
+
+    @Test
     fun `cancel is terminal and keeps the meeting visible`() {
         val created = decodeMeetings(
             api.send(

@@ -1,0 +1,64 @@
+package com.flo.mediaclub.ui
+
+import com.flo.mediaclub.data.ClubMeeting
+import com.flo.mediaclub.data.ClubSeries
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+internal val MEETING_TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+
+internal val MEETING_DAY_FORMAT: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("EEE, MMM d, yyyy", Locale.getDefault())
+
+/**
+ * Date-only meetings carry no wall-clock time. One-off date-only meetings are
+ * stored at 00:00 UTC and date-only regular occurrences at 00:00 in the series
+ * timezone, so every member sees the same calendar date.
+ */
+internal fun ClubMeeting.displayZone(series: List<ClubSeries>, deviceZone: ZoneId): ZoneId {
+    if (hasTime) return deviceZone
+    return series.firstOrNull { it.id == seriesId }
+        ?.let { runCatching { ZoneId.of(it.timeZone) }.getOrNull() }
+        ?: ZoneOffset.UTC
+}
+
+internal fun ClubMeeting.displayDate(series: List<ClubSeries>, deviceZone: ZoneId): LocalDate =
+    startsAt.atZone(displayZone(series, deviceZone)).toLocalDate()
+
+/**
+ * Builds startsAt for an editor. Timed meetings use the device timezone.
+ * Date-only one-off meetings use 00:00 UTC; date-only regular occurrences use
+ * 00:00 in their series timezone.
+ */
+internal fun meetingStartsAt(
+    date: LocalDate,
+    time: LocalTime?,
+    deviceZone: ZoneId,
+    dateOnlyZone: ZoneId = ZoneOffset.UTC,
+): Instant =
+    if (time == null) {
+        date.atStartOfDay(dateOnlyZone).toInstant()
+    } else {
+        LocalDateTime.of(date, time).atZone(deviceZone).toInstant()
+    }
+
+/** Timezone used for a date-only meeting's calendar date. */
+internal fun ClubMeeting.dateOnlyZone(series: List<ClubSeries>): ZoneId =
+    if (!hasTime && seriesId != null) {
+        series.firstOrNull { it.id == seriesId }
+            ?.let { runCatching { ZoneId.of(it.timeZone) }.getOrNull() }
+            ?: ZoneOffset.UTC
+    } else {
+        ZoneOffset.UTC
+    }
+
+internal fun formatMeetingDate(meeting: ClubMeeting, series: List<ClubSeries>, deviceZone: ZoneId): String {
+    if (meeting.hasTime) return formatMeetingDateTime(meeting.startsAt)
+    return meeting.displayDate(series, deviceZone).format(MEETING_DAY_FORMAT)
+}

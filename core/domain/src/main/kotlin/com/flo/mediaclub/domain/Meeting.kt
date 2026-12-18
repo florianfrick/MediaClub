@@ -1,6 +1,8 @@
 package com.flo.mediaclub.domain
 
 import java.time.Instant
+import java.time.LocalTime
+import java.time.ZoneOffset
 import java.time.format.DateTimeParseException
 
 /**
@@ -39,19 +41,39 @@ data class Meeting(
     val occurrenceSlot: Instant? = null,
     /** The member whose turn it is to pick the media for this occurrence. */
     val pickerId: String? = null,
+    /**
+     * False for a date-only meeting. A date-only one-off meeting stores its
+     * calendar date as 00:00 UTC in [startsAt].
+     */
+    val hasTime: Boolean = true,
 )
 
 /** Rules for one-off meeting schedule, status transitions, and activity reset. */
 object Meetings {
-    /** Parses a required ISO-8601 UTC timestamp; invalid or missing is rejected. */
-    fun parseStartsAt(raw: String?): Instant {
+    /**
+     * Parses a required ISO-8601 UTC timestamp; invalid or missing is rejected.
+     * Date-only meetings ([hasTime] = false) must be midnight UTC so the date
+     * does not shift between timezones.
+     */
+    fun parseStartsAt(
+        raw: String?,
+        hasTime: Boolean = true,
+        seriesOccurrence: Boolean = false,
+    ): Instant {
         val value = raw?.trim().orEmpty()
         require(value.isNotEmpty()) { "startsAt is required" }
-        return try {
+        val instant = try {
             Instant.parse(value)
         } catch (e: DateTimeParseException) {
             throw IllegalArgumentException("startsAt must be an ISO-8601 UTC timestamp")
         }
+        if (!hasTime && !seriesOccurrence) {
+            val utc = instant.atZone(ZoneOffset.UTC)
+            require(utc.toLocalTime() == LocalTime.MIDNIGHT) {
+                "startsAt for a date-only meeting must be midnight UTC"
+            }
+        }
+        return instant
     }
 
     /**
@@ -71,15 +93,17 @@ object Meetings {
         rawStartsAt: String?,
         rawBookId: String?,
         now: Instant,
+        hasTime: Boolean = true,
     ): Meeting {
         require(id.isNotBlank()) { "Meeting id is required" }
         return Meeting(
             id = id,
-            startsAt = parseStartsAt(rawStartsAt),
+            startsAt = parseStartsAt(rawStartsAt, hasTime),
             bookId = normalizeBookId(rawBookId),
             status = MeetingStatus.ACTIVE,
             createdAt = now,
             updatedAt = now,
+            hasTime = hasTime,
         )
     }
 
@@ -93,14 +117,20 @@ object Meetings {
         rawStartsAt: String?,
         rawBookId: String?,
         now: Instant,
+        hasTime: Boolean = meeting.hasTime,
     ): Meeting {
         require(meeting.status != MeetingStatus.CANCELED) {
             "Canceled meetings cannot be edited"
         }
         return meeting.copy(
-            startsAt = parseStartsAt(rawStartsAt),
+            startsAt = parseStartsAt(
+                rawStartsAt,
+                hasTime = hasTime,
+                seriesOccurrence = meeting.seriesId != null,
+            ),
             bookId = normalizeBookId(rawBookId),
             updatedAt = now,
+            hasTime = hasTime,
         )
     }
 

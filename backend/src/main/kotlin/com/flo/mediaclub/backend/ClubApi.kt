@@ -935,6 +935,7 @@ class ClubApi(
                 rawStartsAt = payload.startsAt,
                 rawBookId = payload.bookId,
                 now = now,
+                hasTime = payload.hasTime,
             )
         } catch (e: IllegalArgumentException) {
             return error(400, e.message ?: "Invalid meeting")
@@ -971,7 +972,13 @@ class ClubApi(
                 ?: return error(404, "Meeting not found")
             val template = Recurrence.materialize(occurrence, series, now)
             val updated = try {
-                Meetings.edit(template, payload.startsAt, payload.bookId, now)
+                Meetings.edit(
+                    template,
+                    payload.startsAt,
+                    payload.bookId,
+                    now,
+                    hasTime = payload.hasTime ?: template.hasTime,
+                )
             } catch (e: IllegalArgumentException) {
                 return error(400, e.message ?: "Invalid meeting")
             }
@@ -989,7 +996,13 @@ class ClubApi(
             return error(409, "Canceled meetings cannot be edited")
         }
         val updated = try {
-            Meetings.edit(record.meeting, payload.startsAt, payload.bookId, now)
+            Meetings.edit(
+                record.meeting,
+                payload.startsAt,
+                payload.bookId,
+                now,
+                hasTime = payload.hasTime ?: record.meeting.hasTime,
+            )
         } catch (e: IllegalArgumentException) {
             return error(400, e.message ?: "Invalid meeting")
         }
@@ -1166,6 +1179,7 @@ class ClubApi(
                 rawTimeZone = payload.timeZone,
                 rotation = payload.rotation,
                 now = now,
+                hasTime = payload.hasTime,
             )
         } catch (e: IllegalArgumentException) {
             return error(400, e.message ?: "Invalid series")
@@ -1191,7 +1205,12 @@ class ClubApi(
         } catch (e: SerializationException) {
             return error(400, "Invalid series payload")
         }
-        if (payload.dayOfWeek == null && payload.localTime == null && payload.rotation == null) {
+        if (
+            payload.dayOfWeek == null &&
+            payload.localTime == null &&
+            payload.rotation == null &&
+            payload.hasTime == null
+        ) {
             return error(400, "No series changes provided")
         }
         val record = records.series.firstOrNull { it.series.id == seriesId }
@@ -1231,6 +1250,7 @@ class ClubApi(
             stored,
             now,
             noRsvpsByMeeting(records),
+            newHasTime = payload.hasTime,
         )
         val writes = edit.updatedMeetings.map { updated ->
             val existing = records.meetings.firstOrNull { it.meeting.id == updated.id }
@@ -1950,6 +1970,7 @@ class ClubApi(
                 seriesId = meeting.seriesId,
                 pickerId = if (projected != null) projected.pickerId else meeting.pickerId,
                 virtual = false,
+                hasTime = meeting.hasTime,
             )
         }
         virtualOccurrences.forEach { (series, occurrence) ->
@@ -1964,6 +1985,7 @@ class ClubApi(
                 seriesId = series.id,
                 pickerId = occurrence.pickerId,
                 virtual = true,
+                hasTime = occurrence.hasTime,
             )
         }
         val response = MeetingsResponse(
@@ -1982,6 +2004,7 @@ class ClubApi(
                     rotation = record.series.rotation,
                     createdAt = record.series.createdAt.toString(),
                     updatedAt = record.series.updatedAt.toString(),
+                    hasTime = record.series.hasTime,
                 )
             },
         )

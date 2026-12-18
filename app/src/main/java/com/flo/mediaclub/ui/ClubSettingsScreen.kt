@@ -385,7 +385,7 @@ fun ClubSettingsScreen(
             title = { Text("Delete this club?") },
             text = {
                 Text(
-                    "If every eligible member votes yes, the club library, meetings, series, proposals, and invites are permanently deleted. Members keep their own progress and ratings, and the shared book catalogue stays.",
+                    "If every eligible member votes yes, the club library, meetings, regular meetings, proposals, and invites are permanently deleted. Members keep their own progress and ratings, and the shared book catalogue stays.",
                 )
             },
             confirmButton = {

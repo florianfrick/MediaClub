@@ -701,4 +701,57 @@ class InMemoryClubRepositoryTest {
         assertTrue(repository.books.isEmpty())
         assertEquals(listOf(Questions.DEFAULT_QUESTION_ID), repository.questions.map { it.id })
     }
+
+    @Test
+    fun `date-only meetings and regular meetings keep hasTime in memory`() {
+        val repository = InMemoryClubRepository.seeded(Instant.now())
+        val dateOnly = Instant.parse("2030-04-01T00:00:00Z")
+        repository.createMeeting(dateOnly, "book-1", hasTime = false) { result ->
+            assertTrue(result.isSuccess)
+        }
+        val meeting = repository.meetings.first { it.startsAt == dateOnly }
+        assertFalse(meeting.hasTime)
+
+        // Omitted hasTime on update preserves the date-only flag.
+        repository.updateMeeting(meeting.id, Instant.parse("2030-04-02T00:00:00Z"), "book-1") { result ->
+            assertTrue(result.isSuccess)
+        }
+        val updated = repository.meetings.first { it.id == meeting.id }
+        assertFalse(updated.hasTime)
+        assertEquals("book-1", updated.bookId)
+
+        repository.createSeries(
+            dayOfWeek = DayOfWeek.FRIDAY,
+            localTime = LocalTime.of(19, 30),
+            timeZone = "America/Denver",
+            rotation = emptyList(),
+            hasTime = false,
+        ) { result ->
+            assertTrue(result.isSuccess)
+        }
+        val series = repository.series.single()
+        assertFalse(series.hasTime)
+        assertEquals(LocalTime.MIDNIGHT, series.localTime)
+        val virtual = repository.meetings.first { it.virtual && it.seriesId == series.id }
+        assertFalse(virtual.hasTime)
+
+        repository.setRsvp(virtual.id, Rsvp.YES)
+        val materialized = repository.meetings.first { it.id == virtual.id }
+        assertFalse(materialized.virtual)
+        assertFalse(materialized.hasTime)
+
+        // hasTime-only series update works and updates stored future occurrences.
+        repository.updateSeries(
+            seriesId = series.id,
+            dayOfWeek = null,
+            localTime = LocalTime.of(19, 30),
+            rotation = null,
+            hasTime = true,
+        ) { result ->
+            assertTrue(result.isSuccess)
+        }
+        assertTrue(repository.series.single().hasTime)
+        assertEquals(LocalTime.of(19, 30), repository.series.single().localTime)
+        assertTrue(repository.meetings.first { it.id == virtual.id }.hasTime)
+    }
 }

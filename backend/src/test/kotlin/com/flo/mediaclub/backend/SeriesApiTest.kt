@@ -539,6 +539,114 @@ class SeriesApiTest {
     }
 
     @Test
+    fun `date-only series projects materializes and updates hasTime including hasTime-only edits`() {
+        val created = api.send(
+            ApiRequest(
+                "POST",
+                "/clubs/book-club/series",
+                headers("alex"),
+                """{"dayOfWeek":"FRIDAY","timeZone":"America/Denver","hasTime":false}""",
+            ),
+        )
+        assertEquals(201, created.status)
+        val dateSeries = decodeMeetings(created).series.first { !it.hasTime }
+        assertFalse(dateSeries.hasTime)
+        assertEquals("00:00", dateSeries.localTime)
+        val occ = decodeMeetings(created).meetings
+            .first { it.seriesId == dateSeries.id && it.virtual }
+        assertFalse(occ.hasTime)
+        // Friday Mar 6 2026, 00:00 MST (UTC-7) = 07:00Z.
+        assertEquals("2026-03-06T07:00:00Z", occ.startsAt)
+
+        // Materializing keeps date-only.
+        val rsvp = api.send(
+            ApiRequest(
+                "PUT",
+                "/clubs/book-club/meetings/${occ.id}/rsvp",
+                headers("maya"),
+                """{"response":"YES"}""",
+            ),
+        )
+        assertEquals(200, rsvp.status)
+        val materialized = decodeMeetings(rsvp).meetings.first { it.id == occ.id }
+        assertFalse(materialized.virtual)
+        assertFalse(materialized.hasTime)
+
+        // A timed series switched to date-only via a hasTime-only update reschedules
+        // its stored future occurrence and keeps it date-only.
+        val timedCreate = api.send(
+            ApiRequest(
+                "POST",
+                "/clubs/book-club/series",
+                headers("alex"),
+                """{"dayOfWeek":"FRIDAY","localTime":"19:30","timeZone":"America/Denver","rotation":["alex","maya","sam"]}""",
+            ),
+        )
+        assertEquals(201, timedCreate.status)
+        val seriesId = decodeMeetings(timedCreate).series.first { it.hasTime }.id
+        val timedOcc1 = occurrenceId(seriesId, "20260306")
+        api.send(
+            ApiRequest(
+                "PUT",
+                "/clubs/book-club/meetings/$timedOcc1/rsvp",
+                headers("maya"),
+                """{"response":"YES"}""",
+            ),
+        )
+        val switched = api.send(
+            ApiRequest(
+                "PUT",
+                "/clubs/book-club/series/$seriesId",
+                headers("alex"),
+                """{"hasTime":false}""",
+            ),
+        )
+        assertEquals(200, switched.status)
+        val switchedSeries = decodeMeetings(switched).series.first { it.id == seriesId }
+        assertFalse(switchedSeries.hasTime)
+        assertEquals("00:00", switchedSeries.localTime)
+        val switchedRow = decodeMeetings(switched).meetings.first { it.id == timedOcc1 }
+        assertFalse(switchedRow.virtual)
+        assertFalse(switchedRow.hasTime)
+        assertEquals("2026-03-06T07:00:00Z", switchedRow.startsAt)
+        val virtualAfter = decodeMeetings(switched).meetings
+            .first { it.seriesId == seriesId && it.virtual }
+        assertFalse(virtualAfter.hasTime)
+
+        // Editing a date-only regular occurrence keeps its series-timezone date.
+        val editedOcc = api.send(
+            ApiRequest(
+                "PUT",
+                "/clubs/book-club/meetings/$timedOcc1",
+                headers("maya"),
+                """{"startsAt":"2026-03-06T07:00:00Z","bookId":"book-1","hasTime":false}""",
+            ),
+        )
+        assertEquals(200, editedOcc.status)
+        val editedOccRow = decodeMeetings(editedOcc).meetings.first { it.id == timedOcc1 }
+        assertFalse(editedOccRow.hasTime)
+        assertEquals("book-1", editedOccRow.bookId)
+        assertEquals("2026-03-06T07:00:00Z", editedOccRow.startsAt)
+
+        // Switching back to timed with a time restores timed occurrences.
+        val timedAgain = api.send(
+            ApiRequest(
+                "PUT",
+                "/clubs/book-club/series/$seriesId",
+                headers("alex"),
+                """{"hasTime":true,"localTime":"19:30"}""",
+            ),
+        )
+        assertEquals(200, timedAgain.status)
+        val restoredSeries = decodeMeetings(timedAgain).series.first { it.id == seriesId }
+        assertTrue(restoredSeries.hasTime)
+        assertEquals("19:30", restoredSeries.localTime)
+        val restoredRow = decodeMeetings(timedAgain).meetings.first { it.id == timedOcc1 }
+        assertTrue(restoredRow.hasTime)
+        assertEquals("2026-03-07T02:30:00Z", restoredRow.startsAt)
+    }
+
+    @Test
     fun `listing meetings prunes rows older than the grace period and folds rotation`() {
         val seriesId = createSeries()
         val occ1 = occurrenceId(seriesId, "20260306")

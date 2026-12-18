@@ -121,6 +121,8 @@ data class MeetingDto(
     val pickerId: String? = null,
     /** True for a projected occurrence that has no stored row yet. */
     val virtual: Boolean = false,
+    /** False for a date-only meeting. */
+    val hasTime: Boolean = true,
 )
 
 @Serializable
@@ -132,6 +134,8 @@ data class SeriesDto(
     val rotation: List<String>,
     val createdAt: String,
     val updatedAt: String,
+    /** False for a date-only regular meeting. */
+    val hasTime: Boolean = true,
 )
 
 @Serializable
@@ -147,12 +151,15 @@ data class MeetingsResponse(
 data class CreateMeetingRequest(
     val startsAt: String? = null,
     val bookId: String? = null,
+    val hasTime: Boolean = true,
 )
 
 @Serializable
 data class UpdateMeetingRequest(
     val startsAt: String? = null,
     val bookId: String? = null,
+    /** Omitted/null keeps the meeting's current hasTime. */
+    val hasTime: Boolean? = null,
 )
 
 @Serializable
@@ -161,6 +168,7 @@ data class CreateSeriesRequest(
     val localTime: String? = null,
     val timeZone: String? = null,
     val rotation: List<String>? = null,
+    val hasTime: Boolean = true,
 )
 
 @Serializable
@@ -168,6 +176,7 @@ data class UpdateSeriesRequest(
     val dayOfWeek: String? = null,
     val localTime: String? = null,
     val rotation: List<String>? = null,
+    val hasTime: Boolean? = null,
 )
 
 @Serializable

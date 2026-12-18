@@ -33,6 +33,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -63,7 +64,6 @@ import com.flo.mediaclub.domain.Rsvp
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
-import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.YearMonth
 import java.time.ZoneId
@@ -98,8 +98,8 @@ fun MeetingsScreen(
         )
     }
 
-    val meetingsByDay = remember(repository.meetings, zone) {
-        repository.meetings.groupBy { it.startsAt.atZone(zone).toLocalDate() }
+    val meetingsByDay = remember(repository.meetings, repository.series, zone) {
+        repository.meetings.groupBy { it.displayDate(repository.series, zone) }
     }
     val selectedDayMeetings = meetingsByDay[selectedDate].orEmpty()
         .sortedWith(compareBy({ it.startsAt }, { it.id }))
@@ -149,7 +149,7 @@ fun MeetingsScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "Times are shown in your local timezone.",
+                text = "Timed meetings are shown in your local timezone.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -199,6 +199,7 @@ fun MeetingsScreen(
                 selectedDayMeetings.forEach { meeting ->
                     MeetingCard(
                         meeting = meeting,
+                        series = repository.series,
                         books = repository.books,
                         members = repository.members,
                         currentMemberId = repository.currentMemberId,
@@ -218,7 +219,7 @@ fun MeetingsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "Recurring series",
+                    text = "Regular meetings",
                     style = MaterialTheme.typography.titleSmall,
                 )
                 TextButton(
@@ -227,12 +228,12 @@ fun MeetingsScreen(
                         showSeriesEditor = true
                     },
                 ) {
-                    Text("New series")
+                    Text("New regular meeting")
                 }
             }
             if (repository.series.isEmpty()) {
                 Text(
-                    text = "No recurring series yet.",
+                    text = "No regular meetings yet.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -256,16 +257,17 @@ fun MeetingsScreen(
         val editing = editingMeetingId?.let { id -> repository.meetings.firstOrNull { it.id == id } }
         MeetingEditorDialog(
             existing = editing,
+            series = repository.series,
             books = repository.books,
             onDismiss = {
                 showEditor = false
                 editingMeetingId = null
             },
-            onSave = { startsAt, bookId, onResult ->
+            onSave = { startsAt, bookId, hasTime, onResult ->
                 if (editing == null) {
-                    repository.createMeeting(startsAt, bookId, onResult)
+                    repository.createMeeting(startsAt, bookId, hasTime, onResult)
                 } else {
-                    repository.updateMeeting(editing.id, startsAt, bookId, onResult)
+                    repository.updateMeeting(editing.id, startsAt, bookId, hasTime, onResult)
                 }
             },
         )
@@ -280,20 +282,27 @@ fun MeetingsScreen(
                 showSeriesEditor = false
                 editingSeriesId = null
             },
-            onSave = { dayOfWeek, localTime, rotation, onResult ->
+            onSave = { dayOfWeek, localTime, rotation, hasTime, onResult ->
                 if (editingSeries == null) {
                     repository.createSeries(
                         dayOfWeek = dayOfWeek,
                         localTime = localTime,
                         timeZone = ZoneId.systemDefault().id,
                         rotation = rotation,
+                        hasTime = hasTime,
                         onResult = onResult,
                     )
                 } else {
                     val dayChange = dayOfWeek.takeIf { it != editingSeries.dayOfWeek }
                     val timeChange = localTime.takeIf { it != editingSeries.localTime }
                     val rotationChange = rotation.takeIf { it != editingSeries.rotation }
-                    if (dayChange == null && timeChange == null && rotationChange == null) {
+                    val hasTimeChange = hasTime.takeIf { it != editingSeries.hasTime }
+                    if (
+                        dayChange == null &&
+                        timeChange == null &&
+                        rotationChange == null &&
+                        hasTimeChange == null
+                    ) {
                         onResult(Result.success(Unit))
                     } else {
                         repository.updateSeries(
@@ -301,6 +310,7 @@ fun MeetingsScreen(
                             dayOfWeek = dayChange,
                             localTime = timeChange,
                             rotation = rotationChange,
+                            hasTime = hasTimeChange,
                             onResult = onResult,
                         )
                     }
@@ -312,10 +322,10 @@ fun MeetingsScreen(
     stopSeriesTarget?.let { series ->
         AlertDialog(
             onDismissRequest = { stopSeriesTarget = null },
-            title = { Text("Stop series?") },
+            title = { Text("Stop regular meeting?") },
             text = {
                 Text(
-                    "This stops the recurring series and removes its future occurrences. Past meetings stay.",
+                    "This stops the regular meeting and removes its future occurrences. Past meetings stay.",
                 )
             },
             confirmButton = {
@@ -325,7 +335,7 @@ fun MeetingsScreen(
                         stopSeriesTarget = null
                     },
                 ) {
-                    Text("Stop series", color = MaterialTheme.colorScheme.error)
+                    Text("Stop regular meeting", color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
@@ -524,7 +534,11 @@ private fun SeriesCard(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(
-                text = "Every $dayLabel at ${series.localTime.format(TIME_FORMAT)}",
+                text = if (series.hasTime) {
+                    "Every $dayLabel at ${series.localTime.format(MEETING_TIME_FORMAT)}"
+                } else {
+                    "Every $dayLabel"
+                },
                 style = MaterialTheme.typography.titleMedium,
             )
             Text(
@@ -541,10 +555,10 @@ private fun SeriesCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 TextButton(onClick = onEdit) {
-                    Text("Edit series")
+                    Text("Edit regular meeting")
                 }
                 TextButton(onClick = onStop) {
-                    Text("Stop series", color = MaterialTheme.colorScheme.error)
+                    Text("Stop regular meeting", color = MaterialTheme.colorScheme.error)
                 }
             }
         }
@@ -554,6 +568,7 @@ private fun SeriesCard(
 @Composable
 private fun MeetingCard(
     meeting: ClubMeeting,
+    series: List<ClubSeries>,
     books: List<ClubBook>,
     members: List<Member>,
     currentMemberId: String,
@@ -564,7 +579,7 @@ private fun MeetingCard(
     val statusLabel = when (meeting.status) {
         MeetingStatus.ACTIVE -> "Scheduled"
         MeetingStatus.CANCELED -> "Canceled"
-    } + if (meeting.seriesId != null) " · Recurring" else ""
+    } + if (meeting.seriesId != null) " · Regular" else ""
     val linkedBookTitle = meeting.bookId?.let { id ->
         books.firstOrNull { it.id == id }?.title ?: id
     }
@@ -581,7 +596,7 @@ private fun MeetingCard(
                 verticalAlignment = Alignment.Top,
             ) {
                 Text(
-                    text = formatMeetingDateTime(meeting.startsAt),
+                    text = formatMeetingDate(meeting, series, ZoneId.systemDefault()),
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f),
                 )
@@ -712,9 +727,10 @@ private fun MeetingCard(
 @Composable
 private fun MeetingEditorDialog(
     existing: ClubMeeting?,
+    series: List<ClubSeries>,
     books: List<ClubBook>,
     onDismiss: () -> Unit,
-    onSave: (Instant, String?, (Result<Unit>) -> Unit) -> Unit,
+    onSave: (Instant, String?, Boolean, (Result<Unit>) -> Unit) -> Unit,
 ) {
     val zone = remember { ZoneId.systemDefault() }
     val initialLocal = remember(existing?.id) {
@@ -724,9 +740,15 @@ private fun MeetingEditorDialog(
             .withSecond(0)
             .withNano(0)
     }
-    var dateText by remember(existing?.id) { mutableStateOf(initialLocal.toLocalDate().toString()) }
+    val initialDate = remember(existing?.id) {
+        existing?.displayDate(series, zone) ?: initialLocal.toLocalDate()
+    }
+    var dateText by remember(existing?.id) { mutableStateOf(initialDate.toString()) }
+    var hasTime by remember(existing?.id) { mutableStateOf(existing?.hasTime ?: true) }
     var timeText by remember(existing?.id) {
-        mutableStateOf(initialLocal.toLocalTime().format(TIME_FORMAT))
+        mutableStateOf(
+            if (existing?.hasTime == false) "19:30" else initialLocal.toLocalTime().format(MEETING_TIME_FORMAT),
+        )
     }
     var linkedBookId by remember(existing?.id) { mutableStateOf(existing?.bookId) }
     var saving by remember { mutableStateOf(false) }
@@ -738,7 +760,7 @@ private fun MeetingEditorDialog(
             Text(
                 when {
                     existing == null -> "Schedule meeting"
-                    existing.seriesId != null -> "Edit series occurrence"
+                    existing.seriesId != null -> "Edit regular occurrence"
                     else -> "Edit meeting"
                 },
             )
@@ -768,18 +790,38 @@ private fun MeetingEditorDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                OutlinedTextField(
-                    value = timeText,
-                    onValueChange = {
-                        timeText = it
-                        error = null
-                    },
-                    label = { Text("Time (24h HH:mm)") },
-                    singleLine = true,
-                    enabled = !saving,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                )
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "Include time",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Switch(
+                        checked = hasTime,
+                        onCheckedChange = {
+                            hasTime = it
+                            error = null
+                        },
+                        enabled = !saving,
+                    )
+                }
+                if (hasTime) {
+                    OutlinedTextField(
+                        value = timeText,
+                        onValueChange = {
+                            timeText = it
+                            error = null
+                        },
+                        label = { Text("Time (24h HH:mm)") },
+                        singleLine = true,
+                        enabled = !saving,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 Text(
                     text = "Linked book (optional)",
                     style = MaterialTheme.typography.labelLarge,
@@ -814,16 +856,29 @@ private fun MeetingEditorDialog(
                     if (saving) return@TextButton
                     val startsAt = try {
                         val date = LocalDate.parse(dateText.trim())
-                        val time = LocalTime.parse(timeText.trim(), TIME_FORMAT)
-                        LocalDateTime.of(date, time).atZone(zone).toInstant()
+                        val time = if (hasTime) {
+                            LocalTime.parse(timeText.trim(), MEETING_TIME_FORMAT)
+                        } else {
+                            null
+                        }
+                        meetingStartsAt(
+                            date = date,
+                            time = time,
+                            deviceZone = zone,
+                            dateOnlyZone = existing?.dateOnlyZone(series) ?: java.time.ZoneOffset.UTC,
+                        )
                     } catch (e: DateTimeParseException) {
-                        error = "Use YYYY-MM-DD for date and 24h HH:mm for time."
+                        error = if (hasTime) {
+                            "Use YYYY-MM-DD for date and 24h HH:mm for time."
+                        } else {
+                            "Use YYYY-MM-DD for date."
+                        }
                         null
                     }
                     if (startsAt != null) {
                         saving = true
                         error = null
-                        onSave(startsAt, linkedBookId) { result ->
+                        onSave(startsAt, linkedBookId, hasTime) { result ->
                             saving = false
                             result.onSuccess { onDismiss() }
                                 .onFailure { error = it.message ?: "Could not save the meeting." }
@@ -850,13 +905,18 @@ private fun SeriesEditorDialog(
     existing: ClubSeries?,
     members: List<Member>,
     onDismiss: () -> Unit,
-    onSave: (DayOfWeek, LocalTime, List<String>, (Result<Unit>) -> Unit) -> Unit,
+    onSave: (DayOfWeek, LocalTime, List<String>, Boolean, (Result<Unit>) -> Unit) -> Unit,
 ) {
     var dayOfWeek by remember(existing?.id) {
         mutableStateOf(existing?.dayOfWeek ?: DayOfWeek.FRIDAY)
     }
+    var hasTime by remember(existing?.id) {
+        mutableStateOf(existing?.hasTime ?: true)
+    }
     var timeText by remember(existing?.id) {
-        mutableStateOf(existing?.localTime?.format(TIME_FORMAT) ?: "19:30")
+        mutableStateOf(
+            if (existing?.hasTime == false) "19:30" else existing?.localTime?.format(MEETING_TIME_FORMAT) ?: "19:30",
+        )
     }
     var rotation by remember(existing?.id) {
         mutableStateOf(existing?.rotation ?: emptyList())
@@ -867,7 +927,7 @@ private fun SeriesEditorDialog(
 
     AlertDialog(
         onDismissRequest = { if (!saving) onDismiss() },
-        title = { Text(if (existing == null) "New recurring series" else "Edit series") },
+        title = { Text(if (existing == null) "New regular meeting" else "Edit regular meeting") },
         text = {
             Column(
                 modifier = Modifier
@@ -897,17 +957,37 @@ private fun SeriesEditorDialog(
                         )
                     }
                 }
-                OutlinedTextField(
-                    value = timeText,
-                    onValueChange = {
-                        timeText = it
-                        error = null
-                    },
-                    label = { Text("Local time (24h HH:mm)") },
-                    singleLine = true,
-                    enabled = !saving,
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                )
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "Include time",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Switch(
+                        checked = hasTime,
+                        onCheckedChange = {
+                            hasTime = it
+                            error = null
+                        },
+                        enabled = !saving,
+                    )
+                }
+                if (hasTime) {
+                    OutlinedTextField(
+                        value = timeText,
+                        onValueChange = {
+                            timeText = it
+                            error = null
+                        },
+                        label = { Text("Local time (24h HH:mm)") },
+                        singleLine = true,
+                        enabled = !saving,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 Text(
                     text = if (existing == null) {
                         "Times use your device timezone (${ZoneId.systemDefault().id})."
@@ -998,19 +1078,23 @@ private fun SeriesEditorDialog(
                 enabled = !saving,
                 onClick = {
                     if (saving) return@TextButton
-                    val time = try {
-                        LocalTime.parse(timeText.trim(), TIME_FORMAT)
-                    } catch (e: DateTimeParseException) {
-                        error = "Use 24h HH:mm for the time."
-                        null
+                    val time = if (hasTime) {
+                        try {
+                            LocalTime.parse(timeText.trim(), MEETING_TIME_FORMAT)
+                        } catch (e: DateTimeParseException) {
+                            error = "Use 24h HH:mm for the time."
+                            null
+                        }
+                    } else {
+                        LocalTime.MIDNIGHT
                     }
                     if (time != null) {
                         saving = true
                         error = null
-                        onSave(dayOfWeek, time, rotation) { result ->
+                        onSave(dayOfWeek, time, rotation, hasTime) { result ->
                             saving = false
                             result.onSuccess { onDismiss() }
-                                .onFailure { error = it.message ?: "Could not save the series." }
+                                .onFailure { error = it.message ?: "Could not save the regular meeting." }
                         }
                     }
                 },
@@ -1066,8 +1150,6 @@ private fun monthGridEndExclusive(month: YearMonth): LocalDate {
     val last = month.atEndOfMonth()
     return last.plusDays((DayOfWeek.SUNDAY.value - last.dayOfWeek.value + 1).toLong())
 }
-
-private val TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
 private val MONTH_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault())
 
