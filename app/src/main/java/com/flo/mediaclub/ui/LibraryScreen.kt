@@ -277,6 +277,9 @@ fun LibraryScreen(
             }
             items(visibleBooks, key = { it.id }) { book ->
                 val participation = book.participationOf(repository.currentMemberId)
+                val watched = participation.completed ||
+                    (participation.progress as? Progress.Tracked)
+                        ?.let { it.current >= it.total } == true
                 val card: @Composable () -> Unit = {
                     ItemCard(
                         book = book,
@@ -287,21 +290,22 @@ fun LibraryScreen(
                         onClick = { onBookClick(book.id) },
                         onEditProgress = { progressBookId = book.id },
                         onToggleMovieWatched = { onResult ->
-                            val watched = participation.completed ||
-                                (participation.progress as? Progress.Tracked)
-                                    ?.let { it.current >= it.total } == true
                             repository.setMovieWatched(book.id, !watched, onResult)
                         },
                         onToggleMovieLiked = { liked, onResult ->
-                            repository.completeBook(
-                                book.id,
-                                participation.rating,
-                                emptyMap(),
-                                liked,
-                                onResult,
-                            )
+                            repository.setMovieLiked(book.id, liked, onResult)
                         },
-                        onEditMovieRating = { ratingBookId = book.id },
+                        onEditMovieRating = { onDone ->
+                            if (watched) {
+                                ratingBookId = book.id
+                                onDone(Result.success(Unit))
+                            } else {
+                                repository.setMovieWatched(book.id, true) { result ->
+                                    if (result.isSuccess) ratingBookId = book.id
+                                    onDone(result)
+                                }
+                            }
+                        },
                         rememberedMovieRating = repository.rememberedMovieRating(book.id),
                     )
                 }
@@ -528,7 +532,7 @@ private fun MovieActions(
     rememberedRating: Rating?,
     onToggleWatched: ((Result<Unit>) -> Unit) -> Unit,
     onToggleLiked: (Boolean, (Result<Unit>) -> Unit) -> Unit,
-    onEditRating: () -> Unit,
+    onEditRating: ((Result<Unit>) -> Unit) -> Unit,
 ) {
     val watched = participation.completed ||
         (participation.progress as? Progress.Tracked)?.let { it.current >= it.total } == true
@@ -573,9 +577,10 @@ private fun MovieActions(
                 modifier = Modifier
                     .size(32.dp)
                     .clip(RoundedCornerShape(4.dp))
-                    .clickable(enabled = watched && !saving) {
+                    .clickable(enabled = !saving) {
                         saving = true
-                        onToggleLiked(!participation.liked) { saving = false }
+                        val targetLiked = if (watched) !participation.liked else true
+                        onToggleLiked(targetLiked) { saving = false }
                     },
                 contentAlignment = Alignment.Center,
             ) {
@@ -587,10 +592,10 @@ private fun MovieActions(
                             R.drawable.favorite_border
                         },
                     ),
-                    contentDescription = when {
-                        !watched -> "Like (mark watched first)"
-                        participation.liked -> "Liked"
-                        else -> "Not liked"
+                    contentDescription = if (watched && participation.liked) {
+                        "Liked"
+                    } else {
+                        "Not liked"
                     },
                     tint = if (watched && participation.liked) {
                         MaterialTheme.colorScheme.primary
@@ -611,7 +616,10 @@ private fun MovieActions(
             },
             modifier = Modifier
                 .clip(RoundedCornerShape(8.dp))
-                .clickable(enabled = watched && !saving) { onEditRating() }
+                .clickable(enabled = !saving) {
+                    saving = true
+                    onEditRating { saving = false }
+                }
                 .padding(horizontal = 6.dp, vertical = 2.dp),
         )
     }
@@ -727,7 +735,7 @@ private fun ItemCard(
     onEditProgress: () -> Unit,
     onToggleMovieWatched: ((Result<Unit>) -> Unit) -> Unit,
     onToggleMovieLiked: (Boolean, (Result<Unit>) -> Unit) -> Unit,
-    onEditMovieRating: () -> Unit,
+    onEditMovieRating: ((Result<Unit>) -> Unit) -> Unit,
     rememberedMovieRating: Rating?,
 ) {
     val ownParticipation = book.participationOf(currentMemberId)
@@ -841,13 +849,6 @@ private fun ItemCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-            }
-            if (ownParticipation.hidden) {
-                Text(
-                    text = "Hidden from your Ongoing",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
 
             // The viewer's own progress is already shown at the top of the card,

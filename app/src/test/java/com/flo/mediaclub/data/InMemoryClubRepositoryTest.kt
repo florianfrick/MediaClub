@@ -1021,4 +1021,127 @@ class InMemoryClubRepositoryTest {
         assertEquals(Progress.Tracked(ProgressMethod.WATCHED, 0, 1), cleared.progress)
         assertEquals(Rating.of(9.0), repository.rememberedMovieRating(movie.id))
     }
+
+    @Test
+    fun `liking an unwatched movie watches it and restores the remembered rating`() {
+        val now = Instant.now()
+        val movie = ClubBook(
+            id = "movie-tmdb-550",
+            mediaId = "tmdb:550",
+            title = "Fight Club",
+            authors = emptyList(),
+            totalPages = null,
+            totalChapters = null,
+            activity = ItemActivity(lastActivityAt = now.minus(Duration.ofHours(1))),
+            participation = mapOf(
+                "alex" to Participation(
+                    progress = Progress.Tracked(ProgressMethod.WATCHED, 1, 1),
+                    completed = true,
+                    hasCompletedBefore = true,
+                    rating = Rating.of(8.5),
+                    liked = false,
+                    completionDates = listOf(now.minus(Duration.ofHours(2))),
+                ),
+            ),
+            mediaType = MediaType.MOVIE,
+        )
+        val repository = InMemoryClubRepository(
+            initialMembers = listOf(Member("alex", "Alex")),
+            initialBooks = listOf(movie),
+            currentMemberId = "alex",
+        )
+        repository.setMovieWatched(movie.id, false) { assertTrue(it.isSuccess) }
+        val unwatched = repository.books.single().participationOf("alex")
+        assertEquals(Rating.of(8.5), repository.rememberedMovieRating(movie.id))
+
+        var failure: Throwable? = null
+        repository.setMovieLiked(movie.id, true) { result -> failure = result.exceptionOrNull() }
+        assertNull(failure)
+        val liked = repository.books.single().participationOf("alex")
+        assertTrue(liked.completed)
+        assertTrue(liked.liked)
+        assertEquals(Rating.of(8.5), liked.rating)
+        assertEquals(Progress.Tracked(ProgressMethod.WATCHED, 1, 1), liked.progress)
+        assertNull(repository.rememberedMovieRating(movie.id))
+        assertEquals(unwatched.completionDates.size + 1, liked.completionDates.size)
+    }
+
+    @Test
+    fun `liking a watched movie toggles the like without changing rating or history`() {
+        val now = Instant.now()
+        val completedAt = now.minus(Duration.ofHours(2))
+        val movie = ClubBook(
+            id = "movie-tmdb-550",
+            mediaId = "tmdb:550",
+            title = "Fight Club",
+            authors = emptyList(),
+            totalPages = null,
+            totalChapters = null,
+            activity = ItemActivity(lastActivityAt = now.minus(Duration.ofHours(1))),
+            participation = mapOf(
+                "alex" to Participation(
+                    progress = Progress.Tracked(ProgressMethod.WATCHED, 1, 1),
+                    completed = true,
+                    hasCompletedBefore = true,
+                    rating = Rating.of(7.0),
+                    liked = false,
+                    completionDates = listOf(completedAt),
+                ),
+            ),
+            mediaType = MediaType.MOVIE,
+        )
+        val repository = InMemoryClubRepository(
+            initialMembers = listOf(Member("alex", "Alex")),
+            initialBooks = listOf(movie),
+            currentMemberId = "alex",
+        )
+
+        repository.setMovieLiked(movie.id, true) { assertTrue(it.isSuccess) }
+        val liked = repository.books.single().participationOf("alex")
+        assertTrue(liked.liked)
+        assertEquals(Rating.of(7.0), liked.rating)
+        assertEquals(listOf(completedAt), liked.completionDates)
+
+        repository.setMovieLiked(movie.id, false) { assertTrue(it.isSuccess) }
+        val unliked = repository.books.single().participationOf("alex")
+        assertFalse(unliked.liked)
+        assertEquals(Rating.of(7.0), unliked.rating)
+        assertEquals(listOf(completedAt), unliked.completionDates)
+    }
+
+    @Test
+    fun `liking a full-progress incomplete movie completes it and keeps its rating`() {
+        val now = Instant.now()
+        val movie = ClubBook(
+            id = "movie-tmdb-603",
+            mediaId = "tmdb:603",
+            title = "The Matrix",
+            authors = emptyList(),
+            totalPages = null,
+            totalChapters = null,
+            activity = ItemActivity(lastActivityAt = now.minus(Duration.ofHours(1))),
+            participation = mapOf(
+                "alex" to Participation(
+                    progress = Progress.Tracked(ProgressMethod.WATCHED, 1, 1),
+                    completed = false,
+                    hasCompletedBefore = true,
+                    rating = Rating.of(9.0),
+                    liked = false,
+                ),
+            ),
+            mediaType = MediaType.MOVIE,
+        )
+        val repository = InMemoryClubRepository(
+            initialMembers = listOf(Member("alex", "Alex")),
+            initialBooks = listOf(movie),
+            currentMemberId = "alex",
+        )
+
+        repository.setMovieLiked(movie.id, true) { assertTrue(it.isSuccess) }
+        val liked = repository.books.single().participationOf("alex")
+        assertTrue(liked.completed)
+        assertTrue(liked.liked)
+        assertEquals(Rating.of(9.0), liked.rating)
+        assertEquals(1, liked.completionDates.size)
+    }
 }

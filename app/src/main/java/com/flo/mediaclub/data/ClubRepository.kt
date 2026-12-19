@@ -74,6 +74,16 @@ interface ClubRepository {
     )
 
     /**
+     * Sets the caller's like on a movie. An unwatched movie is watched first
+     * (restoring its remembered rating), because liking auto-triggers the eye.
+     */
+    fun setMovieLiked(
+        bookId: String,
+        liked: Boolean,
+        onResult: (Result<Unit>) -> Unit = {},
+    )
+
+    /**
      * Rating cleared client-side when the caller last unwatched [bookId], for
      * placeholder display until the movie is watched again and it is restored.
      */

@@ -308,6 +308,44 @@ class InMemoryClubRepository(
         onResult(Result.success(Unit))
     }
 
+    override fun setMovieLiked(
+        bookId: String,
+        liked: Boolean,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        val book = books.firstOrNull { it.id == bookId }
+        if (book == null) {
+            onResult(Result.failure(IllegalArgumentException("Book not found")))
+            return
+        }
+        val now = Instant.now()
+        var participation = book.participationOf(currentMemberId)
+        try {
+            if (!participation.completed) {
+                participation = Completion.markComplete(participation, now)
+                rememberedMovieRatings[bookId]?.let { remembered ->
+                    participation = Ratings.set(participation, remembered)
+                }
+                rememberedMovieRatings.remove(bookId)
+            }
+            participation = Likes.set(participation, liked)
+        } catch (e: IllegalArgumentException) {
+            onResult(Result.failure(e))
+            return
+        }
+        books = books.map { item ->
+            if (item.id != bookId) {
+                item
+            } else {
+                item.copy(
+                    participation = item.participation + (currentMemberId to participation),
+                    activity = item.activity.refreshed(now),
+                )
+            }
+        }
+        onResult(Result.success(Unit))
+    }
+
     override fun completeBook(
         bookId: String,
         rating: Rating?,

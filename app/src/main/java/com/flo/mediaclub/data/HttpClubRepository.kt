@@ -392,6 +392,47 @@ class HttpClubRepository(
         }
     }
 
+    override fun setMovieLiked(
+        bookId: String,
+        liked: Boolean,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        scope.launch {
+            try {
+                val current = books.firstOrNull { it.id == bookId }
+                    ?.participationOf(currentMemberId)
+                    ?: throw IllegalArgumentException("Book not found")
+                if (!current.completed) {
+                    applySnapshot(
+                        parseSnapshot(
+                            api.request("POST", "/clubs/$clubId/books/$bookId/complete"),
+                        ),
+                    )
+                }
+                rememberedMovieRatings[bookId]?.let { remembered ->
+                    val body = JSONObject().put("rating", remembered.value).toString()
+                    applySnapshot(
+                        parseSnapshot(
+                            api.request("PUT", "/clubs/$clubId/books/$bookId/rating", body),
+                        ),
+                    )
+                }
+                rememberedMovieRatings.remove(bookId)
+                val body = JSONObject().put("liked", liked).toString()
+                applySnapshot(
+                    parseSnapshot(
+                        api.request("PUT", "/clubs/$clubId/books/$bookId/liked", body),
+                    ),
+                )
+                errorMessage = null
+                onResult(Result.success(Unit))
+            } catch (e: Exception) {
+                errorMessage = e.message ?: "Could not update the movie."
+                onResult(Result.failure(e))
+            }
+        }
+    }
+
     override fun completeBook(
         bookId: String,
         rating: Rating?,
