@@ -3,7 +3,9 @@ package com.flo.mediaclub.data
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.flo.mediaclub.domain.Completion
 import com.flo.mediaclub.domain.ItemActivity
+import com.flo.mediaclub.domain.Likes
 import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.MeetingStatus
 import com.flo.mediaclub.domain.Outcome
@@ -15,6 +17,7 @@ import com.flo.mediaclub.domain.Question
 import com.flo.mediaclub.domain.QuestionScope
 import com.flo.mediaclub.domain.Questions
 import com.flo.mediaclub.domain.Rating
+import com.flo.mediaclub.domain.Ratings
 import com.flo.mediaclub.domain.Rsvp
 import com.flo.mediaclub.domain.SeriesFrequency
 import com.flo.mediaclub.domain.Vote
@@ -307,64 +310,94 @@ class HttpClubRepository(
         onResult: (Result<Unit>) -> Unit,
     ) {
         scope.launch {
+            val book = books.firstOrNull { it.id == bookId }
+            if (book == null) {
+                errorMessage = "Book not found"
+                onResult(Result.failure(IllegalArgumentException("Book not found")))
+                return@launch
+            }
+            val previousBooks = books
+            val previousRemembered = rememberedMovieRatings[bookId]
+            val current = book.participationOf(currentMemberId)
+            val now = Instant.now()
+            var lastSnapshot: String? = null
             try {
-                val current = books.firstOrNull { it.id == bookId }
-                    ?.participationOf(currentMemberId)
                 if (watched) {
-                    if (current?.completed != true) {
-                        applySnapshot(
-                            parseSnapshot(
-                                api.request("POST", "/clubs/$clubId/books/$bookId/complete"),
-                            ),
+                    var optimistic = current
+                    if (!optimistic.completed) {
+                        optimistic = Completion.markComplete(optimistic, now)
+                    }
+                    previousRemembered?.let { remembered ->
+                        optimistic = Ratings.set(optimistic, remembered)
+                    }
+                    setLocalParticipation(bookId, optimistic, now)
+
+                    if (!current.completed) {
+                        lastSnapshot = api.request(
+                            "POST",
+                            "/clubs/$clubId/books/$bookId/complete",
                         )
                     }
-                    rememberedMovieRatings[bookId]?.let { remembered ->
+                    previousRemembered?.let { remembered ->
                         val body = JSONObject().put("rating", remembered.value).toString()
-                        applySnapshot(
-                            parseSnapshot(
-                                api.request("PUT", "/clubs/$clubId/books/$bookId/rating", body),
-                            ),
+                        lastSnapshot = api.request(
+                            "PUT",
+                            "/clubs/$clubId/books/$bookId/rating",
+                            body,
                         )
+                    }
+                    if (lastSnapshot != null) {
+                        applySnapshot(parseSnapshot(lastSnapshot!!))
                     }
                     rememberedMovieRatings.remove(bookId)
                 } else {
-                    val remembered = current?.rating ?: rememberedMovieRatings[bookId]
-                    val needsClear = current?.completed == true ||
-                        current?.rating != null || current?.liked == true
+                    val remembered = current.rating ?: previousRemembered
+                    val needsClear = current.completed ||
+                        current.rating != null ||
+                        current.liked
+                    var optimistic = current
                     if (needsClear) {
-                        if (current?.completed != true) {
+                        if (!optimistic.completed) {
                             // Legacy rows can keep a stored rating/like after a
                             // progress drop. Clear routes need completion first.
-                            applySnapshot(
-                                parseSnapshot(
-                                    api.request(
-                                        "POST",
-                                        "/clubs/$clubId/books/$bookId/complete",
-                                    ),
-                                ),
-                            )
+                            optimistic = Completion.markComplete(optimistic, now)
                         }
                         // Clear member data while the movie is still complete:
                         // the rating and liked routes reject incomplete items.
-                        val clearRating = JSONObject().put("rating", JSONObject.NULL).toString()
-                        applySnapshot(
-                            parseSnapshot(
-                                api.request(
-                                    "PUT",
-                                    "/clubs/$clubId/books/$bookId/rating",
-                                    clearRating,
-                                ),
-                            ),
+                        optimistic = Ratings.clear(optimistic)
+                        optimistic = Likes.set(optimistic, false)
+                    }
+                    optimistic = Completion.editProgress(
+                        optimistic,
+                        Progress.Tracked(ProgressMethod.WATCHED, current = 0, total = 1),
+                    )
+                    if (remembered != null) {
+                        rememberedMovieRatings[bookId] = remembered
+                    } else {
+                        rememberedMovieRatings.remove(bookId)
+                    }
+                    setLocalParticipation(bookId, optimistic, now)
+
+                    if (needsClear) {
+                        if (!current.completed) {
+                            lastSnapshot = api.request(
+                                "POST",
+                                "/clubs/$clubId/books/$bookId/complete",
+                            )
+                        }
+                        val clearRating = JSONObject()
+                            .put("rating", JSONObject.NULL)
+                            .toString()
+                        lastSnapshot = api.request(
+                            "PUT",
+                            "/clubs/$clubId/books/$bookId/rating",
+                            clearRating,
                         )
                         val clearLiked = JSONObject().put("liked", false).toString()
-                        applySnapshot(
-                            parseSnapshot(
-                                api.request(
-                                    "PUT",
-                                    "/clubs/$clubId/books/$bookId/liked",
-                                    clearLiked,
-                                ),
-                            ),
+                        lastSnapshot = api.request(
+                            "PUT",
+                            "/clubs/$clubId/books/$bookId/liked",
+                            clearLiked,
                         )
                     }
                     val body = JSONObject()
@@ -372,20 +405,22 @@ class HttpClubRepository(
                         .put("current", 0)
                         .put("total", 1)
                         .toString()
-                    applySnapshot(
-                        parseSnapshot(
-                            api.request("PUT", "/clubs/$clubId/books/$bookId/progress", body),
-                        ),
+                    lastSnapshot = api.request(
+                        "PUT",
+                        "/clubs/$clubId/books/$bookId/progress",
+                        body,
                     )
-                    if (remembered != null) {
-                        rememberedMovieRatings[bookId] = remembered
-                    } else {
-                        rememberedMovieRatings.remove(bookId)
-                    }
+                    applySnapshot(parseSnapshot(lastSnapshot!!))
                 }
                 errorMessage = null
                 onResult(Result.success(Unit))
             } catch (e: Exception) {
+                restoreLocalMovieState(previousBooks, lastSnapshot)
+                if (previousRemembered != null) {
+                    rememberedMovieRatings[bookId] = previousRemembered
+                } else {
+                    rememberedMovieRatings.remove(bookId)
+                }
                 errorMessage = e.message ?: "Could not update the movie."
                 onResult(Result.failure(e))
             }
@@ -398,39 +433,93 @@ class HttpClubRepository(
         onResult: (Result<Unit>) -> Unit,
     ) {
         scope.launch {
+            val book = books.firstOrNull { it.id == bookId }
+            if (book == null) {
+                errorMessage = "Book not found"
+                onResult(Result.failure(IllegalArgumentException("Book not found")))
+                return@launch
+            }
+            val previousBooks = books
+            val previousRemembered = rememberedMovieRatings[bookId]
+            val current = book.participationOf(currentMemberId)
+            val now = Instant.now()
+            var lastSnapshot: String? = null
             try {
-                val current = books.firstOrNull { it.id == bookId }
-                    ?.participationOf(currentMemberId)
-                    ?: throw IllegalArgumentException("Book not found")
+                var optimistic = current
+                if (!optimistic.completed) {
+                    optimistic = Completion.markComplete(optimistic, now)
+                }
+                previousRemembered?.let { remembered ->
+                    optimistic = Ratings.set(optimistic, remembered)
+                }
+                optimistic = Likes.set(optimistic, liked)
+                setLocalParticipation(bookId, optimistic, now)
+
                 if (!current.completed) {
-                    applySnapshot(
-                        parseSnapshot(
-                            api.request("POST", "/clubs/$clubId/books/$bookId/complete"),
-                        ),
+                    lastSnapshot = api.request(
+                        "POST",
+                        "/clubs/$clubId/books/$bookId/complete",
                     )
                 }
-                rememberedMovieRatings[bookId]?.let { remembered ->
+                previousRemembered?.let { remembered ->
                     val body = JSONObject().put("rating", remembered.value).toString()
-                    applySnapshot(
-                        parseSnapshot(
-                            api.request("PUT", "/clubs/$clubId/books/$bookId/rating", body),
-                        ),
+                    lastSnapshot = api.request(
+                        "PUT",
+                        "/clubs/$clubId/books/$bookId/rating",
+                        body,
                     )
                 }
-                rememberedMovieRatings.remove(bookId)
                 val body = JSONObject().put("liked", liked).toString()
-                applySnapshot(
-                    parseSnapshot(
-                        api.request("PUT", "/clubs/$clubId/books/$bookId/liked", body),
-                    ),
+                lastSnapshot = api.request(
+                    "PUT",
+                    "/clubs/$clubId/books/$bookId/liked",
+                    body,
                 )
+                applySnapshot(parseSnapshot(lastSnapshot!!))
+                rememberedMovieRatings.remove(bookId)
                 errorMessage = null
                 onResult(Result.success(Unit))
             } catch (e: Exception) {
+                restoreLocalMovieState(previousBooks, lastSnapshot)
+                if (previousRemembered != null) {
+                    rememberedMovieRatings[bookId] = previousRemembered
+                } else {
+                    rememberedMovieRatings.remove(bookId)
+                }
                 errorMessage = e.message ?: "Could not update the movie."
                 onResult(Result.failure(e))
             }
         }
+    }
+
+    private fun setLocalParticipation(
+        bookId: String,
+        updated: Participation,
+        now: Instant,
+    ) {
+        val memberId = currentMemberId
+        books = books.map { item ->
+            if (item.id != bookId) {
+                item
+            } else {
+                item.copy(
+                    participation = item.participation + (memberId to updated),
+                    activity = item.activity.refreshed(now),
+                )
+            }
+        }
+    }
+
+    private fun restoreLocalMovieState(previousBooks: List<ClubBook>, lastSnapshot: String?) {
+        if (lastSnapshot != null) {
+            try {
+                applySnapshot(parseSnapshot(lastSnapshot))
+                return
+            } catch (_: Exception) {
+                // Fall back to the pre-mutation list below.
+            }
+        }
+        books = previousBooks
     }
 
     override fun completeBook(

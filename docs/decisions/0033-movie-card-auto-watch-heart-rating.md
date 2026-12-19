@@ -33,6 +33,14 @@ placeholder rating, and unwatch clearing rules from `0032` remain.
 - **Club Archive label.** Movie/book cards no longer show the
   "Hidden from your Ongoing" line in the Club Archive. The hidden state itself
   and its other detail/FAB controls are unchanged.
+- **Instant card update.** A multi-route movie action updates the member's
+  participation in the local repository once, before the first request, so the
+  eye, heart, rating, and missing-answer dot change in the same frame. The
+  requests still run in order (completion, then rating, then heart/progress)
+  and the final server snapshot replaces the local view when they finish. If a
+  request fails, the card rolls back to the previous state and the repository
+  error is shown. This is optimistic display of a server-confirmed action, not
+  an offline mutation.
 - **Client only.** No server route, payload, or storage change; `docs/API.md`
   is unchanged.
 
@@ -40,5 +48,5 @@ placeholder rating, and unwatch clearing rules from `0032` remain.
 
 - Blocking heart or rating taps while unwatched.
 - Restoring the heart when watching; only the remembered rating is restored.
-- Optimistic or offline mutations; each action waits for the existing API
-  response and shows repository errors.
+- Letting the card show each route's response one after another, which made the
+  eye, rating, and heart visibly update in separate frames.
