@@ -657,6 +657,134 @@ class ClubApiTest {
     }
 
     @Test
+    fun `liking a completed item is binary member-owned and refreshes activity`() {
+        clock.now = start.plus(Duration.ofDays(20))
+        val before = decodeLibrary(api.send(getLibrary("alex"))).books.first { it.id == "book-2" }
+        assertFalse(before.participation.getValue("alex").liked)
+        assertFalse(before.participation.getValue("maya").liked)
+
+        val liked = api.send(
+            ApiRequest(
+                "PUT",
+                "/clubs/book-club/books/book-2/liked",
+                headers("alex"),
+                """{"liked":true}""",
+            ),
+        )
+        assertEquals(200, liked.status)
+        val book = decodeLibrary(liked).books.first { it.id == "book-2" }
+        assertEquals(clock.now.toString(), book.activity.lastActivityAt)
+        assertEquals(7, book.activity.windowDays)
+        assertTrue(book.participation.getValue("alex").liked)
+        assertFalse(book.participation.getValue("maya").liked)
+        assertNull(book.participation.getValue("alex").rating)
+        assertEquals(
+            clock.now,
+            store.loadClub("book-club")!!.members.first { it.id == "alex" }.membership.lastWriteAt,
+        )
+        val stored = store.loadClub("book-club")!!.participations.first {
+            it.bookId == "book-2" && it.memberId == "alex"
+        }
+        assertTrue(stored.participation.liked)
+
+        val mayaView = decodeLibrary(api.send(getLibrary("maya"))).books.first { it.id == "book-2" }
+        assertTrue(mayaView.participation.getValue("alex").liked)
+
+        val neutralAt = clock.now.plus(Duration.ofDays(1))
+        clock.now = neutralAt
+        val neutral = api.send(
+            ApiRequest(
+                "PUT",
+                "/clubs/book-club/books/book-2/liked",
+                headers("alex"),
+                """{"liked":false}""",
+            ),
+        )
+        assertEquals(200, neutral.status)
+        val neutralBook = decodeLibrary(neutral).books.first { it.id == "book-2" }
+        assertFalse(neutralBook.participation.getValue("alex").liked)
+        assertEquals(neutralAt.toString(), neutralBook.activity.lastActivityAt)
+        assertEquals(7, neutralBook.activity.windowDays)
+
+        val likedAgain = api.send(
+            ApiRequest(
+                "PUT",
+                "/clubs/book-club/books/book-2/liked",
+                headers("alex"),
+                """{"liked":true}""",
+            ),
+        )
+        assertEquals(200, likedAgain.status)
+
+        listOf(
+            null,
+            "",
+            "not json",
+            """{}""",
+            """{"liked":null}""",
+            """{"liked":1}""",
+            """{"liked":"true"}""",
+            """{"liked":true,"memberId":"maya"}""",
+        ).forEach { body ->
+            val response = api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/book-club/books/book-2/liked",
+                    headers("alex"),
+                    body,
+                ),
+            )
+            assertEquals("body=$body", 400, response.status)
+        }
+
+        val cleared = api.send(
+            ApiRequest(
+                "PUT",
+                "/clubs/book-club/books/book-2/progress",
+                headers("alex"),
+                """{"progress":null}""",
+            ),
+        )
+        assertEquals(200, cleared.status)
+        val afterClear = decodeLibrary(cleared).books.first { it.id == "book-2" }
+        assertFalse(afterClear.participation.getValue("alex").completed)
+        assertTrue(afterClear.participation.getValue("alex").liked)
+
+        val unfinished = api.send(
+            ApiRequest(
+                "PUT",
+                "/clubs/book-club/books/book-1/liked",
+                headers("alex"),
+                """{"liked":true}""",
+            ),
+        )
+        assertEquals(409, unfinished.status)
+
+        assertEquals(
+            404,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/book-club/books/nope/liked",
+                    headers("alex"),
+                    """{"liked":true}""",
+                ),
+            ).status,
+        )
+        assertEquals(
+            403,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/book-club/books/book-2/liked",
+                    headers("zoe"),
+                    """{"liked":true}""",
+                ),
+            ).status,
+        )
+    }
+
+    @Test
     fun `hide is private and does not refresh the activity window`() {
         clock.now = start.plus(Duration.ofDays(20))
         val hidden = api.send(

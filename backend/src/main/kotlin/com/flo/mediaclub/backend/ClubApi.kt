@@ -8,6 +8,7 @@ import com.flo.mediaclub.domain.Invites
 import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.ItemShare
 import com.flo.mediaclub.domain.ItemVisibility
+import com.flo.mediaclub.domain.Likes
 import com.flo.mediaclub.domain.MediaCache
 import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.MediaTypes
@@ -135,6 +136,9 @@ class ClubApi(
             }
             is Route.UpdateRating -> withClub(route.clubId, userId) { records ->
                 updateRating(request, records, route.bookId, userId)
+            }
+            is Route.SetLiked -> withClub(route.clubId, userId) { records ->
+                setLiked(request, records, route.bookId, userId)
             }
             is Route.SetAnswer -> withActiveMember(route.clubId, userId) { records ->
                 setAnswer(request, records, route.bookId, route.questionId, userId)
@@ -834,6 +838,47 @@ class ClubApi(
         if (!current.completed) return error(409, "Only completed books can be rated")
 
         val updated = if (rating == null) Ratings.clear(current) else Ratings.set(current, rating)
+        val now = Instant.now(clock)
+        return writeParticipation(
+            clubId = records.club.id,
+            bookId = bookId,
+            memberId = userId,
+            expectedVersion = existing?.version ?: 0,
+            participation = updated,
+            activity = book.activity.refreshed(now),
+            newCompletionDate = null,
+            userId = userId,
+            recordWriteAt = now,
+        )
+    }
+
+    private fun setLiked(
+        request: ApiRequest,
+        records: ClubRecords,
+        bookId: String,
+        userId: String,
+    ): ApiResponse {
+        val body = request.body?.takeIf { it.isNotBlank() } ?: return error(400, "Request body is required")
+        val element = try {
+            val obj = json.parseToJsonElement(body).jsonObject
+            if (obj.keys != setOf("liked")) return error(400, "Invalid liked payload")
+            obj.getValue("liked")
+        } catch (e: Exception) {
+            return error(400, "Invalid liked payload")
+        }
+        val liked = when {
+            element is JsonPrimitive && !element.isString &&
+                (element.content == "true" || element.content == "false") ->
+                element.content == "true"
+            else -> return error(400, "Liked must be true or false")
+        }
+
+        val book = records.books.firstOrNull { it.id == bookId } ?: return error(404, "Book not found")
+        val existing = records.participationRecord(bookId, userId)
+        val current = existing?.participation ?: Participation()
+        if (!current.completed) return error(409, "Only completed items can be liked")
+
+        val updated = Likes.set(current, liked)
         val now = Instant.now(clock)
         return writeParticipation(
             clubId = records.club.id,
@@ -2288,6 +2333,7 @@ class ClubApi(
         completed = completed,
         hasCompletedBefore = hasCompletedBefore,
         rating = rating?.value,
+        liked = liked,
         answers = answers,
         completionDates = completionDates.sorted().map { it.toString() },
         hidden = hidden,
@@ -2315,6 +2361,7 @@ class ClubApi(
         data class UpdateProgress(val clubId: String, val bookId: String) : Route
         data class Complete(val clubId: String, val bookId: String) : Route
         data class UpdateRating(val clubId: String, val bookId: String) : Route
+        data class SetLiked(val clubId: String, val bookId: String) : Route
         data class SetAnswer(
             val clubId: String,
             val bookId: String,
@@ -2366,6 +2413,8 @@ class ClubApi(
                     segments[4] == "complete" -> Complete(segments[1], segments[3])
                 method == "PUT" && segments.size == 5 && segments[0] == "clubs" && segments[2] == "books" &&
                     segments[4] == "rating" -> UpdateRating(segments[1], segments[3])
+                method == "PUT" && segments.size == 5 && segments[0] == "clubs" && segments[2] == "books" &&
+                    segments[4] == "liked" -> SetLiked(segments[1], segments[3])
                 method == "PUT" && segments.size == 6 && segments[0] == "clubs" && segments[2] == "books" &&
                     segments[4] == "answers" -> SetAnswer(segments[1], segments[3], segments[5])
                 method == "POST" && segments.size == 3 && segments[0] == "clubs" && segments[2] == "questions" ->

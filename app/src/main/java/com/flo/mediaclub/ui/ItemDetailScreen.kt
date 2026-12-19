@@ -81,10 +81,6 @@ fun ItemDetailScreen(
         DetailUnavailable(repository = repository, onBack = onBack)
         return
     }
-    if (book.mediaType != MediaType.BOOK) {
-        MediaDetailScreen(repository = repository, book = book, onBack = onBack)
-        return
-    }
     var selectedMemberId by rememberSaveable(bookId) {
         mutableStateOf(repository.currentMemberId)
     }
@@ -150,14 +146,23 @@ fun ItemDetailScreen(
                     )
                 },
                 onMarkComplete = onMarkComplete,
-                onToggleHidden = {
-                    repository.setHidden(book.id, !currentParticipation.hidden)
+                onToggleHidden = if (book.mediaType == MediaType.BOOK) {
+                    { repository.setHidden(book.id, !currentParticipation.hidden) }
+                } else {
+                    null
                 },
                 hidden = currentParticipation.hidden,
-                onToggleSkipped = {
-                    repository.setSkipped(book.id, !currentParticipation.skipped)
+                onToggleSkipped = if (book.mediaType == MediaType.BOOK) {
+                    { repository.setSkipped(book.id, !currentParticipation.skipped) }
+                } else {
+                    null
                 },
                 skipped = currentParticipation.skipped,
+                progressIconRes = if (book.mediaType == MediaType.BOOK) {
+                    R.drawable.book
+                } else {
+                    R.drawable.movie
+                },
             )
         },
     ) { innerPadding ->
@@ -201,20 +206,29 @@ fun ItemDetailScreen(
                             )
                         }
                     }
-                    Text(
-                        text = book.authorsLabel(),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    if (book.mediaType == MediaType.BOOK) {
+                        Text(
+                            text = book.authorsLabel(),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        val details = listOfNotNull(
-                            book.releaseYear?.toString(),
-                            book.totalsLabel().takeIf { it.isNotEmpty() },
-                        ).joinToString(" · ")
+                        val details = if (book.mediaType == MediaType.BOOK) {
+                            listOfNotNull(
+                                book.releaseYear?.toString(),
+                                book.totalsLabel().takeIf { it.isNotEmpty() },
+                            ).joinToString(" · ")
+                        } else {
+                            listOfNotNull(
+                                mediaTypeLabel(book.mediaType),
+                                book.releaseYear?.toString(),
+                            ).joinToString(" · ")
+                        }
                         if (details.isNotEmpty()) {
                             Text(
                                 text = details,
@@ -230,6 +244,19 @@ fun ItemDetailScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                }
+            }
+
+            if (book.mediaType != MediaType.BOOK) {
+                book.overview?.takeIf { it.isNotBlank() }?.let { overview ->
+                    Text(
+                        text = "Overview",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Text(
+                        text = overview,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
                 }
             }
 
@@ -290,14 +317,23 @@ fun ItemDetailScreen(
                 questions = applicableQuestions,
                 onRate = { showRatingDialog = true },
                 onClearRating = { repository.setRating(book.id, null) },
+                onToggleLike = {
+                    repository.setLiked(
+                        book.id,
+                        !book.participationOf(repository.currentMemberId).liked,
+                    )
+                },
                 onEditAnswers = { showAnswersDialog = true },
                 onClearProgress = { repository.updateProgress(book.id, Progress.Untracked) },
             )
+            if (book.mediaType != MediaType.BOOK) {
+                TmdbAttribution()
+            }
         }
     }
 
     if (showProgressDialog) {
-        ProgressDialog(
+        ItemProgressDialog(
             book = book,
             participation = book.participationOf(repository.currentMemberId),
             onDismiss = { showProgressDialog = false },
@@ -323,10 +359,11 @@ fun ItemDetailScreen(
         CompleteBookDialog(
             questions = applicableQuestions,
             existingRating = currentParticipation.rating,
+            existingLiked = currentParticipation.liked,
             existingAnswers = currentParticipation.answers,
             onDismiss = { showCompleteDialog = false },
-            onSave = { rating, answers, onResult ->
-                repository.completeBook(book.id, rating, answers) { result ->
+            onSave = { rating, liked, answers, onResult ->
+                repository.completeBook(book.id, rating, answers, liked) { result ->
                     if (result.isSuccess) showCompleteDialog = false
                     onResult(result)
                 }
@@ -348,228 +385,6 @@ fun ItemDetailScreen(
         )
     }
 
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun MediaDetailScreen(
-    repository: ClubRepository,
-    book: ClubBook,
-    onBack: () -> Unit,
-) {
-    var selectedMemberId by rememberSaveable(book.id) {
-        mutableStateOf(repository.currentMemberId)
-    }
-    var showProgressDialog by remember { mutableStateOf(false) }
-    val currentParticipation = book.participationOf(repository.currentMemberId)
-    val orderedMembers = remember(repository.members, repository.currentMemberId) {
-        val current = repository.members.filter { it.id == repository.currentMemberId }
-        current + repository.members.filter { it.id != repository.currentMemberId }
-    }
-    val selectedMember = repository.members.firstOrNull { it.id == selectedMemberId }
-        ?: repository.members.firstOrNull()
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = book.title,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = ImageVector.vectorResource(R.drawable.arrow_back),
-                            contentDescription = "Back",
-                        )
-                    }
-                },
-            )
-        },
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.Top,
-            ) {
-                BookCover(
-                    coverUrl = book.coverUrl,
-                    title = book.title,
-                    width = 88.dp,
-                    height = 132.dp,
-                )
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = book.title,
-                        style = MaterialTheme.typography.headlineSmall,
-                    )
-                    val meta = listOfNotNull(
-                        mediaTypeLabel(book.mediaType),
-                        book.releaseYear?.toString(),
-                    ).joinToString(" · ")
-                    if (meta.isNotEmpty()) {
-                        Text(
-                            text = meta,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-            book.overview?.takeIf { it.isNotBlank() }?.let { overview ->
-                Text(
-                    text = "Overview",
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                Text(
-                    text = overview,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
-            HorizontalDivider()
-
-            Text(
-                text = "Members",
-                style = MaterialTheme.typography.titleMedium,
-            )
-            orderedMembers.forEach { member ->
-                MemberRow(
-                    member = member,
-                    participation = book.participationOf(member.id),
-                    needsAnswer = false,
-                    selected = member.id == selectedMemberId,
-                    onClick = { selectedMemberId = member.id },
-                )
-            }
-
-            repository.errorMessage?.let { message ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = message,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(onClick = { repository.refresh() }) {
-                        Text("Retry")
-                    }
-                }
-            }
-
-            if (selectedMember != null) {
-                MediaMemberDetails(
-                    member = selectedMember,
-                    isCurrentMember = selectedMember.id == repository.currentMemberId,
-                    participation = book.participationOf(selectedMember.id),
-                    onEditProgress = { showProgressDialog = true },
-                    onClearProgress = { repository.updateProgress(book.id, Progress.Untracked) },
-                )
-            }
-            TmdbAttribution()
-        }
-    }
-
-    if (showProgressDialog) {
-        ItemProgressDialog(
-            book = book,
-            participation = currentParticipation,
-            onDismiss = { showProgressDialog = false },
-            onSave = { progress ->
-                repository.updateProgress(book.id, progress)
-                showProgressDialog = false
-            },
-        )
-    }
-}
-
-@Composable
-private fun MediaMemberDetails(
-    member: Member,
-    isCurrentMember: Boolean,
-    participation: Participation,
-    onEditProgress: () -> Unit,
-    onClearProgress: () -> Unit,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            text = member.name,
-            style = MaterialTheme.typography.titleMedium,
-        )
-        when (val progress = participation.progress) {
-            Progress.Untracked -> {
-                Text(
-                    text = "No progress tracked",
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-                Text(
-                    text = "Method: none",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            is Progress.Tracked -> {
-                Text(
-                    text = progress.rawLabel().orEmpty(),
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-                Text(
-                    text = "Method: ${methodLabel(progress.method)}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-        if (participation.completed) {
-            val lastCompletion = participation.completionDates.lastOrNull()
-            Text(
-                text = if (lastCompletion != null) {
-                    "Completed ${formatDate(lastCompletion)}"
-                } else {
-                    "Completed"
-                },
-                style = MaterialTheme.typography.bodyLarge,
-            )
-        }
-        if (isCurrentMember) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedButton(onClick = onEditProgress) {
-                    Text(
-                        if (participation.progress is Progress.Tracked) {
-                            "Update progress"
-                        } else {
-                            "Start progress"
-                        },
-                    )
-                }
-                if (participation.progress is Progress.Tracked || participation.completed) {
-                    TextButton(onClick = onClearProgress) {
-                        Text("Clear progress")
-                    }
-                }
-            }
-        }
-    }
 }
 
 @Composable
@@ -831,6 +646,7 @@ private fun MemberRow(
         else -> listOfNotNull(
             participation.displayPercent?.let { "$it%" },
             participation.rating?.let { "★ ${formatRating(it)}" },
+            if (participation.liked) "♥" else null,
         ).joinToString(" · ")
     }
     val shape = RoundedCornerShape(12.dp)
@@ -902,6 +718,7 @@ private fun SelectedMemberDetails(
     questions: List<Question>,
     onRate: () -> Unit,
     onClearRating: () -> Unit,
+    onToggleLike: () -> Unit,
     onEditAnswers: () -> Unit,
     onClearProgress: () -> Unit,
 ) {
@@ -944,7 +761,7 @@ private fun SelectedMemberDetails(
                 }
                 is Progress.Tracked -> {
                     Text(
-                        text = "${progress.current} / ${progress.total} ${unitLabel(progress.method)}",
+                        text = progress.rawLabel() ?: "${progress.current} / ${progress.total}",
                         style = MaterialTheme.typography.bodyLarge,
                     )
                     Text(
@@ -973,6 +790,23 @@ private fun SelectedMemberDetails(
                 text = "Rating: ${formatRating(rating)} / 10",
                 style = MaterialTheme.typography.bodyLarge,
             )
+        }
+        if (participation.liked) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = ImageVector.vectorResource(R.drawable.favorite),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = "Liked",
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+            }
         }
 
         if (participation.completed || participation.answers.isNotEmpty()) {
@@ -1016,6 +850,21 @@ private fun SelectedMemberDetails(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    OutlinedButton(onClick = onToggleLike) {
+                        Icon(
+                            imageVector = ImageVector.vectorResource(
+                                if (participation.liked) R.drawable.favorite else R.drawable.favorite_border,
+                            ),
+                            contentDescription = null,
+                            tint = if (participation.liked) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(if (participation.liked) "Liked" else "Like")
+                    }
                     OutlinedButton(onClick = onRate) {
                         Text(if (participation.rating == null) "Rate" else "Change rating")
                     }
@@ -1158,7 +1007,7 @@ private fun RatingDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Rate this book") },
+        title = { Text("Rate this item") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
@@ -1212,11 +1061,13 @@ private fun RatingDialog(
 private fun CompleteBookDialog(
     questions: List<Question>,
     existingRating: Rating?,
+    existingLiked: Boolean,
     existingAnswers: Map<String, String>,
     onDismiss: () -> Unit,
-    onSave: (Rating?, Map<String, String?>, (Result<Unit>) -> Unit) -> Unit,
+    onSave: (Rating?, Boolean, Map<String, String?>, (Result<Unit>) -> Unit) -> Unit,
 ) {
     var ratingText by remember { mutableStateOf(existingRating?.let(::formatRating).orEmpty()) }
+    var liked by remember { mutableStateOf(existingLiked) }
     var answerTexts by remember {
         mutableStateOf(
             questions.associate { question ->
@@ -1238,7 +1089,7 @@ private fun CompleteBookDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = "Rate from 0.0 to 10.0, with one decimal place. Answers are optional and can be changed later.",
+                    text = "Rate from 0.0 to 10.0, with one decimal place. Like and answers are optional and can be changed later.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1254,6 +1105,24 @@ private fun CompleteBookDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth(),
                 )
+                OutlinedButton(
+                    onClick = { liked = !liked },
+                    enabled = !saving,
+                ) {
+                    Icon(
+                        imageVector = ImageVector.vectorResource(
+                            if (liked) R.drawable.favorite else R.drawable.favorite_border,
+                        ),
+                        contentDescription = null,
+                        tint = if (liked) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(if (liked) "Liked" else "Like")
+                }
                 if (questions.isNotEmpty()) {
                     Text(
                         text = "Questions",
@@ -1315,10 +1184,10 @@ private fun CompleteBookDialog(
                     }
                     saving = true
                     error = null
-                    onSave(rating, changed) { result ->
+                    onSave(rating, liked, changed) { result ->
                         saving = false
                         result.onFailure { failure ->
-                            error = failure.message ?: "Could not mark the book complete."
+                            error = failure.message ?: "Could not mark the item complete."
                         }
                     }
                 },

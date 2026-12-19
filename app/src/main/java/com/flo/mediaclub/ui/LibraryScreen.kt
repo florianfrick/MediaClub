@@ -255,7 +255,7 @@ fun LibraryScreen(
                 }
             }
             items(visibleBooks, key = { it.id }) { book ->
-                BookCard(
+                ItemCard(
                     book = book,
                     members = repository.members,
                     currentMemberId = repository.currentMemberId,
@@ -502,7 +502,7 @@ private fun InviteDialog(
 }
 
 @Composable
-private fun BookCard(
+private fun ItemCard(
     book: ClubBook,
     members: List<Member>,
     currentMemberId: String,
@@ -511,17 +511,7 @@ private fun BookCard(
     onEditProgress: () -> Unit,
     onToggleMovieProgress: () -> Unit,
 ) {
-    if (book.mediaType != MediaType.BOOK) {
-        MediaCard(
-            book = book,
-            members = members,
-            currentMemberId = currentMemberId,
-            onClick = onClick,
-            onEditProgress = onEditProgress,
-            onToggleMovieProgress = onToggleMovieProgress,
-        )
-        return
-    }
+    val ownParticipation = book.participationOf(currentMemberId)
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -539,21 +529,45 @@ private fun BookCard(
                 BookCover(
                     coverUrl = book.coverUrl,
                     title = book.title,
-                    width = 48.dp,
-                    height = 72.dp,
+                    width = if (book.mediaType == MediaType.BOOK) 48.dp else 56.dp,
+                    height = if (book.mediaType == MediaType.BOOK) 72.dp else 84.dp,
                 )
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
                     Text(
                         text = book.title,
                         style = MaterialTheme.typography.titleMedium,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Text(
-                        text = book.authorsLabel(),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    if (book.mediaType == MediaType.BOOK) {
+                        Text(
+                            text = book.authorsLabel(),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        val meta = listOfNotNull(
+                            mediaTypeLabel(book.mediaType),
+                            book.releaseYear?.toString(),
+                        ).joinToString(" · ")
+                        Text(
+                            text = meta,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        book.overview?.takeIf { it.isNotBlank() }?.let { overview ->
+                            Text(
+                                text = overview,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
                 Column(
                     horizontalAlignment = Alignment.End,
@@ -564,22 +578,32 @@ private fun BookCard(
                     }
                     OwnProgressText(
                         book = book,
-                        participation = book.participationOf(currentMemberId),
+                        participation = ownParticipation,
                         onClick = onEditProgress,
                         onToggleMovieProgress = onToggleMovieProgress,
                     )
+                    if (ownParticipation.liked) {
+                        Icon(
+                            imageVector = ImageVector.vectorResource(R.drawable.favorite),
+                            contentDescription = "Liked",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
             }
 
-            val totals = book.totalsLabel()
-            if (totals.isNotEmpty()) {
-                Text(
-                    text = totals,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            if (book.mediaType == MediaType.BOOK) {
+                val totals = book.totalsLabel()
+                if (totals.isNotEmpty()) {
+                    Text(
+                        text = totals,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
-            if (book.participationOf(currentMemberId).hidden) {
+            if (ownParticipation.hidden) {
                 Text(
                     text = "Hidden from your Ongoing",
                     style = MaterialTheme.typography.labelSmall,
@@ -588,14 +612,15 @@ private fun BookCard(
             }
 
             // The viewer's own progress is already shown at the top of the card,
-            // and members with nothing to show (no progress, rating, or skip) are
-            // omitted to keep the card compact.
+            // and members with nothing to show (no progress, rating, like, or
+            // skip) are omitted to keep the card compact.
             val shownMembers = members.filter { member ->
                 if (member.id == currentMemberId) return@filter false
                 val participation = book.participationOf(member.id)
                 OngoingView.showsIntendingToSkip(participation) ||
                     participation.displayPercent != null ||
-                    participation.rating != null
+                    participation.rating != null ||
+                    participation.liked
             }
             if (shownMembers.isNotEmpty()) {
                 HorizontalDivider()
@@ -606,106 +631,9 @@ private fun BookCard(
                         else -> listOfNotNull(
                             participation.displayPercent?.let { "$it%" },
                             participation.rating?.let { "★ ${formatRating(it)}" },
+                            if (participation.liked) "♥" else null,
                         ).joinToString(" · ")
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = member.name,
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                        if (trailing.isNotEmpty()) {
-                            Text(
-                                text = trailing,
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MediaCard(
-    book: ClubBook,
-    members: List<Member>,
-    currentMemberId: String,
-    onClick: () -> Unit,
-    onEditProgress: () -> Unit,
-    onToggleMovieProgress: () -> Unit,
-) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.Top,
-            ) {
-                BookCover(
-                    coverUrl = book.coverUrl,
-                    title = book.title,
-                    width = 56.dp,
-                    height = 84.dp,
-                )
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = book.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    val meta = listOfNotNull(
-                        mediaTypeLabel(book.mediaType),
-                        book.releaseYear?.toString(),
-                    ).joinToString(" · ")
-                    Text(
-                        text = meta,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    book.overview?.takeIf { it.isNotBlank() }?.let { overview ->
-                        Text(
-                            text = overview,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-                OwnProgressText(
-                    book = book,
-                    participation = book.participationOf(currentMemberId),
-                    onClick = onEditProgress,
-                    onToggleMovieProgress = onToggleMovieProgress,
-                )
-            }
-
-            val shownMembers = members.filter { member ->
-                if (member.id == currentMemberId) return@filter false
-                val participation = book.participationOf(member.id)
-                participation.displayPercent != null
-            }
-            if (shownMembers.isNotEmpty()) {
-                HorizontalDivider()
-                shownMembers.forEach { member ->
-                    val participation = book.participationOf(member.id)
-                    val trailing = participation.displayPercent?.let { "$it%" }.orEmpty()
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,

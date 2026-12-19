@@ -301,6 +301,7 @@ class HttpClubRepository(
         bookId: String,
         rating: Rating?,
         answers: Map<String, String?>,
+        liked: Boolean?,
         onResult: (Result<Unit>) -> Unit,
     ) {
         scope.launch {
@@ -319,6 +320,16 @@ class HttpClubRepository(
                         api.request("PUT", "/clubs/$clubId/books/$bookId/rating", ratingBody),
                     ),
                 )
+                if (liked != null) {
+                    val likedBody = JSONObject()
+                        .put("liked", liked)
+                        .toString()
+                    applySnapshot(
+                        parseSnapshot(
+                            api.request("PUT", "/clubs/$clubId/books/$bookId/liked", likedBody),
+                        ),
+                    )
+                }
                 answers.forEach { (questionId, answer) ->
                     val body = JSONObject()
                         .put("answer", answer ?: JSONObject.NULL)
@@ -336,7 +347,7 @@ class HttpClubRepository(
                 errorMessage = null
                 onResult(Result.success(Unit))
             } catch (e: Exception) {
-                errorMessage = e.message ?: "Could not mark the book complete."
+                errorMessage = e.message ?: "Could not mark the item complete."
                 onResult(Result.failure(e))
             }
         }
@@ -349,6 +360,15 @@ class HttpClubRepository(
                     .put("rating", rating?.value ?: JSONObject.NULL)
                     .toString()
                 api.request("PUT", "/clubs/$clubId/books/$bookId/rating", body)
+            }
+        }
+    }
+
+    override fun setLiked(bookId: String, liked: Boolean) {
+        scope.launch {
+            runMutation {
+                val body = JSONObject().put("liked", liked).toString()
+                api.request("PUT", "/clubs/$clubId/books/$bookId/liked", body)
             }
         }
     }
@@ -854,6 +874,7 @@ class HttpClubRepository(
                     completed = p.getBoolean("completed"),
                     hasCompletedBefore = p.getBoolean("hasCompletedBefore"),
                     rating = rating,
+                    liked = p.optBoolean("liked", false),
                     answers = answers,
                     completionDates = completionDates,
                     hidden = p.optBoolean("hidden", false),

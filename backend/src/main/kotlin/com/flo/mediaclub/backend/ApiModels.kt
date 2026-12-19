@@ -45,6 +45,8 @@ data class ParticipationDto(
     val completed: Boolean,
     val hasCompletedBefore: Boolean,
     val rating: Double? = null,
+    /** Binary heart flag: true = liked, false = default neutral. */
+    val liked: Boolean = false,
     /** Answers keyed by question id; legacy participation rows have an empty map. */
     val answers: Map<String, String> = emptyMap(),
     val completionDates: List<String>,

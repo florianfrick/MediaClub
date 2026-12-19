@@ -1,6 +1,7 @@
 package com.flo.mediaclub.backend
 
 import com.flo.mediaclub.domain.MediaType
+import com.flo.mediaclub.domain.Questions
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -423,6 +424,91 @@ class MediaApiTest {
         assertNull(afterClear.progress)
         assertFalse(afterClear.completed)
         assertTrue(afterClear.completionDates.isNotEmpty())
+    }
+
+    @Test
+    fun `movie and tv completion supports rating questions and likes`() {
+        api.send(addMedia("alex", """{"mediaType":"MOVIE","tmdbId":"550"}"""))
+        api.send(addMedia("alex", """{"mediaType":"TV","tmdbId":"1396"}"""))
+        val question = api.send(
+            ApiRequest(
+                "POST",
+                "/clubs/book-club/questions",
+                headers("alex"),
+                """{"prompt":"Best scene?","scope":"ITEM","bookId":"movie-tmdb-550"}""",
+            ),
+        )
+        assertEquals(201, question.status)
+        val itemQuestion = decodeLibrary(question).questions.single { it.prompt == "Best scene?" }
+
+        val completed = api.send(
+            ApiRequest("POST", "/clubs/book-club/books/movie-tmdb-550/complete", headers("alex")),
+        )
+        assertEquals(200, completed.status)
+        val rated = api.send(
+            ApiRequest(
+                "PUT",
+                "/clubs/book-club/books/movie-tmdb-550/rating",
+                headers("alex"),
+                """{"rating":7.5}""",
+            ),
+        )
+        assertEquals(200, rated.status)
+        val liked = api.send(
+            ApiRequest(
+                "PUT",
+                "/clubs/book-club/books/movie-tmdb-550/liked",
+                headers("alex"),
+                """{"liked":true}""",
+            ),
+        )
+        assertEquals(200, liked.status)
+        val answered = api.send(
+            ApiRequest(
+                "PUT",
+                "/clubs/book-club/books/movie-tmdb-550/answers/${itemQuestion.id}",
+                headers("alex"),
+                """{"answer":"The soap"}""",
+            ),
+        )
+        assertEquals(200, answered.status)
+        val movie = decodeLibrary(answered).books.single { it.id == "movie-tmdb-550" }
+            .participation.getValue("alex")
+        assertTrue(movie.completed)
+        assertEquals(7.5, movie.rating!!, 0.0)
+        assertTrue(movie.liked)
+        assertEquals("The soap", movie.answers[itemQuestion.id])
+
+        api.send(
+            putProgress("alex", "tv-tmdb-1396", """{"method":"EPISODES","current":62,"total":62}"""),
+        )
+        val showCompleted = api.send(
+            ApiRequest("POST", "/clubs/book-club/books/tv-tmdb-1396/complete", headers("alex")),
+        )
+        assertEquals(200, showCompleted.status)
+        val showLiked = api.send(
+            ApiRequest(
+                "PUT",
+                "/clubs/book-club/books/tv-tmdb-1396/liked",
+                headers("alex"),
+                """{"liked":true}""",
+            ),
+        )
+        assertEquals(200, showLiked.status)
+        val showAnswered = api.send(
+            ApiRequest(
+                "PUT",
+                "/clubs/book-club/books/tv-tmdb-1396/answers/${Questions.DEFAULT_QUESTION_ID}",
+                headers("alex"),
+                """{"answer":"Intense"}""",
+            ),
+        )
+        assertEquals(200, showAnswered.status)
+        val show = decodeLibrary(showAnswered).books.single { it.id == "tv-tmdb-1396" }
+            .participation.getValue("alex")
+        assertTrue(show.completed)
+        assertTrue(show.liked)
+        assertEquals("Intense", show.answers[Questions.DEFAULT_QUESTION_ID])
     }
 
     private fun putProgress(userId: String, itemId: String, body: String?): ApiRequest = ApiRequest(

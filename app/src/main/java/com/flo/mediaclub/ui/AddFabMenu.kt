@@ -118,11 +118,12 @@ internal fun EditFabMenu(
     onUpdateProgress: () -> Unit,
     onAddMeeting: () -> Unit,
     onMarkComplete: (() -> Unit)?,
-    onToggleHidden: () -> Unit,
+    onToggleHidden: (() -> Unit)?,
     hidden: Boolean,
-    onToggleSkipped: () -> Unit,
+    onToggleSkipped: (() -> Unit)?,
     skipped: Boolean,
     modifier: Modifier = Modifier,
+    @DrawableRes progressIconRes: Int = R.drawable.book,
 ) {
     Column(
         modifier = modifier,
@@ -139,7 +140,7 @@ internal fun EditFabMenu(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 EditFabAction(
-                    iconRes = R.drawable.book,
+                    iconRes = progressIconRes,
                     label = "Update progress",
                     onClick = {
                         onExpandedChange(false)
@@ -164,22 +165,26 @@ internal fun EditFabMenu(
                         },
                     )
                 }
-                EditFabAction(
-                    iconRes = R.drawable.visibility_off,
-                    label = if (hidden) "Unhide from Ongoing" else "Hide from Ongoing",
-                    onClick = {
-                        onExpandedChange(false)
-                        onToggleHidden()
-                    },
-                )
-                EditFabAction(
-                    iconRes = R.drawable.skip_next,
-                    label = if (skipped) "Undo skip" else "Intending to skip",
-                    onClick = {
-                        onExpandedChange(false)
-                        onToggleSkipped()
-                    },
-                )
+                if (onToggleHidden != null) {
+                    EditFabAction(
+                        iconRes = R.drawable.visibility_off,
+                        label = if (hidden) "Unhide from Ongoing" else "Hide from Ongoing",
+                        onClick = {
+                            onExpandedChange(false)
+                            onToggleHidden()
+                        },
+                    )
+                }
+                if (onToggleSkipped != null) {
+                    EditFabAction(
+                        iconRes = R.drawable.skip_next,
+                        label = if (skipped) "Undo skip" else "Intending to skip",
+                        onClick = {
+                            onExpandedChange(false)
+                            onToggleSkipped()
+                        },
+                    )
+                }
             }
         }
         FloatingActionButton(onClick = { onExpandedChange(!expanded) }) {

@@ -148,6 +148,7 @@ class DynamoClubStore(
                         completed = item.bool("completed") ?: false,
                         hasCompletedBefore = item.bool("hasCompletedBefore") ?: false,
                         rating = item.int("ratingTenths")?.let { Rating.fromTenths(it) },
+                        liked = item.bool("liked") ?: false,
                         answers = answers,
                         completionDates = completionDates[bookId to memberId].orEmpty(),
                         hidden = item.bool("hidden") ?: false,
@@ -1749,6 +1750,9 @@ class DynamoClubStore(
         put("completed", AttributeValue.builder().bool(participation.completed).build())
         put("hasCompletedBefore", AttributeValue.builder().bool(participation.hasCompletedBefore).build())
         participation.rating?.let { put("ratingTenths", n(it.tenths.toString())) }
+        if (participation.liked) {
+            put("liked", AttributeValue.builder().bool(true).build())
+        }
         if (participation.hidden) {
             put("hidden", AttributeValue.builder().bool(true).build())
         }

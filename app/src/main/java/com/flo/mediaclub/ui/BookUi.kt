@@ -61,7 +61,7 @@ fun ClubBook.needsAnswer(questions: List<Question>, memberId: String): Boolean =
 
 fun Question.scopeLabel(bookTitle: String?): String = when (scope) {
     QuestionScope.CLUB -> "Club-wide"
-    QuestionScope.ITEM -> bookTitle?.let { "For $it" } ?: "For one book"
+    QuestionScope.ITEM -> bookTitle?.let { "For $it" } ?: "For one item"
 }
 
 @Composable

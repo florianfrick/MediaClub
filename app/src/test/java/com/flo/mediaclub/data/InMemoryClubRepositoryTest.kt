@@ -351,6 +351,54 @@ class InMemoryClubRepositoryTest {
     }
 
     @Test
+    fun `like requires completion and is kept across reread for books and movies`() {
+        val repository = InMemoryClubRepository.seeded(Instant.now())
+        val before = repository.books.first { it.id == "book-2" }
+
+        repository.setLiked("book-2", true)
+        val likedBook = repository.books.first { it.id == "book-2" }
+        assertTrue(likedBook.participationOf(repository.currentMemberId).liked)
+        assertEquals(ActivityWindow.AFTER_ACTIVITY, likedBook.activity.window)
+        assertTrue(likedBook.activity.lastActivityAt >= before.activity.lastActivityAt)
+
+        repository.setLiked("book-2", false)
+        assertFalse(
+            repository.books.first { it.id == "book-2" }
+                .participationOf(repository.currentMemberId).liked,
+        )
+
+        // Incomplete items ignore the like.
+        repository.setLiked("book-1", true)
+        assertFalse(
+            repository.books.first { it.id == "book-1" }
+                .participationOf(repository.currentMemberId).liked,
+        )
+
+        repository.addMedia(MediaType.MOVIE, "550") { assertTrue(it.isSuccess) }
+        var failure: Throwable? = null
+        repository.completeBook(
+            bookId = "movie-tmdb-550",
+            rating = Rating.of(8.0),
+            answers = mapOf(Questions.DEFAULT_QUESTION_ID to "Fun"),
+            liked = true,
+        ) { failure = it.exceptionOrNull() }
+        assertNull(failure)
+        val movie = repository.books.single { it.id == "movie-tmdb-550" }
+            .participationOf(repository.currentMemberId)
+        assertTrue(movie.completed)
+        assertEquals(Rating.of(8.0), movie.rating)
+        assertTrue(movie.liked)
+        assertEquals("Fun", movie.answers[Questions.DEFAULT_QUESTION_ID])
+
+        repository.updateProgress("movie-tmdb-550", Progress.Untracked)
+        val cleared = repository.books.single { it.id == "movie-tmdb-550" }
+            .participationOf(repository.currentMemberId)
+        assertFalse(cleared.completed)
+        assertTrue(cleared.liked)
+        assertEquals(Rating.of(8.0), cleared.rating)
+    }
+
+    @Test
     fun `movie and tv progress normalize percentages and clear keeps history`() {
         val repository = InMemoryClubRepository.seeded(Instant.now())
         repository.addMedia(MediaType.MOVIE, "550") { assertTrue(it.isSuccess) }

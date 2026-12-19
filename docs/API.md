@@ -38,6 +38,7 @@ rules are in `docs/DESIGN.md`; non-obvious choices are recorded in
 | PUT | `/clubs/{clubId}/books/{bookId}/progress` | 200 | Updated `LibraryResponse` |
 | POST | `/clubs/{clubId}/books/{bookId}/complete` | 200 | Updated `LibraryResponse` |
 | PUT | `/clubs/{clubId}/books/{bookId}/rating` | 200 | Updated `LibraryResponse` |
+| PUT | `/clubs/{clubId}/books/{bookId}/liked` | 200 | Updated `LibraryResponse` |
 | PUT | `/clubs/{clubId}/books/{bookId}/hidden` | 200 | Updated `LibraryResponse` |
 | PUT | `/clubs/{clubId}/books/{bookId}/skipped` | 200 | Updated `LibraryResponse` |
 | POST | `/clubs/{clubId}/questions` | 201 | Updated `LibraryResponse` |
@@ -88,6 +89,7 @@ LibraryResponse = {
           "completed": false,
           "hasCompletedBefore": false,
           "rating": null,
+          "liked": false,
           "answers": {},
           "completionDates": [],
           "hidden": false,
@@ -228,6 +230,11 @@ with `current` 0 or 1 and `total` 1; TV shows use `SEASONS` or `EPISODES`
 reread, and clearing rules match books
 (`docs/decisions/0028-movie-tv-progress-semantics.md`).
 `rating` is a number from `0.0` to `10.0` with at most one decimal place.
+`liked` is a binary heart flag (`true` = liked, `false` = default neutral, not a
+dislike); legacy rows read as `false`. Only completed media can be liked, and,
+like rating, it is member-owned, visible under the same access rules, kept
+across rereads, and refreshes the item activity window when set or cleared
+(`docs/decisions/0029-like-flag.md`).
 `hidden` is present only for the caller's own participation entry (`true`/`false`)
 and is `null` for every other member, so hiding never leaks. `skipped` is
 visible to all club members.
@@ -364,6 +371,18 @@ Body: `{ "rating": 8.5 }` or `{ "rating": null }` to clear.
 - `rating` must be a JSON number from `0.0` to `10.0` with at most one decimal
   place; missing or invalid values are `400`. `404` unknown club/book; `409`
   concurrent participation change.
+
+### PUT /clubs/{clubId}/books/{bookId}/liked
+
+Body: `{ "liked": true }` or `{ "liked": false }` (false returns to neutral).
+
+- Writes only the caller's own participation; the item must be currently
+  completed (`409` otherwise). Setting or clearing a like refreshes the item
+  activity window to 7 days and records the caller's `lastWriteAt`. Works for
+  books, movies, and TV shows through the item id.
+- `liked` must be a JSON boolean; missing, null, non-boolean, or unknown keys
+  are `400`. `404` unknown club/item; `409` concurrent participation change.
+  `liked` is visible to the club like `rating` and survives rereads.
 
 ### PUT /clubs/{clubId}/books/{bookId}/hidden
 

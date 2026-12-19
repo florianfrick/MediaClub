@@ -252,9 +252,11 @@ poster, release year, and overview, and appear in the library and detail view
 with the required TMDB attribution (decision 0027). Members can track movie
 watched/unwatched progress and show season/episode progress, see normalized
 percentages on library cards and item detail rows, inspect raw values per
-member, and adjust or clear their own progress (decision 0028). Not yet
-implemented: ratings/questions/hide/skip for movies and TV, per-type
-filters/sorts, media-type question scope, goal-date-specific meeting UI, public
-club views.
+member, and adjust or clear their own progress (decision 0028). Movies and TV
+shows share the item detail/card flow with books for completion, ratings,
+optional questions/answers, and the binary heart/like flag (decision 0029),
+which also applies retroactively to books. Not yet implemented: hide/skip for
+movies and TV, per-type filters/sorts, media-type question scope,
+goal-date-specific meeting UI, public club views.
 
 Read [AGENTS.md](AGENTS.md) before touching code.

@@ -1128,6 +1128,67 @@ class DynamoClubStoreTest {
         assertTrue(legacy.participation.answers.isEmpty())
     }
 
+    @Test
+    fun `participation liked flag round trips only when true and legacy rows load false`() {
+        val fake = FakeDynamoClient()
+        fake.putRaw(clubRow("test"))
+        fake.putRaw(bookRow("test", "book-1", mediaId = "hardcover:1"))
+        fake.putRaw(mediaRow("hardcover:1"))
+        fake.putRaw(memberRow("test", "alex"))
+        val store = DynamoClubStore(fake.client, tableName)
+        val now = start.plusSeconds(120)
+        val liked = Participation(
+            progress = Progress.Tracked(ProgressMethod.WATCHED, 1, 1),
+            completed = true,
+            hasCompletedBefore = true,
+            liked = true,
+        )
+
+        store.updateParticipation(
+            clubId = "test",
+            bookId = "book-1",
+            memberId = "alex",
+            expectedVersion = 0,
+            participation = liked,
+            activity = ItemActivity(now, Duration.ofDays(7)),
+            newCompletionDate = null,
+            recordWriteAt = now,
+        )
+
+        val row = fake.items["CLUB#test|PARTICIPATION#book-1#alex"]!!
+        assertEquals(true, row["liked"]?.bool())
+        assertTrue(store.loadClub("test")!!.participations.single().participation.liked)
+
+        // Neutral false omits the attribute; the row still loads as not liked.
+        store.updateParticipation(
+            clubId = "test",
+            bookId = "book-1",
+            memberId = "alex",
+            expectedVersion = 1,
+            participation = liked.copy(liked = false),
+            activity = null,
+            newCompletionDate = null,
+        )
+        assertNull(fake.items["CLUB#test|PARTICIPATION#book-1#alex"]!!["liked"])
+        assertFalse(store.loadClub("test")!!.participations.single().participation.liked)
+
+        // Legacy participation rows without a liked attribute load as neutral.
+        fake.putRaw(
+            mapOf(
+                "PK" to s("CLUB#test"),
+                "SK" to s("PARTICIPATION#book-1#maya"),
+                "entity" to s("PARTICIPATION"),
+                "bookId" to s("book-1"),
+                "memberId" to s("maya"),
+                "completed" to AttributeValue.builder().bool(true).build(),
+                "hasCompletedBefore" to AttributeValue.builder().bool(true).build(),
+                "version" to n(1),
+            ),
+        )
+        val legacy = store.loadClub("test")!!.participations.first { it.memberId == "maya" }
+        assertFalse(legacy.participation.liked)
+    }
+
     private fun memberRow(clubId: String, memberId: String): Map<String, AttributeValue> = mapOf(
         "PK" to s("CLUB#$clubId"),
         "SK" to s("MEMBER#$memberId"),

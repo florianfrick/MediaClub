@@ -15,6 +15,8 @@ data class Participation(
     val completed: Boolean = false,
     val hasCompletedBefore: Boolean = false,
     val rating: Rating? = null,
+    /** Optional binary heart flag: true = liked, false = default neutral. */
+    val liked: Boolean = false,
     val answers: Answers = emptyMap(),
     /** One entry per finished read, oldest first. */
     val completionDates: List<Instant> = emptyList(),

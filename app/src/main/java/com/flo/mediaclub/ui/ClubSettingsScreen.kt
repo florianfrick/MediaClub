@@ -175,7 +175,7 @@ fun ClubSettingsScreen(
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Text(
-                        text = "Questions appear when a member completes a book. Club-wide questions apply to every book; book questions apply only to that book.",
+                        text = "Questions appear when a member completes an item. Club-wide questions apply to every item; item questions apply only to that item.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -282,7 +282,7 @@ fun ClubSettingsScreen(
                         enabled = !busy,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text("Delete a book")
+                        Text("Delete an item")
                     }
                     OutlinedButton(
                         onClick = { pickerKind = ProposalKind.DELETE_QUESTION },
@@ -326,8 +326,8 @@ fun ClubSettingsScreen(
         val options: List<Pair<String, String>>
         when (kind) {
             ProposalKind.DELETE_ITEM -> {
-                title = "Choose a book to delete"
-                emptyText = "There are no books in the club library."
+                title = "Choose an item to delete"
+                emptyText = "There are no items in the club library."
                 options = repository.books.map { it.id to it.title }
             }
             ProposalKind.DELETE_QUESTION -> {
@@ -403,7 +403,7 @@ fun ClubSettingsScreen(
             title = { Text("Delete this club?") },
             text = {
                 Text(
-                    "If every eligible member votes yes, the club library, meetings, regular meetings, proposals, and invites are permanently deleted. Members keep their own progress and ratings, and the shared book catalogue stays.",
+                    "If every eligible member votes yes, the club library, meetings, regular meetings, proposals, and invites are permanently deleted. Members keep their own progress, ratings, and likes, and the shared catalogue stays.",
                 )
             },
             confirmButton = {
@@ -591,20 +591,20 @@ private fun QuestionEditorDialog(
                                 scope = QuestionScope.ITEM
                                 error = null
                             },
-                            label = { Text("One book") },
+                            label = { Text("One item") },
                             enabled = !saving,
                         )
                     }
                     if (scope == QuestionScope.ITEM) {
                         if (books.isEmpty()) {
                             Text(
-                                text = "There are no books in the club library.",
+                                text = "There are no items in the club library.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         } else {
                             Text(
-                                text = "Book",
+                                text = "Item",
                                 style = MaterialTheme.typography.labelLarge,
                             )
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -669,7 +669,7 @@ private fun QuestionEditorDialog(
                         return@TextButton
                     }
                     if (editing == null && scope == QuestionScope.ITEM && selectedBookId.isBlank()) {
-                        error = "Choose a book."
+                        error = "Choose an item."
                         return@TextButton
                     }
                     saving = true
@@ -809,7 +809,7 @@ private fun proposalTitle(
     ProposalKind.DELETE_ITEM -> {
         val bookTitle = repository.books.firstOrNull { it.id == proposal.bookId }?.title
             ?: proposal.bookId
-            ?: "book"
+            ?: "item"
         "Delete $bookTitle"
     }
     ProposalKind.KICK_MEMBER -> "Kick ${memberName(proposal.targetId.orEmpty())}"

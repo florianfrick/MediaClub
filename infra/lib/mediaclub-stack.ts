@@ -454,6 +454,11 @@ export class MediaClubStack extends cdk.Stack {
       },
       {
         method: apigwv2.HttpMethod.PUT,
+        path: "/clubs/{clubId}/books/{bookId}/liked",
+        id: "SetLiked",
+      },
+      {
+        method: apigwv2.HttpMethod.PUT,
         path: "/clubs/{clubId}/books/{bookId}/hidden",
         id: "SetBookHidden",
       },

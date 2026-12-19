@@ -7,6 +7,7 @@ import com.flo.mediaclub.domain.ActivityWindow
 import com.flo.mediaclub.domain.Completion
 import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.ItemVisibility
+import com.flo.mediaclub.domain.Likes
 import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.MediaTypes
 import com.flo.mediaclub.domain.Meeting
@@ -244,6 +245,7 @@ class InMemoryClubRepository(
         bookId: String,
         rating: Rating?,
         answers: Map<String, String?>,
+        liked: Boolean?,
         onResult: (Result<Unit>) -> Unit,
     ) {
         val book = books.firstOrNull { it.id == bookId }
@@ -260,6 +262,9 @@ class InMemoryClubRepository(
             Ratings.clear(participation)
         } else {
             Ratings.set(participation, rating)
+        }
+        if (liked != null) {
+            participation = Likes.set(participation, liked)
         }
         try {
             answers.forEach { (questionId, raw) ->
@@ -297,6 +302,17 @@ class InMemoryClubRepository(
                 Ratings.clear(participation)
             } else {
                 Ratings.set(participation, rating)
+            }
+        }
+    }
+
+    override fun setLiked(bookId: String, liked: Boolean) {
+        val now = Instant.now()
+        updateCurrentMember(bookId, now) { participation ->
+            if (!participation.completed) {
+                participation
+            } else {
+                Likes.set(participation, liked)
             }
         }
     }
