@@ -53,6 +53,26 @@ output rather than summarizing it as passing.
 - Store screenshots in the git-ignored `screenshots/` folder and inspect them  
   before reporting.
 
+## Cloud smoke-test identity
+
+- Use the dedicated Cognito user `mediaclub-test` (`sub`
+  `74a82458-20f1-7074-c9e0-e600b29b09cf`, pool `us-east-1_xY0tXWhyy`) for
+  deployed-path sign-in checks. It is not a personal account; never ask the
+  owner for their Google password, Cognito password, or AWS credentials.
+- The generated password is only in the git-ignored repo-root `.env` as
+  `MEDIACLUB_TEST_PASSWORD`. Never put it in `AGENTS.md`, `TODO.md`, `docs/`,
+  commits, screenshots, or agent memory. Do not print it in reports.
+- For emulator sign-in, use Managed Login email/password with this user via
+  Custom Tabs. Public app client `USER_PASSWORD_AUTH` and
+  `ADMIN_USER_PASSWORD_AUTH` are disabled, so programmatic password flows are
+  not available; for backend-only checks, invoke the deployed Lambda with
+  crafted HTTP API v2 events and fake `sub` values instead.
+- Smoke data must be disposable: prefix test clubs/names with `smoke-`/`test-`,
+  delete rows created by smoke tests when finished, and never clear, revoke,
+  or bulk-rewrite pre-existing club or member data. The test user's `sub` above
+  identifies its `USER#<sub>` rows for cleanup. Do not delete this Cognito user
+  without explicit owner permission.
+
 ## Layout
 
 - `core/domain` is a plain Kotlin/JVM module with no Android imports and no I/O.  

@@ -403,6 +403,45 @@ class DynamoClubStore(
         }
     }
 
+    override fun clearMemberDeleted(userId: String, now: Instant) {
+        val clubIds = queryAll(userPk(userId))
+            .filter { it.sk().startsWith("MEMBERSHIP#") && it.string("memberDeletedAt") != null }
+            .mapNotNull { item ->
+                item.string("clubId")?.takeIf { it.isNotBlank() }
+                    ?: item.sk().removePrefix("MEMBERSHIP#").takeIf { it.isNotBlank() }
+            }
+            .distinct()
+        if (clubIds.isEmpty()) return
+        val writes = mutableListOf<TransactWriteItem>()
+        val seen = mutableSetOf<String>()
+        clubIds.forEach { clubId ->
+            val clubPk = pk(clubId)
+            val memberSk = "MEMBER#$userId"
+            listOf(
+                clubPk to memberSk,
+                userPk(userId) to "MEMBERSHIP#$clubId",
+            ).forEach { (partition, sortKey) ->
+                val dedupeKey = "$partition|$sortKey"
+                if (!seen.add(dedupeKey)) return@forEach
+                val update = Update.builder()
+                    .tableName(tableName)
+                    .key(key(partition, sortKey))
+                    .updateExpression("SET lastWriteAt = :now REMOVE memberDeletedAt")
+                    .conditionExpression("attribute_exists(PK)")
+                    .expressionAttributeValues(mapOf(":now" to s(now.toString())))
+                    .build()
+                writes += TransactWriteItem.builder().update(update).build()
+            }
+        }
+        try {
+            client.transactWriteItems(
+                TransactWriteItemsRequest.builder().transactItems(writes).build(),
+            )
+        } catch (e: TransactionCanceledException) {
+            throw MemberDataConflictException("Member data changed concurrently", e)
+        }
+    }
+
     override fun clearMemberData(
         userId: String,
         deletePersonally: Boolean,

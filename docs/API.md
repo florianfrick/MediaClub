@@ -389,6 +389,9 @@ key is `400`).
   `memberDeletedAt` on every membership row. Rejoining never restores the data.
 - Club items for which the caller was the only sharing member are archived as
   for a single-item revoke.
+- A later member-data write through a club starts fresh data and clears the
+  whole-member `memberDeletedAt` flag so the new row is readable by clubs again;
+  previously deleted rows are never restored.
 - Returns `200` with the updated `PersonalLibraryResponse`. `409` on a
   concurrent member-data change.
 

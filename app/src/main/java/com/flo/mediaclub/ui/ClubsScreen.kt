@@ -121,7 +121,6 @@ fun ClubsScreen(
                 repository.clubs.isEmpty() -> {
                     EmptyClubsState(
                         modifier = Modifier.align(Alignment.Center),
-                        onPersonalLibrary = onPersonalLibrary,
                         onCreate = {
                             createError = null
                             showCreateDialog = true
@@ -223,7 +222,6 @@ private fun EmptyClubsState(
     modifier: Modifier = Modifier,
     onCreate: () -> Unit,
     onJoin: () -> Unit,
-    onPersonalLibrary: (() -> Unit)? = null,
 ) {
     Column(
         modifier = modifier.padding(24.dp),
@@ -245,11 +243,6 @@ private fun EmptyClubsState(
         }
         OutlinedButton(onClick = onJoin) {
             Text("Join with code")
-        }
-        if (onPersonalLibrary != null) {
-            TextButton(onClick = onPersonalLibrary) {
-                Text("My Library")
-            }
         }
     }
 }

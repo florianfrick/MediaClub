@@ -333,6 +333,26 @@ class InMemoryClubStore : ClubStore {
         }
     }
 
+    override fun clearMemberDeleted(userId: String, now: Instant) {
+        synchronized(lock) {
+            val index = membershipIndex[userId] ?: return
+            index.keys.toList().forEach { clubId ->
+                val clubMembers = members[clubId] ?: return@forEach
+                val member = clubMembers[userId] ?: return@forEach
+                val cleared = member.membership.copy(
+                    memberDeletedAt = null,
+                    lastWriteAt = if (member.membership.status == MembershipStatus.ACTIVE) {
+                        now
+                    } else {
+                        member.membership.lastWriteAt
+                    },
+                )
+                clubMembers[userId] = member.copy(membership = cleared)
+                index[clubId] = cleared
+            }
+        }
+    }
+
     override fun clearMemberData(
         userId: String,
         deletePersonally: Boolean,

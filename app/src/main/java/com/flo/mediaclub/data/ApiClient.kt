@@ -8,7 +8,11 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
-internal class ClubApiException(message: String) : RuntimeException(message)
+internal class ClubApiException(
+    message: String,
+    /** True only when the local session can no longer supply a valid token. */
+    val sessionExpired: Boolean = false,
+) : RuntimeException(message)
 
 private data class HttpResult(val status: Int, val text: String)
 
@@ -35,13 +39,18 @@ internal class ApiClient(
         val retry = try {
             performRequest(method, path, body, forceRefresh = true)
         } catch (e: ClubApiException) {
-            auth.onUnauthorized()
-            throw ClubApiException("Session expired. Please sign in again.")
+            // A transport failure after a 401 is not a session expiry; keep the
+            // user signed in and surface the real error.
+            if (e.sessionExpired) {
+                auth.onUnauthorized()
+                throw ClubApiException("Session expired. Please sign in again.", sessionExpired = true)
+            }
+            throw e
         }
         if (retry.status in 200..299) return retry.text
         if (retry.status == 401) {
             auth.onUnauthorized()
-            throw ClubApiException("Session expired. Please sign in again.")
+            throw ClubApiException("Session expired. Please sign in again.", sessionExpired = true)
         }
         throw ClubApiException(errorMessage(retry.text, retry.status))
     }
@@ -58,7 +67,7 @@ internal class ApiClient(
             headers["X-Dev-User-Id"] = devUserId
         } else {
             val token = auth.accessToken(forceRefresh)
-                ?: throw ClubApiException("Please sign in to continue.")
+                ?: throw ClubApiException("Please sign in to continue.", sessionExpired = true)
             headers["Authorization"] = "Bearer $token"
         }
 

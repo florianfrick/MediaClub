@@ -365,6 +365,12 @@ interface ClubStore {
     fun shareItem(userId: String, mediaId: String, now: Instant)
 
     /**
+     * Clears the whole-member deletion flag when [userId] starts fresh data
+     * after a personal clear-all, so the new rows are readable by clubs again.
+     */
+    fun clearMemberDeleted(userId: String, now: Instant)
+
+    /**
      * Atomically clears all member-owned data for [userId]. When
      * [deletePersonally] is false every item gets the club revocation flag;
      * when true every item/completion row is removed and all memberships get

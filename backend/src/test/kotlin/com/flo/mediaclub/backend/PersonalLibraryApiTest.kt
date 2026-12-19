@@ -545,6 +545,40 @@ class PersonalLibraryApiTest {
     }
 
     @Test
+    fun `fresh member data after personal clear-all is readable by clubs again`() {
+        val now = start.plusSeconds(3600)
+        clock.now = now
+        assertEquals(
+            200,
+            api.send(ApiRequest("POST", "/me/clear", headers("alex"), """{"scope":"PERSONAL"}""")).status,
+        )
+        assertNotNull(
+            store.loadClub("book-club")!!.members.first { it.id == "alex" }.membership.memberDeletedAt,
+        )
+
+        val written = api.send(
+            ApiRequest(
+                "PUT",
+                "/clubs/book-club/books/book-1/progress",
+                headers("alex"),
+                """{"method":"PAGES","current":10,"total":304}""",
+            ),
+        )
+        assertEquals(200, written.status)
+        assertNull(
+            store.loadClub("book-club")!!.members.first { it.id == "alex" }.membership.memberDeletedAt,
+        )
+
+        val mayaView = decodeLibrary(api.send(ApiRequest("GET", "/clubs/book-club/library", headers("maya"))))
+        assertEquals(
+            ProgressDto("PAGES", 10, 304),
+            mayaView.books.first { it.id == "book-1" }.participation.getValue("alex").progress,
+        )
+        val alexPersonal = decodePersonalLibrary(api.send(ApiRequest("GET", "/me/library", headers("alex"))))
+        assertTrue(alexPersonal.items.any { it.mediaId == "hardcover:seed-1" })
+    }
+
+    @Test
     fun `clear validates scope and authentication`() {
         assertEquals(
             401,

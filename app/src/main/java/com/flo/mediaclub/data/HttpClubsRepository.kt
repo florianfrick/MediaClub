@@ -16,6 +16,8 @@ class HttpClubsRepository(
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
 ) : ClubsRepository {
     private val api = ApiClient(baseUrl, auth)
+    /** Invalidates in-flight refreshes when a local create/join changes the list. */
+    private var generation = 0
 
     override var clubs by mutableStateOf<List<Club>>(emptyList())
         private set
@@ -36,12 +38,18 @@ class HttpClubsRepository(
     override fun refresh() {
         scope.launch {
             if (isLoading) return@launch
+            val requestId = ++generation
             isLoading = true
             try {
-                clubs = parseClubs(api.request("GET", "/clubs"))
-                errorMessage = null
+                val refreshed = parseClubs(api.request("GET", "/clubs"))
+                if (requestId == generation) {
+                    clubs = refreshed
+                    errorMessage = null
+                }
             } catch (e: Exception) {
-                errorMessage = e.message ?: "Could not reach the club server."
+                if (requestId == generation) {
+                    errorMessage = e.message ?: "Could not reach the club server."
+                }
             } finally {
                 isLoading = false
             }
@@ -56,6 +64,7 @@ class HttpClubsRepository(
                     .put("memberName", memberName())
                     .toString()
                 val created = parseClub(JSONObject(api.request("POST", "/clubs", body)))
+                generation++
                 clubs = (clubs.filterNot { it.id == created.id } + created)
                     .sortedWith(compareBy({ it.name }, { it.id }))
                 errorMessage = null
@@ -74,6 +83,7 @@ class HttpClubsRepository(
                     .put("memberName", memberName())
                     .toString()
                 val joined = parseClub(JSONObject(api.request("POST", "/clubs/join", body)))
+                generation++
                 clubs = (clubs.filterNot { it.id == joined.id } + joined)
                     .sortedWith(compareBy({ it.name }, { it.id }))
                 errorMessage = null

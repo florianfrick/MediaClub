@@ -1419,6 +1419,14 @@ class DynamoClubStoreTest {
             assertEquals(t8.toString(), row["lastWriteAt"]?.s())
         }
         assertTrue(store.loadMemberItems("alex").isEmpty())
+
+        val t9 = start.plusSeconds(540)
+        store.clearMemberDeleted("alex", t9)
+        membershipRows.forEach { key ->
+            val row = fake.items.getValue(key)
+            assertNull(row["memberDeletedAt"])
+            assertEquals(t9.toString(), row["lastWriteAt"]?.s())
+        }
     }
 
     private fun memberRow(clubId: String, memberId: String): Map<String, AttributeValue> = mapOf(

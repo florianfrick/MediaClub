@@ -108,3 +108,6 @@ still leaves the member's row untouched and only sets the membership's
   activity timestamp or unlinked meetings.
 - Whole-member clear-all is a single transaction, which is fine for typical
   personal libraries but is bounded by DynamoDB's 100-item transaction limit.
+- A member-data write after `clear PERSONAL` clears `memberDeletedAt` on the
+  caller's memberships, so fresh data is club-readable. Previously deleted rows
+  and completion dates are never restored; only newly written data appears.

@@ -315,7 +315,7 @@ fun ItemDetailScreen(
             }
 
             val selectedMember = repository.members.firstOrNull { it.id == selectedMemberId }
-                ?: repository.members.first()
+                ?: repository.currentMember
             SelectedMemberDetails(
                 member = selectedMember,
                 isCurrentMember = selectedMember.id == repository.currentMemberId,

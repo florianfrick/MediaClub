@@ -2441,6 +2441,9 @@ class ClubApi(
         userId: String,
         recordWriteAt: Instant? = null,
     ): ApiResponse = try {
+        val writeAt = recordWriteAt ?: Instant.now(clock)
+        // Fresh member data after a personal clear-all re-enables club reads.
+        store.clearMemberDeleted(memberId, writeAt)
         store.updateParticipation(
             clubId = clubId,
             bookId = bookId,
@@ -2451,11 +2454,13 @@ class ClubApi(
             share = share,
             activity = activity,
             newCompletionDate = newCompletionDate,
-            recordWriteAt = recordWriteAt,
+            recordWriteAt = writeAt,
         )
         ok(encodeSnapshot(loadClubOrThrow(clubId), userId))
     } catch (e: VersionConflictException) {
         error(409, "Participation changed concurrently; reload and retry")
+    } catch (e: MemberDataConflictException) {
+        error(409, "Member data changed concurrently; reload and retry")
     }
 
     private fun loadClubOrThrow(clubId: String): ClubRecords =
