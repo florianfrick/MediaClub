@@ -46,10 +46,16 @@ class ApiGatewayHandler internal constructor(
                 ?: BackendConfig.DEFAULT_HARDCOVER_TOKEN_PARAMETER,
             region = config.region,
         )
+        val tmdbToken = SsmTmdbToken(
+            parameterName = config.tmdbTokenParameter
+                ?: BackendConfig.DEFAULT_TMDB_TOKEN_PARAMETER,
+            region = config.region,
+        )
         ClubApi(
             DynamoClubStore(client, config.tableName),
             Clock.systemUTC(),
             HardcoverClient(tokenProvider = token),
+            TmdbClient(tokenProvider = tmdbToken),
         )
     })
 

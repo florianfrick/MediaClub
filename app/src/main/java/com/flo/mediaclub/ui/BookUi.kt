@@ -1,24 +1,33 @@
 package com.flo.mediaclub.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.flo.mediaclub.R
 import com.flo.mediaclub.data.BookCandidate
 import com.flo.mediaclub.data.ClubBook
 import com.flo.mediaclub.data.ClubRepository
+import com.flo.mediaclub.data.MediaCandidate
+import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.ProgressMethod
 import com.flo.mediaclub.domain.Question
 import com.flo.mediaclub.domain.QuestionScope
@@ -75,6 +84,43 @@ fun BookCover(
 
 fun ClubBook.authorsLabel(): String =
     authors.ifEmpty { listOf("Unknown author") }.joinToString(", ")
+
+fun mediaTypeLabel(mediaType: MediaType): String = when (mediaType) {
+    MediaType.BOOK -> "Book"
+    MediaType.MOVIE -> "Movie"
+    MediaType.TV -> "TV show"
+}
+
+const val TMDB_ATTRIBUTION =
+    "This product uses the TMDB API but is not endorsed or certified by TMDB."
+
+/** Required TMDB mark and attribution, shown wherever TMDB metadata appears. */
+@Composable
+fun TmdbAttribution(modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Image(
+            painter = painterResource(R.drawable.tmdb_logo),
+            contentDescription = "TMDB",
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.size(width = 107.8.dp, height = 14.dp),
+        )
+        Text(
+            text = TMDB_ATTRIBUTION,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+fun MediaCandidate.metadataLabel(): String = listOfNotNull(
+    mediaTypeLabel(mediaType),
+    releaseYear?.toString(),
+).joinToString(" · ")
 
 fun formatAudioDuration(seconds: Int): String {
     val totalMinutes = seconds / 60

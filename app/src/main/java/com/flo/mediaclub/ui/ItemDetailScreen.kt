@@ -57,6 +57,7 @@ import com.flo.mediaclub.data.ClubBook
 import com.flo.mediaclub.data.ClubMeeting
 import com.flo.mediaclub.data.ClubRepository
 import com.flo.mediaclub.data.Member
+import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.MeetingStatus
 import com.flo.mediaclub.domain.OngoingView
 import com.flo.mediaclub.domain.Participation
@@ -78,6 +79,10 @@ fun ItemDetailScreen(
     val book = repository.books.firstOrNull { it.id == bookId }
     if (book == null) {
         DetailUnavailable(repository = repository, onBack = onBack)
+        return
+    }
+    if (book.mediaType != MediaType.BOOK) {
+        MediaDetailScreen(book = book, onBack = onBack)
         return
     }
     var selectedMemberId by rememberSaveable(bookId) {
@@ -346,6 +351,94 @@ fun ItemDetailScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+private fun MediaDetailScreen(
+    book: ClubBook,
+    onBack: () -> Unit,
+) {
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        text = book.title,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = ImageVector.vectorResource(R.drawable.arrow_back),
+                            contentDescription = "Back",
+                        )
+                    }
+                },
+            )
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                BookCover(
+                    coverUrl = book.coverUrl,
+                    title = book.title,
+                    width = 88.dp,
+                    height = 132.dp,
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = book.title,
+                        style = MaterialTheme.typography.headlineSmall,
+                    )
+                    val meta = listOfNotNull(
+                        mediaTypeLabel(book.mediaType),
+                        book.releaseYear?.toString(),
+                    ).joinToString(" · ")
+                    if (meta.isNotEmpty()) {
+                        Text(
+                            text = meta,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            book.overview?.takeIf { it.isNotBlank() }?.let { overview ->
+                Text(
+                    text = "Overview",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Text(
+                    text = overview,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            HorizontalDivider()
+            Text(
+                text = "Progress tracking, ratings, and club questions for movies and TV shows are not available yet.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            TmdbAttribution()
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 private fun DetailUnavailable(
     repository: ClubRepository,
     onBack: () -> Unit,
@@ -353,7 +446,7 @@ private fun DetailUnavailable(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Book") },
+                title = { Text("Item") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
@@ -377,7 +470,7 @@ private fun DetailUnavailable(
                 CircularProgressIndicator()
             } else {
                 Text(
-                    text = repository.errorMessage ?: "Book not found.",
+                    text = repository.errorMessage ?: "Item not found.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.error,
                 )

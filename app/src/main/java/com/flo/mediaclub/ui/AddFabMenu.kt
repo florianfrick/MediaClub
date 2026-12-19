@@ -23,7 +23,8 @@ import androidx.annotation.DrawableRes
 
 /**
  * Expandable add menu shared by the club screens: the main FAB keeps the add
- * icon and reveals "Add book" and "Add meeting" actions above it.
+ * icon and reveals "Add book", optionally "Add movie/TV", and "Add meeting"
+ * actions above it.
  */
 @Composable
 internal fun AddFabMenu(
@@ -32,6 +33,7 @@ internal fun AddFabMenu(
     onAddBook: () -> Unit,
     onAddMeeting: () -> Unit,
     modifier: Modifier = Modifier,
+    onAddMedia: (() -> Unit)? = null,
 ) {
     Column(
         modifier = modifier,
@@ -62,6 +64,23 @@ internal fun AddFabMenu(
                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                 )
+                if (onAddMedia != null) {
+                    ExtendedFloatingActionButton(
+                        onClick = {
+                            onExpandedChange(false)
+                            onAddMedia()
+                        },
+                        icon = {
+                            Icon(
+                                imageVector = ImageVector.vectorResource(R.drawable.movie),
+                                contentDescription = null,
+                            )
+                        },
+                        text = { Text("Add movie/TV") },
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                }
                 ExtendedFloatingActionButton(
                     onClick = {
                         onExpandedChange(false)

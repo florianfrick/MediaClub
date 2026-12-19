@@ -2,6 +2,7 @@ package com.flo.mediaclub.data
 
 import com.flo.mediaclub.domain.ActivityWindow
 import com.flo.mediaclub.domain.ItemActivity
+import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.MeetingStatus
 import com.flo.mediaclub.domain.OngoingView
 import com.flo.mediaclub.domain.Outcome
@@ -145,6 +146,66 @@ class InMemoryClubRepositoryTest {
             30,
             repository.books.single { it.id == "book-hardcover-44767458" }.totalChapters,
         )
+    }
+
+    @Test
+    fun `search and add movie and tv keeps types distinct and is idempotent`() {
+        val repository = InMemoryClubRepository.seeded(Instant.now())
+        var movies: List<MediaCandidate>? = null
+        repository.searchMedia(MediaType.MOVIE, "fight") { movies = it.getOrNull() }
+        assertEquals(listOf("550"), movies!!.map { it.tmdbId })
+
+        var tv: List<MediaCandidate>? = null
+        repository.searchMedia(MediaType.TV, "breaking") { tv = it.getOrNull() }
+        assertEquals(listOf("1396"), tv!!.map { it.tmdbId })
+
+        var failure: Throwable? = null
+        repository.addMedia(MediaType.MOVIE, " 550 ") { failure = it.exceptionOrNull() }
+        assertNull(failure)
+        val movie = repository.books.single { it.id == "movie-tmdb-550" }
+        assertEquals(MediaType.MOVIE, movie.mediaType)
+        assertEquals("Fight Club", movie.title)
+        assertTrue(movie.authors.isEmpty())
+        assertEquals(1999, movie.releaseYear)
+        assertNotNull(movie.overview)
+
+        val count = repository.books.size
+        repository.addMedia(MediaType.MOVIE, "00550") { assertTrue(it.isSuccess) }
+        assertEquals(count, repository.books.size)
+
+        var tvFailure: Throwable? = null
+        repository.addMedia(MediaType.TV, "1396") { tvFailure = it.exceptionOrNull() }
+        assertNull(tvFailure)
+        assertEquals(MediaType.TV, repository.books.single { it.id == "tv-tmdb-1396" }.mediaType)
+    }
+
+    @Test
+    fun `media search and add reject books blank queries invalid ids and unknown titles`() {
+        val repository = InMemoryClubRepository.seeded(Instant.now())
+        val count = repository.books.size
+
+        var bookSearch: Throwable? = null
+        repository.searchMedia(MediaType.BOOK, "dune") { bookSearch = it.exceptionOrNull() }
+        assertEquals("mediaType must be MOVIE or TV", bookSearch?.message)
+
+        var blankQuery: Throwable? = null
+        repository.searchMedia(MediaType.MOVIE, "   ") { blankQuery = it.exceptionOrNull() }
+        assertEquals("Query is required", blankQuery?.message)
+
+        var bookAdd: Throwable? = null
+        repository.addMedia(MediaType.BOOK, "550") { bookAdd = it.exceptionOrNull() }
+        assertEquals("mediaType must be MOVIE or TV", bookAdd?.message)
+
+        listOf("", "0", "-1", "abc").forEach { raw ->
+            var invalid: Throwable? = null
+            repository.addMedia(MediaType.MOVIE, raw) { invalid = it.exceptionOrNull() }
+            assertTrue(invalid is IllegalArgumentException)
+        }
+
+        var missing: Throwable? = null
+        repository.addMedia(MediaType.TV, "550") { missing = it.exceptionOrNull() }
+        assertEquals("Title not found", missing?.message)
+        assertEquals(count, repository.books.size)
     }
 
     @Test

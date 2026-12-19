@@ -14,7 +14,13 @@ fun main() {
     try {
         DynamoSetup.ensureTable(client, config.tableName)
         val metadataProvider = HardcoverClient(tokenProvider = { LocalDevEnv.hardcoverToken() })
-        val api = ClubApi(DynamoClubStore(client, config.tableName), Clock.systemUTC(), metadataProvider)
+        val tmdbProvider = TmdbClient(tokenProvider = { LocalDevEnv.tmdbToken() })
+        val api = ClubApi(
+            DynamoClubStore(client, config.tableName),
+            Clock.systemUTC(),
+            metadataProvider,
+            tmdbProvider,
+        )
         val server = HttpServer.create(InetSocketAddress("0.0.0.0", config.port), 0)
         server.createContext("/") { exchange -> handleExchange(exchange, api) }
         server.executor = Executors.newFixedThreadPool(8)

@@ -7,6 +7,8 @@ import com.flo.mediaclub.domain.Meeting
 import com.flo.mediaclub.domain.MeetingSeries
 import com.flo.mediaclub.domain.SeriesFrequency
 import com.flo.mediaclub.domain.MeetingStatus
+import com.flo.mediaclub.domain.MediaType
+import com.flo.mediaclub.domain.MediaTypes
 import com.flo.mediaclub.domain.Membership
 import com.flo.mediaclub.domain.MembershipStatus
 import com.flo.mediaclub.domain.Participation
@@ -113,6 +115,8 @@ class DynamoClubStore(
                 releaseYear = media.releaseYear,
                 activity = item.activity,
                 createdAt = item.createdAt,
+                mediaType = media.mediaType,
+                overview = media.overview,
             )
         }.sortedWith(compareBy({ it.createdAt }, { it.id }))
 
@@ -447,6 +451,15 @@ class DynamoClubStore(
         }
     }
 
+    override fun replaceMedia(media: MediaRecord) {
+        client.putItem(
+            PutItemRequest.builder()
+                .tableName(tableName)
+                .item(mediaItem(media))
+                .build(),
+        )
+    }
+
     override fun addBook(clubId: String, book: BookItemRecord): Boolean {
         return try {
             client.putItem(
@@ -704,7 +717,7 @@ class DynamoClubStore(
         }
         books.forEach { book ->
             val media = MediaRecord(
-                provider = MediaRecord.PROVIDER_HARDCOVER,
+                provider = MediaTypes.provider(book.mediaType),
                 providerId = book.mediaId.substringAfter(':'),
                 title = book.title,
                 authors = book.authors,
@@ -713,6 +726,8 @@ class DynamoClubStore(
                 coverUrl = book.coverUrl,
                 releaseYear = book.releaseYear,
                 fetchedAt = book.createdAt,
+                mediaType = book.mediaType,
+                overview = book.overview,
             )
             client.putItem(
                 PutItemRequest.builder()
@@ -1591,6 +1606,13 @@ class DynamoClubStore(
                         ?: throw IllegalStateException("Malformed $row: invalid author entry")
                 }
         }
+        val mediaType = item.string("mediaType")?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
+            try {
+                MediaType.valueOf(raw)
+            } catch (e: IllegalArgumentException) {
+                throw IllegalStateException("Malformed $row: invalid mediaType", e)
+            }
+        } ?: MediaType.BOOK
         return MediaRecord(
             provider = provider,
             providerId = providerId,
@@ -1601,6 +1623,8 @@ class DynamoClubStore(
             coverUrl = item.string("coverUrl")?.takeIf { it.isNotEmpty() },
             releaseYear = item.optionalInt(row, "releaseYear"),
             fetchedAt = fetchedAt,
+            mediaType = mediaType,
+            overview = item.string("overview")?.takeIf { it.isNotEmpty() },
         )
     }
 
@@ -1691,6 +1715,10 @@ class DynamoClubStore(
         media.audioSeconds?.let { put("audioSeconds", n(it.toString())) }
         media.coverUrl?.let { put("coverUrl", s(it)) }
         media.releaseYear?.let { put("releaseYear", n(it.toString())) }
+        if (media.mediaType != MediaType.BOOK) {
+            put("mediaType", s(media.mediaType.name))
+        }
+        media.overview?.let { put("overview", s(it)) }
         put("fetchedAt", s(media.fetchedAt.toString()))
     }
 

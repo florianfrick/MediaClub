@@ -90,6 +90,35 @@ class DynamoClubStoreTest {
     }
 
     @Test
+    fun `loadClub parses movie media type and overview and defaults legacy rows to books`() {
+        val fake = FakeDynamoClient()
+        fake.putRaw(clubRow("test"))
+        fake.putRaw(bookRow("test", "movie-tmdb-550", mediaId = "tmdb_movie:550"))
+        fake.putRaw(
+            mediaRow(
+                "tmdb_movie:550",
+                title = "Fight Club",
+                mediaType = "MOVIE",
+                overview = "A ticking-time-bomb insomniac.",
+                provider = "TMDB_MOVIE",
+                authors = emptyList(),
+            ),
+        )
+        fake.putRaw(bookRow("test", "book-hardcover-1", mediaId = "hardcover:1"))
+        fake.putRaw(mediaRow("hardcover:1", title = "Dune"))
+        val store = DynamoClubStore(fake.client, tableName)
+
+        val records = store.loadClub("test")!!
+        val movie = records.books.single { it.id == "movie-tmdb-550" }
+        assertEquals(com.flo.mediaclub.domain.MediaType.MOVIE, movie.mediaType)
+        assertEquals("A ticking-time-bomb insomniac.", movie.overview)
+        assertEquals("Fight Club", movie.title)
+        val book = records.books.single { it.id == "book-hardcover-1" }
+        assertEquals(com.flo.mediaclub.domain.MediaType.BOOK, book.mediaType)
+        assertNull(book.overview)
+    }
+
+    @Test
     fun `loadClub fails clearly when a book references missing media`() {
         val fake = FakeDynamoClient()
         fake.putRaw(clubRow("test"))
@@ -1159,21 +1188,32 @@ class DynamoClubStoreTest {
     private fun mediaRow(
         mediaId: String,
         title: String = "Dune",
-    ): Map<String, AttributeValue> = mapOf(
-        "PK" to s("MEDIA#$mediaId"),
-        "SK" to s("META"),
-        "entity" to s("MEDIA"),
-        "mediaId" to s(mediaId),
-        "provider" to s(MediaRecord.PROVIDER_HARDCOVER),
-        "providerId" to s(mediaId.substringAfter(':')),
-        "title" to s(title),
-        "authors" to AttributeValue.builder().l(listOf(s("Frank Herbert"))).build(),
-        "totalPages" to n(412),
-        "audioSeconds" to n(75600),
-        "coverUrl" to s("https://example.com/dune.jpg"),
-        "releaseYear" to n(1965),
-        "fetchedAt" to s(start.toString()),
-    )
+        mediaType: String? = null,
+        overview: String? = null,
+        provider: String = MediaRecord.PROVIDER_HARDCOVER,
+        authors: List<String> = listOf("Frank Herbert"),
+    ): Map<String, AttributeValue> = buildMap {
+        put("PK", s("MEDIA#$mediaId"))
+        put("SK", s("META"))
+        put("entity", s("MEDIA"))
+        put("mediaId", s(mediaId))
+        put("provider", s(provider))
+        put("providerId", s(mediaId.substringAfter(':')))
+        put("title", s(title))
+        put("authors", AttributeValue.builder().l(authors.map { s(it) }).build())
+        if (provider == MediaRecord.PROVIDER_HARDCOVER) {
+            put("totalPages", n(412))
+            put("audioSeconds", n(75600))
+            put("releaseYear", n(1965))
+            put("coverUrl", s("https://example.com/dune.jpg"))
+        } else {
+            put("releaseYear", n(1999))
+            put("coverUrl", s("https://image.tmdb.org/t/p/w500/fight.jpg"))
+        }
+        mediaType?.let { put("mediaType", s(it)) }
+        overview?.let { put("overview", s(it)) }
+        put("fetchedAt", s(start.toString()))
+    }
 
     private fun s(value: String): AttributeValue = AttributeValue.builder().s(value).build()
 

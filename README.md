@@ -62,7 +62,8 @@ Cognito JWT `sub`.
    .\gradlew.bat :backend:run
    ```
    Put `HARDCOVER_API_TOKEN=...` in the git-ignored repo-root `.env` (or set
-   the environment variable) for Hardcover search/add. Env overrides:
+   the environment variable) for Hardcover search/add, and `TMDB_API_TOKEN=...`
+   for movie/TV search/add. Env overrides:
    `DYNAMODB_ENDPOINT`, `AWS_REGION`/`MEDIACLUB_REGION`, `TABLE_NAME`, `PORT`.
    Quick check: `curl -H "X-Dev-User-Id: alex" http://localhost:8080/clubs`
 4. Install and launch the default debug build (local dev path,
@@ -121,9 +122,10 @@ are configured by a deploy-time custom resource
 ### Prerequisites (once)
 
 - SSM `SecureString` params: `/mediaclub/google/client-secret`,
-  `/mediaclub/apple/private-key` (only when deploying Apple), and
+  `/mediaclub/apple/private-key` (only when deploying Apple),
   `/mediaclub/hardcover-api-token` (read with decryption by the Lambda for
-  Hardcover metadata).
+  Hardcover metadata), and `/mediaclub/tmdb-api-token` (read with decryption by
+  the Lambda for TMDB movie/TV metadata).
 - Google OAuth web client redirect `com.flo.mediaclub://callback` registered.
 - `npm install` in `infra/`; CDK bootstrapped once per account/region.
 
@@ -221,7 +223,7 @@ copy code/link and share.
 ## Status
 
 Books-only slice works end to end locally and on the deployed stack: sign in
-(Cognito Google federation, direct email/password signup/sign-in, and a chosen
+(Google federation, direct email/password signup/sign-in, and a chosen
 username that works as a sign-in alias for email/password accounts), create/pick
 clubs, create reusable invites, join by code or deep link, leave/rejoin without
 duplicate rows, member display names (username preferred), search Hardcover and
@@ -244,8 +246,12 @@ in club settings (club-wide or book-specific questions, edit prompts, built-in
 "Give a one word review" default first) with optional, editable, clearable
 answers on completed books (shown with ratings, editable from item detail,
 saved in the completion dialog, and flagged with a dot when a completed book
-has unanswered questions; answers refresh the book's activity window). Not yet
-implemented: movies/shows, media-type question scope, goal-date-specific
-meeting UI, public club views.
+has unanswered questions; answers refresh the book's activity window). Movies
+and TV shows can be searched on TMDB and added to a club with media type,
+poster, release year, and overview, and appear in the library and a read-only
+detail view with the required TMDB attribution (decision 0027). Not yet
+implemented: movie watched/unwatched and show season/episode progress,
+ratings/questions/hide/skip for movies and TV, per-type filters/sorts,
+media-type question scope, goal-date-specific meeting UI, public club views.
 
 Read [AGENTS.md](AGENTS.md) before touching code.

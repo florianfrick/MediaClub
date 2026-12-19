@@ -50,6 +50,7 @@ import com.flo.mediaclub.data.ClubBook
 import com.flo.mediaclub.data.ClubRepository
 import com.flo.mediaclub.data.InviteInfo
 import com.flo.mediaclub.data.Member
+import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.OngoingView
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Question
@@ -70,6 +71,7 @@ fun LibraryScreen(
     onSettings: (() -> Unit)? = null,
 ) {
     var showAddBook by remember { mutableStateOf(false) }
+    var showAddMedia by remember { mutableStateOf(false) }
     var progressBookId by remember { mutableStateOf<String?>(null) }
     var showMeetingEditor by remember { mutableStateOf(false) }
     var fabExpanded by remember { mutableStateOf(false) }
@@ -157,6 +159,7 @@ fun LibraryScreen(
                 onExpandedChange = { fabExpanded = it },
                 onAddBook = { showAddBook = true },
                 onAddMeeting = { showMeetingEditor = true },
+                onAddMedia = { showAddMedia = true },
             )
         },
     ) { innerPadding ->
@@ -170,7 +173,7 @@ fun LibraryScreen(
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Books",
+                        text = "Library",
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -240,9 +243,9 @@ fun LibraryScreen(
                 item {
                     Text(
                         text = if (libraryView == LibraryView.ONGOING) {
-                            "No ongoing books right now."
+                            "No ongoing items right now."
                         } else {
-                            "No books in the Club Library yet."
+                            "No items in the Club Library yet."
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -259,6 +262,11 @@ fun LibraryScreen(
                     onEditProgress = { progressBookId = book.id },
                 )
             }
+            if (visibleBooks.any { it.mediaType != MediaType.BOOK }) {
+                item {
+                    TmdbAttribution(modifier = Modifier.padding(top = 4.dp))
+                }
+            }
         }
     }
 
@@ -268,6 +276,18 @@ fun LibraryScreen(
             onSearch = { query, onResult -> repository.searchBooks(query, onResult) },
             onAdd = { candidate, chapters, onResult ->
                 repository.addBook(candidate.hardcoverId, chapters, onResult)
+            },
+        )
+    }
+
+    if (showAddMedia) {
+        AddMediaDialog(
+            onDismiss = { showAddMedia = false },
+            onSearch = { mediaType, query, onResult ->
+                repository.searchMedia(mediaType, query, onResult)
+            },
+            onAdd = { mediaType, tmdbId, onResult ->
+                repository.addMedia(mediaType, tmdbId, onResult)
             },
         )
     }
@@ -426,6 +446,10 @@ private fun BookCard(
     onClick: () -> Unit,
     onEditProgress: () -> Unit,
 ) {
+    if (book.mediaType != MediaType.BOOK) {
+        MediaCard(book = book, onClick = onClick)
+        return
+    }
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -526,6 +550,60 @@ private fun BookCard(
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MediaCard(
+    book: ClubBook,
+    onClick: () -> Unit,
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            BookCover(
+                coverUrl = book.coverUrl,
+                title = book.title,
+                width = 56.dp,
+                height = 84.dp,
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = book.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val meta = listOfNotNull(
+                    mediaTypeLabel(book.mediaType),
+                    book.releaseYear?.toString(),
+                ).joinToString(" · ")
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                book.overview?.takeIf { it.isNotBlank() }?.let { overview ->
+                    Text(
+                        text = overview,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }

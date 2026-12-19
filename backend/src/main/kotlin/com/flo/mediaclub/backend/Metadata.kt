@@ -1,5 +1,7 @@
 package com.flo.mediaclub.backend
 
+import com.flo.mediaclub.domain.MediaType
+
 /** A single Hardcover-backed title. Same shape for search candidates and add-by-id lookups. */
 data class BookMetadata(
     val provider: String = MediaRecord.PROVIDER_HARDCOVER,
@@ -36,4 +38,35 @@ class UnavailableBookMetadataProvider(
     override fun search(query: String): List<BookMetadata> = throw MetadataUnavailableException(message)
 
     override fun fetchBook(providerId: String): BookMetadata = throw MetadataUnavailableException(message)
+}
+
+/** A single TMDB-backed movie or TV show. Same shape for search candidates and add-by-id lookups. */
+data class MovieTvMetadata(
+    val provider: String,
+    val providerId: String,
+    val mediaType: MediaType,
+    val title: String,
+    val overview: String? = null,
+    val coverUrl: String? = null,
+    val releaseYear: Int? = null,
+)
+
+/**
+ * External movie/TV metadata boundary, mirroring [BookMetadataProvider]. Kept
+ * injectable so API tests never call TMDB and the token never reaches a client.
+ */
+interface MovieTvMetadataProvider {
+    fun search(query: String, mediaType: MediaType): List<MovieTvMetadata>
+
+    fun fetch(mediaType: MediaType, providerId: String): MovieTvMetadata?
+}
+
+class UnavailableMovieTvMetadataProvider(
+    private val message: String = "TMDB metadata is not configured",
+) : MovieTvMetadataProvider {
+    override fun search(query: String, mediaType: MediaType): List<MovieTvMetadata> =
+        throw MetadataUnavailableException(message)
+
+    override fun fetch(mediaType: MediaType, providerId: String): MovieTvMetadata =
+        throw MetadataUnavailableException(message)
 }

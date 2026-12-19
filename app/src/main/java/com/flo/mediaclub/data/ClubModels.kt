@@ -1,6 +1,7 @@
 package com.flo.mediaclub.data
 
 import com.flo.mediaclub.domain.ItemActivity
+import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.MeetingStatus
 import com.flo.mediaclub.domain.Outcome
 import com.flo.mediaclub.domain.Participation
@@ -49,6 +50,8 @@ data class ClubBook(
     val releaseYear: Int? = null,
     val activity: ItemActivity,
     val participation: Map<String, Participation> = emptyMap(),
+    val mediaType: MediaType = MediaType.BOOK,
+    val overview: String? = null,
 ) {
     fun participationOf(memberId: String): Participation =
         participation[memberId] ?: Participation()
@@ -67,6 +70,16 @@ data class BookCandidate(
     val authors: List<String>,
     val totalPages: Int? = null,
     val audioSeconds: Int? = null,
+    val coverUrl: String? = null,
+    val releaseYear: Int? = null,
+)
+
+/** One TMDB search candidate returned by `GET /media/search`. */
+data class MediaCandidate(
+    val tmdbId: String,
+    val mediaType: MediaType,
+    val title: String,
+    val overview: String? = null,
     val coverUrl: String? = null,
     val releaseYear: Int? = null,
 )

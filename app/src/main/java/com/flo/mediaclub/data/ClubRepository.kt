@@ -1,5 +1,6 @@
 package com.flo.mediaclub.data
 
+import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProposalKind
 import com.flo.mediaclub.domain.Question
@@ -45,6 +46,16 @@ interface ClubRepository {
 
     /** Adds a Hardcover search result to the club by provider id. */
     fun addBook(hardcoverId: String, totalChapters: Int?, onResult: (Result<Unit>) -> Unit)
+
+    /** Searches TMDB for movies or TV shows that can be added to the club. */
+    fun searchMedia(
+        mediaType: MediaType,
+        query: String,
+        onResult: (Result<List<MediaCandidate>>) -> Unit,
+    )
+
+    /** Adds a TMDB search result to the club by media type and TMDB id. */
+    fun addMedia(mediaType: MediaType, tmdbId: String, onResult: (Result<Unit>) -> Unit)
 
     fun updateProgress(bookId: String, progress: Progress)
 

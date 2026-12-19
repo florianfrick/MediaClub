@@ -14,9 +14,9 @@ rules are in `docs/DESIGN.md`; non-obvious choices are recorded in
 - JSON request/response bodies, ISO-8601 UTC timestamps.
 - Errors return `{ "error": "<message>" }` with status `400`, `401`, `403`,
   `404`, `409`, `410`, `502`, or `503`. Unknown routes return `404`.
-  `503` means the book metadata provider is unavailable, rate-limited, or not
-  configured; `502` means the provider returned an invalid response or rejected
-  its credentials.
+  `503` means the metadata provider (Hardcover for books, TMDB for movies/TV)
+  is unavailable, rate-limited, or not configured; `502` means the provider
+  returned an invalid response or rejected its credentials.
 - Every route requires an authenticated identity; a missing identity is `401`.
   - Deployed path: API Gateway JWT authorizer validates the Cognito access
     token (`Authorization: Bearer <token>`); the Lambda reads the `sub` claim.
@@ -32,7 +32,9 @@ rules are in `docs/DESIGN.md`; non-obvious choices are recorded in
 | POST | `/clubs/join` | 200/201 | `Club` (201 new member, 200 reactivated or already active) |
 | GET | `/clubs/{clubId}/library` | 200 | `LibraryResponse` |
 | GET | `/books/search?q=<query>` | 200 | `{ "results": [BookCandidate] }` |
+| GET | `/media/search?mediaType=MOVIE\|TV&q=<query>` | 200 | `{ "results": [MediaCandidate] }` |
 | POST | `/clubs/{clubId}/books` | 201/200 | Updated `LibraryResponse` (201 new item, 200 already present) |
+| POST | `/clubs/{clubId}/media` | 201/200 | Updated `LibraryResponse` (201 new item, 200 already present) |
 | PUT | `/clubs/{clubId}/books/{bookId}/progress` | 200 | Updated `LibraryResponse` |
 | POST | `/clubs/{clubId}/books/{bookId}/complete` | 200 | Updated `LibraryResponse` |
 | PUT | `/clubs/{clubId}/books/{bookId}/rating` | 200 | Updated `LibraryResponse` |
@@ -77,6 +79,8 @@ LibraryResponse = {
       "audioSeconds": 75600,
       "coverUrl": "https://...",
       "releaseYear": 1965,
+      "mediaType": "BOOK" | "MOVIE" | "TV",
+      "overview": "..." | null,
       "activity": { "lastActivityAt": "<instant>", "windowDays": 30 },
       "participation": {
         "<memberId>": {
@@ -115,6 +119,15 @@ BookCandidate = {
   "audioSeconds": 75600,
   "coverUrl": "https://...",
   "releaseYear": 1965
+}
+
+MediaCandidate = {
+  "tmdbId": "550",
+  "mediaType": "MOVIE" | "TV",
+  "title": "...",
+  "overview": "..." | null,
+  "coverUrl": "https://image.tmdb.org/t/p/w500/..." | null,
+  "releaseYear": 1999 | null
 }
 
 Series = {
@@ -200,9 +213,13 @@ number of linked meetings. There is no goal/intermediate role on meetings: the
 target date shown for an item is derived as the furthest-future active linked
 meeting (past and canceled meetings are excluded).
 
+`books` holds every item in the club library. Each item carries `mediaType`
+(`BOOK` default, `MOVIE`, or `TV`); movie/TV items use TMDB metadata with
+`coverUrl` as the poster URL, `releaseYear`, `overview`, and empty `authors`.
 `totalPages`, `totalChapters`, `audioSeconds`, `coverUrl`, `releaseYear`,
-`progress`, and `rating` may be `null` when unset. `authors` is a list of
-author names (empty only if the provider has none).
+`overview`, `progress`, and `rating` may be `null` when unset. `authors` is a
+list of author names (empty only if the provider has none; empty for TMDB
+items).
 `rating` is a number from `0.0` to `10.0` with at most one decimal place.
 `hidden` is present only for the caller's own participation entry (`true`/`false`)
 and is `null` for every other member, so hiding never leaks. `skipped` is
@@ -258,6 +275,19 @@ Query: `q=<title or author>` (URL-encoded).
 - Provider unavailable/rate-limited/not configured: `503`. Invalid provider
   response or rejected credentials: `502`. The API token never leaves the server.
 
+### GET /media/search
+
+Query: `mediaType=MOVIE|TV` and `q=<title>` (URL-encoded).
+
+- `mediaType` is required and must be `MOVIE` or `TV` (`400` otherwise; books
+  use `/books/search`). `q` is required and trimmed; blank is `400`. Returns up
+  to 10 TMDB candidates as `{ "results": [MediaCandidate] }` (possibly empty).
+- Requires an authenticated identity (`401` otherwise); does not require club
+  membership.
+- Provider unavailable/rate-limited/not configured: `503`. Invalid provider
+  response or rejected credentials: `502`. The TMDB Read Access Token never
+  leaves the server.
+
 ### POST /clubs/{clubId}/books
 
 Body: `{ "hardcoverId": "44767458", "totalChapters": 24? }`
@@ -274,6 +304,24 @@ Body: `{ "hardcoverId": "44767458", "totalChapters": 24? }`
   library snapshot, without creating a duplicate row.
 - Errors: `400` invalid body/fields; `403` non-member/unknown member; `404`
   unknown club or book; `502`/`503` provider errors as above.
+
+### POST /clubs/{clubId}/media
+
+Body: `{ "mediaType": "MOVIE" | "TV", "tmdbId": "550" }`
+
+- `mediaType` must be `MOVIE` or `TV` (`400` otherwise); `tmdbId` is required
+  and must be a positive TMDB numeric id (`400` otherwise).
+- The server fetches the title from TMDB; unknown id: `404`. Metadata comes
+  from the provider and is stored in the shared catalogue row
+  (`MEDIA#tmdb_movie:<id>` or `MEDIA#tmdb_tv:<id>`); the club item uses
+  deterministic id `movie-tmdb-<id>` or `tv-tmdb-<id>` and references that
+  `mediaId` (`docs/decisions/0027-tmdb-movie-tv-metadata.md`). TMDB metadata
+  older than six months is refetched and replaced when re-added.
+- Any club member may add a title. A new item returns `201`; adding the same
+  media type and TMDB id to the same club again is idempotent and returns `200`
+  with the updated library snapshot, without creating a duplicate row.
+- Errors: `400` invalid body/fields; `403` non-member/unknown member; `404`
+  unknown club or title; `502`/`503` provider errors as above.
 
 ### PUT /clubs/{clubId}/books/{bookId}/progress
 

@@ -315,6 +315,12 @@ object LocalDevEnv {
         dotEnv: Map<String, String> = readDotEnv(),
     ): String? = env["HARDCOVER_API_TOKEN"]?.trim()?.takeIf { it.isNotEmpty() }
         ?: dotEnv["HARDCOVER_API_TOKEN"]?.trim()?.takeIf { it.isNotEmpty() }
+
+    fun tmdbToken(
+        env: Map<String, String> = System.getenv(),
+        dotEnv: Map<String, String> = readDotEnv(),
+    ): String? = env["TMDB_API_TOKEN"]?.trim()?.takeIf { it.isNotEmpty() }
+        ?: dotEnv["TMDB_API_TOKEN"]?.trim()?.takeIf { it.isNotEmpty() }
 }
 
 private fun JsonElement.jsonObjectOrNull(): JsonObject? = this as? JsonObject

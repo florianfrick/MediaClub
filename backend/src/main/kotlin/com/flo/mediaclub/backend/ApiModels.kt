@@ -76,6 +76,10 @@ data class BookDto(
     val audioSeconds: Int? = null,
     val coverUrl: String? = null,
     val releaseYear: Int? = null,
+    /** BOOK, MOVIE, or TV. */
+    val mediaType: String = "BOOK",
+    /** Short TMDB overview for movies and TV shows; null for books. */
+    val overview: String? = null,
     val activity: ActivityDto,
     val participation: Map<String, ParticipationDto>,
 )
@@ -94,6 +98,27 @@ data class BookSearchResultDto(
 @Serializable
 data class BookSearchResponse(
     val results: List<BookSearchResultDto>,
+)
+
+@Serializable
+data class MediaSearchResultDto(
+    val tmdbId: String,
+    val mediaType: String,
+    val title: String,
+    val overview: String? = null,
+    val coverUrl: String? = null,
+    val releaseYear: Int? = null,
+)
+
+@Serializable
+data class MediaSearchResponse(
+    val results: List<MediaSearchResultDto>,
+)
+
+@Serializable
+data class AddMediaRequest(
+    val mediaType: String? = null,
+    val tmdbId: String? = null,
 )
 
 @Serializable

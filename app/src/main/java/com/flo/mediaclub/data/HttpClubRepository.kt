@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.flo.mediaclub.domain.ItemActivity
+import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.MeetingStatus
 import com.flo.mediaclub.domain.Outcome
 import com.flo.mediaclub.domain.Participation
@@ -208,6 +209,63 @@ class HttpClubRepository(
                 onResult(Result.success(Unit))
             } catch (e: Exception) {
                 errorMessage = e.message ?: "Could not add the book."
+                onResult(Result.failure(e))
+            }
+        }
+    }
+
+    override fun searchMedia(
+        mediaType: MediaType,
+        query: String,
+        onResult: (Result<List<MediaCandidate>>) -> Unit,
+    ) {
+        scope.launch {
+            try {
+                val encoded = URLEncoder.encode(query.trim(), "UTF-8")
+                val response = JSONObject(
+                    api.request(
+                        "GET",
+                        "/media/search?mediaType=${mediaType.name}&q=$encoded",
+                    ),
+                )
+                val results = response.optJSONArray("results") ?: JSONArray()
+                val parsed = (0 until results.length()).map { index ->
+                    val item = results.getJSONObject(index)
+                    MediaCandidate(
+                        tmdbId = item.getString("tmdbId"),
+                        mediaType = runCatching {
+                            MediaType.valueOf(item.optString("mediaType", mediaType.name))
+                        }.getOrDefault(mediaType),
+                        title = item.getString("title"),
+                        overview = item.optNullableString("overview"),
+                        coverUrl = item.optNullableString("coverUrl"),
+                        releaseYear = item.optNullableInt("releaseYear"),
+                    )
+                }
+                errorMessage = null
+                onResult(Result.success(parsed))
+            } catch (e: Exception) {
+                onResult(Result.failure(e))
+            }
+        }
+    }
+
+    override fun addMedia(
+        mediaType: MediaType,
+        tmdbId: String,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        scope.launch {
+            try {
+                val body = JSONObject()
+                    .put("mediaType", mediaType.name)
+                    .put("tmdbId", tmdbId)
+                    .toString()
+                applySnapshot(parseSnapshot(api.request("POST", "/clubs/$clubId/media", body)))
+                errorMessage = null
+                onResult(Result.success(Unit))
+            } catch (e: Exception) {
+                errorMessage = e.message ?: "Could not add the title."
                 onResult(Result.failure(e))
             }
         }
@@ -812,6 +870,10 @@ class HttpClubRepository(
                     window = Duration.ofDays(activityJson.getInt("windowDays").toLong()),
                 ),
                 participation = participation,
+                mediaType = runCatching {
+                    MediaType.valueOf(item.optString("mediaType", "BOOK"))
+                }.getOrDefault(MediaType.BOOK),
+                overview = item.optNullableString("overview"),
             )
         }
         val questionsJson = root.optJSONArray("questions") ?: JSONArray()

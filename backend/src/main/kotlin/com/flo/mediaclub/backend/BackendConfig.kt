@@ -12,10 +12,13 @@ data class BackendConfig(
     val tableName: String = "MediaClub",
     /** SSM parameter name for the Hardcover token in deployed mode. */
     val hardcoverTokenParameter: String? = null,
+    /** SSM parameter name for the TMDB Read Access Token in deployed mode. */
+    val tmdbTokenParameter: String? = null,
 ) {
     companion object {
         const val DEFAULT_ENDPOINT = "http://localhost:8000"
         const val DEFAULT_HARDCOVER_TOKEN_PARAMETER = "/mediaclub/hardcover-api-token"
+        const val DEFAULT_TMDB_TOKEN_PARAMETER = "/mediaclub/tmdb-api-token"
 
         /**
          * Local server and dev seeder default to DynamoDB Local. The deployed
@@ -41,6 +44,12 @@ data class BackendConfig(
             } else {
                 env["HARDCOVER_API_TOKEN_PARAMETER"]?.takeIf { it.isNotBlank() }
                     ?: DEFAULT_HARDCOVER_TOKEN_PARAMETER
+            },
+            tmdbTokenParameter = if (localDefaults) {
+                null
+            } else {
+                env["TMDB_API_TOKEN_PARAMETER"]?.takeIf { it.isNotBlank() }
+                    ?: DEFAULT_TMDB_TOKEN_PARAMETER
             },
         )
     }

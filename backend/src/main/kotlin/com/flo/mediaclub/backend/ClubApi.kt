@@ -8,6 +8,9 @@ import com.flo.mediaclub.domain.Invites
 import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.ItemShare
 import com.flo.mediaclub.domain.ItemVisibility
+import com.flo.mediaclub.domain.MediaCache
+import com.flo.mediaclub.domain.MediaType
+import com.flo.mediaclub.domain.MediaTypes
 import com.flo.mediaclub.domain.Meeting
 import com.flo.mediaclub.domain.MeetingSeries
 import com.flo.mediaclub.domain.MeetingStatus
@@ -92,6 +95,7 @@ class ClubApi(
     private val store: ClubStore,
     private val clock: Clock = Clock.systemUTC(),
     private val metadataProvider: BookMetadataProvider = UnavailableBookMetadataProvider(),
+    private val tmdbMetadataProvider: MovieTvMetadataProvider = UnavailableMovieTvMetadataProvider(),
 ) {
     private val json = Json {
         encodeDefaults = true
@@ -114,8 +118,12 @@ class ClubApi(
                 ok(encodeSnapshot(records, userId))
             }
             is Route.SearchBooks -> searchBooks(request)
+            is Route.SearchMedia -> searchMedia(request)
             is Route.AddBook -> withClub(route.clubId, userId) { records ->
                 addBook(request, records, userId)
+            }
+            is Route.AddMedia -> withClub(route.clubId, userId) { records ->
+                addMedia(request, records, userId)
             }
             is Route.UpdateProgress -> withClub(route.clubId, userId) { records ->
                 updateProgress(request, records, route.bookId, userId)
@@ -472,6 +480,37 @@ class ClubApi(
         return ok(json.encodeToString(BookSearchResponse.serializer(), response))
     }
 
+    private fun searchMedia(request: ApiRequest): ApiResponse {
+        val query = parseQuery(request.rawQuery)
+        val mediaType = when (MediaTypes.parse(query["mediaType"])) {
+            MediaType.MOVIE -> MediaType.MOVIE
+            MediaType.TV -> MediaType.TV
+            else -> return error(400, "mediaType must be MOVIE or TV")
+        }
+        val q = query["q"]?.trim().orEmpty()
+        if (q.isEmpty()) return error(400, "Query is required")
+        val results = try {
+            tmdbMetadataProvider.search(q, mediaType)
+        } catch (e: MetadataUnavailableException) {
+            return error(503, e.message ?: "TMDB metadata is unavailable")
+        } catch (e: MetadataUpstreamException) {
+            return error(502, e.message ?: "TMDB metadata provider returned an error")
+        }
+        val response = MediaSearchResponse(
+            results = results.map { item ->
+                MediaSearchResultDto(
+                    tmdbId = item.providerId,
+                    mediaType = item.mediaType.name,
+                    title = item.title,
+                    overview = item.overview,
+                    coverUrl = item.coverUrl,
+                    releaseYear = item.releaseYear,
+                )
+            },
+        )
+        return ok(json.encodeToString(MediaSearchResponse.serializer(), response))
+    }
+
     private fun parseQuery(rawQuery: String?): Map<String, String> {
         if (rawQuery.isNullOrBlank()) return emptyMap()
         return rawQuery.split('&')
@@ -581,6 +620,75 @@ class ClubApi(
                 id = "book-hardcover-${storedMedia.providerId}",
                 mediaId = storedMedia.mediaId,
                 totalChapters = payload.totalChapters,
+                activity = ItemActivity(lastActivityAt = now),
+                createdAt = now,
+            ),
+        )
+        return ok(
+            encodeSnapshot(loadClubOrThrow(records.club.id), userId),
+            status = if (created) 201 else 200,
+        )
+    }
+
+    private fun addMedia(request: ApiRequest, records: ClubRecords, userId: String): ApiResponse {
+        val body = request.body?.takeIf { it.isNotBlank() } ?: return error(400, "Request body is required")
+        val payload = try {
+            json.decodeFromString(AddMediaRequest.serializer(), body)
+        } catch (e: SerializationException) {
+            return error(400, "Invalid media payload")
+        }
+        val mediaType = when (MediaTypes.parse(payload.mediaType)) {
+            MediaType.MOVIE -> MediaType.MOVIE
+            MediaType.TV -> MediaType.TV
+            else -> return error(400, "mediaType must be MOVIE or TV")
+        }
+        val tmdbId = try {
+            MediaTypes.normalizeProviderId(mediaType, payload.tmdbId.orEmpty())
+        } catch (e: IllegalArgumentException) {
+            return error(400, e.message ?: "Invalid TMDB id")
+        }
+        val itemId = MediaTypes.itemId(mediaType, tmdbId)
+        if (records.books.any { it.id == itemId }) {
+            // Already in the club: do not call TMDB just to rediscover it.
+            return ok(encodeSnapshot(records, userId))
+        }
+
+        val metadata = try {
+            tmdbMetadataProvider.fetch(mediaType, tmdbId)
+        } catch (e: MetadataUnavailableException) {
+            return error(503, e.message ?: "TMDB metadata is unavailable")
+        } catch (e: MetadataUpstreamException) {
+            return error(502, e.message ?: "TMDB metadata provider returned an error")
+        } ?: return error(404, "Title not found")
+
+        val now = Instant.now(clock)
+        val fetched = MediaRecord(
+            provider = metadata.provider,
+            providerId = metadata.providerId,
+            title = metadata.title,
+            authors = emptyList(),
+            totalPages = null,
+            audioSeconds = null,
+            coverUrl = metadata.coverUrl,
+            releaseYear = metadata.releaseYear,
+            fetchedAt = now,
+            mediaType = metadata.mediaType,
+            overview = metadata.overview,
+        )
+        val stored = store.putMediaIfAbsent(fetched)
+        val media = if (MediaCache.isStale(stored.fetchedAt, now)) {
+            // TMDB metadata may be cached for at most six months; refresh stale rows.
+            store.replaceMedia(fetched)
+            fetched
+        } else {
+            stored
+        }
+        val created = store.addBook(
+            records.club.id,
+            BookItemRecord(
+                id = itemId,
+                mediaId = media.mediaId,
+                totalChapters = null,
                 activity = ItemActivity(lastActivityAt = now),
                 createdAt = now,
             ),
@@ -2078,6 +2186,8 @@ class ClubApi(
                     audioSeconds = book.audioSeconds,
                     coverUrl = book.coverUrl,
                     releaseYear = book.releaseYear,
+                    mediaType = book.mediaType.name,
+                    overview = book.overview,
                     activity = ActivityDto(
                         lastActivityAt = book.activity.lastActivityAt.toString(),
                         windowDays = book.activity.window.toDays().toInt(),
@@ -2153,7 +2263,9 @@ class ClubApi(
         data object CreateClub : Route
         data class GetLibrary(val clubId: String) : Route
         data object SearchBooks : Route
+        data object SearchMedia : Route
         data class AddBook(val clubId: String) : Route
+        data class AddMedia(val clubId: String) : Route
         data class UpdateProgress(val clubId: String, val bookId: String) : Route
         data class Complete(val clubId: String, val bookId: String) : Route
         data class UpdateRating(val clubId: String, val bookId: String) : Route
@@ -2188,12 +2300,16 @@ class ClubApi(
                 method == "POST" && segments.size == 1 && segments[0] == "clubs" -> CreateClub
                 method == "GET" && segments.size == 2 && segments[0] == "books" && segments[1] == "search" ->
                     SearchBooks
+                method == "GET" && segments.size == 2 && segments[0] == "media" && segments[1] == "search" ->
+                    SearchMedia
                 method == "POST" && segments.size == 2 && segments[0] == "clubs" && segments[1] == "join" ->
                     JoinClub
                 method == "GET" && segments.size == 3 && segments[0] == "clubs" && segments[2] == "library" ->
                     GetLibrary(segments[1])
                 method == "POST" && segments.size == 3 && segments[0] == "clubs" && segments[2] == "books" ->
                     AddBook(segments[1])
+                method == "POST" && segments.size == 3 && segments[0] == "clubs" && segments[2] == "media" ->
+                    AddMedia(segments[1])
                 method == "POST" && segments.size == 3 && segments[0] == "clubs" && segments[2] == "invites" ->
                     CreateInvite(segments[1])
                 method == "POST" && segments.size == 3 && segments[0] == "clubs" && segments[2] == "leave" ->

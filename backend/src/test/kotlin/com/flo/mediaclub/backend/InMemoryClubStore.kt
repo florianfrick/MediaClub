@@ -4,6 +4,7 @@ import com.flo.mediaclub.domain.Invite
 import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.Meeting
 import com.flo.mediaclub.domain.MeetingSeries
+import com.flo.mediaclub.domain.MediaTypes
 import com.flo.mediaclub.domain.Membership
 import com.flo.mediaclub.domain.MembershipRules
 import com.flo.mediaclub.domain.MembershipStatus
@@ -54,6 +55,8 @@ class InMemoryClubStore : ClubStore {
                     releaseYear = found.releaseYear,
                     activity = item.activity,
                     createdAt = item.createdAt,
+                    mediaType = found.mediaType,
+                    overview = found.overview,
                 )
             }
         ClubRecords(
@@ -120,6 +123,12 @@ class InMemoryClubStore : ClubStore {
         } else {
             this.media[media.mediaId] = media
             media
+        }
+    }
+
+    override fun replaceMedia(media: MediaRecord) {
+        synchronized(lock) {
+            this.media[media.mediaId] = media
         }
     }
 
@@ -265,7 +274,7 @@ class InMemoryClubStore : ClubStore {
             this.bookItems[clubId] = books.associate { book ->
                 val providerId = book.mediaId.substringAfter(':')
                 media[book.mediaId] = MediaRecord(
-                    provider = MediaRecord.PROVIDER_HARDCOVER,
+                    provider = MediaTypes.provider(book.mediaType),
                     providerId = providerId,
                     title = book.title,
                     authors = book.authors,
@@ -274,6 +283,8 @@ class InMemoryClubStore : ClubStore {
                     coverUrl = book.coverUrl,
                     releaseYear = book.releaseYear,
                     fetchedAt = book.createdAt,
+                    mediaType = book.mediaType,
+                    overview = book.overview,
                 )
                 book.id to BookItemRecord(
                     id = book.id,

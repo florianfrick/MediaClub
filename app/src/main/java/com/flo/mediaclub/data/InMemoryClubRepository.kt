@@ -7,6 +7,8 @@ import com.flo.mediaclub.domain.ActivityWindow
 import com.flo.mediaclub.domain.Completion
 import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.ItemVisibility
+import com.flo.mediaclub.domain.MediaType
+import com.flo.mediaclub.domain.MediaTypes
 import com.flo.mediaclub.domain.Meeting
 import com.flo.mediaclub.domain.MeetingSeries
 import com.flo.mediaclub.domain.MeetingStatus
@@ -153,6 +155,70 @@ class InMemoryClubRepository(
             activity = ItemActivity(lastActivityAt = Instant.now()),
         )
         books = books + book
+        onResult(Result.success(Unit))
+    }
+
+    override fun searchMedia(
+        mediaType: MediaType,
+        query: String,
+        onResult: (Result<List<MediaCandidate>>) -> Unit,
+    ) {
+        if (mediaType == MediaType.BOOK) {
+            onResult(Result.failure(IllegalArgumentException("mediaType must be MOVIE or TV")))
+            return
+        }
+        val needle = query.trim()
+        if (needle.isEmpty()) {
+            onResult(Result.failure(IllegalArgumentException("Query is required")))
+            return
+        }
+        val matches = mediaCatalog.filter { candidate ->
+            candidate.mediaType == mediaType &&
+                candidate.title.contains(needle, ignoreCase = true)
+        }
+        onResult(Result.success(matches))
+    }
+
+    override fun addMedia(
+        mediaType: MediaType,
+        tmdbId: String,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        if (mediaType == MediaType.BOOK) {
+            onResult(Result.failure(IllegalArgumentException("mediaType must be MOVIE or TV")))
+            return
+        }
+        val canonicalId = try {
+            MediaTypes.normalizeProviderId(mediaType, tmdbId)
+        } catch (e: IllegalArgumentException) {
+            onResult(Result.failure(e))
+            return
+        }
+        val id = MediaTypes.itemId(mediaType, canonicalId)
+        if (books.any { it.id == id }) {
+            onResult(Result.success(Unit))
+            return
+        }
+        val candidate = mediaCatalog.firstOrNull {
+            it.mediaType == mediaType && it.tmdbId == canonicalId
+        }
+        if (candidate == null) {
+            onResult(Result.failure(IllegalArgumentException("Title not found")))
+            return
+        }
+        val item = ClubBook(
+            id = id,
+            title = candidate.title,
+            authors = emptyList(),
+            totalPages = null,
+            totalChapters = null,
+            coverUrl = candidate.coverUrl,
+            releaseYear = candidate.releaseYear,
+            activity = ItemActivity(lastActivityAt = Instant.now()),
+            mediaType = mediaType,
+            overview = candidate.overview,
+        )
+        books = books + item
         onResult(Result.success(Unit))
     }
 
@@ -1083,6 +1149,23 @@ class InMemoryClubRepository(
                 authors = listOf("Ursula K. Le Guin"),
                 totalPages = 304,
                 releaseYear = 1969,
+            ),
+        )
+
+        private val mediaCatalog = listOf(
+            MediaCandidate(
+                tmdbId = "550",
+                mediaType = MediaType.MOVIE,
+                title = "Fight Club",
+                overview = "A ticking-time-bomb insomniac and a slippery soap salesman.",
+                releaseYear = 1999,
+            ),
+            MediaCandidate(
+                tmdbId = "1396",
+                mediaType = MediaType.TV,
+                title = "Breaking Bad",
+                overview = "A chemistry teacher turned methamphetamine manufacturer.",
+                releaseYear = 2008,
             ),
         )
 

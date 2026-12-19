@@ -5,7 +5,11 @@ import { Match, Template } from "aws-cdk-lib/assertions";
 import { MediaClubStack } from "../lib/mediaclub-stack";
 
 function synthStack(
-  options: { apple?: boolean; hardcoverApiTokenKmsKeyArn?: string } = {},
+  options: {
+    apple?: boolean;
+    hardcoverApiTokenKmsKeyArn?: string;
+    tmdbApiTokenKmsKeyArn?: string;
+  } = {},
 ): { stack: MediaClubStack; template: Template } {
   const app = new cdk.App();
   const appleProps =
@@ -24,6 +28,7 @@ function synthStack(
     callbackUrl: "com.flo.mediaclub://callback",
     tableName: "MediaClub",
     hardcoverApiTokenKmsKeyArn: options.hardcoverApiTokenKmsKeyArn,
+    tmdbApiTokenKmsKeyArn: options.tmdbApiTokenKmsKeyArn,
   });
   return { stack, template: Template.fromStack(stack) };
 }
@@ -82,6 +87,7 @@ describe("MediaClubStack", () => {
           TABLE_NAME: Match.anyValue(),
           MEDIACLUB_REGION: "us-east-1",
           HARDCOVER_API_TOKEN_PARAMETER: "/mediaclub/hardcover-api-token",
+          TMDB_API_TOKEN_PARAMETER: "/mediaclub/tmdb-api-token",
         }),
       },
     });
@@ -89,6 +95,7 @@ describe("MediaClubStack", () => {
     expect(fn.Environment.Variables).toMatchObject({
       MEDIACLUB_REGION: "us-east-1",
       HARDCOVER_API_TOKEN_PARAMETER: "/mediaclub/hardcover-api-token",
+      TMDB_API_TOKEN_PARAMETER: "/mediaclub/tmdb-api-token",
     });
     expect(fn.Environment.Variables).not.toHaveProperty("DYNAMODB_ENDPOINT");
     expect(fn.Code).toBeDefined();
@@ -122,6 +129,36 @@ describe("MediaClubStack", () => {
     expect(JSON.stringify(kms.Condition)).toContain("alias/aws/ssm");
   });
 
+  test("API Lambda role can read TMDB token SSM parameter and decrypt only via SSM", () => {
+    const { template } = synthStack();
+    const fn = apiHandlerFunction(template);
+    const statements = attachedPolicyStatements(template, roleLogicalIdOf(fn));
+
+    const ssm = statements.find(
+      (statement: any) =>
+        JSON.stringify(statement.Action).includes("ssm:GetParameter") &&
+        JSON.stringify(statement).includes("mediaclub/tmdb-api-token"),
+    );
+    expect(ssm).toBeDefined();
+    expect(ssm.Effect).toBe("Allow");
+    expect(JSON.stringify(ssm.Resource)).toContain("mediaclub/tmdb-api-token");
+
+    const kmsStatements = statements.filter((statement: any) =>
+      JSON.stringify(statement.Action).includes("kms:Decrypt"),
+    );
+    expect(kmsStatements.length).toBeGreaterThanOrEqual(1);
+    for (const kms of kmsStatements) {
+      expect(kms.Effect).toBe("Allow");
+      expect(kms.Resource).not.toBe("*");
+      expect(JSON.stringify(kms.Resource)).toContain(":key/*");
+      expect(JSON.stringify(kms.Resource)).not.toContain(":alias/");
+      expect(JSON.stringify(kms.Condition)).toContain("kms:ViaService");
+      expect(JSON.stringify(kms.Condition)).toContain("ssm.us-east-1.amazonaws.com");
+      expect(JSON.stringify(kms.Condition)).toContain("kms:ResourceAliases");
+      expect(JSON.stringify(kms.Condition)).toContain("alias/aws/ssm");
+    }
+  });
+
   test("Hardcover token KMS decrypt resource can target an explicit key ARN", () => {
     const keyArn = "arn:aws:kms:us-east-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab";
     const { template } = synthStack({ hardcoverApiTokenKmsKeyArn: keyArn });
@@ -138,7 +175,25 @@ describe("MediaClubStack", () => {
     expect(JSON.stringify(kms.Condition)).not.toContain("kms:ResourceAliases");
   });
 
-  test("HTTP API has twenty-eight JWT-authorized routes and a 2.0 Lambda integration", () => {
+  test("TMDB token KMS decrypt resource can target an explicit key ARN", () => {
+    const keyArn = "arn:aws:kms:us-east-1:123456789012:key/abcd1234-12ab-34cd-56ef-1234567890ab";
+    const { template } = synthStack({ tmdbApiTokenKmsKeyArn: keyArn });
+    const statements = attachedPolicyStatements(
+      template,
+      roleLogicalIdOf(apiHandlerFunction(template)),
+    );
+    const kms = statements.find(
+      (statement: any) =>
+        JSON.stringify(statement.Action).includes("kms:Decrypt") &&
+        JSON.stringify(statement.Resource).includes(keyArn),
+    );
+    expect(kms).toBeDefined();
+    expect(kms.Resource).toBe(keyArn);
+    expect(JSON.stringify(kms.Condition)).toContain("kms:ViaService");
+    expect(JSON.stringify(kms.Condition)).not.toContain("kms:ResourceAliases");
+  });
+
+  test("HTTP API has thirty JWT-authorized routes and a 2.0 Lambda integration", () => {
     const { template } = synthStack();
     template.hasResourceProperties("AWS::ApiGatewayV2::Api", {
       ProtocolType: "HTTP",
@@ -169,7 +224,9 @@ describe("MediaClubStack", () => {
         "POST /clubs/join",
         "GET /clubs/{clubId}/library",
         "GET /books/search",
+        "GET /media/search",
         "POST /clubs/{clubId}/books",
+        "POST /clubs/{clubId}/media",
         "PUT /clubs/{clubId}/books/{bookId}/progress",
         "POST /clubs/{clubId}/books/{bookId}/complete",
         "PUT /clubs/{clubId}/books/{bookId}/rating",
@@ -199,7 +256,7 @@ describe("MediaClubStack", () => {
       expect(props.AuthorizerId).toBeDefined();
       expect(JSON.stringify(props.Target)).toContain("integrations/");
     }
-    template.resourceCountIs("AWS::ApiGatewayV2::Route", 28);
+    template.resourceCountIs("AWS::ApiGatewayV2::Route", 30);
   });
 
   test("Cognito user pool is Essentials with managed login and deploy-time IdP custom resources", () => {

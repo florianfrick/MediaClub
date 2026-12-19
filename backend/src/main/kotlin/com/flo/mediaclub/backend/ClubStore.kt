@@ -3,6 +3,7 @@ package com.flo.mediaclub.backend
 import com.flo.mediaclub.domain.ClubPrivacy
 import com.flo.mediaclub.domain.Invite
 import com.flo.mediaclub.domain.ItemActivity
+import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.Meeting
 import com.flo.mediaclub.domain.MeetingSeries
 import com.flo.mediaclub.domain.Membership
@@ -36,6 +37,8 @@ data class MediaRecord(
     val coverUrl: String?,
     val releaseYear: Int?,
     val fetchedAt: Instant,
+    val mediaType: MediaType = MediaType.BOOK,
+    val overview: String? = null,
 ) {
     val mediaId: String get() = "${provider.lowercase()}:$providerId"
 
@@ -69,6 +72,8 @@ data class BookRecord(
     val releaseYear: Int? = null,
     val activity: ItemActivity,
     val createdAt: Instant,
+    val mediaType: MediaType = MediaType.BOOK,
+    val overview: String? = null,
 )
 
 data class ParticipationRecord(
@@ -237,6 +242,9 @@ interface ClubStore {
      * racing on the same provider id all receive the same canonical row.
      */
     fun putMediaIfAbsent(media: MediaRecord): MediaRecord
+
+    /** Overwrites an existing shared media row, used to refresh stale TMDB metadata. */
+    fun replaceMedia(media: MediaRecord)
 
     /**
      * Idempotently inserts the club item at its deterministic id. Returns true

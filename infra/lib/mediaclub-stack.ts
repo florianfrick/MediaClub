@@ -15,6 +15,7 @@ export const DEFAULT_CALLBACK_URL = "com.flo.mediaclub://callback";
 export const DEFAULT_GOOGLE_CLIENT_SECRET_PARAM = "/mediaclub/google/client-secret";
 export const DEFAULT_APPLE_PRIVATE_KEY_PARAM = "/mediaclub/apple/private-key";
 export const DEFAULT_HARDCOVER_API_TOKEN_PARAM = "/mediaclub/hardcover-api-token";
+export const DEFAULT_TMDB_API_TOKEN_PARAM = "/mediaclub/tmdb-api-token";
 export const DEFAULT_COGNITO_DOMAIN_PREFIX = "mediaclub-auth";
 export const LAMBDA_HANDLER = "com.flo.mediaclub.backend.ApiGatewayHandler";
 
@@ -85,6 +86,10 @@ export interface MediaClubStackProps extends cdk.StackProps {
    * and region via its alias condition.
    */
   readonly hardcoverApiTokenKmsKeyArn?: string;
+  /** SSM SecureString parameter name for TMDB_API_TOKEN (referenced, never resolved). */
+  readonly tmdbApiTokenParamName?: string;
+  /** KMS key ARN protecting the TMDB token SecureString; defaults like Hardcover. */
+  readonly tmdbApiTokenKmsKeyArn?: string;
   readonly cognitoDomainPrefix?: string;
   readonly callbackUrl?: string;
   readonly logoutUrl?: string;
@@ -133,6 +138,10 @@ export class MediaClubStack extends cdk.Stack {
     const hardcoverTokenKmsKeyArn =
       props.hardcoverApiTokenKmsKeyArn ??
       this.formatArn({ service: "kms", resource: "key", resourceName: "*" });
+    const tmdbTokenParam = props.tmdbApiTokenParamName ?? DEFAULT_TMDB_API_TOKEN_PARAM;
+    const tmdbTokenKmsKeyArn =
+      props.tmdbApiTokenKmsKeyArn ??
+      this.formatArn({ service: "kms", resource: "key", resourceName: "*" });
     const domainPrefix = props.cognitoDomainPrefix ?? DEFAULT_COGNITO_DOMAIN_PREFIX;
     const lambdaAssetPath =
       props.lambdaAssetPath ?? path.join(__dirname, "..", "..", "backend", "build", "lambda");
@@ -154,6 +163,12 @@ export class MediaClubStack extends cdk.Stack {
       "HardcoverApiTokenParam",
       { parameterName: hardcoverTokenParam, version: 1 },
     );
+    // TMDB_API_TOKEN is likewise only referenced by SSM parameter name.
+    const tmdbParam = ssm.StringParameter.fromSecureStringParameterAttributes(
+      this,
+      "TmdbApiTokenParam",
+      { parameterName: tmdbTokenParam, version: 1 },
+    );
 
     this.apiFunction = new lambda.Function(this, "ApiHandler", {
       functionName: "mediaclub-api",
@@ -166,11 +181,13 @@ export class MediaClubStack extends cdk.Stack {
         TABLE_NAME: this.table.tableName,
         MEDIACLUB_REGION: this.region,
         HARDCOVER_API_TOKEN_PARAMETER: hardcoverTokenParam,
+        TMDB_API_TOKEN_PARAMETER: tmdbTokenParam,
         // DYNAMODB_ENDPOINT is intentionally absent in the deployed path.
       },
     });
     this.table.grantReadWriteData(this.apiFunction);
     hardcoverParam.grantRead(this.apiFunction);
+    tmdbParam.grantRead(this.apiFunction);
     // The token is an SSM SecureString; decrypting it needs kms:Decrypt on the
     // SSM key, only via SSM. IAM does not resolve alias ARNs for kms:Decrypt, so
     // the default AWS-managed key is scoped to this account's keys with the
@@ -182,6 +199,22 @@ export class MediaClubStack extends cdk.Stack {
         conditions: {
           StringEquals: { "kms:ViaService": `ssm.${this.region}.amazonaws.com` },
           ...(props.hardcoverApiTokenKmsKeyArn
+            ? {}
+            : {
+                "ForAnyValue:StringEquals": {
+                  "kms:ResourceAliases": "alias/aws/ssm",
+                },
+              }),
+        },
+      }),
+    );
+    this.apiFunction.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ["kms:Decrypt"],
+        resources: [tmdbTokenKmsKeyArn],
+        conditions: {
+          StringEquals: { "kms:ViaService": `ssm.${this.region}.amazonaws.com` },
+          ...(props.tmdbApiTokenKmsKeyArn
             ? {}
             : {
                 "ForAnyValue:StringEquals": {
@@ -401,7 +434,9 @@ export class MediaClubStack extends cdk.Stack {
       { method: apigwv2.HttpMethod.POST, path: "/clubs/join", id: "JoinClub" },
       { method: apigwv2.HttpMethod.GET, path: "/clubs/{clubId}/library", id: "GetLibrary" },
       { method: apigwv2.HttpMethod.GET, path: "/books/search", id: "SearchBooks" },
+      { method: apigwv2.HttpMethod.GET, path: "/media/search", id: "SearchMedia" },
       { method: apigwv2.HttpMethod.POST, path: "/clubs/{clubId}/books", id: "AddBook" },
+      { method: apigwv2.HttpMethod.POST, path: "/clubs/{clubId}/media", id: "AddMedia" },
       {
         method: apigwv2.HttpMethod.PUT,
         path: "/clubs/{clubId}/books/{bookId}/progress",
