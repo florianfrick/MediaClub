@@ -1,6 +1,7 @@
 package com.flo.mediaclub.backend
 
 import com.flo.mediaclub.domain.ItemActivity
+import com.flo.mediaclub.domain.ItemShare
 import com.flo.mediaclub.domain.Membership
 import com.flo.mediaclub.domain.MembershipStatus
 import com.flo.mediaclub.domain.Participation
@@ -1268,9 +1269,11 @@ class ClubApiTest {
             override fun updateParticipation(
                 clubId: String,
                 bookId: String,
+                mediaId: String,
                 memberId: String,
                 expectedVersion: Int,
                 participation: Participation,
+                share: ItemShare,
                 activity: ItemActivity?,
                 newCompletionDate: Instant?,
                 recordWriteAt: Instant?,
@@ -1281,9 +1284,11 @@ class ClubApiTest {
                 store.updateParticipation(
                     clubId = clubId,
                     bookId = bookId,
+                    mediaId = mediaId,
                     memberId = memberId,
                     expectedVersion = current.version,
                     participation = current.participation,
+                    share = current.share,
                     activity = activity,
                     newCompletionDate = null,
                     recordWriteAt = recordWriteAt,
@@ -1291,9 +1296,11 @@ class ClubApiTest {
                 store.updateParticipation(
                     clubId = clubId,
                     bookId = bookId,
+                    mediaId = mediaId,
                     memberId = memberId,
                     expectedVersion = expectedVersion,
                     participation = participation,
+                    share = share,
                     activity = activity,
                     newCompletionDate = newCompletionDate,
                     recordWriteAt = recordWriteAt,

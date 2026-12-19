@@ -7,6 +7,7 @@ import com.flo.mediaclub.domain.Invite
 import com.flo.mediaclub.domain.Invites
 import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.ItemShare
+import com.flo.mediaclub.domain.ItemSharing
 import com.flo.mediaclub.domain.ItemVisibility
 import com.flo.mediaclub.domain.Likes
 import com.flo.mediaclub.domain.MediaCache
@@ -22,6 +23,7 @@ import com.flo.mediaclub.domain.MembershipRules
 import com.flo.mediaclub.domain.MembershipStatus
 import com.flo.mediaclub.domain.Outcome
 import com.flo.mediaclub.domain.Participation
+import com.flo.mediaclub.domain.PersonalLibrary
 import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
 import com.flo.mediaclub.domain.ProgressRules
@@ -117,6 +119,10 @@ class ClubApi(
         return when (route) {
             is Route.ListClubs -> listClubs(userId)
             is Route.CreateClub -> createClub(request, userId)
+            is Route.GetPersonalLibrary -> personalLibrary(userId)
+            is Route.RevokePersonalItem -> revokePersonalItem(request, route.mediaId, userId)
+            is Route.SharePersonalItem -> sharePersonalItem(route.mediaId, userId)
+            is Route.ClearPersonalData -> clearPersonalData(request, userId)
             is Route.GetLibrary -> withClub(route.clubId, userId) { records ->
                 ok(encodeSnapshot(records, userId))
             }
@@ -207,6 +213,172 @@ class ClubApi(
                 cancelProposal(records, route.proposalId, userId)
             }
         }
+    }
+
+    private enum class DataScope { CLUB, PERSONAL }
+
+    private fun parseScope(raw: String?): DataScope? = when (raw?.trim()) {
+        "CLUB" -> DataScope.CLUB
+        "PERSONAL" -> DataScope.PERSONAL
+        else -> null
+    }
+
+    private fun decodePathSegment(raw: String): String =
+        try {
+            URLDecoder.decode(raw, Charsets.UTF_8)
+        } catch (e: IllegalArgumentException) {
+            raw
+        }
+
+    private fun personalLibrary(userId: String): ApiResponse =
+        ok(encodePersonalLibrary(store.loadMemberItems(userId), userId))
+
+    private fun encodePersonalLibrary(
+        records: List<MemberItemRecord>,
+        userId: String,
+    ): String {
+        val visible = PersonalLibrary.visible(records) { it.participation }
+        val response = PersonalLibraryResponse(
+            currentMemberId = userId,
+            items = visible.map { record ->
+                PersonalItemDto(
+                    mediaId = record.media.mediaId,
+                    title = record.media.title,
+                    authors = record.media.authors,
+                    totalPages = record.media.totalPages,
+                    audioSeconds = record.media.audioSeconds,
+                    coverUrl = record.media.coverUrl,
+                    releaseYear = record.media.releaseYear,
+                    mediaType = record.media.mediaType.name,
+                    overview = record.media.overview,
+                    participation = record.participation.toDto(
+                        hidden = record.participation.hidden,
+                    ),
+                    clubRevokedAt = record.share.clubHiddenAt?.toString(),
+                )
+            },
+        )
+        return json.encodeToString(PersonalLibraryResponse.serializer(), response)
+    }
+
+    private fun revokePersonalItem(
+        request: ApiRequest,
+        rawMediaId: String,
+        userId: String,
+    ): ApiResponse {
+        val body = request.body?.takeIf { it.isNotBlank() } ?: return error(400, "Request body is required")
+        val payload = try {
+            json.decodeFromString(RevokeItemRequest.serializer(), body)
+        } catch (e: SerializationException) {
+            return error(400, "Invalid revoke payload")
+        }
+        val scope = parseScope(payload.scope)
+            ?: return error(400, "Scope must be CLUB or PERSONAL")
+        val mediaId = decodePathSegment(rawMediaId)
+        val item = store.loadMemberItems(userId).firstOrNull { it.media.mediaId == mediaId }
+            ?: return error(404, "Item not found")
+        val now = Instant.now(clock)
+        val archives = archivesForMediaIds(userId, setOf(item.media.mediaId), now)
+        return try {
+            store.revokeItem(
+                userId = userId,
+                mediaId = item.media.mediaId,
+                deletePersonally = scope == DataScope.PERSONAL,
+                now = now,
+                archives = archives,
+            )
+            ok(encodePersonalLibrary(store.loadMemberItems(userId), userId))
+        } catch (e: MemberDataConflictException) {
+            error(409, "Member data changed concurrently; reload and retry")
+        }
+    }
+
+    private fun sharePersonalItem(rawMediaId: String, userId: String): ApiResponse {
+        val mediaId = decodePathSegment(rawMediaId)
+        val item = store.loadMemberItems(userId).firstOrNull { it.media.mediaId == mediaId }
+            ?: return error(404, "Item not found")
+        val now = Instant.now(clock)
+        return try {
+            store.shareItem(userId, item.media.mediaId, now)
+            ok(encodePersonalLibrary(store.loadMemberItems(userId), userId))
+        } catch (e: MemberDataConflictException) {
+            error(409, "Member data changed concurrently; reload and retry")
+        }
+    }
+
+    private fun clearPersonalData(request: ApiRequest, userId: String): ApiResponse {
+        val body = request.body?.takeIf { it.isNotBlank() } ?: return error(400, "Request body is required")
+        val payload = try {
+            json.decodeFromString(ClearDataRequest.serializer(), body)
+        } catch (e: SerializationException) {
+            return error(400, "Invalid clear payload")
+        }
+        val scope = parseScope(payload.scope)
+            ?: return error(400, "Scope must be CLUB or PERSONAL")
+        val now = Instant.now(clock)
+        val mediaIds = store.loadMemberItems(userId).map { it.media.mediaId }.toSet()
+        val archives = archivesForMediaIds(userId, mediaIds, now)
+        return try {
+            store.clearMemberData(
+                userId = userId,
+                deletePersonally = scope == DataScope.PERSONAL,
+                now = now,
+                archives = archives,
+            )
+            ok(encodePersonalLibrary(store.loadMemberItems(userId), userId))
+        } catch (e: MemberDataConflictException) {
+            error(409, "Member data changed concurrently; reload and retry")
+        }
+    }
+
+    /**
+     * Club items that should be archived when [userId]'s sharing of [mediaIds]
+     * ends: the caller shared data the club could read and no other member
+     * still shares data on that item. Linked meetings/RSVPs are removed too.
+     */
+    private fun archivesForMediaIds(
+        userId: String,
+        mediaIds: Set<String>,
+        now: Instant,
+    ): List<ClubArchive> {
+        if (mediaIds.isEmpty()) return emptyList()
+        val archives = mutableListOf<ClubArchive>()
+        store.listMemberships(userId).forEach { membership ->
+            val clubId = membership.clubId
+            val club = store.loadClub(clubId) ?: return@forEach
+            val membershipById = club.members.associate { it.id to it.membership }
+            val callerMembership = membershipById[userId] ?: return@forEach
+            club.books.forEach { book ->
+                if (book.mediaId !in mediaIds) return@forEach
+                val callerRecord = club.participations.firstOrNull {
+                    it.bookId == book.id && it.memberId == userId
+                } ?: return@forEach
+                if (!ItemSharing.sharesWithClub(
+                        callerMembership,
+                        callerRecord.share,
+                        callerRecord.participation,
+                    )
+                ) {
+                    return@forEach
+                }
+                val otherShares = club.participations.any { record ->
+                    record.bookId == book.id &&
+                        record.memberId != userId &&
+                        ItemSharing.sharesWithClub(
+                            membershipById[record.memberId] ?: Membership(),
+                            record.share,
+                            record.participation,
+                        )
+                }
+                if (!otherShares) {
+                    archives += ClubArchive(
+                        clubId = clubId,
+                        effect = deleteItemEffect(club, book.id, now),
+                    )
+                }
+            }
+        }
+        return archives
     }
 
     private fun withClub(
@@ -733,8 +905,10 @@ class ClubApi(
             return writeParticipation(
                 clubId = records.club.id,
                 bookId = bookId,
+                mediaId = book.mediaId,
                 memberId = userId,
                 expectedVersion = existing?.version ?: 0,
+                share = existing?.share ?: ItemShare(),
                 participation = updated,
                 activity = book.activity.refreshed(now),
                 newCompletionDate = null,
@@ -776,8 +950,10 @@ class ClubApi(
         return writeParticipation(
             clubId = records.club.id,
             bookId = bookId,
+            mediaId = book.mediaId,
             memberId = userId,
             expectedVersion = existing?.version ?: 0,
+            share = existing?.share ?: ItemShare(),
             participation = updated,
             activity = book.activity.refreshed(now),
             newCompletionDate = null,
@@ -798,8 +974,10 @@ class ClubApi(
         return writeParticipation(
             clubId = records.club.id,
             bookId = bookId,
+            mediaId = book.mediaId,
             memberId = userId,
             expectedVersion = existing?.version ?: 0,
+            share = existing?.share ?: ItemShare(),
             participation = updated,
             activity = book.activity.refreshed(now),
             newCompletionDate = now,
@@ -842,8 +1020,10 @@ class ClubApi(
         return writeParticipation(
             clubId = records.club.id,
             bookId = bookId,
+            mediaId = book.mediaId,
             memberId = userId,
             expectedVersion = existing?.version ?: 0,
+            share = existing?.share ?: ItemShare(),
             participation = updated,
             activity = book.activity.refreshed(now),
             newCompletionDate = null,
@@ -883,8 +1063,10 @@ class ClubApi(
         return writeParticipation(
             clubId = records.club.id,
             bookId = bookId,
+            mediaId = book.mediaId,
             memberId = userId,
             expectedVersion = existing?.version ?: 0,
+            share = existing?.share ?: ItemShare(),
             participation = updated,
             activity = book.activity.refreshed(now),
             newCompletionDate = null,
@@ -1038,8 +1220,10 @@ class ClubApi(
         return writeParticipation(
             clubId = records.club.id,
             bookId = bookId,
+            mediaId = book.mediaId,
             memberId = userId,
             expectedVersion = existing?.version ?: 0,
+            share = existing?.share ?: ItemShare(),
             participation = updated,
             activity = book.activity.refreshed(now),
             newCompletionDate = null,
@@ -1072,8 +1256,10 @@ class ClubApi(
         return writeParticipation(
             clubId = records.club.id,
             bookId = bookId,
+            mediaId = book.mediaId,
             memberId = userId,
             expectedVersion = existing?.version ?: 0,
+            share = existing?.share ?: ItemShare(),
             participation = updated,
             activity = null,
             newCompletionDate = null,
@@ -1106,8 +1292,10 @@ class ClubApi(
         return writeParticipation(
             clubId = records.club.id,
             bookId = bookId,
+            mediaId = book.mediaId,
             memberId = userId,
             expectedVersion = existing?.version ?: 0,
+            share = existing?.share ?: ItemShare(),
             participation = updated,
             activity = null,
             newCompletionDate = null,
@@ -1950,8 +2138,12 @@ class ClubApi(
         now: Instant,
         includeMemberId: String? = null,
     ): Set<String> {
+        val memberships = records.members.associate { it.id to it.membership }
         val participationByMember = records.participations
             .filter { it.bookId == bookId }
+            .filter { record ->
+                Access.clubCanRead(memberships[record.memberId] ?: Membership(), record.share)
+            }
             .associate { it.memberId to it.participation }
         val members = records.members.map { member ->
             val membership = if (member.id == includeMemberId &&
@@ -1976,8 +2168,12 @@ class ClubApi(
         now: Instant,
         includeMemberId: String? = null,
     ): Set<String> {
+        val memberships = records.members.associate { it.id to it.membership }
         val answeredMemberIds = records.participations
-            .filter { it.participation.answers[questionId]?.isNotBlank() == true }
+            .filter { record ->
+                Access.clubCanRead(memberships[record.memberId] ?: Membership(), record.share) &&
+                    record.participation.answers[questionId]?.isNotBlank() == true
+            }
             .map { it.memberId }
             .toSet()
         val members = records.members.map { member ->
@@ -2235,8 +2431,10 @@ class ClubApi(
     private fun writeParticipation(
         clubId: String,
         bookId: String,
+        mediaId: String,
         memberId: String,
         expectedVersion: Int,
+        share: ItemShare,
         participation: Participation,
         activity: ItemActivity?,
         newCompletionDate: Instant?,
@@ -2246,9 +2444,11 @@ class ClubApi(
         store.updateParticipation(
             clubId = clubId,
             bookId = bookId,
+            mediaId = mediaId,
             memberId = memberId,
             expectedVersion = expectedVersion,
             participation = participation,
+            share = share,
             activity = activity,
             newCompletionDate = newCompletionDate,
             recordWriteAt = recordWriteAt,
@@ -2263,13 +2463,18 @@ class ClubApi(
 
     private fun encodeSnapshot(records: ClubRecords, userId: String): String {
         val memberships = records.members.associate { it.id to it.membership }
+        val clubQuestions = listOf(Questions.defaultQuestion) + records.questions
         val response = LibraryResponse(
             club = records.club.toDto(),
             members = records.members.map { MemberDto(it.id, it.name) },
             currentMemberId = userId,
             books = records.books.map { book ->
+                val allowedQuestionIds = Questions.applicable(clubQuestions, book.id)
+                    .map { it.id }
+                    .toSet()
                 BookDto(
                     id = book.id,
+                    mediaId = book.mediaId,
                     title = book.title,
                     authors = book.authors,
                     totalPages = book.totalPages,
@@ -2287,17 +2492,21 @@ class ClubApi(
                         .filter { it.bookId == book.id }
                         .filter { record ->
                             val membership = memberships[record.memberId] ?: Membership()
-                            val share = ItemShare()
                             if (record.memberId == userId) {
-                                Access.ownerCanRead(membership, share)
+                                Access.ownerCanRead(membership, record.share)
                             } else {
-                                Access.clubCanRead(membership, share)
+                                Access.clubCanRead(membership, record.share)
                             }
                         }
                         .associate { record ->
-                            record.memberId to record.participation.toDto(
+                            val visible = record.participation.copy(
+                                answers = record.participation.answers.filterKeys {
+                                    it in allowedQuestionIds
+                                },
+                            )
+                            record.memberId to visible.toDto(
                                 hidden = ItemVisibility.hiddenForViewer(
-                                    participation = record.participation,
+                                    participation = visible,
                                     ownerId = record.memberId,
                                     viewerId = userId,
                                 ),
@@ -2353,6 +2562,10 @@ class ClubApi(
     private sealed interface Route {
         data object ListClubs : Route
         data object CreateClub : Route
+        data object GetPersonalLibrary : Route
+        data class RevokePersonalItem(val mediaId: String) : Route
+        data class SharePersonalItem(val mediaId: String) : Route
+        data object ClearPersonalData : Route
         data class GetLibrary(val clubId: String) : Route
         data object SearchBooks : Route
         data object SearchMedia : Route
@@ -2391,6 +2604,14 @@ class ClubApi(
             fun match(method: String, segments: List<String>): Route? = when {
                 method == "GET" && segments.size == 1 && segments[0] == "clubs" -> ListClubs
                 method == "POST" && segments.size == 1 && segments[0] == "clubs" -> CreateClub
+                method == "GET" && segments.size == 2 && segments[0] == "me" && segments[1] == "library" ->
+                    GetPersonalLibrary
+                method == "POST" && segments.size == 4 && segments[0] == "me" && segments[1] == "items" &&
+                    segments[3] == "revoke" -> RevokePersonalItem(segments[2])
+                method == "POST" && segments.size == 4 && segments[0] == "me" && segments[1] == "items" &&
+                    segments[3] == "share" -> SharePersonalItem(segments[2])
+                method == "POST" && segments.size == 2 && segments[0] == "me" && segments[1] == "clear" ->
+                    ClearPersonalData
                 method == "GET" && segments.size == 2 && segments[0] == "books" && segments[1] == "search" ->
                     SearchBooks
                 method == "GET" && segments.size == 2 && segments[0] == "media" && segments[1] == "search" ->

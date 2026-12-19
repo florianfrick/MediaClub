@@ -56,7 +56,10 @@ import com.flo.mediaclub.R
 import com.flo.mediaclub.data.ClubBook
 import com.flo.mediaclub.data.ClubMeeting
 import com.flo.mediaclub.data.ClubRepository
+import com.flo.mediaclub.data.DataScope
 import com.flo.mediaclub.data.Member
+import com.flo.mediaclub.data.PersonalLibraryRepository
+import com.flo.mediaclub.domain.ItemSharing
 import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.MeetingStatus
 import com.flo.mediaclub.domain.OngoingView
@@ -75,6 +78,8 @@ fun ItemDetailScreen(
     repository: ClubRepository,
     bookId: String,
     onBack: () -> Unit,
+    personalLibrary: PersonalLibraryRepository? = null,
+    onMemberDataChanged: (() -> Unit)? = null,
 ) {
     val book = repository.books.firstOrNull { it.id == bookId }
     if (book == null) {
@@ -90,6 +95,7 @@ fun ItemDetailScreen(
     var showAnswersDialog by remember { mutableStateOf(false) }
     var meetingEditorTarget by remember { mutableStateOf<MeetingEditorTarget?>(null) }
     var fabExpanded by remember { mutableStateOf(false) }
+    var revokeScope by remember { mutableStateOf<DataScope?>(null) }
     val zone = remember { ZoneId.systemDefault() }
     val currentParticipation = book.participationOf(repository.currentMemberId)
     val questions = repository.questions
@@ -326,6 +332,37 @@ fun ItemDetailScreen(
                 onEditAnswers = { showAnswersDialog = true },
                 onClearProgress = { repository.updateProgress(book.id, Progress.Untracked) },
             )
+            if (personalLibrary != null &&
+                book.mediaId.isNotBlank() &&
+                selectedMember.id == repository.currentMemberId &&
+                ItemSharing.hasSharedData(currentParticipation)
+            ) {
+                HorizontalDivider()
+                Text(
+                    text = "Your data for this item",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Text(
+                    text = "This data is stored once for you and shared with clubs only while you allow it.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                personalLibrary.errorMessage?.let { message ->
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { revokeScope = DataScope.CLUB }) {
+                        Text("Revoke from clubs")
+                    }
+                    OutlinedButton(onClick = { revokeScope = DataScope.PERSONAL }) {
+                        Text("Delete personally")
+                    }
+                }
+            }
             if (book.mediaType != MediaType.BOOK) {
                 TmdbAttribution()
             }
@@ -381,6 +418,46 @@ fun ItemDetailScreen(
                     if (result.isSuccess) showAnswersDialog = false
                     onResult(result)
                 }
+            },
+        )
+    }
+
+    val pendingRevokeScope = revokeScope
+    if (pendingRevokeScope != null && personalLibrary != null) {
+        AlertDialog(
+            onDismissRequest = { revokeScope = null },
+            title = {
+                Text(
+                    if (pendingRevokeScope == DataScope.CLUB) {
+                        "Revoke from clubs?"
+                    } else {
+                        "Delete personally?"
+                    },
+                )
+            },
+            text = {
+                Text(
+                    if (pendingRevokeScope == DataScope.CLUB) {
+                        "Your data stays in My Library, but no club can read it."
+                    } else {
+                        "This permanently removes your data and completion history everywhere."
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        personalLibrary.revokeItem(book.mediaId, pendingRevokeScope) { result ->
+                            revokeScope = null
+                            if (result.isSuccess) onMemberDataChanged?.invoke()
+                        }
+                    },
+                ) {
+                    Text("Confirm")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { revokeScope = null }) { Text("Cancel") }
             },
         )
     }

@@ -71,6 +71,8 @@ data class QuestionDto(
 @Serializable
 data class BookDto(
     val id: String,
+    /** Canonical shared-catalogue id (`hardcover:<id>`, `tmdb_movie:<id>`, `tmdb_tv:<id>`). */
+    val mediaId: String? = null,
     val title: String,
     val authors: List<String>,
     val totalPages: Int? = null,
@@ -131,6 +133,38 @@ data class LibraryResponse(
     val books: List<BookDto>,
     /** Default question first, then stored non-archived questions. */
     val questions: List<QuestionDto> = emptyList(),
+)
+
+@Serializable
+data class PersonalItemDto(
+    val mediaId: String,
+    val title: String,
+    val authors: List<String>,
+    val totalPages: Int? = null,
+    val audioSeconds: Int? = null,
+    val coverUrl: String? = null,
+    val releaseYear: Int? = null,
+    val mediaType: String = "BOOK",
+    val overview: String? = null,
+    val participation: ParticipationDto,
+    /** Set when the member revoked this item from the club view only. */
+    val clubRevokedAt: String? = null,
+)
+
+@Serializable
+data class PersonalLibraryResponse(
+    val currentMemberId: String,
+    val items: List<PersonalItemDto>,
+)
+
+@Serializable
+data class RevokeItemRequest(
+    val scope: String? = null,
+)
+
+@Serializable
+data class ClearDataRequest(
+    val scope: String? = null,
 )
 
 @Serializable

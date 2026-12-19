@@ -1,0 +1,198 @@
+package com.flo.mediaclub.data
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.flo.mediaclub.domain.MediaType
+import com.flo.mediaclub.domain.Participation
+import com.flo.mediaclub.domain.Progress
+import com.flo.mediaclub.domain.ProgressMethod
+import com.flo.mediaclub.domain.Rating
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URLEncoder
+import java.time.Instant
+
+/** HTTP-backed member-owned library; every route is caller-scoped. */
+class HttpPersonalLibraryRepository(
+    baseUrl: String,
+    private val auth: ApiAuth,
+    private val coroutineScope: CoroutineScope =
+        CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+) : PersonalLibraryRepository {
+    private val api = ApiClient(baseUrl, auth)
+
+    override var items by mutableStateOf<List<PersonalItem>>(emptyList())
+        private set
+
+    override var isLoading by mutableStateOf(false)
+        private set
+
+    override var errorMessage by mutableStateOf<String?>(null)
+        private set
+
+    override val isDemoSession: Boolean
+        get() = auth.devUserId != null
+
+    init {
+        refresh()
+    }
+
+    override fun refresh() {
+        coroutineScope.launch {
+            if (isLoading) return@launch
+            isLoading = true
+            try {
+                apply(parsePersonalLibrary(api.request("GET", "/me/library")))
+                errorMessage = null
+            } catch (e: Exception) {
+                errorMessage = e.message ?: "Could not reach the club server."
+            } finally {
+                isLoading = false
+            }
+        }
+    }
+
+    override fun revokeItem(
+        mediaId: String,
+        scope: DataScope,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        coroutineScope.launch {
+            try {
+                val body = JSONObject().put("scope", scope.name).toString()
+                apply(
+                    parsePersonalLibrary(
+                        api.request("POST", "/me/items/${encode(mediaId)}/revoke", body),
+                    ),
+                )
+                errorMessage = null
+                onResult(Result.success(Unit))
+            } catch (e: Exception) {
+                errorMessage = e.message ?: "Could not change the item's sharing."
+                onResult(Result.failure(e))
+            }
+        }
+    }
+
+    override fun shareItem(mediaId: String, onResult: (Result<Unit>) -> Unit) {
+        coroutineScope.launch {
+            try {
+                apply(
+                    parsePersonalLibrary(
+                        api.request("POST", "/me/items/${encode(mediaId)}/share"),
+                    ),
+                )
+                errorMessage = null
+                onResult(Result.success(Unit))
+            } catch (e: Exception) {
+                errorMessage = e.message ?: "Could not share the item again."
+                onResult(Result.failure(e))
+            }
+        }
+    }
+
+    override fun clearAll(scope: DataScope, onResult: (Result<Unit>) -> Unit) {
+        coroutineScope.launch {
+            try {
+                val body = JSONObject().put("scope", scope.name).toString()
+                apply(parsePersonalLibrary(api.request("POST", "/me/clear", body)))
+                errorMessage = null
+                onResult(Result.success(Unit))
+            } catch (e: Exception) {
+                errorMessage = e.message ?: "Could not clear your data."
+                onResult(Result.failure(e))
+            }
+        }
+    }
+
+    private fun apply(snapshot: PersonalLibrarySnapshot) {
+        items = snapshot.items
+    }
+
+    private fun encode(mediaId: String): String =
+        URLEncoder.encode(mediaId, "UTF-8").replace("+", "%20")
+
+    private fun parsePersonalLibrary(text: String): PersonalLibrarySnapshot {
+        val root = JSONObject(text)
+        val array = root.optJSONArray("items") ?: JSONArray()
+        val parsed = (0 until array.length()).map { index ->
+            val item = array.getJSONObject(index)
+            PersonalItem(
+                mediaId = item.getString("mediaId"),
+                title = item.getString("title"),
+                authors = item.optJSONArray("authors").toStringList(),
+                totalPages = item.optNullableInt("totalPages"),
+                audioSeconds = item.optNullableInt("audioSeconds"),
+                coverUrl = item.optNullableString("coverUrl"),
+                releaseYear = item.optNullableInt("releaseYear"),
+                mediaType = runCatching {
+                    MediaType.valueOf(item.optString("mediaType", "BOOK"))
+                }.getOrDefault(MediaType.BOOK),
+                overview = item.optNullableString("overview"),
+                participation = item.getJSONObject("participation").toParticipation(),
+                clubRevokedAt = item.optNullableString("clubRevokedAt")
+                    ?.let { runCatching { Instant.parse(it) }.getOrNull() },
+            )
+        }
+        return PersonalLibrarySnapshot(parsed)
+    }
+
+    private data class PersonalLibrarySnapshot(val items: List<PersonalItem>)
+}
+
+/** Parses the shared `Participation` payload used by club and personal libraries. */
+internal fun JSONObject.toParticipation(): Participation {
+    val progressJson = optJSONObject("progress")
+    val progress = if (progressJson == null || progressJson.isNull("method")) {
+        Progress.Untracked
+    } else {
+        Progress.Tracked(
+            method = ProgressMethod.valueOf(progressJson.getString("method")),
+            current = progressJson.getInt("current"),
+            total = progressJson.getInt("total"),
+        )
+    }
+    val datesJson = optJSONArray("completionDates") ?: JSONArray()
+    val completionDates = (0 until datesJson.length()).map { index ->
+        Instant.parse(datesJson.getString(index))
+    }
+    val rating = if (isNull("rating")) null else Rating.of(getDouble("rating"))
+    val answersJson = optJSONObject("answers")
+    val answers = if (answersJson == null) {
+        emptyMap()
+    } else {
+        answersJson.keys().asSequence().mapNotNull { key ->
+            val value = answersJson.optString(key).trim()
+            if (value.isEmpty()) null else key to value
+        }.toMap()
+    }
+    return Participation(
+        progress = progress,
+        completed = optBoolean("completed"),
+        hasCompletedBefore = optBoolean("hasCompletedBefore"),
+        rating = rating,
+        liked = optBoolean("liked"),
+        answers = answers,
+        completionDates = completionDates,
+        hidden = optBoolean("hidden"),
+        skipped = optBoolean("skipped"),
+    )
+}
+
+internal fun JSONObject.optNullableInt(name: String): Int? =
+    if (!has(name) || isNull(name)) null else getInt(name)
+
+internal fun JSONObject.optNullableString(name: String): String? =
+    if (!has(name) || isNull(name)) null else optString(name).takeIf { it.isNotBlank() }
+
+internal fun JSONArray?.toStringList(): List<String> {
+    if (this == null) return emptyList()
+    return (0 until length()).mapNotNull { index ->
+        optString(index).trim().takeIf { it.isNotEmpty() }
+    }
+}

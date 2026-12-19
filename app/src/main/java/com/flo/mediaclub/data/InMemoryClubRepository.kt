@@ -146,6 +146,7 @@ class InMemoryClubRepository(
         }
         val book = ClubBook(
             id = id,
+            mediaId = MediaTypes.mediaId(MediaType.BOOK, canonicalId),
             title = candidate.title,
             authors = candidate.authors,
             totalPages = candidate.totalPages,
@@ -209,6 +210,7 @@ class InMemoryClubRepository(
         }
         val item = ClubBook(
             id = id,
+            mediaId = MediaTypes.mediaId(mediaType, canonicalId),
             title = candidate.title,
             authors = emptyList(),
             totalPages = null,
@@ -1197,6 +1199,7 @@ class InMemoryClubRepository(
             val books = listOf(
                 ClubBook(
                     id = "book-1",
+                    mediaId = "hardcover:30183",
                     title = "The Left Hand of Darkness",
                     authors = listOf("Ursula K. Le Guin"),
                     totalPages = 304,
@@ -1214,6 +1217,7 @@ class InMemoryClubRepository(
                 ),
                 ClubBook(
                     id = "book-2",
+                    mediaId = "hardcover:1",
                     title = "Piranesi",
                     authors = listOf("Susanna Clarke"),
                     totalPages = 272,
@@ -1240,6 +1244,7 @@ class InMemoryClubRepository(
                 ),
                 ClubBook(
                     id = "book-3",
+                    mediaId = "hardcover:2",
                     title = "Project Hail Mary",
                     authors = listOf("Andy Weir"),
                     totalPages = 496,

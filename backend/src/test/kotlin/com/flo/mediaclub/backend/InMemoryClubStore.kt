@@ -2,6 +2,8 @@ package com.flo.mediaclub.backend
 
 import com.flo.mediaclub.domain.Invite
 import com.flo.mediaclub.domain.ItemActivity
+import com.flo.mediaclub.domain.ItemShare
+import com.flo.mediaclub.domain.ItemSharing
 import com.flo.mediaclub.domain.Meeting
 import com.flo.mediaclub.domain.MeetingSeries
 import com.flo.mediaclub.domain.MediaTypes
@@ -20,8 +22,9 @@ class InMemoryClubStore : ClubStore {
     private val members = mutableMapOf<String, MutableMap<String, MemberRecord>>()
     private val media = mutableMapOf<String, MediaRecord>()
     private val bookItems = mutableMapOf<String, MutableMap<String, BookItemRecord>>()
-    private val participations = mutableMapOf<String, MutableMap<Pair<String, String>, ParticipationRow>>()
-    private val completionDates = mutableMapOf<String, MutableMap<Pair<String, String>, MutableList<Instant>>>()
+    /** Member-owned item rows keyed by (userId, canonical mediaId), outside any club. */
+    private val memberItems = mutableMapOf<Pair<String, String>, MemberItemRow>()
+    private val completionDates = mutableMapOf<Pair<String, String>, MutableList<Instant>>()
     private val invites = mutableMapOf<String, Invite>()
     private val membershipIndex = mutableMapOf<String, MutableMap<String, Membership>>()
     private val meetings = mutableMapOf<String, MutableMap<String, MeetingRecord>>()
@@ -30,15 +33,15 @@ class InMemoryClubStore : ClubStore {
     private val proposals = mutableMapOf<String, MutableMap<String, ProposalRecord>>()
     private val questions = mutableMapOf<String, MutableMap<String, Question>>()
 
-    private data class ParticipationRow(
+    private data class MemberItemRow(
         val participation: Participation,
+        val share: ItemShare,
         val version: Int,
     )
 
     override fun loadClub(clubId: String): ClubRecords? = synchronized(lock) {
         val club = clubs[clubId] ?: return null
-        val clubParticipations = participations[clubId].orEmpty()
-        val clubCompletionDates = completionDates[clubId].orEmpty()
+        val clubMembers = members[clubId].orEmpty().values.sortedBy { it.id }
         val resolvedBooks = bookItems[clubId].orEmpty().values
             .filter { it.archivedAt == null }
             .mapNotNull { item ->
@@ -59,20 +62,27 @@ class InMemoryClubStore : ClubStore {
                     overview = found.overview,
                 )
             }
-        ClubRecords(
-            club = club,
-            members = members[clubId].orEmpty().values.sortedBy { it.id },
-            books = resolvedBooks.sortedWith(compareBy({ it.createdAt }, { it.id })),
-            participations = clubParticipations.map { (key, row) ->
+            .sortedWith(compareBy({ it.createdAt }, { it.id }))
+        val clubParticipations = clubMembers.flatMap { member ->
+            resolvedBooks.mapNotNull { book ->
+                val key = member.id to book.mediaId
+                val row = memberItems[key] ?: return@mapNotNull null
                 ParticipationRecord(
-                    bookId = key.first,
-                    memberId = key.second,
+                    bookId = book.id,
+                    memberId = member.id,
                     participation = row.participation.copy(
-                        completionDates = clubCompletionDates[key].orEmpty().sorted(),
+                        completionDates = completionDates[key].orEmpty().sorted(),
                     ),
                     version = row.version,
+                    share = row.share,
                 )
-            },
+            }
+        }
+        ClubRecords(
+            club = club,
+            members = clubMembers,
+            books = resolvedBooks,
+            participations = clubParticipations,
             meetings = meetings[clubId].orEmpty().values
                 .sortedWith(compareBy({ it.meeting.startsAt }, { it.meeting.id })),
             rsvps = rsvps[clubId].orEmpty().map { (key, response) ->
@@ -111,8 +121,6 @@ class InMemoryClubStore : ClubStore {
             clubMembers[creator.id] = creator
             membershipIndex.getOrPut(creator.id) { mutableMapOf() }[club.id] = creator.membership
             bookItems.putIfAbsent(club.id, mutableMapOf())
-            participations.putIfAbsent(club.id, mutableMapOf())
-            completionDates.putIfAbsent(club.id, mutableMapOf())
         }
     }
 
@@ -208,9 +216,11 @@ class InMemoryClubStore : ClubStore {
     override fun updateParticipation(
         clubId: String,
         bookId: String,
+        mediaId: String,
         memberId: String,
         expectedVersion: Int,
         participation: Participation,
+        share: ItemShare,
         activity: ItemActivity?,
         newCompletionDate: Instant?,
         recordWriteAt: Instant?,
@@ -218,9 +228,9 @@ class InMemoryClubStore : ClubStore {
         synchronized(lock) {
             val clubBooks = bookItems[clubId] ?: error("Club $clubId not found")
             val book = clubBooks[bookId] ?: error("Book $bookId not found")
-            val key = bookId to memberId
-            val clubParticipations = participations.getOrPut(clubId) { mutableMapOf() }
-            val currentVersion = clubParticipations[key]?.version ?: 0
+            val key = memberId to mediaId
+            val existing = memberItems[key]
+            val currentVersion = existing?.version ?: 0
             if (currentVersion != expectedVersion) {
                 throw VersionConflictException(
                     "Expected version $expectedVersion but found $currentVersion",
@@ -233,20 +243,166 @@ class InMemoryClubStore : ClubStore {
                     throw VersionConflictException("Member write conflict", e)
                 }
             }
-            clubParticipations[key] = ParticipationRow(
+            memberItems[key] = MemberItemRow(
                 participation = participation.copy(completionDates = emptyList()),
+                share = share,
                 version = expectedVersion + 1,
             )
             if (newCompletionDate != null) {
-                completionDates
-                    .getOrPut(clubId) { mutableMapOf() }
-                    .getOrPut(key) { mutableListOf() }
-                    .add(newCompletionDate)
+                completionDates.getOrPut(key) { mutableListOf() }.add(newCompletionDate)
             }
             if (activity != null) {
                 clubBooks[bookId] = book.copy(activity = activity)
             }
         }
+    }
+
+    override fun loadMemberItems(userId: String): List<MemberItemRecord> = synchronized(lock) {
+        memberItems.entries
+            .filter { it.key.first == userId }
+            .mapNotNull { (key, row) ->
+                val found = media[key.second] ?: return@mapNotNull null
+                MemberItemRecord(
+                    media = found,
+                    participation = row.participation.copy(
+                        completionDates = completionDates[key].orEmpty().sorted(),
+                    ),
+                    share = row.share,
+                    version = row.version,
+                )
+            }
+            .sortedWith(compareBy({ it.media.title.lowercase() }, { it.media.mediaId }))
+    }
+
+    override fun listMemberships(userId: String): List<MembershipRecord> = synchronized(lock) {
+        membershipIndex[userId].orEmpty().map { (clubId, membership) ->
+            MembershipRecord(clubId, membership)
+        }.sortedBy { it.clubId }
+    }
+
+    override fun revokeItem(
+        userId: String,
+        mediaId: String,
+        deletePersonally: Boolean,
+        now: Instant,
+        archives: List<ClubArchive>,
+    ) {
+        synchronized(lock) {
+            val key = userId to mediaId
+            if (deletePersonally) {
+                memberItems.remove(key)
+                completionDates.remove(key)
+            } else {
+                memberItems[key]?.let { row ->
+                    memberItems[key] = row.copy(
+                        share = ItemSharing.revokeFromClub(row.share, now),
+                        version = row.version + 1,
+                    )
+                }
+            }
+            archives.forEach { applyArchive(it) }
+            recordActiveMemberWrites(userId, now)
+        }
+    }
+
+    override fun shareItem(userId: String, mediaId: String, now: Instant) {
+        synchronized(lock) {
+            val key = userId to mediaId
+            memberItems[key]?.let { row ->
+                memberItems[key] = row.copy(
+                    share = ItemSharing.shareAgain(row.share),
+                    version = row.version + 1,
+                )
+            }
+            val index = membershipIndex[userId] ?: return
+            index.keys.toList().forEach { clubId ->
+                val clubMembers = members[clubId] ?: return@forEach
+                val member = clubMembers[userId] ?: return@forEach
+                val cleared = member.membership.copy(
+                    clubDataHiddenAt = null,
+                    memberDeletedAt = null,
+                    lastWriteAt = if (member.membership.status == MembershipStatus.ACTIVE) {
+                        now
+                    } else {
+                        member.membership.lastWriteAt
+                    },
+                )
+                clubMembers[userId] = member.copy(membership = cleared)
+                index[clubId] = cleared
+            }
+        }
+    }
+
+    override fun clearMemberData(
+        userId: String,
+        deletePersonally: Boolean,
+        now: Instant,
+        archives: List<ClubArchive>,
+    ) {
+        synchronized(lock) {
+            val keys = memberItems.keys.filter { it.first == userId }
+            if (deletePersonally) {
+                keys.forEach { key ->
+                    memberItems.remove(key)
+                    completionDates.remove(key)
+                }
+                val index = membershipIndex.getOrPut(userId) { mutableMapOf() }
+                index.keys.toList().forEach { clubId ->
+                    val clubMembers = members[clubId] ?: return@forEach
+                    val member = clubMembers[userId] ?: return@forEach
+                    val updated = member.membership.copy(
+                        memberDeletedAt = member.membership.memberDeletedAt ?: now,
+                        lastWriteAt = if (member.membership.status == MembershipStatus.ACTIVE) {
+                            now
+                        } else {
+                            member.membership.lastWriteAt
+                        },
+                    )
+                    clubMembers[userId] = member.copy(membership = updated)
+                    index[clubId] = updated
+                }
+            } else {
+                keys.forEach { key ->
+                    memberItems[key]?.let { row ->
+                        memberItems[key] = row.copy(
+                            share = ItemSharing.revokeFromClub(row.share, now),
+                            version = row.version + 1,
+                        )
+                    }
+                }
+                recordActiveMemberWrites(userId, now)
+            }
+            archives.forEach { applyArchive(it) }
+        }
+    }
+
+    private fun recordActiveMemberWrites(userId: String, now: Instant) {
+        val index = membershipIndex[userId] ?: return
+        index.keys.toList().forEach { clubId ->
+            val member = members[clubId]?.get(userId) ?: return@forEach
+            if (member.membership.status == MembershipStatus.ACTIVE) {
+                val updated = member.copy(
+                    membership = member.membership.copy(lastWriteAt = now),
+                )
+                members.getValue(clubId)[userId] = updated
+                index[clubId] = updated.membership
+            }
+        }
+    }
+
+    private fun applyArchive(archive: ClubArchive) {
+        val effect = archive.effect
+        if (effect.archiveBook) {
+            val clubBooks = bookItems[archive.clubId]
+            val book = clubBooks?.get(effect.bookId)
+            if (clubBooks != null && book != null && book.archivedAt == null) {
+                clubBooks[effect.bookId] = book.copy(archivedAt = effect.archivedAt)
+            }
+        }
+        val clubMeetings = meetings[archive.clubId]
+        effect.meetingIds.forEach { clubMeetings?.remove(it) }
+        val clubRsvps = rsvps[archive.clubId]
+        effect.rsvpKeys.forEach { clubRsvps?.remove(it) }
     }
 
     override fun seedClub(
@@ -294,21 +450,22 @@ class InMemoryClubStore : ClubStore {
                     createdAt = book.createdAt,
                 )
             }.toMutableMap()
-            this.participations[clubId] = participations
-                .associate { record ->
-                    (record.bookId to record.memberId) to ParticipationRow(
-                        participation = record.participation.copy(completionDates = emptyList()),
-                        version = record.version,
-                    )
+            val bookMediaIds = books.associate { it.id to it.mediaId }
+            participations.forEach { record ->
+                val mediaId = bookMediaIds[record.bookId]
+                    ?: throw IllegalArgumentException("Unknown book ${record.bookId} in seed")
+                val key = record.memberId to mediaId
+                memberItems[key] = MemberItemRow(
+                    participation = record.participation.copy(completionDates = emptyList()),
+                    share = record.share,
+                    version = record.version,
+                )
+                if (record.participation.completionDates.isNotEmpty()) {
+                    completionDates[key] = record.participation.completionDates.toMutableList()
+                } else {
+                    completionDates.remove(key)
                 }
-                .toMutableMap()
-            completionDates[clubId] = participations
-                .filter { it.participation.completionDates.isNotEmpty() }
-                .associate { record ->
-                    (record.bookId to record.memberId) to
-                        record.participation.completionDates.toMutableList()
-                }
-                .toMutableMap()
+            }
             membershipIndex.values.forEach { entries -> entries.remove(clubId) }
             members.forEach { member ->
                 membershipIndex.getOrPut(member.id) { mutableMapOf() }[clubId] = member.membership
@@ -675,19 +832,7 @@ class InMemoryClubStore : ClubStore {
     }
 
     private fun applyDeleteItemEffect(clubId: String, effect: DeleteItemEffect) {
-        if (effect.archiveBook) {
-            val clubBooks = bookItems[clubId]
-                ?: throw ProposalConflictException("Club $clubId not found")
-            val book = clubBooks[effect.bookId]
-                ?: throw ProposalConflictException("Book ${effect.bookId} not found")
-            if (book.archivedAt == null) {
-                clubBooks[effect.bookId] = book.copy(archivedAt = effect.archivedAt)
-            }
-        }
-        val clubMeetings = meetings[clubId]
-        effect.meetingIds.forEach { clubMeetings?.remove(it) }
-        val clubRsvps = rsvps[clubId]
-        effect.rsvpKeys.forEach { clubRsvps?.remove(it) }
+        applyArchive(ClubArchive(clubId, effect))
     }
 
     private fun recordMemberWrite(clubId: String, memberId: String, now: Instant) {

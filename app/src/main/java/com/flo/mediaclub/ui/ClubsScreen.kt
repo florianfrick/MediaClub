@@ -47,6 +47,7 @@ fun ClubsScreen(
     repository: ClubsRepository,
     onOpenClub: (String) -> Unit,
     onSignOut: (() -> Unit)? = null,
+    onPersonalLibrary: (() -> Unit)? = null,
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
     var creating by remember { mutableStateOf(false) }
@@ -60,6 +61,11 @@ fun ClubsScreen(
             TopAppBar(
                 title = { Text("My Clubs") },
                 actions = {
+                    if (onPersonalLibrary != null) {
+                        TextButton(onClick = onPersonalLibrary) {
+                            Text("My Library")
+                        }
+                    }
                     if (onSignOut != null) {
                         TextButton(onClick = onSignOut) {
                             Text("Sign out")
@@ -115,6 +121,7 @@ fun ClubsScreen(
                 repository.clubs.isEmpty() -> {
                     EmptyClubsState(
                         modifier = Modifier.align(Alignment.Center),
+                        onPersonalLibrary = onPersonalLibrary,
                         onCreate = {
                             createError = null
                             showCreateDialog = true
@@ -216,6 +223,7 @@ private fun EmptyClubsState(
     modifier: Modifier = Modifier,
     onCreate: () -> Unit,
     onJoin: () -> Unit,
+    onPersonalLibrary: (() -> Unit)? = null,
 ) {
     Column(
         modifier = modifier.padding(24.dp),
@@ -237,6 +245,11 @@ private fun EmptyClubsState(
         }
         OutlinedButton(onClick = onJoin) {
             Text("Join with code")
+        }
+        if (onPersonalLibrary != null) {
+            TextButton(onClick = onPersonalLibrary) {
+                Text("My Library")
+            }
         }
     }
 }

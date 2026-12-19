@@ -119,8 +119,9 @@ class VotingApiTest {
 
         val records = store.loadClub("book-club")!!
         assertTrue(records.books.none { it.id == "book-1" })
-        assertTrue(records.participations.any { it.bookId == "book-1" && it.memberId == "alex" })
-        assertTrue(records.participations.any { it.bookId == "book-1" && it.memberId == "maya" })
+        assertTrue(records.participations.none { it.bookId == "book-1" })
+        assertTrue(store.loadMemberItems("alex").any { it.media.mediaId == "hardcover:seed-1" })
+        assertTrue(store.loadMemberItems("maya").any { it.media.mediaId == "hardcover:seed-1" })
         assertTrue(records.rsvps.none { it.meetingId == linked.id })
 
         assertEquals(409, vote("alex", proposal.id, """"NO"""").status)
@@ -350,7 +351,9 @@ class VotingApiTest {
         assertEquals(clock.now, maya.membership.clubDataHiddenAt)
         assertEquals("ACTIVE", maya.membership.status.name)
         assertTrue(updated.participations.any { it.memberId == "maya" && it.bookId == "book-1" })
-        assertTrue(updated.participations.any { it.memberId == "maya" && it.bookId == "book-4" })
+        // Maya's book-4 was archived from the club, but her member-owned row stays.
+        assertTrue(updated.participations.none { it.bookId == "book-4" })
+        assertTrue(store.loadMemberItems("maya").any { it.media.mediaId == "hardcover:seed-4" })
 
         val alexLibrary = decodeLibrary(api.send(ApiRequest("GET", "/clubs/book-club/library", headers("alex"))))
         assertEquals(listOf("book-1", "book-2", "book-3"), alexLibrary.books.map { it.id })

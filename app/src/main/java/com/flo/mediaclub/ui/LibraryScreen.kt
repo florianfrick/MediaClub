@@ -20,6 +20,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -71,6 +73,7 @@ fun LibraryScreen(
     onBackToClubs: (() -> Unit)? = null,
     onMeetings: (() -> Unit)? = null,
     onSettings: (() -> Unit)? = null,
+    onPersonalLibrary: (() -> Unit)? = null,
 ) {
     var showAddBook by remember { mutableStateOf(false) }
     var showAddMedia by remember { mutableStateOf(false) }
@@ -81,6 +84,7 @@ fun LibraryScreen(
     var inviteLoading by remember { mutableStateOf(false) }
     var inviteInfo by remember { mutableStateOf<InviteInfo?>(null) }
     var inviteError by remember { mutableStateOf<String?>(null) }
+    var showMoreMenu by remember { mutableStateOf(false) }
     var libraryView by rememberSaveable { mutableStateOf(LibraryView.ONGOING) }
     val now = Instant.now()
     val visibleBooks = when (libraryView) {
@@ -105,7 +109,13 @@ fun LibraryScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Club Library") },
+                title = {
+                    Text(
+                        text = "Club Library",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
                 navigationIcon = {
                     if (onBackToClubs != null) {
                         IconButton(onClick = onBackToClubs) {
@@ -117,14 +127,6 @@ fun LibraryScreen(
                     }
                 },
                 actions = {
-                    if (onSettings != null) {
-                        IconButton(onClick = onSettings) {
-                            Icon(
-                                imageVector = ImageVector.vectorResource(R.drawable.settings),
-                                contentDescription = "Club settings",
-                            )
-                        }
-                    }
                     if (onMeetings != null) {
                         TextButton(onClick = onMeetings) {
                             Text("Meetings")
@@ -147,9 +149,42 @@ fun LibraryScreen(
                     ) {
                         Text("Invite")
                     }
-                    if (onSignOut != null) {
-                        TextButton(onClick = onSignOut) {
-                            Text("Sign out")
+                    IconButton(onClick = { showMoreMenu = true }) {
+                        Icon(
+                            imageVector = ImageVector.vectorResource(R.drawable.more_vert),
+                            contentDescription = "More options",
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showMoreMenu,
+                        onDismissRequest = { showMoreMenu = false },
+                    ) {
+                        if (onPersonalLibrary != null) {
+                            DropdownMenuItem(
+                                text = { Text("My Library") },
+                                onClick = {
+                                    showMoreMenu = false
+                                    onPersonalLibrary()
+                                },
+                            )
+                        }
+                        if (onSettings != null) {
+                            DropdownMenuItem(
+                                text = { Text("Club settings") },
+                                onClick = {
+                                    showMoreMenu = false
+                                    onSettings()
+                                },
+                            )
+                        }
+                        if (onSignOut != null) {
+                            DropdownMenuItem(
+                                text = { Text("Sign out") },
+                                onClick = {
+                                    showMoreMenu = false
+                                    onSignOut()
+                                },
+                            )
                         }
                     }
                 },

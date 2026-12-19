@@ -3,6 +3,7 @@ package com.flo.mediaclub.backend
 import com.flo.mediaclub.domain.ClubPrivacy
 import com.flo.mediaclub.domain.Invite
 import com.flo.mediaclub.domain.ItemActivity
+import com.flo.mediaclub.domain.ItemShare
 import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.Meeting
 import com.flo.mediaclub.domain.MeetingSeries
@@ -81,6 +82,31 @@ data class ParticipationRecord(
     val memberId: String,
     val participation: Participation,
     val version: Int,
+    /** Per-item sharing flags from the member-owned row. */
+    val share: ItemShare = ItemShare(),
+)
+
+/**
+ * One member-owned item row resolved with its shared media metadata.
+ * Stored once per user + canonical media id, outside any club.
+ */
+data class MemberItemRecord(
+    val media: MediaRecord,
+    val participation: Participation,
+    val share: ItemShare,
+    val version: Int,
+)
+
+/** One membership edge, used to find every club that may read a member's data. */
+data class MembershipRecord(
+    val clubId: String,
+    val membership: Membership,
+)
+
+/** A club item archived (with its linked meetings/RSVPs removed) by a member data change. */
+data class ClubArchive(
+    val clubId: String,
+    val effect: DeleteItemEffect,
 )
 
 /** Club-owned one-off meeting row with an optimistic-concurrency version. */
@@ -219,6 +245,9 @@ class ProposalConflictException(message: String, cause: Throwable? = null) : Run
 /** Raised when a question write loses an existence, archive, or membership race. */
 class QuestionConflictException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
 
+/** Raised when a member-data write loses an optimistic-concurrency race. */
+class MemberDataConflictException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
+
 /**
  * Storage boundary shared by the API handler and the dev seeder. Both the
  * DynamoDB implementation and the test in-memory implementation enforce the
@@ -287,22 +316,65 @@ interface ClubStore {
     )
 
     /**
-     * Atomically writes [participation] (expecting [expectedVersion], zero when
-     * the member has no row yet) and appends a completion-date row when
-     * [newCompletionDate] is not null. When [activity] is non-null the book's
-     * activity window is refreshed too; hide/skip pass null so they do not
-     * count as activity. When [recordWriteAt] is non-null the caller's
-     * membership lastWriteAt is recorded atomically too.
+     * Atomically writes [participation] to the member-owned row for
+     * [memberId] + [mediaId] (expecting [expectedVersion], zero when the member
+     * has no row yet), preserving [share] flags, and appends a completion-date
+     * row when [newCompletionDate] is not null. When [activity] is non-null the
+     * addressed club item's activity window is refreshed too; hide/skip pass
+     * null so they do not count as activity. When [recordWriteAt] is non-null
+     * the caller's club membership lastWriteAt is recorded atomically too.
      */
     fun updateParticipation(
         clubId: String,
         bookId: String,
+        mediaId: String,
         memberId: String,
         expectedVersion: Int,
         participation: Participation,
+        share: ItemShare = ItemShare(),
         activity: ItemActivity?,
         newCompletionDate: Instant?,
         recordWriteAt: Instant? = null,
+    )
+
+    /** All member-owned item rows for [userId], including revoked-from-club rows. */
+    fun loadMemberItems(userId: String): List<MemberItemRecord>
+
+    /** Every membership edge for [userId], including former (`LEFT`/`KICKED`) ones. */
+    fun listMemberships(userId: String): List<MembershipRecord>
+
+    /**
+     * Atomically applies a self-revoke to [userId]'s item row for [mediaId]:
+     * sets the club revocation flag when [deletePersonally] is false, or
+     * permanently removes the item and its completion rows when true. Also
+     * archives the club items in [archives] and records the caller's last write
+     * on active memberships.
+     */
+    fun revokeItem(
+        userId: String,
+        mediaId: String,
+        deletePersonally: Boolean,
+        now: Instant,
+        archives: List<ClubArchive>,
+    )
+
+    /**
+     * Deliberately re-shares [mediaId]: clears the item's club revocation flag
+     * and whole-member revocation flags on [userId]'s membership rows.
+     */
+    fun shareItem(userId: String, mediaId: String, now: Instant)
+
+    /**
+     * Atomically clears all member-owned data for [userId]. When
+     * [deletePersonally] is false every item gets the club revocation flag;
+     * when true every item/completion row is removed and all memberships get
+     * `memberDeletedAt`. Also archives the club items in [archives].
+     */
+    fun clearMemberData(
+        userId: String,
+        deletePersonally: Boolean,
+        now: Instant,
+        archives: List<ClubArchive>,
     )
 
     /**

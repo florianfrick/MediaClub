@@ -883,6 +883,7 @@ class HttpClubRepository(
             }
             ClubBook(
                 id = item.getString("id"),
+                mediaId = item.optString("mediaId"),
                 title = item.getString("title"),
                 authors = item.optJSONArray("authors").toStringList(),
                 totalPages = item.optNullableInt("totalPages"),

@@ -41,6 +41,8 @@ data class InviteInfo(
  */
 data class ClubBook(
     val id: String,
+    /** Canonical media id shared by every club item for the same title. */
+    val mediaId: String = "",
     val title: String,
     val authors: List<String>,
     val totalPages: Int?,
@@ -64,6 +66,26 @@ data class ClubBook(
         ProgressMethod.SEASONS, ProgressMethod.EPISODES -> null
     }
 }
+
+/**
+ * One member-owned item from `GET /me/library`. Unlike [ClubBook] this is not
+ * club-scoped: [mediaId] is the canonical id shared by every club that has the
+ * title, and [participation] is the owner's single copy of the data.
+ */
+data class PersonalItem(
+    val mediaId: String,
+    val title: String,
+    val authors: List<String> = emptyList(),
+    val totalPages: Int? = null,
+    val audioSeconds: Int? = null,
+    val coverUrl: String? = null,
+    val releaseYear: Int? = null,
+    val mediaType: MediaType = MediaType.BOOK,
+    val overview: String? = null,
+    val participation: Participation = Participation(),
+    /** Set when the member revoked this item from the club view only. */
+    val clubRevokedAt: Instant? = null,
+)
 
 /** One Hardcover search candidate returned by `GET /books/search`. */
 data class BookCandidate(

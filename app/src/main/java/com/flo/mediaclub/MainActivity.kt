@@ -43,13 +43,17 @@ import com.flo.mediaclub.data.ClubsRepository
 import com.flo.mediaclub.data.DevApiAuth
 import com.flo.mediaclub.data.HttpClubRepository
 import com.flo.mediaclub.data.HttpClubsRepository
+import com.flo.mediaclub.data.HttpPersonalLibraryRepository
 import com.flo.mediaclub.data.InMemoryClubRepository
 import com.flo.mediaclub.data.InMemoryClubsRepository
+import com.flo.mediaclub.data.InMemoryPersonalLibraryRepository
+import com.flo.mediaclub.data.PersonalLibraryRepository
 import com.flo.mediaclub.ui.ClubSettingsScreen
 import com.flo.mediaclub.ui.ClubsScreen
 import com.flo.mediaclub.ui.ItemDetailScreen
 import com.flo.mediaclub.ui.LibraryScreen
 import com.flo.mediaclub.ui.MeetingsScreen
+import com.flo.mediaclub.ui.PersonalLibraryScreen
 import com.flo.mediaclub.ui.SignInScreen
 import com.flo.mediaclub.ui.UsernameScreen
 import com.flo.mediaclub.ui.theme.MediaClubTheme
@@ -79,8 +83,15 @@ class MainActivity : ComponentActivity() {
                                 auth = auth,
                             )
                         }
+                        val personalLibraryRepository = remember {
+                            HttpPersonalLibraryRepository(
+                                baseUrl = BuildConfig.API_BASE_URL,
+                                auth = auth,
+                            )
+                        }
                         MediaClub(
                             clubsRepository = clubsRepository,
+                            personalLibraryRepository = personalLibraryRepository,
                             clubRepositoryFactory = { clubId ->
                                 HttpClubRepository(
                                     baseUrl = BuildConfig.API_BASE_URL,
@@ -146,8 +157,15 @@ private fun CognitoGate(
                     auth = authManager,
                 )
             }
+            val personalLibraryRepository = remember {
+                HttpPersonalLibraryRepository(
+                    baseUrl = BuildConfig.API_BASE_URL,
+                    auth = authManager,
+                )
+            }
             MediaClub(
                 clubsRepository = clubsRepository,
+                personalLibraryRepository = personalLibraryRepository,
                 clubRepositoryFactory = { clubId ->
                     HttpClubRepository(
                         baseUrl = BuildConfig.API_BASE_URL,
@@ -249,6 +267,7 @@ fun MediaClub(
     clubsRepository: ClubsRepository,
     clubRepositoryFactory: (String) -> ClubRepository,
     modifier: Modifier = Modifier,
+    personalLibraryRepository: PersonalLibraryRepository? = null,
     onSignOut: (() -> Unit)? = null,
     pendingInviteCode: String? = null,
     onInviteCodeConsumed: (() -> Unit)? = null,
@@ -259,6 +278,7 @@ fun MediaClub(
     var showingSettings by rememberSaveable { mutableStateOf(false) }
     var departedClubId by rememberSaveable { mutableStateOf("") }
     var showingClubList by rememberSaveable { mutableStateOf(false) }
+    var showingPersonalLibrary by rememberSaveable { mutableStateOf(false) }
     var joiningInvite by remember { mutableStateOf(false) }
     var joinInviteError by remember { mutableStateOf<String?>(null) }
 
@@ -273,6 +293,14 @@ fun MediaClub(
                 ?.takeIf { it.id != departedClubId }
                 ?.id.orEmpty()
         }
+    }
+    val activeRepository = remember(activeClubId) {
+        if (activeClubId.isEmpty()) null else clubRepositoryFactory(activeClubId)
+    }
+    val closePersonalLibrary = {
+        showingPersonalLibrary = false
+        activeRepository?.refresh()
+        clubsRepository.refresh()
     }
 
     LaunchedEffect(pendingInviteCode) {
@@ -295,18 +323,30 @@ fun MediaClub(
         }
     }
 
-    BackHandler(enabled = selectedBookId.isNotEmpty()) {
+    BackHandler(enabled = showingPersonalLibrary) {
+        closePersonalLibrary()
+    }
+    BackHandler(enabled = !showingPersonalLibrary && selectedBookId.isNotEmpty()) {
         selectedBookId = ""
     }
-    BackHandler(enabled = selectedBookId.isEmpty() && showingMeetings) {
+    BackHandler(enabled = !showingPersonalLibrary && selectedBookId.isEmpty() && showingMeetings) {
         showingMeetings = false
     }
-    BackHandler(enabled = selectedBookId.isEmpty() && !showingMeetings && showingSettings) {
+    BackHandler(
+        enabled = !showingPersonalLibrary && selectedBookId.isEmpty() &&
+            !showingMeetings && showingSettings,
+    ) {
         showingSettings = false
     }
 
     Box(modifier = modifier.fillMaxSize()) {
-        if (activeClubId.isEmpty()) {
+        if (showingPersonalLibrary && personalLibraryRepository != null) {
+            PersonalLibraryScreen(
+                repository = personalLibraryRepository,
+                onBack = closePersonalLibrary,
+                onSignOut = onSignOut,
+            )
+        } else if (activeClubId.isEmpty()) {
             ClubsScreen(
                 repository = clubsRepository,
                 onOpenClub = {
@@ -316,15 +356,21 @@ fun MediaClub(
                     openedClubId = it
                 },
                 onSignOut = onSignOut,
+                onPersonalLibrary = personalLibraryRepository?.let { { showingPersonalLibrary = true } },
             )
         } else {
-            val repository = remember(activeClubId) { clubRepositoryFactory(activeClubId) }
+            val repository = activeRepository ?: clubRepositoryFactory(activeClubId)
             when {
                 selectedBookId.isNotEmpty() -> {
                     ItemDetailScreen(
                         repository = repository,
                         bookId = selectedBookId,
                         onBack = { selectedBookId = "" },
+                        personalLibrary = personalLibraryRepository,
+                        onMemberDataChanged = {
+                            repository.refresh()
+                            clubsRepository.refresh()
+                        },
                     )
                 }
                 showingMeetings -> {
@@ -374,6 +420,9 @@ fun MediaClub(
                         },
                         onMeetings = { showingMeetings = true },
                         onSettings = { showingSettings = true },
+                        onPersonalLibrary = {
+                            personalLibraryRepository?.let { showingPersonalLibrary = true }
+                        },
                     )
                 }
             }
@@ -411,9 +460,11 @@ fun Preview() {
             InMemoryClubsRepository(listOf(Club("book-club", "Book Club")))
         }
         val clubRepository = remember { InMemoryClubRepository.seeded() }
+        val personalLibraryRepository = remember { InMemoryPersonalLibraryRepository.seeded() }
         MediaClub(
             clubsRepository = clubsRepository,
             clubRepositoryFactory = { clubRepository },
+            personalLibraryRepository = personalLibraryRepository,
         )
     }
 }

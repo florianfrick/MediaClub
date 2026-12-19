@@ -3,6 +3,8 @@ package com.flo.mediaclub.backend
 import com.flo.mediaclub.domain.ClubPrivacy
 import com.flo.mediaclub.domain.Invite
 import com.flo.mediaclub.domain.ItemActivity
+import com.flo.mediaclub.domain.ItemShare
+import com.flo.mediaclub.domain.ItemSharing
 import com.flo.mediaclub.domain.Meeting
 import com.flo.mediaclub.domain.MeetingSeries
 import com.flo.mediaclub.domain.SeriesFrequency
@@ -55,8 +57,6 @@ import java.time.ZoneId
  *   - `META` — club id, name, privacy
  *   - `MEMBER#<memberId>` — member id, name, membership status, lastWriteAt, access flags
  *   - `BOOK#<bookId>` — club item: `mediaId`, optional club-owned `totalChapters`, `lastActivityAt`, `windowDays`, `createdAt`, optional `archivedAt`
- *   - `PARTICIPATION#<bookId>#<memberId>` — member-owned progress/flags plus `version`
- *   - `COMPLETION#<bookId>#<memberId>#<instant>` — one row per completion date
  *   - `MEETING#<meetingId>` — club-owned meeting: `startsAt`, optional `bookId`, status, timestamps, `version`, plus `seriesId`, `occurrenceSlot`, `pickerId` for series occurrences
  *   - `RSVP#<meetingId>#<memberId>` — member-owned RSVP (`YES`/`NO`); absent row means no response
  *   - `SERIES#<seriesId>` — club-owned recurring series: `dayOfWeek`, `localTime`, `timeZone`, `rotation`, `rotationOrder`, `rotationStartSlot`, timestamps, `version`
@@ -65,8 +65,13 @@ import java.time.ZoneId
  *   - `QUESTION#<questionId>` — club-owned custom question: `prompt`, `scope`, optional `bookId`, `createdBy`, timestamps, optional `archivedAt`, `default`
  * - Under `PK = USER#<userId>`:
  *   - `MEMBERSHIP#<clubId>` — my-clubs index row mirroring membership status
+ *   - `ITEM#<mediaId>` — member-owned item row shared by every club containing that canonical title: progress/flags plus `clubDeletedAt`/`personalDeletedAt`, `version`
+ *   - `COMPLETION#<mediaId>#<instant>` — one member-owned row per finished read
  * - Under `PK = INVITE#<code>`:
  *   - `META` — invite code, clubId, createdBy, createdAt, expiresAt
+ *
+ * Legacy per-club `PARTICIPATION#` / `COMPLETION#` rows are ignored; the app is
+ * in development and they are disposable (decision 0030).
  */
 class DynamoClubStore(
     private val client: DynamoDbClient,
@@ -120,43 +125,7 @@ class DynamoClubStore(
             )
         }.sortedWith(compareBy({ it.createdAt }, { it.id }))
 
-        val completionDates = items.filter { it.sk().startsWith("COMPLETION#") }
-            .groupBy { it.string("bookId").orEmpty() to it.string("memberId").orEmpty() }
-            .mapValues { (_, rows) ->
-                rows.mapNotNull { it.string("completedAt")?.let(Instant::parse) }.sorted()
-            }
-
-        val participations = items.filter { it.sk().startsWith("PARTICIPATION#") }
-            .map { item ->
-                val bookId = item.string("bookId").orEmpty()
-                val memberId = item.string("memberId").orEmpty()
-                val progress = item.string("progressMethod")?.let { method ->
-                    Progress.Tracked(
-                        method = ProgressMethod.valueOf(method),
-                        current = item.int("current") ?: 0,
-                        total = item.int("total") ?: 0,
-                    )
-                } ?: Progress.Untracked
-                val answers = item["answers"]?.m()
-                    ?.mapValues { (_, value) -> value.s().orEmpty() }
-                    .orEmpty()
-                ParticipationRecord(
-                    bookId = bookId,
-                    memberId = memberId,
-                    participation = Participation(
-                        progress = progress,
-                        completed = item.bool("completed") ?: false,
-                        hasCompletedBefore = item.bool("hasCompletedBefore") ?: false,
-                        rating = item.int("ratingTenths")?.let { Rating.fromTenths(it) },
-                        liked = item.bool("liked") ?: false,
-                        answers = answers,
-                        completionDates = completionDates[bookId to memberId].orEmpty(),
-                        hidden = item.bool("hidden") ?: false,
-                        skipped = item.bool("skipped") ?: false,
-                    ),
-                    version = item.int("version") ?: 0,
-                )
-            }
+        val participations = loadClubParticipations(members, books)
 
         val votesByProposal = mutableMapOf<String, MutableMap<String, Vote>>()
         items.filter { it.sk().startsWith("VOTE#") }.forEach { item ->
@@ -205,6 +174,381 @@ class DynamoClubStore(
                 .map { parseQuestion(it) }
                 .sortedWith(compareBy({ it.createdAt }, { it.id })),
         )
+    }
+
+    /**
+     * Joins each member's global item rows to the club's books by canonical
+     * media id. Legacy per-club `PARTICIPATION#` rows are ignored.
+     */
+    private fun loadClubParticipations(
+        members: List<MemberRecord>,
+        books: List<BookRecord>,
+    ): List<ParticipationRecord> {
+        if (members.isEmpty() || books.isEmpty()) return emptyList()
+        val booksByMediaId = books.groupBy { it.mediaId }
+        val records = mutableListOf<ParticipationRecord>()
+        members.forEach { member ->
+            val userRows = queryAll(userPk(member.id))
+            val items = userRows.filter { it.sk().startsWith("ITEM#") }
+            if (items.isEmpty()) return@forEach
+            val datesByMedia = parseCompletionRows(userRows)
+            items.forEach { item ->
+                val mediaId = mediaIdOf(item)
+                val matchingBooks = booksByMediaId[mediaId] ?: return@forEach
+                val parsed = parseMemberItem(item, datesByMedia[mediaId].orEmpty())
+                matchingBooks.forEach { book ->
+                    records += ParticipationRecord(
+                        bookId = book.id,
+                        memberId = member.id,
+                        participation = parsed.participation,
+                        version = parsed.version,
+                        share = parsed.share,
+                    )
+                }
+            }
+        }
+        return records
+    }
+
+    private fun parseCompletionRows(
+        rows: List<Map<String, AttributeValue>>,
+    ): Map<String, List<Instant>> =
+        rows.filter { it.sk().startsWith("COMPLETION#") }
+            .groupBy { item ->
+                item.string("mediaId")?.takeIf { it.isNotBlank() }
+                    ?: item.sk().removePrefix("COMPLETION#").substringBefore("#")
+            }
+            .mapValues { (_, list) ->
+                list.mapNotNull { item ->
+                    item.string("completedAt")?.let(Instant::parse)
+                        ?: item.sk().removePrefix("COMPLETION#").substringAfter("#")
+                            .takeIf { it.isNotBlank() }
+                            ?.let(Instant::parse)
+                }.sorted()
+            }
+
+    private fun mediaIdOf(item: Map<String, AttributeValue>): String =
+        item.string("mediaId")?.takeIf { it.isNotBlank() }
+            ?: item.sk().removePrefix("ITEM#")
+
+    private data class ParsedMemberItem(
+        val participation: Participation,
+        val share: ItemShare,
+        val version: Int,
+    )
+
+    private fun parseMemberItem(
+        item: Map<String, AttributeValue>,
+        completionDates: List<Instant>,
+    ): ParsedMemberItem {
+        val row = "MEMBER_ITEM row ${item.sk()}"
+        val progress = item.string("progressMethod")?.let { method ->
+            Progress.Tracked(
+                method = ProgressMethod.valueOf(method),
+                current = item.int("current") ?: 0,
+                total = item.int("total") ?: 0,
+            )
+        } ?: Progress.Untracked
+        val answers = item["answers"]?.m()
+            ?.mapValues { (_, value) -> value.s().orEmpty() }
+            .orEmpty()
+        return ParsedMemberItem(
+            participation = Participation(
+                progress = progress,
+                completed = item.bool("completed") ?: false,
+                hasCompletedBefore = item.bool("hasCompletedBefore") ?: false,
+                rating = item.int("ratingTenths")?.let { Rating.fromTenths(it) },
+                liked = item.bool("liked") ?: false,
+                answers = answers,
+                completionDates = completionDates.sorted(),
+                hidden = item.bool("hidden") ?: false,
+                skipped = item.bool("skipped") ?: false,
+            ),
+            share = ItemShare(
+                clubHiddenAt = item.string("clubDeletedAt")?.let {
+                    parseInstantOrThrow("$row clubDeletedAt", it)
+                },
+                personalDeletedAt = item.string("personalDeletedAt")?.let {
+                    parseInstantOrThrow("$row personalDeletedAt", it)
+                },
+            ),
+            version = item.int("version") ?: 0,
+        )
+    }
+
+    override fun loadMemberItems(userId: String): List<MemberItemRecord> {
+        val rows = queryAll(userPk(userId))
+        val items = rows.filter { it.sk().startsWith("ITEM#") }
+        if (items.isEmpty()) return emptyList()
+        val datesByMedia = parseCompletionRows(rows)
+        val mediaById = loadMedia(items.map { mediaIdOf(it) }.distinct())
+        return items.mapNotNull { item ->
+            val mediaId = mediaIdOf(item)
+            val media = mediaById[mediaId] ?: return@mapNotNull null
+            val parsed = parseMemberItem(item, datesByMedia[mediaId].orEmpty())
+            MemberItemRecord(
+                media = media,
+                participation = parsed.participation,
+                share = parsed.share,
+                version = parsed.version,
+            )
+        }.sortedWith(compareBy({ it.media.title.lowercase() }, { it.media.mediaId }))
+    }
+
+    override fun listMemberships(userId: String): List<MembershipRecord> =
+        queryAll(userPk(userId))
+            .filter { it.sk().startsWith("MEMBERSHIP#") }
+            .mapNotNull { item ->
+                val clubId = item.string("clubId")?.takeIf { it.isNotBlank() }
+                    ?: item.sk().removePrefix("MEMBERSHIP#").takeIf { it.isNotBlank() }
+                    ?: return@mapNotNull null
+                val status = item.string("status")
+                    ?.let { runCatching { MembershipStatus.valueOf(it) }.getOrNull() }
+                    ?: MembershipStatus.ACTIVE
+                MembershipRecord(
+                    clubId = clubId,
+                    membership = Membership(
+                        status = status,
+                        lastWriteAt = item.string("lastWriteAt")?.let(Instant::parse),
+                        clubDataHiddenAt = item.string("clubDataHiddenAt")?.let(Instant::parse),
+                        memberDeletedAt = item.string("memberDeletedAt")?.let(Instant::parse),
+                    ),
+                )
+            }
+            .sortedBy { it.clubId }
+
+    override fun revokeItem(
+        userId: String,
+        mediaId: String,
+        deletePersonally: Boolean,
+        now: Instant,
+        archives: List<ClubArchive>,
+    ) {
+        val userRows = queryAll(userPk(userId))
+        val item = userRows.firstOrNull { it.sk() == "ITEM#$mediaId" }
+        val writes = mutableListOf<TransactWriteItem>()
+        val seen = mutableSetOf<String>()
+        if (item != null) {
+            if (deletePersonally) {
+                writes += deleteItem(userPk(userId), "ITEM#$mediaId")
+                userRows.filter { it.sk().startsWith("COMPLETION#$mediaId#") }.forEach { row ->
+                    writes += deleteItem(userPk(userId), row.sk())
+                }
+            } else {
+                val parsed = parseMemberItem(item, emptyList())
+                val updatedShare = ItemSharing.revokeFromClub(parsed.share, now)
+                writes += versionedMemberItemPut(
+                    userId = userId,
+                    mediaId = mediaId,
+                    parsed = parsed,
+                    share = updatedShare,
+                )
+            }
+        }
+        archives.forEach { addArchiveWrites(writes, seen, it) }
+        activeMembershipWrites(userRows, userId, now, writes, seen)
+        if (writes.isEmpty()) return
+        try {
+            client.transactWriteItems(
+                TransactWriteItemsRequest.builder().transactItems(writes).build(),
+            )
+        } catch (e: TransactionCanceledException) {
+            throw MemberDataConflictException("Member data changed concurrently", e)
+        }
+    }
+
+    override fun shareItem(userId: String, mediaId: String, now: Instant) {
+        val userRows = queryAll(userPk(userId))
+        val item = userRows.firstOrNull { it.sk() == "ITEM#$mediaId" } ?: return
+        val parsed = parseMemberItem(item, emptyList())
+        val writes = mutableListOf<TransactWriteItem>()
+        val seen = mutableSetOf<String>()
+        writes += versionedMemberItemPut(
+            userId = userId,
+            mediaId = mediaId,
+            parsed = parsed,
+            share = ItemSharing.shareAgain(parsed.share),
+        )
+        membershipClubIds(userRows).forEach { clubId ->
+            val clubPk = pk(clubId)
+            val sk = "MEMBER#$userId"
+            if (seen.add("$clubPk|$sk|share")) {
+                val update = Update.builder()
+                    .tableName(tableName)
+                    .key(key(clubPk, sk))
+                    .updateExpression("SET lastWriteAt = :now REMOVE clubDataHiddenAt, memberDeletedAt")
+                    .conditionExpression("attribute_exists(PK)")
+                    .expressionAttributeValues(mapOf(":now" to s(now.toString())))
+                    .build()
+                writes += TransactWriteItem.builder().update(update).build()
+            }
+            val indexKey = "$clubPk|$sk|index-share"
+            if (seen.add(indexKey)) {
+                val indexUpdate = Update.builder()
+                    .tableName(tableName)
+                    .key(key(userPk(userId), "MEMBERSHIP#$clubId"))
+                    .updateExpression("SET lastWriteAt = :now REMOVE clubDataHiddenAt, memberDeletedAt")
+                    .conditionExpression("attribute_exists(PK)")
+                    .expressionAttributeValues(mapOf(":now" to s(now.toString())))
+                    .build()
+                writes += TransactWriteItem.builder().update(indexUpdate).build()
+            }
+        }
+        try {
+            client.transactWriteItems(
+                TransactWriteItemsRequest.builder().transactItems(writes).build(),
+            )
+        } catch (e: TransactionCanceledException) {
+            throw MemberDataConflictException("Member data changed concurrently", e)
+        }
+    }
+
+    override fun clearMemberData(
+        userId: String,
+        deletePersonally: Boolean,
+        now: Instant,
+        archives: List<ClubArchive>,
+    ) {
+        val userRows = queryAll(userPk(userId))
+        val items = userRows.filter { it.sk().startsWith("ITEM#") }
+        val writes = mutableListOf<TransactWriteItem>()
+        val seen = mutableSetOf<String>()
+        if (deletePersonally) {
+            items.forEach { item -> writes += deleteItem(userPk(userId), item.sk()) }
+            userRows.filter { it.sk().startsWith("COMPLETION#") }.forEach { row ->
+                writes += deleteItem(userPk(userId), row.sk())
+            }
+            membershipClubIds(userRows).forEach { clubId ->
+                val clubPk = pk(clubId)
+                val sk = "MEMBER#$userId"
+                if (seen.add("$clubPk|$sk|clear")) {
+                    val update = Update.builder()
+                        .tableName(tableName)
+                        .key(key(clubPk, sk))
+                        .updateExpression("SET memberDeletedAt = :now, lastWriteAt = :now")
+                        .conditionExpression("attribute_exists(PK)")
+                        .expressionAttributeValues(mapOf(":now" to s(now.toString())))
+                        .build()
+                    writes += TransactWriteItem.builder().update(update).build()
+                }
+                if (seen.add("$clubPk|$sk|clear-index")) {
+                    val indexUpdate = Update.builder()
+                        .tableName(tableName)
+                        .key(key(userPk(userId), "MEMBERSHIP#$clubId"))
+                        .updateExpression("SET memberDeletedAt = :now, lastWriteAt = :now")
+                        .conditionExpression("attribute_exists(PK)")
+                        .expressionAttributeValues(mapOf(":now" to s(now.toString())))
+                        .build()
+                    writes += TransactWriteItem.builder().update(indexUpdate).build()
+                }
+            }
+        } else {
+            items.forEach { item ->
+                val parsed = parseMemberItem(item, emptyList())
+                writes += versionedMemberItemPut(
+                    userId = userId,
+                    mediaId = mediaIdOf(item),
+                    parsed = parsed,
+                    share = ItemSharing.revokeFromClub(parsed.share, now),
+                )
+            }
+            activeMembershipWrites(userRows, userId, now, writes, seen)
+        }
+        archives.forEach { addArchiveWrites(writes, seen, it) }
+        if (writes.isEmpty()) return
+        try {
+            client.transactWriteItems(
+                TransactWriteItemsRequest.builder().transactItems(writes).build(),
+            )
+        } catch (e: TransactionCanceledException) {
+            throw MemberDataConflictException("Member data changed concurrently", e)
+        }
+    }
+
+    private fun versionedMemberItemPut(
+        userId: String,
+        mediaId: String,
+        parsed: ParsedMemberItem,
+        share: ItemShare,
+    ): TransactWriteItem {
+        val put = Put.builder()
+            .tableName(tableName)
+            .item(
+                memberItem(
+                    pk = userPk(userId),
+                    mediaId = mediaId,
+                    userId = userId,
+                    version = parsed.version + 1,
+                    participation = parsed.participation,
+                    share = share,
+                ),
+            )
+            .conditionExpression("attribute_exists(PK) AND #version = :expectedVersion")
+            .expressionAttributeNames(mapOf("#version" to "version"))
+            .expressionAttributeValues(
+                mapOf(":expectedVersion" to n(parsed.version.toString())),
+            )
+            .build()
+        return TransactWriteItem.builder().put(put).build()
+    }
+
+    private fun membershipClubIds(userRows: List<Map<String, AttributeValue>>): List<String> =
+        userRows.filter { it.sk().startsWith("MEMBERSHIP#") }
+            .mapNotNull { item ->
+                item.string("clubId")?.takeIf { it.isNotBlank() }
+                    ?: item.sk().removePrefix("MEMBERSHIP#").takeIf { it.isNotBlank() }
+            }
+            .distinct()
+
+    private fun activeMembershipWrites(
+        userRows: List<Map<String, AttributeValue>>,
+        userId: String,
+        now: Instant,
+        writes: MutableList<TransactWriteItem>,
+        seen: MutableSet<String>,
+    ) {
+        userRows.filter {
+            it.sk().startsWith("MEMBERSHIP#") &&
+                it.string("status") == MembershipStatus.ACTIVE.name
+        }.forEach { item ->
+            val clubId = item.string("clubId")?.takeIf { it.isNotBlank() }
+                ?: item.sk().removePrefix("MEMBERSHIP#").takeIf { it.isNotBlank() }
+                ?: return@forEach
+            val clubPk = pk(clubId)
+            val sk = "MEMBER#$userId"
+            if (!seen.add("$clubPk|$sk|lastWrite")) return@forEach
+            writes += memberLastWriteItem(clubPk, userId, now)
+        }
+    }
+
+    private fun addArchiveWrites(
+        writes: MutableList<TransactWriteItem>,
+        seen: MutableSet<String>,
+        archive: ClubArchive,
+    ) {
+        val clubPk = pk(archive.clubId)
+        val effect = archive.effect
+        if (effect.archiveBook) {
+            val sk = "BOOK#${effect.bookId}"
+            if (seen.add("$clubPk|$sk|archive")) {
+                val archiveUpdate = Update.builder()
+                    .tableName(tableName)
+                    .key(key(clubPk, sk))
+                    .updateExpression("SET archivedAt = :archivedAt")
+                    .conditionExpression("attribute_exists(PK) AND attribute_not_exists(archivedAt)")
+                    .expressionAttributeValues(mapOf(":archivedAt" to s(effect.archivedAt.toString())))
+                    .build()
+                writes += TransactWriteItem.builder().update(archiveUpdate).build()
+            }
+        }
+        effect.meetingIds.forEach { meetingId ->
+            val sk = "MEETING#$meetingId"
+            if (seen.add("$clubPk|$sk|delete")) writes += deleteItem(clubPk, sk)
+        }
+        effect.rsvpKeys.forEach { (meetingId, memberId) ->
+            val sk = "RSVP#$meetingId#$memberId"
+            if (seen.add("$clubPk|$sk|delete")) writes += deleteItem(clubPk, sk)
+        }
     }
 
     private fun parseQuestion(item: Map<String, AttributeValue>): Question {
@@ -591,17 +935,29 @@ class DynamoClubStore(
     override fun updateParticipation(
         clubId: String,
         bookId: String,
+        mediaId: String,
         memberId: String,
         expectedVersion: Int,
         participation: Participation,
+        share: ItemShare,
         activity: ItemActivity?,
         newCompletionDate: Instant?,
         recordWriteAt: Instant?,
     ) {
-        val pk = pk(clubId)
-        val participationPut = Put.builder()
+        val clubPk = pk(clubId)
+        val userPartition = userPk(memberId)
+        val itemPut = Put.builder()
             .tableName(tableName)
-            .item(participationItem(pk, bookId, memberId, expectedVersion + 1, participation))
+            .item(
+                memberItem(
+                    pk = userPartition,
+                    mediaId = mediaId,
+                    userId = memberId,
+                    version = expectedVersion + 1,
+                    participation = participation,
+                    share = share,
+                ),
+            )
             .conditionExpression(
                 if (expectedVersion == 0) "attribute_not_exists(PK)" else "#version = :expectedVersion",
             )
@@ -616,12 +972,12 @@ class DynamoClubStore(
             .build()
 
         val writes = mutableListOf(
-            TransactWriteItem.builder().put(participationPut).build(),
+            TransactWriteItem.builder().put(itemPut).build(),
         )
         if (activity != null) {
             val bookUpdate = Update.builder()
                 .tableName(tableName)
-                .key(key(pk, "BOOK#$bookId"))
+                .key(key(clubPk, "BOOK#$bookId"))
                 .updateExpression("SET lastActivityAt = :lastActivityAt, windowDays = :windowDays")
                 .conditionExpression("attribute_exists(PK)")
                 .expressionAttributeValues(
@@ -638,11 +994,11 @@ class DynamoClubStore(
                 .tableName(tableName)
                 .item(
                     mapOf(
-                        "PK" to s(pk),
-                        "SK" to s("COMPLETION#$bookId#$memberId#$newCompletionDate"),
+                        "PK" to s(userPartition),
+                        "SK" to s("COMPLETION#$mediaId#$newCompletionDate"),
                         "entity" to s("COMPLETION"),
-                        "bookId" to s(bookId),
-                        "memberId" to s(memberId),
+                        "mediaId" to s(mediaId),
+                        "userId" to s(memberId),
                         "completedAt" to s(newCompletionDate.toString()),
                     ),
                 )
@@ -651,7 +1007,7 @@ class DynamoClubStore(
             writes += TransactWriteItem.builder().put(completionPut).build()
         }
         if (recordWriteAt != null) {
-            writes += memberLastWriteItem(pk, memberId, recordWriteAt)
+            writes += memberLastWriteItem(clubPk, memberId, recordWriteAt)
         }
 
         try {
@@ -754,17 +1110,22 @@ class DynamoClubStore(
                     .build(),
             )
         }
+        val bookMediaIds = books.associate { it.id to it.mediaId }
         participations.forEach { record ->
+            val mediaId = bookMediaIds[record.bookId]
+                ?: throw IllegalArgumentException("Unknown book ${record.bookId} in seed")
+            val userPartition = userPk(record.memberId)
             client.putItem(
                 PutItemRequest.builder()
                     .tableName(tableName)
                     .item(
-                        participationItem(
-                            pk = pk,
-                            bookId = record.bookId,
-                            memberId = record.memberId,
+                        memberItem(
+                            pk = userPartition,
+                            mediaId = mediaId,
+                            userId = record.memberId,
                             version = record.version,
                             participation = record.participation,
+                            share = record.share,
                         ),
                     )
                     .build(),
@@ -775,11 +1136,11 @@ class DynamoClubStore(
                         .tableName(tableName)
                         .item(
                             mapOf(
-                                "PK" to s(pk),
-                                "SK" to s("COMPLETION#${record.bookId}#${record.memberId}#$completedAt"),
+                                "PK" to s(userPartition),
+                                "SK" to s("COMPLETION#$mediaId#$completedAt"),
                                 "entity" to s("COMPLETION"),
-                                "bookId" to s(record.bookId),
-                                "memberId" to s(record.memberId),
+                                "mediaId" to s(mediaId),
+                                "userId" to s(record.memberId),
                                 "completedAt" to s(completedAt.toString()),
                             ),
                         )
@@ -1048,6 +1409,18 @@ class DynamoClubStore(
                         spec.requireNotRevoked()
                         spec.setClubDataHiddenAt(effect.revokedAt)
                         effect.archivedItems.forEach { addDeleteItem(it) }
+                        val indexKey = txKey(userPk(effect.targetId), "MEMBERSHIP#$clubId")
+                        val indexUpdate = Update.builder()
+                            .tableName(tableName)
+                            .key(key(userPk(effect.targetId), "MEMBERSHIP#$clubId"))
+                            .updateExpression("SET clubDataHiddenAt = :clubDataHiddenAt")
+                            .conditionExpression("attribute_exists(PK)")
+                            .expressionAttributeValues(
+                                mapOf(":clubDataHiddenAt" to s(effect.revokedAt.toString())),
+                            )
+                            .build()
+                        indexPuts[indexKey] =
+                            TransactWriteItem.builder().update(indexUpdate).build()
                     }
                     is DeleteQuestionEffect -> if (effect.archiveQuestion) {
                         archiveQuestions += effect.questionId
@@ -1695,6 +2068,8 @@ class DynamoClubStore(
         put("userId", s(userId))
         put("status", s(membership.status.name))
         membership.lastWriteAt?.let { put("lastWriteAt", s(it.toString())) }
+        membership.clubDataHiddenAt?.let { put("clubDataHiddenAt", s(it.toString())) }
+        membership.memberDeletedAt?.let { put("memberDeletedAt", s(it.toString())) }
     }
 
     private fun parsePrivacy(raw: String?): ClubPrivacy =
@@ -1735,18 +2110,19 @@ class DynamoClubStore(
         put("createdAt", s(book.createdAt.toString()))
     }
 
-    private fun participationItem(
+    private fun memberItem(
         pk: String,
-        bookId: String,
-        memberId: String,
+        mediaId: String,
+        userId: String,
         version: Int,
         participation: Participation,
+        share: ItemShare,
     ): Map<String, AttributeValue> = buildMap {
         put("PK", s(pk))
-        put("SK", s("PARTICIPATION#$bookId#$memberId"))
-        put("entity", s("PARTICIPATION"))
-        put("bookId", s(bookId))
-        put("memberId", s(memberId))
+        put("SK", s("ITEM#$mediaId"))
+        put("entity", s("MEMBER_ITEM"))
+        put("userId", s(userId))
+        put("mediaId", s(mediaId))
         put("completed", AttributeValue.builder().bool(participation.completed).build())
         put("hasCompletedBefore", AttributeValue.builder().bool(participation.hasCompletedBefore).build())
         participation.rating?.let { put("ratingTenths", n(it.tenths.toString())) }
@@ -1767,6 +2143,8 @@ class DynamoClubStore(
                     .build(),
             )
         }
+        share.clubHiddenAt?.let { put("clubDeletedAt", s(it.toString())) }
+        share.personalDeletedAt?.let { put("personalDeletedAt", s(it.toString())) }
         put("version", n(version.toString()))
         when (val progress = participation.progress) {
             Progress.Untracked -> Unit
@@ -1940,8 +2318,6 @@ class DynamoClubStore(
         /** Member-owned rows and memberships kept when a club is deleted. */
         val RETAINED_CLUB_ROW_PREFIXES = listOf(
             "MEMBER#",
-            "PARTICIPATION#",
-            "COMPLETION#",
             "RSVP#",
         )
     }

@@ -30,6 +30,10 @@ rules are in `docs/DESIGN.md`; non-obvious choices are recorded in
 | GET | `/clubs` | 200 | `{ "clubs": [Club] }` — clubs where the caller has an active membership |
 | POST | `/clubs` | 201 | `Club` |
 | POST | `/clubs/join` | 200/201 | `Club` (201 new member, 200 reactivated or already active) |
+| GET | `/me/library` | 200 | `PersonalLibraryResponse` — caller's own member-owned items outside any club |
+| POST | `/me/items/{mediaId}/revoke` | 200 | Updated `PersonalLibraryResponse` (body `{ "scope": "CLUB" \| "PERSONAL" }`) |
+| POST | `/me/items/{mediaId}/share` | 200 | Updated `PersonalLibraryResponse` |
+| POST | `/me/clear` | 200 | Updated `PersonalLibraryResponse` (body `{ "scope": "CLUB" \| "PERSONAL" }`) |
 | GET | `/clubs/{clubId}/library` | 200 | `LibraryResponse` |
 | GET | `/books/search?q=<query>` | 200 | `{ "results": [BookCandidate] }` |
 | GET | `/media/search?mediaType=MOVIE\|TV&q=<query>` | 200 | `{ "results": [MediaCandidate] }` |
@@ -73,6 +77,7 @@ LibraryResponse = {
   "books": [
     {
       "id": "book-hardcover-44767458",
+      "mediaId": "hardcover:44767458",
       "title": "...",
       "authors": ["..."],
       "totalPages": 320,
@@ -111,6 +116,37 @@ Question = {
   "updatedAt": "<instant>",
   "archivedAt": "<instant>" | null,
   "default": true | false
+}
+
+PersonalLibraryResponse = {
+  "currentMemberId": "<userId>",
+  "items": [
+    {
+      "mediaId": "hardcover:44767458",
+      "title": "...",
+      "authors": ["..."],
+      "totalPages": 320 | null,
+      "audioSeconds": 75600 | null,
+      "coverUrl": "https://..." | null,
+      "releaseYear": 1965 | null,
+      "mediaType": "BOOK" | "MOVIE" | "TV",
+      "overview": "..." | null,
+      "participation": Participation,
+      "clubRevokedAt": "<instant>" | null
+    }
+  ]
+}
+
+Participation = {
+  "progress": { "method": "PAGES", "current": 10, "total": 320 } | null,
+  "completed": false,
+  "hasCompletedBefore": false,
+  "rating": null,
+  "liked": false,
+  "answers": {},
+  "completionDates": [],
+  "hidden": false | null,
+  "skipped": false
 }
 
 BookCandidate = {
@@ -215,9 +251,11 @@ number of linked meetings. There is no goal/intermediate role on meetings: the
 target date shown for an item is derived as the furthest-future active linked
 meeting (past and canceled meetings are excluded).
 
-`books` holds every item in the club library. Each item carries `mediaType`
-(`BOOK` default, `MOVIE`, or `TV`); movie/TV items use TMDB metadata with
-`coverUrl` as the poster URL, `releaseYear`, `overview`, and empty `authors`.
+`books` holds every item in the club library. Each item carries `mediaId` (the
+canonical shared-catalogue id: `hardcover:<id>`, `tmdb_movie:<id>`, or
+`tmdb_tv:<id>`) and `mediaType` (`BOOK` default, `MOVIE`, or `TV`); movie/TV
+items use TMDB metadata with `coverUrl` as the poster URL, `releaseYear`,
+`overview`, and empty `authors`.
 `totalPages`, `totalChapters`, `audioSeconds`, `coverUrl`, `releaseYear`,
 `overview`, `progress`, and `rating` may be `null` when unset. `authors` is a
 list of author names (empty only if the provider has none; empty for TMDB
@@ -245,10 +283,29 @@ visible to all club members.
 stored, and cannot be edited or deleted; there is no one-word enforcement.
 Stored (non-default, non-archived) questions follow, ordered by `createdAt`
 then id. `answers` maps question id to the member's current trimmed answer;
-legacy rows and unanswered questions have no key. Answers follow the same
-visibility rules as `rating` (the owner always sees their own; other members
-see them only while the participation is club-readable). See
-`docs/decisions/0020-questions-and-answers.md`.
+legacy rows and unanswered questions have no key. Member-owned answers are
+stored once per user + canonical item, but a club response only exposes answers
+to that club's applicable questions (the built-in default plus the club's
+non-archived stored questions for that item); answers to another club's custom
+questions are omitted. Answers follow the same visibility rules as `rating`:
+the owner always sees their own; other members see them only while the
+member's item row is club-readable (`docs/decisions/0030-member-owned-data-model.md`).
+See `docs/decisions/0020-questions-and-answers.md`.
+
+### Member-owned data
+
+Member-owned data (progress, completion dates, `hasCompletedBefore`, rating,
+`liked`, `hidden`, `skipped`, answers, and the per-item `clubRevokedAt` flag)
+is stored once per user + canonical media id, outside any club. Membership is
+the permission edge: a club reads a member's row only while access is granted
+and never holds a copy. The same canonical item in multiple clubs therefore
+always shows the same progress, rating, and answers. A write through one club
+updates the single member row, refreshes only the addressed club item's
+activity window, and records the caller's `lastWriteAt` in that club; other
+clubs see the new data but their item activity windows are untouched. Adding an
+item to a club only adds the club item and never copies member data. Leaving or
+being kicked retains the row and club read access; rejoining never restores
+revoked access. See `docs/decisions/0030-member-owned-data-model.md`.
 
 ### POST /clubs
 
@@ -276,7 +333,64 @@ Body: `{ "code": "...", "memberName": "..."? }`
 ### GET /clubs/{clubId}/library
 
 Returns `LibraryResponse`. `403` if the caller is not a member of the club;
-`404` if the club does not exist.
+`404` if the club does not exist. Former (`LEFT`/`KICKED`) members with a
+membership row can still read. Each member's `participation` entry is joined
+from that member's single member-owned row for the item's canonical `mediaId`
+and is included only while the club can read it; a member's own entry is
+included while they have not deleted their data. `hidden` is present only for
+the caller's own entry. Answers are filtered to the club's applicable
+questions.
+
+### GET /me/library
+
+Returns `PersonalLibraryResponse`: the caller's own tracked, completed, rated,
+liked, answered, hidden, or skipped items across all clubs (and items no longer
+in any club), including completion history in `participation.completionDates`.
+Items are sorted by title (case-insensitive) then `mediaId`. `clubRevokedAt` is
+set when the item is currently revoked from the club view only. Requires an
+authenticated identity (`401` otherwise); operates on the caller only.
+
+### POST /me/items/{mediaId}/revoke
+
+Body: `{ "scope": "CLUB" | "PERSONAL" }` (required; any other value or unknown
+key is `400`). `{mediaId}` is the canonical media id (e.g. `hardcover:1`; a
+URL-encoded colon is accepted). Unknown item for the caller is `404`.
+
+- `CLUB`: revokes the item from every club view (`clubRevokedAt` set) while
+  keeping the data in the caller's personal library. Clubs that contain the
+  same canonical item no longer include the caller's participation.
+- `PERSONAL`: permanently deletes the caller's item row and completion history
+  everywhere.
+- After either scope, any club item for which the caller was the only member
+  whose club-readable data counted as sharing (tracked progress, completion
+  state/history, rating, liked, answers, or skipped; a private hide-only row
+  does not count) is archived, and its linked stored meetings and RSVPs are
+  removed. Items with another sharing member remain.
+- Returns `200` with the updated `PersonalLibraryResponse`. `409` on a
+  concurrent member-data change (reload and retry).
+
+### POST /me/items/{mediaId}/share
+
+No body. Deliberately re-shares the item: clears the item's `clubRevokedAt`
+flag and clears whole-member revocation flags (`clubDataHiddenAt`,
+`memberDeletedAt`) on the caller's memberships, making the item readable by
+clubs again. Archived club items are not unarchived. Unknown item is `404`;
+`409` on a concurrent change. Returns `200` with the updated
+`PersonalLibraryResponse`.
+
+### POST /me/clear
+
+Body: `{ "scope": "CLUB" | "PERSONAL" }` (required; any other value or unknown
+key is `400`).
+
+- `CLUB`: sets `clubRevokedAt` on every item row the caller owns; personal data
+  is retained.
+- `PERSONAL`: removes every item row and completion row and sets
+  `memberDeletedAt` on every membership row. Rejoining never restores the data.
+- Club items for which the caller was the only sharing member are archived as
+  for a single-item revoke.
+- Returns `200` with the updated `PersonalLibraryResponse`. `409` on a
+  concurrent member-data change.
 
 ### GET /books/search
 
@@ -315,7 +429,8 @@ Body: `{ "hardcoverId": "44767458", "totalChapters": 24? }`
   references `mediaId = hardcover:<id>` (`docs/decisions/0014-hardcover-book-metadata.md`).
 - Any club member may add a book. A new item returns `201`; adding the same
   book to the same club again is idempotent and returns `200` with the updated
-  library snapshot, without creating a duplicate row.
+  library snapshot, without creating a duplicate row. Adding an item only adds
+  the club item; it never copies or creates member-owned data.
 - Errors: `400` invalid body/fields; `403` non-member/unknown member; `404`
   unknown club or book; `502`/`503` provider errors as above.
 
@@ -333,7 +448,8 @@ Body: `{ "mediaType": "MOVIE" | "TV", "tmdbId": "550" }`
   older than six months is refetched and replaced when re-added.
 - Any club member may add a title. A new item returns `201`; adding the same
   media type and TMDB id to the same club again is idempotent and returns `200`
-  with the updated library snapshot, without creating a duplicate row.
+  with the updated library snapshot, without creating a duplicate row. Adding
+  an item only adds the club item; it never copies or creates member-owned data.
 - Errors: `400` invalid body/fields; `403` non-member/unknown member; `404`
   unknown club or title; `502`/`503` provider errors as above.
 
@@ -342,8 +458,11 @@ Body: `{ "mediaType": "MOVIE" | "TV", "tmdbId": "550" }`
 Body: `{ "method": "PAGES" | "CHAPTERS" | "WATCHED" | "SEASONS" | "EPISODES", "current": 10, "total": 320 }`
 or `{ "progress": null }` (also accepts `{ "method": null, "current": null, "total": null }`) to clear.
 
-- Writes the caller's own participation only; updates the item activity window
-  to 7 days and records the caller's `lastWriteAt`.
+- Writes the caller's own member-owned row for the item's canonical `mediaId`
+  (the same row is shared by every club that contains the item); updates the
+  addressed club item's activity window to 7 days and records the caller's
+  `lastWriteAt` in that club. Other clubs' item activity windows are not
+  touched.
 - Methods must match the item's `mediaType` (`400` otherwise): books accept
   `PAGES`/`CHAPTERS`, movies accept `WATCHED` (`total` must be 1, `current` 0
   or 1), TV shows accept `SEASONS`/`EPISODES`.
@@ -365,9 +484,10 @@ if already completed; `404` unknown club/book; `409` concurrent change.
 
 Body: `{ "rating": 8.5 }` or `{ "rating": null }` to clear.
 
-- Writes only the caller's own participation; the book must be currently
-  completed (`409` otherwise). Setting or clearing a rating refreshes the item
-  activity window to 7 days and records the caller's `lastWriteAt`.
+- Writes only the caller's own member-owned item row; the book must be currently
+  completed (`409` otherwise). Setting or clearing a rating refreshes the
+  addressed club item's activity window to 7 days and records the caller's
+  `lastWriteAt`. Other clubs containing the same item see the rating.
 - `rating` must be a JSON number from `0.0` to `10.0` with at most one decimal
   place; missing or invalid values are `400`. `404` unknown club/book; `409`
   concurrent participation change.
@@ -670,10 +790,11 @@ Body: `{ "vote": "YES" | "NO" | null }`
   its answers stay on member-owned participation rows); `KICK_MEMBER` marks the
   target `KICKED`;
   `REVOKE_MEMBER_DATA` sets `clubDataHiddenAt` and archives items with no other
-  club-readable participant; `DELETE_CLUB` hard-deletes club-owned rows while
-  keeping member-owned rows, memberships, and the shared catalogue (the club
-  `META` row is deleted in the transaction and the remaining club-owned rows
-  are cleaned up best-effort). See
+  club-readable member still sharing data (the member's own row is untouched);
+  `DELETE_CLUB` hard-deletes club-owned rows while keeping member-owned rows
+  (stored outside the club partition), memberships, and the shared catalogue
+  (the club `META` row is deleted in the transaction and the remaining
+  club-owned rows are cleaned up best-effort). See
   `docs/decisions/0019-remaining-proposals-and-club-settings.md` and
   `docs/decisions/0021-delete-question.md`. Records the caller's `lastWriteAt`.
   Returns `200` `ProposalsResponse` (an approved `DELETE_CLUB` still returns the
