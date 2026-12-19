@@ -316,6 +316,7 @@ fun MediaClub(
                 selectedBookId = ""
                 showingMeetings = false
                 showingSettings = false
+                showingPersonalLibrary = false
             }.onFailure { error ->
                 joinInviteError = error.message ?: "Could not join the club."
             }
