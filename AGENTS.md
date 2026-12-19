@@ -81,6 +81,7 @@ output rather than summarizing it as passing.
 - Members own their data; a club gains read access, never a copy. Only the owning  
   member writes their progress, ratings, and answers. See *Data Model* in the  
   design and `core/domain/Access.kt`.
+- Do not update `TODO.md` without explicit user permission; treat it like `docs/DESIGN.md` (owner-maintained roadmap, not an implementation file).
 
 ## Slice sizing
 
