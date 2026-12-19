@@ -8,6 +8,7 @@ import com.flo.mediaclub.domain.OngoingView
 import com.flo.mediaclub.domain.Outcome
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Progress
+import com.flo.mediaclub.domain.ProgressMethod
 import com.flo.mediaclub.domain.ProposalKind
 import com.flo.mediaclub.domain.QuestionScope
 import com.flo.mediaclub.domain.Questions
@@ -347,6 +348,57 @@ class InMemoryClubRepositoryTest {
         val materialized = repository.meetings.first { it.id == far.id }
         assertFalse(materialized.virtual)
         assertEquals(Rsvp.YES, materialized.rsvpOf(repository.currentMemberId))
+    }
+
+    @Test
+    fun `movie and tv progress normalize percentages and clear keeps history`() {
+        val repository = InMemoryClubRepository.seeded(Instant.now())
+        repository.addMedia(MediaType.MOVIE, "550") { assertTrue(it.isSuccess) }
+        repository.addMedia(MediaType.TV, "1396") { assertTrue(it.isSuccess) }
+
+        repository.updateProgress(
+            "movie-tmdb-550",
+            Progress.Tracked(ProgressMethod.WATCHED, 1, 1),
+        )
+        val movie = repository.books.single { it.id == "movie-tmdb-550" }
+        val watched = movie.participationOf(repository.currentMemberId)
+        assertEquals(Progress.Tracked(ProgressMethod.WATCHED, 1, 1), watched.progress)
+        assertEquals(100, watched.displayPercent)
+        assertEquals(ActivityWindow.AFTER_ACTIVITY, movie.activity.window)
+
+        repository.markComplete("movie-tmdb-550")
+        val completed = repository.books.single { it.id == "movie-tmdb-550" }
+            .participationOf(repository.currentMemberId)
+        assertTrue(completed.completed)
+        assertTrue(completed.completionDates.isNotEmpty())
+
+        repository.updateProgress("movie-tmdb-550", Progress.Untracked)
+        val cleared = repository.books.single { it.id == "movie-tmdb-550" }
+            .participationOf(repository.currentMemberId)
+        assertEquals(Progress.Untracked, cleared.progress)
+        assertFalse(cleared.completed)
+        assertNull(cleared.displayPercent)
+        assertTrue(cleared.hasCompletedBefore)
+        assertTrue(cleared.completionDates.isNotEmpty())
+
+        repository.updateProgress(
+            "tv-tmdb-1396",
+            Progress.Tracked(ProgressMethod.SEASONS, 3, 8),
+        )
+        assertEquals(
+            38,
+            repository.books.single { it.id == "tv-tmdb-1396" }
+                .participationOf(repository.currentMemberId).displayPercent,
+        )
+        repository.updateProgress(
+            "tv-tmdb-1396",
+            Progress.Tracked(ProgressMethod.EPISODES, 12, 62),
+        )
+        assertEquals(
+            19,
+            repository.books.single { it.id == "tv-tmdb-1396" }
+                .participationOf(repository.currentMemberId).displayPercent,
+        )
     }
 
     @Test

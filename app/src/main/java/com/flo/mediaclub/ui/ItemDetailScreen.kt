@@ -82,7 +82,7 @@ fun ItemDetailScreen(
         return
     }
     if (book.mediaType != MediaType.BOOK) {
-        MediaDetailScreen(book = book, onBack = onBack)
+        MediaDetailScreen(repository = repository, book = book, onBack = onBack)
         return
     }
     var selectedMemberId by rememberSaveable(bookId) {
@@ -291,6 +291,7 @@ fun ItemDetailScreen(
                 onRate = { showRatingDialog = true },
                 onClearRating = { repository.setRating(book.id, null) },
                 onEditAnswers = { showAnswersDialog = true },
+                onClearProgress = { repository.updateProgress(book.id, Progress.Untracked) },
             )
         }
     }
@@ -352,9 +353,22 @@ fun ItemDetailScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MediaDetailScreen(
+    repository: ClubRepository,
     book: ClubBook,
     onBack: () -> Unit,
 ) {
+    var selectedMemberId by rememberSaveable(book.id) {
+        mutableStateOf(repository.currentMemberId)
+    }
+    var showProgressDialog by remember { mutableStateOf(false) }
+    val currentParticipation = book.participationOf(repository.currentMemberId)
+    val orderedMembers = remember(repository.members, repository.currentMemberId) {
+        val current = repository.members.filter { it.id == repository.currentMemberId }
+        current + repository.members.filter { it.id != repository.currentMemberId }
+    }
+    val selectedMember = repository.members.firstOrNull { it.id == selectedMemberId }
+        ?: repository.members.firstOrNull()
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -427,14 +441,330 @@ private fun MediaDetailScreen(
                 )
             }
             HorizontalDivider()
+
             Text(
-                text = "Progress tracking, ratings, and club questions for movies and TV shows are not available yet.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                text = "Members",
+                style = MaterialTheme.typography.titleMedium,
             )
+            orderedMembers.forEach { member ->
+                MemberRow(
+                    member = member,
+                    participation = book.participationOf(member.id),
+                    needsAnswer = false,
+                    selected = member.id == selectedMemberId,
+                    onClick = { selectedMemberId = member.id },
+                )
+            }
+
+            repository.errorMessage?.let { message ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { repository.refresh() }) {
+                        Text("Retry")
+                    }
+                }
+            }
+
+            if (selectedMember != null) {
+                MediaMemberDetails(
+                    member = selectedMember,
+                    isCurrentMember = selectedMember.id == repository.currentMemberId,
+                    participation = book.participationOf(selectedMember.id),
+                    onEditProgress = { showProgressDialog = true },
+                    onClearProgress = { repository.updateProgress(book.id, Progress.Untracked) },
+                )
+            }
             TmdbAttribution()
         }
     }
+
+    if (showProgressDialog) {
+        ItemProgressDialog(
+            book = book,
+            participation = currentParticipation,
+            onDismiss = { showProgressDialog = false },
+            onSave = { progress ->
+                repository.updateProgress(book.id, progress)
+                showProgressDialog = false
+            },
+        )
+    }
+}
+
+@Composable
+private fun MediaMemberDetails(
+    member: Member,
+    isCurrentMember: Boolean,
+    participation: Participation,
+    onEditProgress: () -> Unit,
+    onClearProgress: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = member.name,
+            style = MaterialTheme.typography.titleMedium,
+        )
+        when (val progress = participation.progress) {
+            Progress.Untracked -> {
+                Text(
+                    text = "No progress tracked",
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                Text(
+                    text = "Method: none",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            is Progress.Tracked -> {
+                Text(
+                    text = progress.rawLabel().orEmpty(),
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                Text(
+                    text = "Method: ${methodLabel(progress.method)}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (participation.completed) {
+            val lastCompletion = participation.completionDates.lastOrNull()
+            Text(
+                text = if (lastCompletion != null) {
+                    "Completed ${formatDate(lastCompletion)}"
+                } else {
+                    "Completed"
+                },
+                style = MaterialTheme.typography.bodyLarge,
+            )
+        }
+        if (isCurrentMember) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(onClick = onEditProgress) {
+                    Text(
+                        if (participation.progress is Progress.Tracked) {
+                            "Update progress"
+                        } else {
+                            "Start progress"
+                        },
+                    )
+                }
+                if (participation.progress is Progress.Tracked || participation.completed) {
+                    TextButton(onClick = onClearProgress) {
+                        Text("Clear progress")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ItemProgressDialog(
+    book: ClubBook,
+    participation: Participation,
+    onDismiss: () -> Unit,
+    onSave: (Progress) -> Unit,
+) {
+    when (book.mediaType) {
+        MediaType.BOOK -> ProgressDialog(book, participation, onDismiss, onSave)
+        MediaType.MOVIE -> MovieProgressDialog(participation, onDismiss, onSave)
+        MediaType.TV -> TvProgressDialog(participation, onDismiss, onSave)
+    }
+}
+
+@Composable
+private fun MovieProgressDialog(
+    participation: Participation,
+    onDismiss: () -> Unit,
+    onSave: (Progress) -> Unit,
+) {
+    val existing = participation.progress as? Progress.Tracked
+    var watched by remember { mutableStateOf(existing?.let { it.current >= 1 } ?: true) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Update progress") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Movies are watched or unwatched.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    MethodOption(
+                        label = "Watched",
+                        selected = watched,
+                        onSelect = { watched = true },
+                    )
+                    MethodOption(
+                        label = "Unwatched",
+                        selected = !watched,
+                        onSelect = { watched = false },
+                    )
+                }
+                if (participation.completed && !watched) {
+                    Text(
+                        text = "Saving Unwatched starts a new watch. Your rating and history stay.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    onSave(
+                        Progress.Tracked(
+                            method = ProgressMethod.WATCHED,
+                            current = if (watched) 1 else 0,
+                            total = 1,
+                        ),
+                    )
+                },
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
+}
+
+@Composable
+private fun TvProgressDialog(
+    participation: Participation,
+    onDismiss: () -> Unit,
+    onSave: (Progress) -> Unit,
+) {
+    val existing = participation.progress as? Progress.Tracked
+    var method by remember {
+        mutableStateOf(
+            when (existing?.method) {
+                ProgressMethod.EPISODES -> ProgressMethod.EPISODES
+                else -> ProgressMethod.SEASONS
+            },
+        )
+    }
+    var currentText by remember { mutableStateOf(existing?.current?.toString() ?: "0") }
+    var totalText by remember { mutableStateOf(existing?.total?.toString().orEmpty()) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Update progress") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Track a TV show by season or by episode.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = "Method",
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    MethodOption(
+                        label = "Seasons",
+                        selected = method == ProgressMethod.SEASONS,
+                        onSelect = {
+                            if (method != ProgressMethod.SEASONS) {
+                                method = ProgressMethod.SEASONS
+                                currentText = "0"
+                                totalText = ""
+                                error = null
+                            }
+                        },
+                    )
+                    MethodOption(
+                        label = "Episodes",
+                        selected = method == ProgressMethod.EPISODES,
+                        onSelect = {
+                            if (method != ProgressMethod.EPISODES) {
+                                method = ProgressMethod.EPISODES
+                                currentText = "0"
+                                totalText = ""
+                                error = null
+                            }
+                        },
+                    )
+                }
+                OutlinedTextField(
+                    value = currentText,
+                    onValueChange = { currentText = it.filter { ch -> ch.isDigit() } },
+                    label = { Text("Current ${unitLabel(method)}") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = totalText,
+                    onValueChange = { totalText = it.filter { ch -> ch.isDigit() } },
+                    label = { Text("Total ${unitLabel(method)}") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (participation.completed) {
+                    Text(
+                        text = "Saving below 100% starts a new watch. Your rating and watch history stay.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                error?.let { message ->
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val current = currentText.toIntOrNull()
+                    val total = totalText.toIntOrNull()
+                    error = when {
+                        current == null -> "Enter your current ${unitLabel(method)}."
+                        total == null || total <= 0 -> "Total must be a positive number."
+                        current > total -> "Current cannot exceed total."
+                        else -> null
+                    }
+                    if (error == null && current != null && total != null) {
+                        onSave(Progress.Tracked(method, current, total))
+                    }
+                },
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -573,6 +903,7 @@ private fun SelectedMemberDetails(
     onRate: () -> Unit,
     onClearRating: () -> Unit,
     onEditAnswers: () -> Unit,
+    onClearProgress: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
@@ -675,6 +1006,11 @@ private fun SelectedMemberDetails(
         }
 
         if (isCurrentMember) {
+            if (participation.progress is Progress.Tracked || participation.completed) {
+                TextButton(onClick = onClearProgress) {
+                    Text("Clear progress")
+                }
+            }
             if (participation.completed) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),

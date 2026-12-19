@@ -272,14 +272,18 @@ class HttpClubRepository(
     }
 
     override fun updateProgress(bookId: String, progress: Progress) {
-        val tracked = progress as? Progress.Tracked ?: return
         scope.launch {
             runMutation {
-                val body = JSONObject()
-                    .put("method", tracked.method.name)
-                    .put("current", tracked.current)
-                    .put("total", tracked.total)
-                    .toString()
+                val body = when (progress) {
+                    Progress.Untracked -> JSONObject()
+                        .put("progress", JSONObject.NULL)
+                        .toString()
+                    is Progress.Tracked -> JSONObject()
+                        .put("method", progress.method.name)
+                        .put("current", progress.current)
+                        .put("total", progress.total)
+                        .toString()
+                }
                 api.request("PUT", "/clubs/$clubId/books/$bookId/progress", body)
             }
         }

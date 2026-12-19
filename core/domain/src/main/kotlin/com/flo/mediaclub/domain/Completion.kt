@@ -69,6 +69,14 @@ object Completion {
             participation.copy(progress = progress)
         }
 
+    /**
+     * Clears the member's progress back to untracked and ends the current
+     * completion. Completion-date history, `hasCompletedBefore`, rating, and
+     * answers are preserved.
+     */
+    fun clearProgress(participation: Participation): Participation =
+        participation.copy(progress = Progress.Untracked, completed = false)
+
     /** Starts a fresh read at the beginning, keeping the rating and answers. */
     fun startReread(participation: Participation): Participation =
         participation.copy(completed = false, progress = participation.progress.restarted())

@@ -23,6 +23,7 @@ import com.flo.mediaclub.domain.Outcome
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
+import com.flo.mediaclub.domain.ProgressRules
 import com.flo.mediaclub.domain.Proposal
 import com.flo.mediaclub.domain.ProposalKind
 import com.flo.mediaclub.domain.Question
@@ -40,6 +41,7 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.double
 import kotlinx.serialization.json.jsonObject
@@ -706,6 +708,37 @@ class ClubApi(
         userId: String,
     ): ApiResponse {
         val body = request.body?.takeIf { it.isNotBlank() } ?: return error(400, "Request body is required")
+        val element = try {
+            json.parseToJsonElement(body)
+        } catch (e: SerializationException) {
+            return error(400, "Invalid progress payload")
+        }
+        val obj = element as? JsonObject ?: return error(400, "Invalid progress payload")
+
+        val clear = (obj.keys == setOf("progress") && obj["progress"] is JsonNull) ||
+            (
+                obj.keys == setOf("method", "current", "total") &&
+                    obj.values.all { it is JsonNull }
+                )
+        if (clear) {
+            val book = records.books.firstOrNull { it.id == bookId }
+                ?: return error(404, "Book not found")
+            val existing = records.participationRecord(bookId, userId)
+            val now = Instant.now(clock)
+            val updated = Completion.clearProgress(existing?.participation ?: Participation())
+            return writeParticipation(
+                clubId = records.club.id,
+                bookId = bookId,
+                memberId = userId,
+                expectedVersion = existing?.version ?: 0,
+                participation = updated,
+                activity = book.activity.refreshed(now),
+                newCompletionDate = null,
+                userId = userId,
+                recordWriteAt = now,
+            )
+        }
+
         val payload = try {
             json.decodeFromString(ProgressRequest.serializer(), body)
         } catch (e: SerializationException) {
@@ -715,7 +748,10 @@ class ClubApi(
         val method = when (payload.method) {
             ProgressMethod.PAGES.name -> ProgressMethod.PAGES
             ProgressMethod.CHAPTERS.name -> ProgressMethod.CHAPTERS
-            else -> return error(400, "Method must be PAGES or CHAPTERS")
+            ProgressMethod.WATCHED.name -> ProgressMethod.WATCHED
+            ProgressMethod.SEASONS.name -> ProgressMethod.SEASONS
+            ProgressMethod.EPISODES.name -> ProgressMethod.EPISODES
+            else -> return error(400, "Method must be PAGES, CHAPTERS, WATCHED, SEASONS, or EPISODES")
         }
         val current = payload.current ?: return error(400, "Current is required")
         val total = payload.total ?: return error(400, "Total is required")
@@ -726,6 +762,9 @@ class ClubApi(
         }
 
         val book = records.books.firstOrNull { it.id == bookId } ?: return error(404, "Book not found")
+        if (!ProgressRules.allows(book.mediaType, method)) {
+            return error(400, "Method $method is not valid for ${book.mediaType} items")
+        }
         val existing = records.participationRecord(bookId, userId)
         val now = Instant.now(clock)
         val updated = Completion.editProgress(existing?.participation ?: Participation(), progress)
@@ -739,6 +778,7 @@ class ClubApi(
             activity = book.activity.refreshed(now),
             newCompletionDate = null,
             userId = userId,
+            recordWriteAt = now,
         )
     }
 
@@ -760,6 +800,7 @@ class ClubApi(
             activity = book.activity.refreshed(now),
             newCompletionDate = now,
             userId = userId,
+            recordWriteAt = now,
         )
     }
 
@@ -803,6 +844,7 @@ class ClubApi(
             activity = book.activity.refreshed(now),
             newCompletionDate = null,
             userId = userId,
+            recordWriteAt = now,
         )
     }
 
@@ -981,6 +1023,7 @@ class ClubApi(
             existing?.participation ?: Participation(),
             hidden,
         )
+        val now = Instant.now(clock)
         return writeParticipation(
             clubId = records.club.id,
             bookId = bookId,
@@ -990,6 +1033,7 @@ class ClubApi(
             activity = null,
             newCompletionDate = null,
             userId = userId,
+            recordWriteAt = now,
         )
     }
 
@@ -1013,6 +1057,7 @@ class ClubApi(
             existing?.participation ?: Participation(),
             skipped,
         )
+        val now = Instant.now(clock)
         return writeParticipation(
             clubId = records.club.id,
             bookId = bookId,
@@ -1022,6 +1067,7 @@ class ClubApi(
             activity = null,
             newCompletionDate = null,
             userId = userId,
+            recordWriteAt = now,
         )
     }
 

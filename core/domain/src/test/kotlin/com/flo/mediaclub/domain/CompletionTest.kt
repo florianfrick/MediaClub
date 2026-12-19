@@ -162,4 +162,82 @@ class CompletionTest {
 
         assertEquals(finished, edited)
     }
+
+    @Test
+    fun `unwatched movie is zero percent while untracked shows nothing`() {
+        assertEquals(
+            0,
+            Participation(progress = Progress.Tracked(ProgressMethod.WATCHED, 0, 1))
+                .displayPercent,
+        )
+        assertNull(Participation().displayPercent)
+    }
+
+    @Test
+    fun `marking a movie complete fills watched progress and appends a date`() {
+        val unwatched = Participation(progress = Progress.Tracked(ProgressMethod.WATCHED, 0, 1))
+
+        val complete = Completion.markComplete(unwatched, thirdRead)
+
+        assertEquals(Progress.Tracked(ProgressMethod.WATCHED, 1, 1), complete.progress)
+        assertTrue(complete.completed)
+        assertEquals(listOf(thirdRead), complete.completionDates)
+        assertEquals(100, complete.displayPercent)
+    }
+
+    @Test
+    fun `dropping a completed movie to unwatched starts a new watch and keeps ratings`() {
+        val watched = Participation(
+            progress = Progress.Tracked(ProgressMethod.WATCHED, 1, 1),
+            completed = true,
+            hasCompletedBefore = true,
+            rating = Rating.of(8.0),
+            answers = mapOf("q1" to "fun"),
+            completionDates = listOf(firstRead),
+        )
+
+        val rewatch = Completion.editProgress(
+            watched,
+            Progress.Tracked(ProgressMethod.WATCHED, 0, 1),
+        )
+
+        assertFalse(rewatch.completed)
+        assertEquals(Progress.Tracked(ProgressMethod.WATCHED, 0, 1), rewatch.progress)
+        assertEquals(Rating.of(8.0), rewatch.rating)
+        assertEquals(mapOf("q1" to "fun"), rewatch.answers)
+        assertEquals(listOf(firstRead), rewatch.completionDates)
+        assertEquals(0, rewatch.displayPercent)
+    }
+
+    @Test
+    fun `show season progress completes to the member's total and restarts at zero`() {
+        val watching = Participation(
+            progress = Progress.Tracked(ProgressMethod.SEASONS, 3, 8),
+        )
+        val complete = Completion.markComplete(watching, thirdRead)
+        assertEquals(Progress.Tracked(ProgressMethod.SEASONS, 8, 8), complete.progress)
+        assertEquals(100, complete.displayPercent)
+
+        val rewatch = Completion.editProgress(
+            complete,
+            Progress.Tracked(ProgressMethod.SEASONS, 0, 8),
+        )
+        assertFalse(rewatch.completed)
+        assertEquals(0, rewatch.displayPercent)
+        assertTrue(rewatch.hasCompletedBefore)
+        assertEquals(listOf(thirdRead), rewatch.completionDates)
+    }
+
+    @Test
+    fun `clearing progress makes it untracked and ends completion while keeping history`() {
+        val cleared = Completion.clearProgress(finished)
+
+        assertEquals(Progress.Untracked, cleared.progress)
+        assertFalse(cleared.completed)
+        assertNull(cleared.displayPercent)
+        assertTrue(cleared.hasCompletedBefore)
+        assertEquals(Rating.of(5.0), cleared.rating)
+        assertEquals(mapOf("q1" to "yes"), cleared.answers)
+        assertEquals(finished.completionDates, cleared.completionDates)
+    }
 }

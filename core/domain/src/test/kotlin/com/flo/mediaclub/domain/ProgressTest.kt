@@ -78,4 +78,39 @@ class ProgressTest {
     fun `finishing leaves untracked progress untracked`() {
         assertEquals(Progress.Untracked, Progress.Untracked.finished())
     }
+
+    @Test
+    fun `watched progress is binary and normalizes to zero or one hundred`() {
+        assertEquals(0, Progress.Tracked(ProgressMethod.WATCHED, 0, 1).percent)
+        assertEquals(100, Progress.Tracked(ProgressMethod.WATCHED, 1, 1).percent)
+        assertThrows(IllegalArgumentException::class.java) {
+            Progress.Tracked(ProgressMethod.WATCHED, 1, 2)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Progress.Tracked(ProgressMethod.WATCHED, 2, 1)
+        }
+    }
+
+    @Test
+    fun `season and episode progress normalize like book units`() {
+        assertEquals(38, Progress.Tracked(ProgressMethod.SEASONS, 3, 8).percent)
+        assertEquals(19, Progress.Tracked(ProgressMethod.EPISODES, 12, 62).percent)
+    }
+
+    @Test
+    fun `progress methods are restricted by media type`() {
+        assertEquals(
+            setOf(ProgressMethod.PAGES, ProgressMethod.CHAPTERS),
+            ProgressRules.methodsFor(MediaType.BOOK),
+        )
+        assertEquals(setOf(ProgressMethod.WATCHED), ProgressRules.methodsFor(MediaType.MOVIE))
+        assertEquals(
+            setOf(ProgressMethod.SEASONS, ProgressMethod.EPISODES),
+            ProgressRules.methodsFor(MediaType.TV),
+        )
+        assertTrue(ProgressRules.allows(MediaType.MOVIE, ProgressMethod.WATCHED))
+        assertFalse(ProgressRules.allows(MediaType.MOVIE, ProgressMethod.PAGES))
+        assertFalse(ProgressRules.allows(MediaType.BOOK, ProgressMethod.SEASONS))
+        assertTrue(ProgressRules.allows(MediaType.TV, ProgressMethod.EPISODES))
+    }
 }

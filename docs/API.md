@@ -220,6 +220,13 @@ meeting (past and canceled meetings are excluded).
 `overview`, `progress`, and `rating` may be `null` when unset. `authors` is a
 list of author names (empty only if the provider has none; empty for TMDB
 items).
+`progress` is `null` when untracked (displayed blank, not 0%). Methods are
+media-type specific: books use `PAGES` or `CHAPTERS`; movies use `WATCHED`
+with `current` 0 or 1 and `total` 1; TV shows use `SEASONS` or `EPISODES`
+(each `current`/`total`, member-entered total). Percentages are rounded
+`current * 100 / total`; completion counts as 100%. Movie/TV completion,
+reread, and clearing rules match books
+(`docs/decisions/0028-movie-tv-progress-semantics.md`).
 `rating` is a number from `0.0` to `10.0` with at most one decimal place.
 `hidden` is present only for the caller's own participation entry (`true`/`false`)
 and is `null` for every other member, so hiding never leaks. `skipped` is
@@ -325,17 +332,27 @@ Body: `{ "mediaType": "MOVIE" | "TV", "tmdbId": "550" }`
 
 ### PUT /clubs/{clubId}/books/{bookId}/progress
 
-Body: `{ "method": "PAGES" | "CHAPTERS", "current": 10, "total": 320 }`
+Body: `{ "method": "PAGES" | "CHAPTERS" | "WATCHED" | "SEASONS" | "EPISODES", "current": 10, "total": 320 }`
+or `{ "progress": null }` (also accepts `{ "method": null, "current": null, "total": null }`) to clear.
 
-- Writes the caller's own participation only; updates the item activity window.
-- `400` invalid method/progress; `404` unknown club/book; `409` concurrent
-  participation change (reload and retry).
+- Writes the caller's own participation only; updates the item activity window
+  to 7 days and records the caller's `lastWriteAt`.
+- Methods must match the item's `mediaType` (`400` otherwise): books accept
+  `PAGES`/`CHAPTERS`, movies accept `WATCHED` (`total` must be 1, `current` 0
+  or 1), TV shows accept `SEASONS`/`EPISODES`.
+- `current` must be `0..total` and `total` positive (`400` otherwise).
+- Clearing resets progress to untracked (`progress: null`) and clears the
+  current `completed` flag while preserving completion-date history,
+  `hasCompletedBefore`, rating, and answers. It works for all media types.
+- `400` invalid method/progress/mismatched media type; `404` unknown
+  club/book; `409` concurrent participation change (reload and retry).
 
 ### POST /clubs/{clubId}/books/{bookId}/complete
 
-No body. Marks the caller's participation complete (fills progress to 100% and
-appends a completion date). `409` if already completed; `404` unknown
-club/book; `409` concurrent change.
+No body. Marks the caller's participation complete for any media type (fills
+tracked progress to 100% and appends a completion date; untracked progress
+stays untracked and displays 100%). Records the caller's `lastWriteAt`. `409`
+if already completed; `404` unknown club/book; `409` concurrent change.
 
 ### PUT /clubs/{clubId}/books/{bookId}/rating
 
@@ -343,7 +360,7 @@ Body: `{ "rating": 8.5 }` or `{ "rating": null }` to clear.
 
 - Writes only the caller's own participation; the book must be currently
   completed (`409` otherwise). Setting or clearing a rating refreshes the item
-  activity window to 7 days.
+  activity window to 7 days and records the caller's `lastWriteAt`.
 - `rating` must be a JSON number from `0.0` to `10.0` with at most one decimal
   place; missing or invalid values are `400`. `404` unknown club/book; `409`
   concurrent participation change.
@@ -354,8 +371,8 @@ Body: `{ "hidden": true }` or `{ "hidden": false }`.
 
 - Private to the caller: removes the book only from the caller's Ongoing view;
   other members' responses never reveal it (`hidden` is `null` for them).
-- Does not refresh the item activity window. `400` missing/non-boolean flag;
-  `404` unknown club/book; `409` concurrent change.
+- Does not refresh the item activity window; records the caller's `lastWriteAt`.
+  `400` missing/non-boolean flag; `404` unknown club/book; `409` concurrent change.
 
 ### PUT /clubs/{clubId}/books/{bookId}/skipped
 
@@ -363,8 +380,8 @@ Body: `{ "skipped": true }` or `{ "skipped": false }` (undo).
 
 - Visible to the club; keeps the book in Ongoing and replaces progress display
   with "Intending to skip". Books only. Does not refresh the item activity
-  window. `400` missing/non-boolean flag; `404` unknown club/book; `409`
-  concurrent change.
+  window; records the caller's `lastWriteAt`. `400` missing/non-boolean flag;
+  `404` unknown club/book; `409` concurrent change.
 
 ### POST /clubs/{clubId}/questions
 

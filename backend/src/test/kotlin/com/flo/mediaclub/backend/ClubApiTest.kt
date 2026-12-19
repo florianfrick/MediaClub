@@ -374,6 +374,81 @@ class ClubApiTest {
     }
 
     @Test
+    fun `progress completion rating hide and skip record member activity`() {
+        fun lastWrite(memberId: String): Instant? =
+            store.loadClub("book-club")!!.members.first { it.id == memberId }.membership.lastWriteAt
+
+        clock.now = start.plus(Duration.ofMinutes(1))
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/book-club/books/book-1/progress",
+                    headers("alex"),
+                    """{"method":"PAGES","current":200,"total":304}""",
+                ),
+            ).status,
+        )
+        assertEquals(clock.now, lastWrite("alex"))
+
+        clock.now = start.plus(Duration.ofMinutes(2))
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    "POST",
+                    "/clubs/book-club/books/book-1/complete",
+                    headers("alex"),
+                ),
+            ).status,
+        )
+        assertEquals(clock.now, lastWrite("alex"))
+
+        clock.now = start.plus(Duration.ofMinutes(3))
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/book-club/books/book-1/rating",
+                    headers("alex"),
+                    """{"rating":8.0}""",
+                ),
+            ).status,
+        )
+        assertEquals(clock.now, lastWrite("alex"))
+
+        clock.now = start.plus(Duration.ofMinutes(4))
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/book-club/books/book-1/hidden",
+                    headers("alex"),
+                    """{"hidden":true}""",
+                ),
+            ).status,
+        )
+        assertEquals(clock.now, lastWrite("alex"))
+
+        clock.now = start.plus(Duration.ofMinutes(5))
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/book-club/books/book-1/skipped",
+                    headers("alex"),
+                    """{"skipped":true}""",
+                ),
+            ).status,
+        )
+        assertEquals(clock.now, lastWrite("alex"))
+    }
+
+    @Test
     fun `marking complete fills progress appends a date and refreshes the window`() {
         clock.now = start.plus(Duration.ofDays(5))
         val response = api.send(

@@ -28,6 +28,7 @@ import com.flo.mediaclub.data.ClubBook
 import com.flo.mediaclub.data.ClubRepository
 import com.flo.mediaclub.data.MediaCandidate
 import com.flo.mediaclub.domain.MediaType
+import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
 import com.flo.mediaclub.domain.Question
 import com.flo.mediaclub.domain.QuestionScope
@@ -148,11 +149,28 @@ fun BookCandidate.metadataLabel(): String = listOfNotNull(
 fun methodLabel(method: ProgressMethod): String = when (method) {
     ProgressMethod.PAGES -> "Pages"
     ProgressMethod.CHAPTERS -> "Chapters"
+    ProgressMethod.WATCHED -> "Watched"
+    ProgressMethod.SEASONS -> "Seasons"
+    ProgressMethod.EPISODES -> "Episodes"
 }
 
 fun unitLabel(method: ProgressMethod): String = when (method) {
     ProgressMethod.PAGES -> "pages"
     ProgressMethod.CHAPTERS -> "chapters"
+    ProgressMethod.WATCHED -> "watched"
+    ProgressMethod.SEASONS -> "seasons"
+    ProgressMethod.EPISODES -> "episodes"
+}
+
+/** Raw progress text shown when a member is selected on an item detail screen. */
+fun Progress.rawLabel(): String? = when (this) {
+    Progress.Untracked -> null
+    is Progress.Tracked -> when (method) {
+        ProgressMethod.WATCHED -> if (current >= total) "Watched" else "Unwatched"
+        ProgressMethod.SEASONS -> "S$current / $total seasons"
+        ProgressMethod.EPISODES -> "E$current / $total episodes"
+        else -> "$current / $total ${unitLabel(method)}"
+    }
 }
 
 fun formatDate(instant: Instant): String =

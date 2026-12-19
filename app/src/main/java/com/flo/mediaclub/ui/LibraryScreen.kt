@@ -53,6 +53,8 @@ import com.flo.mediaclub.data.Member
 import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.OngoingView
 import com.flo.mediaclub.domain.Participation
+import com.flo.mediaclub.domain.Progress
+import com.flo.mediaclub.domain.ProgressMethod
 import com.flo.mediaclub.domain.Question
 import java.time.Instant
 import java.time.LocalDate
@@ -260,6 +262,20 @@ fun LibraryScreen(
                     questions = repository.questions,
                     onClick = { onBookClick(book.id) },
                     onEditProgress = { progressBookId = book.id },
+                    onToggleMovieProgress = {
+                        val participation = book.participationOf(repository.currentMemberId)
+                        val watched = participation.completed ||
+                            (participation.progress as? Progress.Tracked)
+                                ?.let { it.current >= it.total } == true
+                        repository.updateProgress(
+                            book.id,
+                            Progress.Tracked(
+                                method = ProgressMethod.WATCHED,
+                                current = if (watched) 0 else 1,
+                                total = 1,
+                            ),
+                        )
+                    },
                 )
             }
             if (visibleBooks.any { it.mediaType != MediaType.BOOK }) {
@@ -294,7 +310,7 @@ fun LibraryScreen(
 
     val progressBook = progressBookId?.let { id -> repository.books.firstOrNull { it.id == id } }
     if (progressBook != null) {
-        ProgressDialog(
+        ItemProgressDialog(
             book = progressBook,
             participation = progressBook.participationOf(repository.currentMemberId),
             onDismiss = { progressBookId = null },
@@ -317,13 +333,64 @@ fun LibraryScreen(
 
 @Composable
 private fun OwnProgressText(
+    book: ClubBook,
     participation: Participation,
     onClick: () -> Unit,
+    onToggleMovieProgress: () -> Unit,
 ) {
+    val clickModifier = Modifier
+        .clip(RoundedCornerShape(8.dp))
+        .clickable(onClick = onClick)
+        .padding(horizontal = 4.dp, vertical = 2.dp)
+    if (OngoingView.showsIntendingToSkip(participation)) {
+        Text(
+            text = "Intending to skip",
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.primary,
+            textAlign = TextAlign.End,
+            maxLines = 2,
+            modifier = clickModifier,
+        )
+        return
+    }
+
+    val progress = participation.progress
+    if (book.mediaType == MediaType.MOVIE) {
+        val hasMovieProgress = progress is Progress.Tracked || participation.completed
+        if (hasMovieProgress) {
+            val watched = participation.completed ||
+                (progress as? Progress.Tracked)?.let { it.current >= it.total } == true
+            IconButton(onClick = onToggleMovieProgress) {
+                Icon(
+                    imageVector = ImageVector.vectorResource(
+                        if (watched) R.drawable.visibility else R.drawable.visibility_off,
+                    ),
+                    contentDescription = if (watched) "Watched" else "Unwatched",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(28.dp),
+                )
+            }
+        } else {
+            Text(
+                text = "Start",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.primary,
+                textAlign = TextAlign.End,
+                maxLines = 2,
+                modifier = clickModifier,
+            )
+        }
+        return
+    }
+
     val label = when {
-        OngoingView.showsIntendingToSkip(participation) -> "Intending to skip"
+        progress is Progress.Tracked -> when (progress.method) {
+            ProgressMethod.SEASONS -> "S${progress.current}/${progress.total}"
+            ProgressMethod.EPISODES -> "E${progress.current}/${progress.total}"
+            else -> "${progress.percent}%"
+        }
         participation.displayPercent != null -> "${participation.displayPercent}%"
-        else -> "0%"
+        else -> "Start"
     }
     Text(
         text = label,
@@ -331,10 +398,7 @@ private fun OwnProgressText(
         color = MaterialTheme.colorScheme.primary,
         textAlign = TextAlign.End,
         maxLines = 2,
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 4.dp, vertical = 2.dp),
+        modifier = clickModifier,
     )
 }
 
@@ -445,9 +509,17 @@ private fun BookCard(
     questions: List<Question>,
     onClick: () -> Unit,
     onEditProgress: () -> Unit,
+    onToggleMovieProgress: () -> Unit,
 ) {
     if (book.mediaType != MediaType.BOOK) {
-        MediaCard(book = book, onClick = onClick)
+        MediaCard(
+            book = book,
+            members = members,
+            currentMemberId = currentMemberId,
+            onClick = onClick,
+            onEditProgress = onEditProgress,
+            onToggleMovieProgress = onToggleMovieProgress,
+        )
         return
     }
     Card(
@@ -491,8 +563,10 @@ private fun BookCard(
                         MissingAnswerDot()
                     }
                     OwnProgressText(
+                        book = book,
                         participation = book.participationOf(currentMemberId),
                         onClick = onEditProgress,
+                        onToggleMovieProgress = onToggleMovieProgress,
                     )
                 }
             }
@@ -559,51 +633,95 @@ private fun BookCard(
 @Composable
 private fun MediaCard(
     book: ClubBook,
+    members: List<Member>,
+    currentMemberId: String,
     onClick: () -> Unit,
+    onEditProgress: () -> Unit,
+    onToggleMovieProgress: () -> Unit,
 ) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
     ) {
-        Row(
+        Column(
             modifier = Modifier.padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.Top,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            BookCover(
-                coverUrl = book.coverUrl,
-                title = book.title,
-                width = 56.dp,
-                height = 84.dp,
-            )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.Top,
             ) {
-                Text(
-                    text = book.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                BookCover(
+                    coverUrl = book.coverUrl,
+                    title = book.title,
+                    width = 56.dp,
+                    height = 84.dp,
                 )
-                val meta = listOfNotNull(
-                    mediaTypeLabel(book.mediaType),
-                    book.releaseYear?.toString(),
-                ).joinToString(" · ")
-                Text(
-                    text = meta,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                book.overview?.takeIf { it.isNotBlank() }?.let { overview ->
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     Text(
-                        text = overview,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 3,
+                        text = book.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    val meta = listOfNotNull(
+                        mediaTypeLabel(book.mediaType),
+                        book.releaseYear?.toString(),
+                    ).joinToString(" · ")
+                    Text(
+                        text = meta,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    book.overview?.takeIf { it.isNotBlank() }?.let { overview ->
+                        Text(
+                            text = overview,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                OwnProgressText(
+                    book = book,
+                    participation = book.participationOf(currentMemberId),
+                    onClick = onEditProgress,
+                    onToggleMovieProgress = onToggleMovieProgress,
+                )
+            }
+
+            val shownMembers = members.filter { member ->
+                if (member.id == currentMemberId) return@filter false
+                val participation = book.participationOf(member.id)
+                participation.displayPercent != null
+            }
+            if (shownMembers.isNotEmpty()) {
+                HorizontalDivider()
+                shownMembers.forEach { member ->
+                    val participation = book.participationOf(member.id)
+                    val trailing = participation.displayPercent?.let { "$it%" }.orEmpty()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = member.name,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        if (trailing.isNotEmpty()) {
+                            Text(
+                                text = trailing,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                    }
                 }
             }
         }

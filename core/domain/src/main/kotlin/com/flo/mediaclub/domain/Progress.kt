@@ -3,7 +3,7 @@ package com.flo.mediaclub.domain
 import kotlin.math.roundToInt
 
 /** How a member measures progress. Each member picks their own method per item. */
-enum class ProgressMethod { PAGES, CHAPTERS }
+enum class ProgressMethod { PAGES, CHAPTERS, WATCHED, SEASONS, EPISODES }
 
 /**
  * A member's position through one item, in that member's own units.
@@ -23,6 +23,9 @@ sealed interface Progress {
             require(total > 0) { "total must be positive, was $total" }
             require(current >= 0) { "current must not be negative, was $current" }
             require(current <= total) { "current must not exceed total" }
+            require(method != ProgressMethod.WATCHED || total == 1) {
+                "Watched progress must have a total of 1"
+            }
         }
 
         /** Rounded to a whole percent, the value other members see. */
@@ -48,4 +51,19 @@ fun Progress.restarted(): Progress = when (this) {
 fun Progress.finished(): Progress = when (this) {
     Progress.Untracked -> Progress.Untracked
     is Progress.Tracked -> copy(current = total)
+}
+
+/**
+ * Which progress methods belong to each media type. Books use pages/chapters,
+ * movies are watched/unwatched (`WATCHED` 0/1), and shows use seasons/episodes.
+ */
+object ProgressRules {
+    fun methodsFor(mediaType: MediaType): Set<ProgressMethod> = when (mediaType) {
+        MediaType.BOOK -> setOf(ProgressMethod.PAGES, ProgressMethod.CHAPTERS)
+        MediaType.MOVIE -> setOf(ProgressMethod.WATCHED)
+        MediaType.TV -> setOf(ProgressMethod.SEASONS, ProgressMethod.EPISODES)
+    }
+
+    fun allows(mediaType: MediaType, method: ProgressMethod): Boolean =
+        method in methodsFor(mediaType)
 }

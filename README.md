@@ -248,10 +248,13 @@ answers on completed books (shown with ratings, editable from item detail,
 saved in the completion dialog, and flagged with a dot when a completed book
 has unanswered questions; answers refresh the book's activity window). Movies
 and TV shows can be searched on TMDB and added to a club with media type,
-poster, release year, and overview, and appear in the library and a read-only
-detail view with the required TMDB attribution (decision 0027). Not yet
-implemented: movie watched/unwatched and show season/episode progress,
-ratings/questions/hide/skip for movies and TV, per-type filters/sorts,
-media-type question scope, goal-date-specific meeting UI, public club views.
+poster, release year, and overview, and appear in the library and detail view
+with the required TMDB attribution (decision 0027). Members can track movie
+watched/unwatched progress and show season/episode progress, see normalized
+percentages on library cards and item detail rows, inspect raw values per
+member, and adjust or clear their own progress (decision 0028). Not yet
+implemented: ratings/questions/hide/skip for movies and TV, per-type
+filters/sorts, media-type question scope, goal-date-specific meeting UI, public
+club views.
 
 Read [AGENTS.md](AGENTS.md) before touching code.

@@ -60,6 +60,8 @@ data class ClubBook(
     fun defaultTotal(method: ProgressMethod): Int? = when (method) {
         ProgressMethod.PAGES -> totalPages
         ProgressMethod.CHAPTERS -> totalChapters
+        ProgressMethod.WATCHED -> 1
+        ProgressMethod.SEASONS, ProgressMethod.EPISODES -> null
     }
 }
 

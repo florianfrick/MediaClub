@@ -225,7 +225,11 @@ class InMemoryClubRepository(
     override fun updateProgress(bookId: String, progress: Progress) {
         val now = Instant.now()
         updateCurrentMember(bookId, now) { participation ->
-            Completion.editProgress(participation, progress)
+            if (progress is Progress.Untracked) {
+                Completion.clearProgress(participation)
+            } else {
+                Completion.editProgress(participation, progress)
+            }
         }
     }
 
