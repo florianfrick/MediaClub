@@ -231,8 +231,10 @@ add books with fetched cover/author/page/audio metadata and an optional chapter
 count (idempotent per club), track progress, mark complete, rate completed books
 (0.0–10.0), hide items from your own Ongoing view, mark items as "Intending to
 skip" (undoable), switch between the computed Ongoing view and the full Club
-Library, and view meetings on a month calendar (navigate months, select a day,
-see recurring occurrences projected logically without stored rows) where you
+Archive with filters for media type and member, title/author search, and
+recent-activity or title sorting, and view meetings on a month calendar
+(navigate months, select a day, see recurring occurrences projected logically
+without stored rows) where you
 can schedule/edit/cancel one-off meetings with an optional linked book and
 strictly yes/no RSVP (a linked meeting refreshes the book's activity window),
 configure weekly recurring meeting series with picker rotation (set/change
@@ -256,7 +258,7 @@ member, and adjust or clear their own progress (decision 0028). Movies and TV
 shows share the item detail/card flow with books for completion, ratings,
 optional questions/answers, and the binary heart/like flag (decision 0029),
 which also applies retroactively to books. Not yet implemented: hide/skip for
-movies and TV, per-type filters/sorts, media-type question scope,
-goal-date-specific meeting UI, public club views.
+movies and TV, media-type question scope, goal-date-specific meeting UI,
+public club views.
 
 Read [AGENTS.md](AGENTS.md) before touching code.

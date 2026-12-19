@@ -9,6 +9,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,6 +31,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -62,6 +65,9 @@ import com.flo.mediaclub.data.ClubBook
 import com.flo.mediaclub.data.ClubRepository
 import com.flo.mediaclub.data.InviteInfo
 import com.flo.mediaclub.data.Member
+import com.flo.mediaclub.domain.ArchiveQuery
+import com.flo.mediaclub.domain.ArchiveSort
+import com.flo.mediaclub.domain.ClubArchive
 import com.flo.mediaclub.domain.ItemSharing
 import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.OngoingView
@@ -78,7 +84,7 @@ import kotlinx.coroutines.launch
 
 private enum class LibraryView { ONGOING, CLUB_LIBRARY }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun LibraryScreen(
     repository: ClubRepository,
@@ -98,11 +104,22 @@ fun LibraryScreen(
     var fabExpanded by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
     var libraryView by rememberSaveable { mutableStateOf(LibraryView.ONGOING) }
+    var archiveMediaType by rememberSaveable { mutableStateOf<MediaType?>(null) }
+    var archiveMemberId by rememberSaveable { mutableStateOf<String?>(null) }
+    var archiveSearch by rememberSaveable { mutableStateOf("") }
+    var archiveSort by rememberSaveable { mutableStateOf(ArchiveSort.RECENT_ACTIVITY) }
+    var showArchiveMemberMenu by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val now = Instant.now()
-    val visibleBooks = when (libraryView) {
-        LibraryView.ONGOING -> OngoingView.filter(
+    val archiveQuery = ArchiveQuery(
+        mediaType = archiveMediaType,
+        memberId = archiveMemberId,
+        search = archiveSearch,
+        sort = archiveSort,
+    )
+    val ongoingBooks = if (libraryView == LibraryView.ONGOING) {
+        OngoingView.filter(
             items = repository.books,
             now = now,
             activityOf = { it.activity },
@@ -110,7 +127,56 @@ fun LibraryScreen(
         ).sortedByDescending { book ->
             ItemSharing.hasSharedData(book.participationOf(repository.currentMemberId))
         }
-        LibraryView.CLUB_LIBRARY -> repository.books
+    } else {
+        emptyList()
+    }
+    val archiveSections = if (libraryView == LibraryView.CLUB_LIBRARY) {
+        ClubArchive.sections(
+            items = repository.books,
+            query = archiveQuery,
+            idOf = { it.id },
+            mediaTypeOf = { it.mediaType },
+            titleOf = { it.title },
+            authorsOf = { it.authors },
+            activityOf = { it.activity },
+            participationOf = { book, memberId -> book.participationOf(memberId) },
+        )
+    } else {
+        emptyList()
+    }
+    val archiveItems = archiveSections.flatMap { it.items }
+    val renderCard: @Composable (ClubBook, Boolean) -> Unit = { book, dense ->
+        val participation = book.participationOf(repository.currentMemberId)
+        val watched = participation.completed ||
+            (participation.progress as? Progress.Tracked)
+                ?.let { it.current >= it.total } == true
+        ItemCard(
+            book = book,
+            members = repository.members,
+            currentMemberId = repository.currentMemberId,
+            questions = repository.questions,
+            dense = dense,
+            onClick = { onBookClick(book.id) },
+            onEditProgress = { progressBookId = book.id },
+            onToggleMovieWatched = { onResult ->
+                repository.setMovieWatched(book.id, !watched, onResult)
+            },
+            onToggleMovieLiked = { liked, onResult ->
+                repository.setMovieLiked(book.id, liked, onResult)
+            },
+            onEditMovieRating = { onDone ->
+                if (watched) {
+                    ratingBookId = book.id
+                    onDone(Result.success(Unit))
+                } else {
+                    repository.setMovieWatched(book.id, true) { result ->
+                        if (result.isSuccess) ratingBookId = book.id
+                        onDone(result)
+                    }
+                }
+            },
+            rememberedMovieRating = repository.rememberedMovieRating(book.id),
+        )
     }
 
     if (showMeetingEditor) {
@@ -234,6 +300,90 @@ fun LibraryScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    if (libraryView == LibraryView.CLUB_LIBRARY) {
+                        OutlinedTextField(
+                            value = archiveSearch,
+                            onValueChange = { archiveSearch = it },
+                            placeholder = { Text("Search titles or authors") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            FilterChip(
+                                selected = archiveMediaType == null,
+                                onClick = { archiveMediaType = null },
+                                label = { Text("All types") },
+                            )
+                            ClubArchive.sectionOrder.forEach { type ->
+                                FilterChip(
+                                    selected = archiveMediaType == type,
+                                    onClick = { archiveMediaType = type },
+                                    label = { Text(archiveSectionLabel(type)) },
+                                )
+                            }
+                        }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box {
+                                val selectedMemberName = repository.members
+                                    .firstOrNull { it.id == archiveMemberId }
+                                    ?.name
+                                FilterChip(
+                                    selected = archiveMemberId != null,
+                                    onClick = { showArchiveMemberMenu = true },
+                                    label = {
+                                        Text("Member: ${selectedMemberName ?: "All"}")
+                                    },
+                                )
+                                DropdownMenu(
+                                    expanded = showArchiveMemberMenu,
+                                    onDismissRequest = { showArchiveMemberMenu = false },
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("All members") },
+                                        onClick = {
+                                            archiveMemberId = null
+                                            showArchiveMemberMenu = false
+                                        },
+                                    )
+                                    repository.members.forEach { member ->
+                                        DropdownMenuItem(
+                                            text = { Text(member.name) },
+                                            onClick = {
+                                                archiveMemberId = member.id
+                                                showArchiveMemberMenu = false
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                            FilterChip(
+                                selected = archiveSort == ArchiveSort.RECENT_ACTIVITY,
+                                onClick = { archiveSort = ArchiveSort.RECENT_ACTIVITY },
+                                label = { Text("Recent activity") },
+                            )
+                            FilterChip(
+                                selected = archiveSort == ArchiveSort.TITLE,
+                                onClick = { archiveSort = ArchiveSort.TITLE },
+                                label = { Text("Title") },
+                            )
+                        }
+                        if (!archiveQuery.isDefault) {
+                            TextButton(
+                                onClick = {
+                                    archiveMediaType = null
+                                    archiveMemberId = null
+                                    archiveSearch = ""
+                                    archiveSort = ArchiveSort.RECENT_ACTIVITY
+                                },
+                            ) {
+                                Text("Clear filters")
+                            }
+                        }
+                    }
                 }
             }
             if (repository.isLoading && repository.books.isEmpty()) {
@@ -262,54 +412,35 @@ fun LibraryScreen(
                     }
                 }
             }
+            val visibleBooks = if (libraryView == LibraryView.ONGOING) ongoingBooks else archiveItems
             if (visibleBooks.isEmpty() && !repository.isLoading) {
                 item {
                     Text(
-                        text = if (libraryView == LibraryView.ONGOING) {
-                            "No ongoing items right now."
-                        } else {
-                            "No items in the Club Archive yet."
+                        text = when {
+                            libraryView == LibraryView.ONGOING -> "No ongoing items right now."
+                            repository.books.isEmpty() -> "No items in the Club Archive yet."
+                            else -> "No items match these filters."
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
-            items(visibleBooks, key = { it.id }) { book ->
-                val participation = book.participationOf(repository.currentMemberId)
-                val watched = participation.completed ||
-                    (participation.progress as? Progress.Tracked)
-                        ?.let { it.current >= it.total } == true
-                val card: @Composable () -> Unit = {
-                    ItemCard(
-                        book = book,
-                        members = repository.members,
-                        currentMemberId = repository.currentMemberId,
-                        questions = repository.questions,
-                        dense = libraryView == LibraryView.CLUB_LIBRARY,
-                        onClick = { onBookClick(book.id) },
-                        onEditProgress = { progressBookId = book.id },
-                        onToggleMovieWatched = { onResult ->
-                            repository.setMovieWatched(book.id, !watched, onResult)
-                        },
-                        onToggleMovieLiked = { liked, onResult ->
-                            repository.setMovieLiked(book.id, liked, onResult)
-                        },
-                        onEditMovieRating = { onDone ->
-                            if (watched) {
-                                ratingBookId = book.id
-                                onDone(Result.success(Unit))
-                            } else {
-                                repository.setMovieWatched(book.id, true) { result ->
-                                    if (result.isSuccess) ratingBookId = book.id
-                                    onDone(result)
-                                }
-                            }
-                        },
-                        rememberedMovieRating = repository.rememberedMovieRating(book.id),
-                    )
+            if (libraryView == LibraryView.CLUB_LIBRARY) {
+                archiveSections.forEach { section ->
+                    item(key = "archive-header-${section.mediaType}") {
+                        Text(
+                            text = "${archiveSectionLabel(section.mediaType)} (${section.items.size})",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    items(section.items, key = { it.id }) { book ->
+                        renderCard(book, true)
+                    }
                 }
-                if (libraryView == LibraryView.ONGOING) {
+            } else {
+                items(ongoingBooks, key = { it.id }) { book ->
                     val positionalThreshold = SwipeToDismissBoxDefaults.positionalThreshold
                     // Not saveable: a hidden card leaves the list, and restoring a
                     // saved dismissed state would immediately re-hide it on Undo.
@@ -379,10 +510,8 @@ fun LibraryScreen(
                             }
                         },
                     ) {
-                        card()
+                        renderCard(book, false)
                     }
-                } else {
-                    card()
                 }
             }
             if (visibleBooks.any { it.mediaType != MediaType.BOOK }) {
@@ -906,6 +1035,12 @@ private fun ItemCard(
             }
         }
     }
+}
+
+private fun archiveSectionLabel(mediaType: MediaType): String = when (mediaType) {
+    MediaType.BOOK -> "Books"
+    MediaType.MOVIE -> "Movies"
+    MediaType.TV -> "TV shows"
 }
 
 /** Ignores stale search/add callbacks after a newer request, cancel, or dialog disposal. */
