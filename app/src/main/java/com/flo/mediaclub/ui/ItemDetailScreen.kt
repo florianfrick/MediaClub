@@ -152,10 +152,8 @@ fun ItemDetailScreen(
                     )
                 },
                 onMarkComplete = onMarkComplete,
-                onToggleHidden = if (book.mediaType == MediaType.BOOK) {
-                    { repository.setHidden(book.id, !currentParticipation.hidden) }
-                } else {
-                    null
+                onToggleHidden = {
+                    repository.setHidden(book.id, !currentParticipation.hidden)
                 },
                 hidden = currentParticipation.hidden,
                 onToggleSkipped = if (book.mediaType == MediaType.BOOK) {
@@ -375,8 +373,23 @@ fun ItemDetailScreen(
             participation = book.participationOf(repository.currentMemberId),
             onDismiss = { showProgressDialog = false },
             onSave = { progress ->
-                repository.updateProgress(book.id, progress)
+                if (book.mediaType == MediaType.MOVIE &&
+                    progress is Progress.Tracked &&
+                    progress.method == ProgressMethod.WATCHED
+                ) {
+                    repository.setMovieWatched(book.id, progress.current >= progress.total)
+                } else {
+                    repository.updateProgress(book.id, progress)
+                }
                 showProgressDialog = false
+            },
+            onMarkComplete = if (currentParticipation.completed) {
+                null
+            } else {
+                {
+                    showProgressDialog = false
+                    showCompleteDialog = true
+                }
             },
         )
     }
@@ -470,11 +483,12 @@ internal fun ItemProgressDialog(
     participation: Participation,
     onDismiss: () -> Unit,
     onSave: (Progress) -> Unit,
+    onMarkComplete: (() -> Unit)?,
 ) {
     when (book.mediaType) {
-        MediaType.BOOK -> ProgressDialog(book, participation, onDismiss, onSave)
-        MediaType.MOVIE -> MovieProgressDialog(participation, onDismiss, onSave)
-        MediaType.TV -> TvProgressDialog(participation, onDismiss, onSave)
+        MediaType.BOOK -> ProgressDialog(book, participation, onDismiss, onSave, onMarkComplete)
+        MediaType.MOVIE -> MovieProgressDialog(participation, onDismiss, onSave, onMarkComplete)
+        MediaType.TV -> TvProgressDialog(participation, onDismiss, onSave, onMarkComplete)
     }
 }
 
@@ -483,6 +497,7 @@ private fun MovieProgressDialog(
     participation: Participation,
     onDismiss: () -> Unit,
     onSave: (Progress) -> Unit,
+    onMarkComplete: (() -> Unit)?,
 ) {
     val existing = participation.progress as? Progress.Tracked
     var watched by remember { mutableStateOf(existing?.let { it.current >= 1 } ?: true) }
@@ -511,7 +526,7 @@ private fun MovieProgressDialog(
                 }
                 if (participation.completed && !watched) {
                     Text(
-                        text = "Saving Unwatched starts a new watch. Your rating and history stay.",
+                        text = "Saving Unwatched clears your rating and like; your rating returns when you watch it again. History stays.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -534,8 +549,15 @@ private fun MovieProgressDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
+            Row {
+                if (onMarkComplete != null) {
+                    TextButton(onClick = onMarkComplete) {
+                        Text("Complete")
+                    }
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Cancel")
+                }
             }
         },
     )
@@ -546,6 +568,7 @@ private fun TvProgressDialog(
     participation: Participation,
     onDismiss: () -> Unit,
     onSave: (Progress) -> Unit,
+    onMarkComplete: (() -> Unit)?,
 ) {
     val existing = participation.progress as? Progress.Tracked
     var method by remember {
@@ -652,8 +675,15 @@ private fun TvProgressDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
+            Row {
+                if (onMarkComplete != null) {
+                    TextButton(onClick = onMarkComplete) {
+                        Text("Complete")
+                    }
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Cancel")
+                }
             }
         },
     )
@@ -919,7 +949,7 @@ private fun SelectedMemberDetails(
         if (isCurrentMember) {
             if (participation.progress is Progress.Tracked || participation.completed) {
                 TextButton(onClick = onClearProgress) {
-                    Text("Clear progress")
+                    Text("Reset progress")
                 }
             }
             if (participation.completed) {
@@ -957,7 +987,7 @@ private fun SelectedMemberDetails(
             }
             if (participation.hidden) {
                 Text(
-                    text = "Hidden from your Ongoing view only; the club can still see this item in the Club Library.",
+                    text = "Hidden from your Ongoing view only; the club can still see this item in the Club Archive.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -972,6 +1002,7 @@ internal fun ProgressDialog(
     participation: Participation,
     onDismiss: () -> Unit,
     onSave: (Progress) -> Unit,
+    onMarkComplete: (() -> Unit)?,
 ) {
     val existing = participation.progress as? Progress.Tracked
     var method by remember { mutableStateOf(existing?.method ?: ProgressMethod.PAGES) }
@@ -1066,15 +1097,22 @@ internal fun ProgressDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
+            Row {
+                if (onMarkComplete != null) {
+                    TextButton(onClick = onMarkComplete) {
+                        Text("Complete")
+                    }
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Cancel")
+                }
             }
         },
     )
 }
 
 @Composable
-private fun RatingDialog(
+internal fun RatingDialog(
     existing: Rating?,
     onDismiss: () -> Unit,
     onSave: (Rating) -> Unit,
@@ -1135,7 +1173,7 @@ private fun RatingDialog(
 }
 
 @Composable
-private fun CompleteBookDialog(
+internal fun CompleteBookDialog(
     questions: List<Question>,
     existingRating: Rating?,
     existingLiked: Boolean,

@@ -109,7 +109,7 @@ internal fun AddFabMenu(
 
 /**
  * Item detail edit menu: the main FAB shows the edit icon and reveals the
- * caller's own actions (progress, meeting, completion, hide, skip) above it.
+ * caller's own actions (progress, meeting, completion, mark as ongoing, skip) above it.
  */
 @Composable
 internal fun EditFabMenu(
@@ -165,10 +165,10 @@ internal fun EditFabMenu(
                         },
                     )
                 }
-                if (onToggleHidden != null) {
+                if (hidden && onToggleHidden != null) {
                     EditFabAction(
-                        iconRes = R.drawable.visibility_off,
-                        label = if (hidden) "Unhide from Ongoing" else "Hide from Ongoing",
+                        iconRes = R.drawable.visibility,
+                        label = "Mark as ongoing",
                         onClick = {
                             onExpandedChange(false)
                             onToggleHidden()

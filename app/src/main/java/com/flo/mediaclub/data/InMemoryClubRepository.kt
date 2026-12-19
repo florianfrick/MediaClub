@@ -48,6 +48,8 @@ class InMemoryClubRepository(
     override val currentMemberId: String,
     initialMeetings: List<ClubMeeting> = emptyList(),
 ) : ClubRepository {
+    private val rememberedMovieRatings = mutableMapOf<String, Rating>()
+
     override var members by mutableStateOf(initialMembers)
         private set
 
@@ -241,6 +243,69 @@ class InMemoryClubRepository(
         updateCurrentMember(bookId, now) { participation ->
             Completion.markComplete(participation, now)
         }
+    }
+
+    override fun rememberedMovieRating(bookId: String): Rating? =
+        rememberedMovieRatings[bookId]
+
+    override fun setMovieWatched(
+        bookId: String,
+        watched: Boolean,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        val book = books.firstOrNull { it.id == bookId }
+        if (book == null) {
+            onResult(Result.failure(IllegalArgumentException("Book not found")))
+            return
+        }
+        val now = Instant.now()
+        var participation = book.participationOf(currentMemberId)
+        try {
+            if (watched) {
+                if (!participation.completed) {
+                    participation = Completion.markComplete(participation, now)
+                }
+                rememberedMovieRatings[bookId]?.let { remembered ->
+                    participation = Ratings.set(participation, remembered)
+                }
+                rememberedMovieRatings.remove(bookId)
+            } else {
+                val remembered = participation.rating ?: rememberedMovieRatings[bookId]
+                val needsClear = participation.completed ||
+                    participation.rating != null ||
+                    participation.liked
+                if (needsClear) {
+                    if (!participation.completed) {
+                        participation = Completion.markComplete(participation, now)
+                    }
+                    participation = Ratings.clear(participation)
+                    participation = Likes.set(participation, false)
+                }
+                participation = Completion.editProgress(
+                    participation,
+                    Progress.Tracked(ProgressMethod.WATCHED, current = 0, total = 1),
+                )
+                if (remembered != null) {
+                    rememberedMovieRatings[bookId] = remembered
+                } else {
+                    rememberedMovieRatings.remove(bookId)
+                }
+            }
+        } catch (e: IllegalArgumentException) {
+            onResult(Result.failure(e))
+            return
+        }
+        books = books.map { item ->
+            if (item.id != bookId) {
+                item
+            } else {
+                item.copy(
+                    participation = item.participation + (currentMemberId to participation),
+                    activity = item.activity.refreshed(now),
+                )
+            }
+        }
+        onResult(Result.success(Unit))
     }
 
     override fun completeBook(
@@ -495,10 +560,19 @@ class InMemoryClubRepository(
         return question
     }
 
-    override fun setHidden(bookId: String, hidden: Boolean) {
+    override fun setHidden(
+        bookId: String,
+        hidden: Boolean,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        if (books.none { it.id == bookId }) {
+            onResult(Result.failure(IllegalArgumentException("Book not found")))
+            return
+        }
         updateCurrentMember(bookId, now = null) { participation ->
             ItemVisibility.setHidden(participation, hidden)
         }
+        onResult(Result.success(Unit))
     }
 
     override fun setSkipped(bookId: String, skipped: Boolean) {

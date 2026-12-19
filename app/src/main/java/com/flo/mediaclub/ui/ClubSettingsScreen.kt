@@ -46,6 +46,7 @@ import com.flo.mediaclub.R
 import com.flo.mediaclub.data.ClubBook
 import com.flo.mediaclub.data.ClubProposal
 import com.flo.mediaclub.data.ClubRepository
+import com.flo.mediaclub.data.InviteInfo
 import com.flo.mediaclub.domain.Outcome
 import com.flo.mediaclub.domain.ProposalKind
 import com.flo.mediaclub.domain.Question
@@ -78,6 +79,10 @@ fun ClubSettingsScreen(
     var showLeaveDialog by remember { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }
     var leaveError by remember { mutableStateOf<String?>(null) }
+    var showInviteDialog by remember { mutableStateOf(false) }
+    var inviteLoading by remember { mutableStateOf(false) }
+    var inviteInfo by remember { mutableStateOf<InviteInfo?>(null) }
+    var inviteError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         repository.loadProposals()
@@ -115,6 +120,24 @@ fun ClubSettingsScreen(
                     }
                 },
                 actions = {
+                    TextButton(
+                        onClick = {
+                            inviteInfo = null
+                            inviteError = null
+                            inviteLoading = true
+                            showInviteDialog = true
+                            repository.createInvite { result ->
+                                inviteLoading = false
+                                result.onSuccess { inviteInfo = it }
+                                    .onFailure {
+                                        inviteError = it.message ?: "Could not create an invite."
+                                    }
+                            }
+                        },
+                        enabled = !busy && !leaving,
+                    ) {
+                        Text("Invite")
+                    }
                     TextButton(
                         onClick = {
                             leaveError = null
@@ -435,7 +458,7 @@ fun ClubSettingsScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Your progress and data stay in the club library, and you can rejoin later with an invite.",
+                        "Your progress and data stay in the club archive, and you can rejoin later with an invite.",
                     )
                     leaveError?.let { message ->
                         Text(
@@ -487,6 +510,15 @@ fun ClubSettingsScreen(
                     Text("OK")
                 }
             },
+        )
+    }
+
+    if (showInviteDialog) {
+        InviteDialog(
+            isLoading = inviteLoading,
+            invite = inviteInfo,
+            errorMessage = inviteError,
+            onDismiss = { showInviteDialog = false },
         )
     }
 }

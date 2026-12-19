@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,6 +30,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxDefaults
+import androidx.compose.material3.SwipeToDismissBoxState
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -36,6 +45,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -52,15 +62,19 @@ import com.flo.mediaclub.data.ClubBook
 import com.flo.mediaclub.data.ClubRepository
 import com.flo.mediaclub.data.InviteInfo
 import com.flo.mediaclub.data.Member
+import com.flo.mediaclub.domain.ItemSharing
 import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.OngoingView
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
 import com.flo.mediaclub.domain.Question
+import com.flo.mediaclub.domain.Rating
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 
 private enum class LibraryView { ONGOING, CLUB_LIBRARY }
 
@@ -78,14 +92,14 @@ fun LibraryScreen(
     var showAddBook by remember { mutableStateOf(false) }
     var showAddMedia by remember { mutableStateOf(false) }
     var progressBookId by remember { mutableStateOf<String?>(null) }
+    var completeBookId by remember { mutableStateOf<String?>(null) }
+    var ratingBookId by remember { mutableStateOf<String?>(null) }
     var showMeetingEditor by remember { mutableStateOf(false) }
     var fabExpanded by remember { mutableStateOf(false) }
-    var showInviteDialog by remember { mutableStateOf(false) }
-    var inviteLoading by remember { mutableStateOf(false) }
-    var inviteInfo by remember { mutableStateOf<InviteInfo?>(null) }
-    var inviteError by remember { mutableStateOf<String?>(null) }
     var showMoreMenu by remember { mutableStateOf(false) }
     var libraryView by rememberSaveable { mutableStateOf(LibraryView.ONGOING) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
     val now = Instant.now()
     val visibleBooks = when (libraryView) {
         LibraryView.ONGOING -> OngoingView.filter(
@@ -93,7 +107,9 @@ fun LibraryScreen(
             now = now,
             activityOf = { it.activity },
             viewerParticipationOf = { it.participationOf(repository.currentMemberId) },
-        )
+        ).sortedByDescending { book ->
+            ItemSharing.hasSharedData(book.participationOf(repository.currentMemberId))
+        }
         LibraryView.CLUB_LIBRARY -> repository.books
     }
 
@@ -111,7 +127,7 @@ fun LibraryScreen(
             TopAppBar(
                 title = {
                     Text(
-                        text = "Club Library",
+                        text = "Club Archive",
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -131,23 +147,6 @@ fun LibraryScreen(
                         TextButton(onClick = onMeetings) {
                             Text("Meetings")
                         }
-                    }
-                    TextButton(
-                        onClick = {
-                            inviteInfo = null
-                            inviteError = null
-                            inviteLoading = true
-                            showInviteDialog = true
-                            repository.createInvite { result ->
-                                inviteLoading = false
-                                result.onSuccess { inviteInfo = it }
-                                    .onFailure {
-                                        inviteError = it.message ?: "Could not create an invite."
-                                    }
-                            }
-                        },
-                    ) {
-                        Text("Invite")
                     }
                     IconButton(onClick = { showMoreMenu = true }) {
                         Icon(
@@ -200,6 +199,7 @@ fun LibraryScreen(
             )
         },
     ) { innerPadding ->
+        Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -222,7 +222,7 @@ fun LibraryScreen(
                         FilterChip(
                             selected = libraryView == LibraryView.CLUB_LIBRARY,
                             onClick = { libraryView = LibraryView.CLUB_LIBRARY },
-                            label = { Text("Club Library") },
+                            label = { Text("Club Archive") },
                         )
                     }
                     if (repository.currentMemberId.isNotBlank()) {
@@ -230,20 +230,6 @@ fun LibraryScreen(
                         val suffix = if (repository.isDemoSession) " (demo)" else ""
                         Text(
                             text = "Signed in as $memberName$suffix",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    if (repository.members.isNotEmpty()) {
-                        val names = repository.members.joinToString(", ") { member ->
-                            if (member.id == repository.currentMemberId) {
-                                "${member.name} (you)"
-                            } else {
-                                member.name
-                            }
-                        }
-                        Text(
-                            text = "Members: $names",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -282,7 +268,7 @@ fun LibraryScreen(
                         text = if (libraryView == LibraryView.ONGOING) {
                             "No ongoing items right now."
                         } else {
-                            "No items in the Club Library yet."
+                            "No items in the Club Archive yet."
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -290,34 +276,124 @@ fun LibraryScreen(
                 }
             }
             items(visibleBooks, key = { it.id }) { book ->
-                ItemCard(
-                    book = book,
-                    members = repository.members,
-                    currentMemberId = repository.currentMemberId,
-                    questions = repository.questions,
-                    onClick = { onBookClick(book.id) },
-                    onEditProgress = { progressBookId = book.id },
-                    onToggleMovieProgress = {
-                        val participation = book.participationOf(repository.currentMemberId)
-                        val watched = participation.completed ||
-                            (participation.progress as? Progress.Tracked)
-                                ?.let { it.current >= it.total } == true
-                        repository.updateProgress(
-                            book.id,
-                            Progress.Tracked(
-                                method = ProgressMethod.WATCHED,
-                                current = if (watched) 0 else 1,
-                                total = 1,
-                            ),
+                val participation = book.participationOf(repository.currentMemberId)
+                val card: @Composable () -> Unit = {
+                    ItemCard(
+                        book = book,
+                        members = repository.members,
+                        currentMemberId = repository.currentMemberId,
+                        questions = repository.questions,
+                        dense = libraryView == LibraryView.CLUB_LIBRARY,
+                        onClick = { onBookClick(book.id) },
+                        onEditProgress = { progressBookId = book.id },
+                        onToggleMovieWatched = { onResult ->
+                            val watched = participation.completed ||
+                                (participation.progress as? Progress.Tracked)
+                                    ?.let { it.current >= it.total } == true
+                            repository.setMovieWatched(book.id, !watched, onResult)
+                        },
+                        onToggleMovieLiked = { liked, onResult ->
+                            repository.completeBook(
+                                book.id,
+                                participation.rating,
+                                emptyMap(),
+                                liked,
+                                onResult,
+                            )
+                        },
+                        onEditMovieRating = { ratingBookId = book.id },
+                        rememberedMovieRating = repository.rememberedMovieRating(book.id),
+                    )
+                }
+                if (libraryView == LibraryView.ONGOING) {
+                    val positionalThreshold = SwipeToDismissBoxDefaults.positionalThreshold
+                    // Not saveable: a hidden card leaves the list, and restoring a
+                    // saved dismissed state would immediately re-hide it on Undo.
+                    val dismissState = remember(book.id) {
+                        SwipeToDismissBoxState(
+                            initialValue = SwipeToDismissBoxValue.Settled,
+                            positionalThreshold = positionalThreshold,
                         )
-                    },
-                )
+                    }
+                    val hideFromOngoing: () -> Unit = remember(book.id, repository, dismissState) {
+                        {
+                            scope.launch {
+                                val stored = CompletableDeferred<Result<Unit>>()
+                                repository.setHidden(book.id, true) { stored.complete(it) }
+                                if (stored.await().isFailure) {
+                                    // The card never left Ongoing, so make it swipeable again.
+                                    dismissState.snapTo(SwipeToDismissBoxValue.Settled)
+                                    return@launch
+                                }
+                                // The card leaves Ongoing; settle the state so an Undo
+                                // that recomposes the same key starts from Settled.
+                                dismissState.snapTo(SwipeToDismissBoxValue.Settled)
+                                val result = snackbarHostState.showSnackbar(
+                                    message = "Hidden from Ongoing",
+                                    actionLabel = "Undo",
+                                    duration = SnackbarDuration.Short,
+                                )
+                                if (result == SnackbarResult.ActionPerformed) {
+                                    repository.setHidden(book.id, false)
+                                }
+                            }
+                        }
+                    }
+                    SwipeToDismissBox(
+                        state = dismissState,
+                        onDismiss = { hideFromOngoing() },
+                        backgroundContent = {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        if (dismissState.targetValue != SwipeToDismissBoxValue.Settled) {
+                                            MaterialTheme.colorScheme.errorContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.surface
+                                        },
+                                    )
+                                    .padding(horizontal = 24.dp),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        imageVector = ImageVector.vectorResource(
+                                            R.drawable.visibility_off,
+                                        ),
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                                    )
+                                    Text(
+                                        text = "Hide from Ongoing",
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                    )
+                                }
+                            }
+                        },
+                    ) {
+                        card()
+                    }
+                } else {
+                    card()
+                }
             }
             if (visibleBooks.any { it.mediaType != MediaType.BOOK }) {
                 item {
                     TmdbAttribution(modifier = Modifier.padding(top = 4.dp))
                 }
             }
+        }
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(innerPadding)
+                    .padding(top = 8.dp),
+            )
         }
     }
 
@@ -350,28 +426,65 @@ fun LibraryScreen(
             participation = progressBook.participationOf(repository.currentMemberId),
             onDismiss = { progressBookId = null },
             onSave = { progress ->
-                repository.updateProgress(progressBook.id, progress)
+                if (progressBook.mediaType == MediaType.MOVIE &&
+                    progress is Progress.Tracked &&
+                    progress.method == ProgressMethod.WATCHED
+                ) {
+                    repository.setMovieWatched(progressBook.id, progress.current >= progress.total)
+                } else {
+                    repository.updateProgress(progressBook.id, progress)
+                }
                 progressBookId = null
+            },
+            onMarkComplete = if (
+                progressBook.participationOf(repository.currentMemberId).completed
+            ) {
+                null
+            } else {
+                {
+                    progressBookId = null
+                    completeBookId = progressBook.id
+                }
             },
         )
     }
 
-    if (showInviteDialog) {
-        InviteDialog(
-            isLoading = inviteLoading,
-            invite = inviteInfo,
-            errorMessage = inviteError,
-            onDismiss = { showInviteDialog = false },
+    val completeBook = completeBookId?.let { id -> repository.books.firstOrNull { it.id == id } }
+    if (completeBook != null) {
+        val participation = completeBook.participationOf(repository.currentMemberId)
+        CompleteBookDialog(
+            questions = repository.applicableQuestions(completeBook.id),
+            existingRating = participation.rating,
+            existingLiked = participation.liked,
+            existingAnswers = participation.answers,
+            onDismiss = { completeBookId = null },
+            onSave = { rating, liked, answers, onResult ->
+                repository.completeBook(completeBook.id, rating, answers, liked) { result ->
+                    if (result.isSuccess) completeBookId = null
+                    onResult(result)
+                }
+            },
+        )
+    }
+
+    val ratingBook = ratingBookId?.let { id -> repository.books.firstOrNull { it.id == id } }
+    if (ratingBook != null) {
+        val participation = ratingBook.participationOf(repository.currentMemberId)
+        RatingDialog(
+            existing = participation.rating,
+            onDismiss = { ratingBookId = null },
+            onSave = { rating ->
+                repository.completeBook(ratingBook.id, rating, emptyMap(), liked = null) { }
+                ratingBookId = null
+            },
         )
     }
 }
 
 @Composable
 private fun OwnProgressText(
-    book: ClubBook,
     participation: Participation,
     onClick: () -> Unit,
-    onToggleMovieProgress: () -> Unit,
 ) {
     val clickModifier = Modifier
         .clip(RoundedCornerShape(8.dp))
@@ -390,34 +503,6 @@ private fun OwnProgressText(
     }
 
     val progress = participation.progress
-    if (book.mediaType == MediaType.MOVIE) {
-        val hasMovieProgress = progress is Progress.Tracked || participation.completed
-        if (hasMovieProgress) {
-            val watched = participation.completed ||
-                (progress as? Progress.Tracked)?.let { it.current >= it.total } == true
-            IconButton(onClick = onToggleMovieProgress) {
-                Icon(
-                    imageVector = ImageVector.vectorResource(
-                        if (watched) R.drawable.visibility else R.drawable.visibility_off,
-                    ),
-                    contentDescription = if (watched) "Watched" else "Unwatched",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(28.dp),
-                )
-            }
-        } else {
-            Text(
-                text = "Start",
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.primary,
-                textAlign = TextAlign.End,
-                maxLines = 2,
-                modifier = clickModifier,
-            )
-        }
-        return
-    }
-
     val label = when {
         progress is Progress.Tracked -> when (progress.method) {
             ProgressMethod.SEASONS -> "S${progress.current}/${progress.total}"
@@ -438,7 +523,102 @@ private fun OwnProgressText(
 }
 
 @Composable
-private fun InviteDialog(
+private fun MovieActions(
+    participation: Participation,
+    rememberedRating: Rating?,
+    onToggleWatched: ((Result<Unit>) -> Unit) -> Unit,
+    onToggleLiked: (Boolean, (Result<Unit>) -> Unit) -> Unit,
+    onEditRating: () -> Unit,
+) {
+    val watched = participation.completed ||
+        (participation.progress as? Progress.Tracked)?.let { it.current >= it.total } == true
+    var saving by remember { mutableStateOf(false) }
+    val shownRating = if (watched) {
+        participation.rating
+    } else {
+        rememberedRating ?: participation.rating
+    }
+    val placeholderLook = !watched || shownRating == null
+    val ratingLabel = shownRating?.let(::formatRating) ?: "0.0"
+
+    Column(
+        horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .clickable(enabled = !saving) {
+                        saving = true
+                        onToggleWatched { saving = false }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = ImageVector.vectorResource(
+                        if (watched) R.drawable.visibility else R.drawable.visibility_off,
+                    ),
+                    contentDescription = if (watched) "Watched" else "Unwatched",
+                    tint = if (watched) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .clickable(enabled = watched && !saving) {
+                        saving = true
+                        onToggleLiked(!participation.liked) { saving = false }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = ImageVector.vectorResource(
+                        if (watched && participation.liked) {
+                            R.drawable.favorite
+                        } else {
+                            R.drawable.favorite_border
+                        },
+                    ),
+                    contentDescription = when {
+                        !watched -> "Like (mark watched first)"
+                        participation.liked -> "Liked"
+                        else -> "Not liked"
+                    },
+                    tint = if (watched && participation.liked) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+        Text(
+            text = ratingLabel,
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (placeholderLook) {
+                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+            } else {
+                MaterialTheme.colorScheme.primary
+            },
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(enabled = watched && !saving) { onEditRating() }
+                .padding(horizontal = 6.dp, vertical = 2.dp),
+        )
+    }
+}
+
+@Composable
+internal fun InviteDialog(
     isLoading: Boolean,
     invite: InviteInfo?,
     errorMessage: String?,
@@ -542,9 +722,13 @@ private fun ItemCard(
     members: List<Member>,
     currentMemberId: String,
     questions: List<Question>,
+    dense: Boolean,
     onClick: () -> Unit,
     onEditProgress: () -> Unit,
-    onToggleMovieProgress: () -> Unit,
+    onToggleMovieWatched: ((Result<Unit>) -> Unit) -> Unit,
+    onToggleMovieLiked: (Boolean, (Result<Unit>) -> Unit) -> Unit,
+    onEditMovieRating: () -> Unit,
+    rememberedMovieRating: Rating?,
 ) {
     val ownParticipation = book.participationOf(currentMemberId)
     Card(
@@ -553,19 +737,19 @@ private fun ItemCard(
             .clickable(onClick = onClick),
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(if (dense) 10.dp else 16.dp),
+            verticalArrangement = Arrangement.spacedBy(if (dense) 4.dp else 8.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (dense) 6.dp else 8.dp),
                 verticalAlignment = Alignment.Top,
             ) {
                 BookCover(
                     coverUrl = book.coverUrl,
                     title = book.title,
-                    width = if (book.mediaType == MediaType.BOOK) 48.dp else 56.dp,
-                    height = if (book.mediaType == MediaType.BOOK) 72.dp else 84.dp,
+                    width = if (dense) 36.dp else if (book.mediaType == MediaType.BOOK) 48.dp else 56.dp,
+                    height = if (dense) 54.dp else if (book.mediaType == MediaType.BOOK) 72.dp else 84.dp,
                 )
                 Column(
                     modifier = Modifier.weight(1f),
@@ -573,15 +757,25 @@ private fun ItemCard(
                 ) {
                     Text(
                         text = book.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 2,
+                        style = if (dense) {
+                            MaterialTheme.typography.bodyMedium
+                        } else {
+                            MaterialTheme.typography.titleMedium
+                        },
+                        maxLines = if (dense) 1 else 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                     if (book.mediaType == MediaType.BOOK) {
                         Text(
                             text = book.authorsLabel(),
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = if (dense) {
+                                MaterialTheme.typography.labelSmall
+                            } else {
+                                MaterialTheme.typography.bodyMedium
+                            },
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     } else {
                         val meta = listOfNotNull(
@@ -593,14 +787,16 @@ private fun ItemCard(
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        book.overview?.takeIf { it.isNotBlank() }?.let { overview ->
-                            Text(
-                                text = overview,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                        if (!dense) {
+                            book.overview?.takeIf { it.isNotBlank() }?.let { overview ->
+                                Text(
+                                    text = overview,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                 }
@@ -611,24 +807,32 @@ private fun ItemCard(
                     if (book.needsAnswer(questions, currentMemberId)) {
                         MissingAnswerDot()
                     }
-                    OwnProgressText(
-                        book = book,
-                        participation = ownParticipation,
-                        onClick = onEditProgress,
-                        onToggleMovieProgress = onToggleMovieProgress,
-                    )
-                    if (ownParticipation.liked) {
-                        Icon(
-                            imageVector = ImageVector.vectorResource(R.drawable.favorite),
-                            contentDescription = "Liked",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp),
+                    if (book.mediaType == MediaType.MOVIE) {
+                        MovieActions(
+                            participation = ownParticipation,
+                            rememberedRating = rememberedMovieRating,
+                            onToggleWatched = onToggleMovieWatched,
+                            onToggleLiked = onToggleMovieLiked,
+                            onEditRating = onEditMovieRating,
                         )
+                    } else {
+                        OwnProgressText(
+                            participation = ownParticipation,
+                            onClick = onEditProgress,
+                        )
+                        if (ownParticipation.liked) {
+                            Icon(
+                                imageVector = ImageVector.vectorResource(R.drawable.favorite),
+                                contentDescription = "Liked",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(if (dense) 14.dp else 18.dp),
+                            )
+                        }
                     }
                 }
             }
 
-            if (book.mediaType == MediaType.BOOK) {
+            if (book.mediaType == MediaType.BOOK && !dense) {
                 val totals = book.totalsLabel()
                 if (totals.isNotEmpty()) {
                     Text(
@@ -658,9 +862,9 @@ private fun ItemCard(
                     participation.liked
             }
             if (shownMembers.isNotEmpty()) {
-                HorizontalDivider()
-                shownMembers.forEach { member ->
-                    val participation = book.participationOf(member.id)
+                val memberText: (String) -> String = { memberId ->
+                    val member = members.first { it.id == memberId }
+                    val participation = book.participationOf(memberId)
                     val trailing = when {
                         OngoingView.showsIntendingToSkip(participation) -> "Intending to skip"
                         else -> listOfNotNull(
@@ -669,18 +873,30 @@ private fun ItemCard(
                             if (participation.liked) "♥" else null,
                         ).joinToString(" · ")
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = member.name,
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                        if (trailing.isNotEmpty()) {
+                    if (trailing.isEmpty()) member.name else "${member.name} $trailing"
+                }
+                if (dense) {
+                    Text(
+                        text = shownMembers.joinToString(" · ") { memberText(it.id) },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                } else {
+                    HorizontalDivider()
+                    shownMembers.forEach { member ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             Text(
-                                text = trailing,
+                                text = member.name,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Text(
+                                text = memberText(member.id).removePrefix("${member.name} "),
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                         }

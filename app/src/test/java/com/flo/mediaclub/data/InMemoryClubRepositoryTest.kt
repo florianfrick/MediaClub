@@ -922,4 +922,103 @@ class InMemoryClubRepositoryTest {
         assertEquals(LocalTime.of(19, 30), repository.series.single().localTime)
         assertTrue(repository.meetings.first { it.id == virtual.id }.hasTime)
     }
+
+    @Test
+    fun `unwatching a movie clears rating and like then rewatching restores the rating`() {
+        val now = Instant.now()
+        val movie = ClubBook(
+            id = "movie-tmdb-550",
+            mediaId = "tmdb:550",
+            title = "Fight Club",
+            authors = emptyList(),
+            totalPages = null,
+            totalChapters = null,
+            activity = ItemActivity(lastActivityAt = now.minus(Duration.ofHours(1))),
+            participation = mapOf(
+                "alex" to Participation(
+                    progress = Progress.Tracked(ProgressMethod.WATCHED, 1, 1),
+                    completed = true,
+                    hasCompletedBefore = true,
+                    rating = Rating.of(8.5),
+                    liked = true,
+                    completionDates = listOf(now.minus(Duration.ofHours(2))),
+                ),
+            ),
+            mediaType = MediaType.MOVIE,
+        )
+        val repository = InMemoryClubRepository(
+            initialMembers = listOf(Member("alex", "Alex")),
+            initialBooks = listOf(movie),
+            currentMemberId = "alex",
+        )
+
+        var unwatchFailure: Throwable? = null
+        repository.setMovieWatched(movie.id, false) { result ->
+            unwatchFailure = result.exceptionOrNull()
+        }
+        assertNull(unwatchFailure)
+        val unwatched = repository.books.single().participationOf("alex")
+        assertFalse(unwatched.completed)
+        assertNull(unwatched.rating)
+        assertFalse(unwatched.liked)
+        assertEquals(
+            Progress.Tracked(ProgressMethod.WATCHED, 0, 1),
+            unwatched.progress,
+        )
+        assertEquals(Rating.of(8.5), repository.rememberedMovieRating(movie.id))
+        assertTrue(repository.books.single().activity.lastActivityAt >= now)
+
+        var rewatchFailure: Throwable? = null
+        repository.setMovieWatched(movie.id, true) { result ->
+            rewatchFailure = result.exceptionOrNull()
+        }
+        assertNull(rewatchFailure)
+        val rewatched = repository.books.single().participationOf("alex")
+        assertTrue(rewatched.completed)
+        assertEquals(Rating.of(8.5), rewatched.rating)
+        assertFalse(rewatched.liked)
+        assertEquals(
+            Progress.Tracked(ProgressMethod.WATCHED, 1, 1),
+            rewatched.progress,
+        )
+        assertNull(repository.rememberedMovieRating(movie.id))
+        assertEquals(unwatched.completionDates.size + 1, rewatched.completionDates.size)
+    }
+
+    @Test
+    fun `unwatching a legacy incomplete movie still clears stored rating and like`() {
+        val now = Instant.now()
+        val movie = ClubBook(
+            id = "movie-tmdb-603",
+            mediaId = "tmdb:603",
+            title = "The Matrix",
+            authors = emptyList(),
+            totalPages = null,
+            totalChapters = null,
+            activity = ItemActivity(lastActivityAt = now.minus(Duration.ofHours(1))),
+            participation = mapOf(
+                "alex" to Participation(
+                    progress = Progress.Tracked(ProgressMethod.WATCHED, 1, 1),
+                    completed = false,
+                    hasCompletedBefore = true,
+                    rating = Rating.of(9.0),
+                    liked = true,
+                ),
+            ),
+            mediaType = MediaType.MOVIE,
+        )
+        val repository = InMemoryClubRepository(
+            initialMembers = listOf(Member("alex", "Alex")),
+            initialBooks = listOf(movie),
+            currentMemberId = "alex",
+        )
+
+        repository.setMovieWatched(movie.id, false) { result -> assertTrue(result.isSuccess) }
+        val cleared = repository.books.single().participationOf("alex")
+        assertNull(cleared.rating)
+        assertFalse(cleared.liked)
+        assertFalse(cleared.completed)
+        assertEquals(Progress.Tracked(ProgressMethod.WATCHED, 0, 1), cleared.progress)
+        assertEquals(Rating.of(9.0), repository.rememberedMovieRating(movie.id))
+    }
 }

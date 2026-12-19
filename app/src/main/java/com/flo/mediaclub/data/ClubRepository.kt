@@ -62,6 +62,24 @@ interface ClubRepository {
     fun markComplete(bookId: String)
 
     /**
+     * Sets the caller's own watched state for a movie. Watched completes the
+     * movie when needed and restores the rating remembered from the last
+     * unwatch; unwatched clears the stored rating and like while the movie is
+     * still complete, then sets `WATCHED` progress to `0/1`.
+     */
+    fun setMovieWatched(
+        bookId: String,
+        watched: Boolean,
+        onResult: (Result<Unit>) -> Unit = {},
+    )
+
+    /**
+     * Rating cleared client-side when the caller last unwatched [bookId], for
+     * placeholder display until the movie is watched again and it is restored.
+     */
+    fun rememberedMovieRating(bookId: String): Rating?
+
+    /**
      * Marks [bookId] complete, then applies [rating] (null clears it),
      * [liked] when non-null, and each changed answer (null clears it) in
      * order. Stops at the first failure.
@@ -105,8 +123,16 @@ interface ClubRepository {
         onResult: (Result<Unit>) -> Unit,
     )
 
-    /** Hides or unhides a book from the caller's own Ongoing view. */
-    fun setHidden(bookId: String, hidden: Boolean)
+    /**
+     * Hides or unhides an item from the caller's own Ongoing view. [onResult]
+     * reports the stored state so callers can offer an undo only after the
+     * hide has actually been applied.
+     */
+    fun setHidden(
+        bookId: String,
+        hidden: Boolean,
+        onResult: (Result<Unit>) -> Unit = {},
+    )
 
     /** Marks the caller as intending to skip a book, or undoes it. */
     fun setSkipped(bookId: String, skipped: Boolean)

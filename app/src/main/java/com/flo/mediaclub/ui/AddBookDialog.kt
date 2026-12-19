@@ -1,5 +1,6 @@
 package com.flo.mediaclub.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -75,6 +76,7 @@ internal fun AddBookDialog(
     var addError by remember { mutableStateOf<String?>(null) }
     var addedMessage by remember { mutableStateOf<String?>(null) }
     val requestGate = remember { UiRequestGate() }
+    BackHandler { if (!adding) onDismiss() }
     DisposableEffect(requestGate) {
         onDispose { requestGate.close() }
     }

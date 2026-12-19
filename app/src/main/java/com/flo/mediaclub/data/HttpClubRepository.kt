@@ -47,6 +47,7 @@ class HttpClubRepository(
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
 ) : ClubRepository {
     private val api = ApiClient(baseUrl, auth)
+    private val rememberedMovieRatings = mutableMapOf<String, Rating>()
     private var calendarFrom: Instant? = null
     private var calendarTo: Instant? = null
     private var meetingsRequestId = 0
@@ -297,6 +298,100 @@ class HttpClubRepository(
         }
     }
 
+    override fun rememberedMovieRating(bookId: String): Rating? =
+        rememberedMovieRatings[bookId]
+
+    override fun setMovieWatched(
+        bookId: String,
+        watched: Boolean,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        scope.launch {
+            try {
+                val current = books.firstOrNull { it.id == bookId }
+                    ?.participationOf(currentMemberId)
+                if (watched) {
+                    if (current?.completed != true) {
+                        applySnapshot(
+                            parseSnapshot(
+                                api.request("POST", "/clubs/$clubId/books/$bookId/complete"),
+                            ),
+                        )
+                    }
+                    rememberedMovieRatings[bookId]?.let { remembered ->
+                        val body = JSONObject().put("rating", remembered.value).toString()
+                        applySnapshot(
+                            parseSnapshot(
+                                api.request("PUT", "/clubs/$clubId/books/$bookId/rating", body),
+                            ),
+                        )
+                    }
+                    rememberedMovieRatings.remove(bookId)
+                } else {
+                    val remembered = current?.rating ?: rememberedMovieRatings[bookId]
+                    val needsClear = current?.completed == true ||
+                        current?.rating != null || current?.liked == true
+                    if (needsClear) {
+                        if (current?.completed != true) {
+                            // Legacy rows can keep a stored rating/like after a
+                            // progress drop. Clear routes need completion first.
+                            applySnapshot(
+                                parseSnapshot(
+                                    api.request(
+                                        "POST",
+                                        "/clubs/$clubId/books/$bookId/complete",
+                                    ),
+                                ),
+                            )
+                        }
+                        // Clear member data while the movie is still complete:
+                        // the rating and liked routes reject incomplete items.
+                        val clearRating = JSONObject().put("rating", JSONObject.NULL).toString()
+                        applySnapshot(
+                            parseSnapshot(
+                                api.request(
+                                    "PUT",
+                                    "/clubs/$clubId/books/$bookId/rating",
+                                    clearRating,
+                                ),
+                            ),
+                        )
+                        val clearLiked = JSONObject().put("liked", false).toString()
+                        applySnapshot(
+                            parseSnapshot(
+                                api.request(
+                                    "PUT",
+                                    "/clubs/$clubId/books/$bookId/liked",
+                                    clearLiked,
+                                ),
+                            ),
+                        )
+                    }
+                    val body = JSONObject()
+                        .put("method", ProgressMethod.WATCHED.name)
+                        .put("current", 0)
+                        .put("total", 1)
+                        .toString()
+                    applySnapshot(
+                        parseSnapshot(
+                            api.request("PUT", "/clubs/$clubId/books/$bookId/progress", body),
+                        ),
+                    )
+                    if (remembered != null) {
+                        rememberedMovieRatings[bookId] = remembered
+                    } else {
+                        rememberedMovieRatings.remove(bookId)
+                    }
+                }
+                errorMessage = null
+                onResult(Result.success(Unit))
+            } catch (e: Exception) {
+                errorMessage = e.message ?: "Could not update the movie."
+                onResult(Result.failure(e))
+            }
+        }
+    }
+
     override fun completeBook(
         bookId: String,
         rating: Rating?,
@@ -465,11 +560,24 @@ class HttpClubRepository(
         }
     }
 
-    override fun setHidden(bookId: String, hidden: Boolean) {
+    override fun setHidden(
+        bookId: String,
+        hidden: Boolean,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
         scope.launch {
-            runMutation {
+            try {
                 val body = JSONObject().put("hidden", hidden).toString()
-                api.request("PUT", "/clubs/$clubId/books/$bookId/hidden", body)
+                applySnapshot(
+                    parseSnapshot(
+                        api.request("PUT", "/clubs/$clubId/books/$bookId/hidden", body),
+                    ),
+                )
+                errorMessage = null
+                onResult(Result.success(Unit))
+            } catch (e: Exception) {
+                errorMessage = e.message ?: "Could not update the Ongoing view."
+                onResult(Result.failure(e))
             }
         }
     }
