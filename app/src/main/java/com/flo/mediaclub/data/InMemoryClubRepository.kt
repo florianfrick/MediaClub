@@ -251,11 +251,100 @@ class InMemoryClubRepository(
         onResult(result)
     }
 
-    override fun markComplete(bookId: String) {
-        val now = Instant.now()
-        updateCurrentMember(bookId, now) { participation ->
-            Completion.markComplete(participation, now)
+    override fun markComplete(bookId: String, onResult: (Result<Unit>) -> Unit) {
+        val book = books.firstOrNull { it.id == bookId }
+        if (book == null) {
+            onResult(Result.failure(IllegalArgumentException("Book not found")))
+            return
         }
+        val now = Instant.now()
+        val current = book.participationOf(currentMemberId)
+        if (!current.completed) {
+            val completed = Completion.markComplete(current, now)
+            books = books.map { item ->
+                if (item.id != bookId) {
+                    item
+                } else {
+                    item.copy(
+                        participation = item.participation + (currentMemberId to completed),
+                        activity = item.activity.refreshed(now),
+                    )
+                }
+            }
+        }
+        onResult(Result.success(Unit))
+    }
+
+    override fun setItemLiked(
+        bookId: String,
+        liked: Boolean,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        val book = books.firstOrNull { it.id == bookId }
+        if (book == null) {
+            onResult(Result.failure(IllegalArgumentException("Book not found")))
+            return
+        }
+        val now = Instant.now()
+        var participation = book.participationOf(currentMemberId)
+        try {
+            if (!participation.completed) {
+                participation = Completion.markComplete(participation, now)
+            }
+            participation = Likes.set(participation, liked)
+        } catch (e: IllegalArgumentException) {
+            onResult(Result.failure(e))
+            return
+        }
+        books = books.map { item ->
+            if (item.id != bookId) {
+                item
+            } else {
+                item.copy(
+                    participation = item.participation + (currentMemberId to participation),
+                    activity = item.activity.refreshed(now),
+                )
+            }
+        }
+        onResult(Result.success(Unit))
+    }
+
+    override fun setItemRating(
+        bookId: String,
+        rating: Rating?,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        val book = books.firstOrNull { it.id == bookId }
+        if (book == null) {
+            onResult(Result.failure(IllegalArgumentException("Book not found")))
+            return
+        }
+        val now = Instant.now()
+        var participation = book.participationOf(currentMemberId)
+        try {
+            if (rating != null) {
+                if (!participation.completed) {
+                    participation = Completion.markComplete(participation, now)
+                }
+                participation = Ratings.set(participation, rating)
+            } else if (participation.completed) {
+                participation = Ratings.clear(participation)
+            }
+        } catch (e: IllegalArgumentException) {
+            onResult(Result.failure(e))
+            return
+        }
+        books = books.map { item ->
+            if (item.id != bookId) {
+                item
+            } else {
+                item.copy(
+                    participation = item.participation + (currentMemberId to participation),
+                    activity = item.activity.refreshed(now),
+                )
+            }
+        }
+        onResult(Result.success(Unit))
     }
 
     override fun rememberedMovieRating(bookId: String): Rating? =

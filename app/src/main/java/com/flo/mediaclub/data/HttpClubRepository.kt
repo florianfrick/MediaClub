@@ -312,10 +312,131 @@ class HttpClubRepository(
         }
     }
 
-    override fun markComplete(bookId: String) {
+    override fun markComplete(bookId: String, onResult: (Result<Unit>) -> Unit) {
         scope.launch {
-            runMutation {
-                api.request("POST", "/clubs/$clubId/books/$bookId/complete")
+            val book = books.firstOrNull { it.id == bookId }
+            if (book == null) {
+                val error = IllegalArgumentException("Book not found")
+                errorMessage = error.message
+                onResult(Result.failure(error))
+                return@launch
+            }
+            val current = book.participationOf(currentMemberId)
+            if (current.completed) {
+                onResult(Result.success(Unit))
+                return@launch
+            }
+            val previousBooks = books
+            val now = Instant.now()
+            var lastSnapshot: String? = null
+            try {
+                setLocalParticipation(bookId, Completion.markComplete(current, now), now)
+                lastSnapshot = api.request("POST", "/clubs/$clubId/books/$bookId/complete")
+                applySnapshot(parseLibrarySnapshot(lastSnapshot))
+                errorMessage = null
+                onResult(Result.success(Unit))
+            } catch (e: Exception) {
+                restoreLocalMovieState(previousBooks, lastSnapshot)
+                errorMessage = e.message ?: "Could not mark the item complete."
+                onResult(Result.failure(e))
+            }
+        }
+    }
+
+    override fun setItemLiked(
+        bookId: String,
+        liked: Boolean,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        scope.launch {
+            val book = books.firstOrNull { it.id == bookId }
+            if (book == null) {
+                val error = IllegalArgumentException("Book not found")
+                errorMessage = error.message
+                onResult(Result.failure(error))
+                return@launch
+            }
+            val previousBooks = books
+            val current = book.participationOf(currentMemberId)
+            val now = Instant.now()
+            var lastSnapshot: String? = null
+            try {
+                var optimistic = current
+                if (!optimistic.completed) {
+                    optimistic = Completion.markComplete(optimistic, now)
+                }
+                optimistic = Likes.set(optimistic, liked)
+                setLocalParticipation(bookId, optimistic, now)
+
+                if (!current.completed) {
+                    lastSnapshot = api.request("POST", "/clubs/$clubId/books/$bookId/complete")
+                }
+                val body = JSONObject().put("liked", liked).toString()
+                lastSnapshot = api.request("PUT", "/clubs/$clubId/books/$bookId/liked", body)
+                applySnapshot(parseLibrarySnapshot(lastSnapshot))
+                errorMessage = null
+                onResult(Result.success(Unit))
+            } catch (e: Exception) {
+                restoreLocalMovieState(previousBooks, lastSnapshot)
+                errorMessage = e.message ?: "Could not update the like."
+                onResult(Result.failure(e))
+            }
+        }
+    }
+
+    override fun setItemRating(
+        bookId: String,
+        rating: Rating?,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        scope.launch {
+            val book = books.firstOrNull { it.id == bookId }
+            if (book == null) {
+                val error = IllegalArgumentException("Book not found")
+                errorMessage = error.message
+                onResult(Result.failure(error))
+                return@launch
+            }
+            val previousBooks = books
+            val current = book.participationOf(currentMemberId)
+            val now = Instant.now()
+            var lastSnapshot: String? = null
+            try {
+                val completes = rating != null && !current.completed
+                val clears = rating == null && current.completed
+                if (completes || clears) {
+                    var optimistic = current
+                    if (completes) {
+                        optimistic = Completion.markComplete(optimistic, now)
+                    }
+                    optimistic = if (rating == null) {
+                        Ratings.clear(optimistic)
+                    } else {
+                        Ratings.set(optimistic, rating)
+                    }
+                    setLocalParticipation(bookId, optimistic, now)
+                } else if (rating != null && current.rating != rating) {
+                    setLocalParticipation(bookId, Ratings.set(current, rating), now)
+                }
+
+                if (completes) {
+                    lastSnapshot = api.request("POST", "/clubs/$clubId/books/$bookId/complete")
+                }
+                if (completes || clears || (rating != null && current.rating != rating)) {
+                    val body = JSONObject()
+                        .put("rating", rating?.value ?: JSONObject.NULL)
+                        .toString()
+                    lastSnapshot = api.request("PUT", "/clubs/$clubId/books/$bookId/rating", body)
+                }
+                if (lastSnapshot != null) {
+                    applySnapshot(parseLibrarySnapshot(lastSnapshot))
+                }
+                errorMessage = null
+                onResult(Result.success(Unit))
+            } catch (e: Exception) {
+                restoreLocalMovieState(previousBooks, lastSnapshot)
+                errorMessage = e.message ?: "Could not update the rating."
+                onResult(Result.failure(e))
             }
         }
     }

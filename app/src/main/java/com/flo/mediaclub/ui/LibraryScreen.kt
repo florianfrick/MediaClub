@@ -175,7 +175,18 @@ fun LibraryScreen(
             questions = repository.questions,
             dense = dense,
             onClick = { onBookClick(book.id) },
-            onEditProgress = { progressBookId = book.id },
+            onEditProgress = {
+                if (participation.isStartState()) {
+                    val started = book.startProgress()
+                    if (started != null) {
+                        repository.updateProgress(book.id, started)
+                    } else {
+                        progressBookId = book.id
+                    }
+                } else {
+                    progressBookId = book.id
+                }
+            },
             onToggleMovieWatched = { onResult ->
                 repository.setMovieWatched(book.id, !watched, onResult)
             },
@@ -188,6 +199,20 @@ fun LibraryScreen(
                     onDone(Result.success(Unit))
                 } else {
                     repository.setMovieWatched(book.id, true) { result ->
+                        if (result.isSuccess) ratingBookId = book.id
+                        onDone(result)
+                    }
+                }
+            },
+            onToggleLiked = { liked, onResult ->
+                repository.setItemLiked(book.id, liked, onResult)
+            },
+            onEditRating = { onDone ->
+                if (participation.completed) {
+                    ratingBookId = book.id
+                    onDone(Result.success(Unit))
+                } else {
+                    repository.markComplete(book.id) { result ->
                         if (result.isSuccess) ratingBookId = book.id
                         onDone(result)
                     }
@@ -610,6 +635,16 @@ fun LibraryScreen(
                     completeBookId = progressBook.id
                 }
             },
+            onToggleSkip = if (progressBook.mediaType == MediaType.MOVIE) {
+                null
+            } else {
+                {
+                    val skipped = progressBook
+                        .participationOf(repository.currentMemberId).skipped
+                    repository.setSkipped(progressBook.id, !skipped)
+                    progressBookId = null
+                }
+            },
         )
     }
 
@@ -638,7 +673,11 @@ fun LibraryScreen(
             existing = participation.rating,
             onDismiss = { ratingBookId = null },
             onSave = { rating ->
-                repository.completeBook(ratingBook.id, rating, emptyMap(), liked = null) { }
+                if (ratingBook.mediaType == MediaType.MOVIE) {
+                    repository.completeBook(ratingBook.id, rating, emptyMap(), liked = null) { }
+                } else {
+                    repository.setItemRating(ratingBook.id, rating)
+                }
                 ratingBookId = null
             },
         )
@@ -786,6 +825,67 @@ private fun MovieActions(
 }
 
 @Composable
+private fun BookShowActions(
+    participation: Participation,
+    onEditProgress: () -> Unit,
+    onToggleLiked: (Boolean, (Result<Unit>) -> Unit) -> Unit,
+    onEditRating: ((Result<Unit>) -> Unit) -> Unit,
+) {
+    var saving by remember { mutableStateOf(false) }
+    val placeholderLook = !participation.completed || participation.rating == null
+    Column(
+        horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        OwnProgressText(
+            participation = participation,
+            onClick = onEditProgress,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .clickable(enabled = !saving) {
+                        saving = true
+                        onToggleLiked(!participation.liked) { saving = false }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = ImageVector.vectorResource(
+                        if (participation.liked) R.drawable.favorite else R.drawable.favorite_border,
+                    ),
+                    contentDescription = if (participation.liked) "Liked" else "Not liked",
+                    tint = if (participation.liked) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Text(
+                text = participation.rating?.let(::formatRating) ?: "0.0",
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (placeholderLook) {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                } else {
+                    MaterialTheme.colorScheme.primary
+                },
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(enabled = !saving) {
+                        saving = true
+                        onEditRating { saving = false }
+                    }
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+        }
+    }
+}
+
+@Composable
 internal fun InviteDialog(
     isLoading: Boolean,
     invite: InviteInfo?,
@@ -896,6 +996,8 @@ private fun ItemCard(
     onToggleMovieWatched: ((Result<Unit>) -> Unit) -> Unit,
     onToggleMovieLiked: (Boolean, (Result<Unit>) -> Unit) -> Unit,
     onEditMovieRating: ((Result<Unit>) -> Unit) -> Unit,
+    onToggleLiked: (Boolean, (Result<Unit>) -> Unit) -> Unit,
+    onEditRating: ((Result<Unit>) -> Unit) -> Unit,
     rememberedMovieRating: Rating?,
     newActivityNames: List<String> = emptyList(),
 ) {
@@ -956,25 +1058,21 @@ private fun ItemCard(
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        if (!dense) {
-                            book.overview?.takeIf { it.isNotBlank() }?.let { overview ->
-                                Text(
-                                    text = overview,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 3,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
                     }
                 }
                 Column(
                     horizontalAlignment = Alignment.End,
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    if (book.needsAnswer(questions, currentMemberId)) {
-                        MissingAnswerDot()
+                    // Reserve a fixed slot so the missing-answer dot never
+                    // shifts the progress/heart/rating controls below it.
+                    Box(
+                        modifier = Modifier.size(8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (book.needsAnswer(questions, currentMemberId)) {
+                            MissingAnswerDot()
+                        }
                     }
                     if (book.mediaType == MediaType.MOVIE) {
                         MovieActions(
@@ -985,18 +1083,12 @@ private fun ItemCard(
                             onEditRating = onEditMovieRating,
                         )
                     } else {
-                        OwnProgressText(
+                        BookShowActions(
                             participation = ownParticipation,
-                            onClick = onEditProgress,
+                            onEditProgress = onEditProgress,
+                            onToggleLiked = onToggleLiked,
+                            onEditRating = onEditRating,
                         )
-                        if (ownParticipation.liked) {
-                            Icon(
-                                imageVector = ImageVector.vectorResource(R.drawable.favorite),
-                                contentDescription = "Liked",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(if (dense) 14.dp else 18.dp),
-                            )
-                        }
                     }
                 }
             }

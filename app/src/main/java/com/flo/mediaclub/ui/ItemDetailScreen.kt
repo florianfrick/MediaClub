@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -45,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.Role
@@ -102,6 +104,9 @@ fun ItemDetailScreen(
     var revokeScope by remember { mutableStateOf<DataScope?>(null) }
     val zone = remember { ZoneId.systemDefault() }
     val currentParticipation = book.participationOf(repository.currentMemberId)
+    val watched = currentParticipation.completed ||
+        (currentParticipation.progress as? Progress.Tracked)
+            ?.let { it.current >= it.total } == true
     val questions = repository.questions
     val applicableQuestions = repository.applicableQuestions(book.id, book.mediaType)
     val onMarkComplete: (() -> Unit)? = if (currentParticipation.completed) {
@@ -260,6 +265,61 @@ fun ItemDetailScreen(
                 }
             }
 
+            ItemTopControls(
+                book = book,
+                participation = currentParticipation,
+                watched = watched,
+                onStartOrEditProgress = {
+                    if (currentParticipation.isStartState()) {
+                        val started = book.startProgress()
+                        if (started != null) {
+                            repository.updateProgress(book.id, started)
+                        } else {
+                            showProgressDialog = true
+                        }
+                    } else {
+                        showProgressDialog = true
+                    }
+                },
+                onToggleMovieWatched = { onResult ->
+                    repository.setMovieWatched(book.id, !watched, onResult)
+                },
+                onToggleLiked = { liked, onResult ->
+                    if (book.mediaType == MediaType.MOVIE) {
+                        repository.setMovieLiked(book.id, liked, onResult)
+                    } else {
+                        repository.setItemLiked(book.id, liked, onResult)
+                    }
+                },
+                onEditRating = { onDone ->
+                    when {
+                        book.mediaType == MediaType.MOVIE && !watched -> {
+                            repository.setMovieWatched(book.id, true) { result ->
+                                if (result.isSuccess) showRatingDialog = true
+                                onDone(result)
+                            }
+                        }
+                        currentParticipation.completed -> {
+                            showRatingDialog = true
+                            onDone(Result.success(Unit))
+                        }
+                        else -> {
+                            repository.markComplete(book.id) { result ->
+                                if (result.isSuccess) showRatingDialog = true
+                                onDone(result)
+                            }
+                        }
+                    }
+                },
+                onAnswers = {
+                    if (currentParticipation.completed) {
+                        showAnswersDialog = true
+                    } else {
+                        showCompleteDialog = true
+                    }
+                },
+            )
+
             if (book.mediaType != MediaType.BOOK) {
                 book.overview?.takeIf { it.isNotBlank() }?.let { overview ->
                     Text(
@@ -360,15 +420,7 @@ fun ItemDetailScreen(
                 isCurrentMember = selectedMember.id == repository.currentMemberId,
                 participation = book.participationOf(selectedMember.id),
                 questions = applicableQuestions,
-                onRate = { showRatingDialog = true },
-                onClearRating = { repository.setRating(book.id, null) },
-                onToggleLike = {
-                    repository.setLiked(
-                        book.id,
-                        !book.participationOf(repository.currentMemberId).liked,
-                    )
-                },
-                onEditAnswers = { showAnswersDialog = true },
+                onClearRating = { repository.setItemRating(book.id, null) },
                 onClearProgress = { repository.updateProgress(book.id, Progress.Untracked) },
             )
             if (personalLibrary != null &&
@@ -432,6 +484,14 @@ fun ItemDetailScreen(
                     showCompleteDialog = true
                 }
             },
+            onToggleSkip = if (book.mediaType == MediaType.MOVIE) {
+                null
+            } else {
+                {
+                    repository.setSkipped(book.id, !currentParticipation.skipped)
+                    showProgressDialog = false
+                }
+            },
         )
     }
 
@@ -440,7 +500,7 @@ fun ItemDetailScreen(
             existing = currentParticipation.rating,
             onDismiss = { showRatingDialog = false },
             onSave = { rating ->
-                repository.setRating(book.id, rating)
+                repository.setItemRating(book.id, rating)
                 showRatingDialog = false
             },
         )
@@ -519,17 +579,123 @@ fun ItemDetailScreen(
 }
 
 @Composable
+private fun ItemTopControls(
+    book: ClubBook,
+    participation: Participation,
+    watched: Boolean,
+    onStartOrEditProgress: () -> Unit,
+    onToggleMovieWatched: ((Result<Unit>) -> Unit) -> Unit,
+    onToggleLiked: (Boolean, (Result<Unit>) -> Unit) -> Unit,
+    onEditRating: ((Result<Unit>) -> Unit) -> Unit,
+    onAnswers: () -> Unit,
+) {
+    var saving by remember { mutableStateOf(false) }
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        when (book.mediaType) {
+            MediaType.MOVIE -> {
+                OutlinedButton(
+                    enabled = !saving,
+                    onClick = {
+                        saving = true
+                        onToggleMovieWatched { saving = false }
+                    },
+                ) {
+                    Icon(
+                        imageVector = ImageVector.vectorResource(
+                            if (watched) R.drawable.visibility else R.drawable.visibility_off,
+                        ),
+                        contentDescription = if (watched) "Watched" else "Unwatched",
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = if (watched) "Watched" else "Unwatched",
+                        modifier = Modifier.padding(start = 6.dp),
+                    )
+                }
+            }
+            else -> {
+                OutlinedButton(
+                    enabled = !saving,
+                    onClick = onStartOrEditProgress,
+                ) {
+                    Text(participation.detailProgressLabel())
+                }
+            }
+        }
+        OutlinedButton(
+            enabled = !saving,
+            onClick = {
+                saving = true
+                onToggleLiked(!participation.liked) { saving = false }
+            },
+        ) {
+            Icon(
+                imageVector = ImageVector.vectorResource(
+                    if (participation.liked) R.drawable.favorite else R.drawable.favorite_border,
+                ),
+                contentDescription = if (participation.liked) "Liked" else "Not liked",
+                tint = if (participation.liked) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = if (participation.liked) "Liked" else "Like",
+                modifier = Modifier.padding(start = 6.dp),
+            )
+        }
+        OutlinedButton(
+            enabled = !saving,
+            onClick = {
+                saving = true
+                onEditRating { saving = false }
+            },
+        ) {
+            Text("Rating ${participation.rating?.let(::formatRating) ?: "0.0"}")
+        }
+        OutlinedButton(
+            enabled = !saving,
+            onClick = onAnswers,
+        ) {
+            Text("Answers")
+        }
+    }
+}
+
+internal val CompleteActionGreen = Color(0xFF2E7D32)
+
+@Composable
 internal fun ItemProgressDialog(
     book: ClubBook,
     participation: Participation,
     onDismiss: () -> Unit,
     onSave: (Progress) -> Unit,
     onMarkComplete: (() -> Unit)?,
+    onToggleSkip: (() -> Unit)? = null,
 ) {
     when (book.mediaType) {
-        MediaType.BOOK -> ProgressDialog(book, participation, onDismiss, onSave, onMarkComplete)
+        MediaType.BOOK -> ProgressDialog(
+            book,
+            participation,
+            onDismiss,
+            onSave,
+            onMarkComplete,
+            onToggleSkip,
+        )
         MediaType.MOVIE -> MovieProgressDialog(participation, onDismiss, onSave, onMarkComplete)
-        MediaType.TV -> TvProgressDialog(participation, onDismiss, onSave, onMarkComplete)
+        MediaType.TV -> TvProgressDialog(
+            participation,
+            onDismiss,
+            onSave,
+            onMarkComplete,
+            onToggleSkip,
+        )
     }
 }
 
@@ -592,7 +758,10 @@ private fun MovieProgressDialog(
         dismissButton = {
             Row {
                 if (onMarkComplete != null) {
-                    TextButton(onClick = onMarkComplete) {
+                    TextButton(
+                        onClick = onMarkComplete,
+                        colors = ButtonDefaults.textButtonColors(contentColor = CompleteActionGreen),
+                    ) {
                         Text("Complete")
                     }
                 }
@@ -610,6 +779,7 @@ private fun TvProgressDialog(
     onDismiss: () -> Unit,
     onSave: (Progress) -> Unit,
     onMarkComplete: (() -> Unit)?,
+    onToggleSkip: (() -> Unit)? = null,
 ) {
     val existing = participation.progress as? Progress.Tracked
     var method by remember {
@@ -716,9 +886,22 @@ private fun TvProgressDialog(
             }
         },
         dismissButton = {
-            Row {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (onToggleSkip != null) {
+                    TextButton(
+                        onClick = onToggleSkip,
+                        colors = ButtonDefaults.textButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error,
+                        ),
+                    ) {
+                        Text(if (participation.skipped) "Undo intending to skip" else "Intending to skip")
+                    }
+                }
                 if (onMarkComplete != null) {
-                    TextButton(onClick = onMarkComplete) {
+                    TextButton(
+                        onClick = onMarkComplete,
+                        colors = ButtonDefaults.textButtonColors(contentColor = CompleteActionGreen),
+                    ) {
                         Text("Complete")
                     }
                 }
@@ -864,10 +1047,7 @@ private fun SelectedMemberDetails(
     isCurrentMember: Boolean,
     participation: Participation,
     questions: List<Question>,
-    onRate: () -> Unit,
     onClearRating: () -> Unit,
-    onToggleLike: () -> Unit,
-    onEditAnswers: () -> Unit,
     onClearProgress: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -993,37 +1173,9 @@ private fun SelectedMemberDetails(
                     Text("Reset progress")
                 }
             }
-            if (participation.completed) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedButton(onClick = onToggleLike) {
-                        Icon(
-                            imageVector = ImageVector.vectorResource(
-                                if (participation.liked) R.drawable.favorite else R.drawable.favorite_border,
-                            ),
-                            contentDescription = null,
-                            tint = if (participation.liked) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(if (participation.liked) "Liked" else "Like")
-                    }
-                    OutlinedButton(onClick = onRate) {
-                        Text(if (participation.rating == null) "Rate" else "Change rating")
-                    }
-                    OutlinedButton(onClick = onEditAnswers) {
-                        Text("Add/Change answers")
-                    }
-                    if (participation.rating != null) {
-                        TextButton(onClick = onClearRating) {
-                            Text("Clear rating")
-                        }
-                    }
+            if (participation.completed && participation.rating != null) {
+                TextButton(onClick = onClearRating) {
+                    Text("Clear rating")
                 }
             }
             if (participation.hidden) {
@@ -1078,6 +1230,7 @@ internal fun ProgressDialog(
     onDismiss: () -> Unit,
     onSave: (Progress) -> Unit,
     onMarkComplete: (() -> Unit)?,
+    onToggleSkip: (() -> Unit)? = null,
 ) {
     val existing = participation.progress as? Progress.Tracked
     val existingAudio = existing?.takeIf { it.method == ProgressMethod.AUDIO_POSITION }
@@ -1325,9 +1478,22 @@ internal fun ProgressDialog(
             }
         },
         dismissButton = {
-            Row {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (onToggleSkip != null) {
+                    TextButton(
+                        onClick = onToggleSkip,
+                        colors = ButtonDefaults.textButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error,
+                        ),
+                    ) {
+                        Text(if (participation.skipped) "Undo intending to skip" else "Intending to skip")
+                    }
+                }
                 if (onMarkComplete != null) {
-                    TextButton(onClick = onMarkComplete) {
+                    TextButton(
+                        onClick = onMarkComplete,
+                        colors = ButtonDefaults.textButtonColors(contentColor = CompleteActionGreen),
+                    ) {
                         Text("Complete")
                     }
                 }

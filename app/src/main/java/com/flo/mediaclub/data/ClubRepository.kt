@@ -63,7 +63,27 @@ interface ClubRepository {
     /** Changes the club's PRIVATE/PUBLIC privacy; the callback reports success or failure. */
     fun setClubPrivacy(privacy: String, onResult: (Result<Unit>) -> Unit = {})
 
-    fun markComplete(bookId: String)
+    fun markComplete(bookId: String, onResult: (Result<Unit>) -> Unit = {})
+
+    /**
+     * Sets the caller's like on any media type. Liking an incomplete item
+     * auto-completes it first, mirroring the movie card's auto-complete flow.
+     */
+    fun setItemLiked(
+        bookId: String,
+        liked: Boolean,
+        onResult: (Result<Unit>) -> Unit = {},
+    )
+
+    /**
+     * Sets or clears the caller's rating on any media type. Rating an
+     * incomplete item auto-completes it first.
+     */
+    fun setItemRating(
+        bookId: String,
+        rating: Rating?,
+        onResult: (Result<Unit>) -> Unit = {},
+    )
 
     /**
      * Sets the caller's own watched state for a movie. Watched completes the

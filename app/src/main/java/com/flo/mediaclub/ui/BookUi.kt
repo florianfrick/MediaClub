@@ -28,6 +28,7 @@ import com.flo.mediaclub.data.ClubBook
 import com.flo.mediaclub.data.ClubRepository
 import com.flo.mediaclub.data.MediaCandidate
 import com.flo.mediaclub.domain.MediaType
+import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
 import com.flo.mediaclub.domain.Question
@@ -191,6 +192,40 @@ fun Progress.rawLabel(): String? = when (this) {
         ProgressMethod.AUDIO_POSITION ->
             "${formatAudioDuration(current)} / ${formatAudioDuration(total)} audio"
         else -> "$current / $total ${unitLabel(method)}"
+    }
+}
+
+/** True when tapping the progress control should begin tracking at 0%. */
+fun Participation.isStartState(): Boolean =
+    progress is Progress.Untracked && !completed && !skipped
+
+/**
+ * The default real 0% progress saved when an untracked book/show taps Start.
+ * Books use metadata pages, then chapters, then audio; shows start at 0/1
+ * seasons until combined season/episode metadata is available. Returns null
+ * when no positive metadata total exists, in which case the UI falls back to
+ * the progress dialog.
+ */
+fun ClubBook.startProgress(): Progress.Tracked? = when (mediaType) {
+    MediaType.BOOK -> totalPages?.takeIf { it > 0 }?.let {
+        Progress.Tracked(ProgressMethod.PAGES, 0, it)
+    } ?: totalChapters?.takeIf { it > 0 }?.let {
+        Progress.Tracked(ProgressMethod.CHAPTERS, 0, it)
+    } ?: audioSeconds?.takeIf { it > 0 }?.let {
+        Progress.Tracked(ProgressMethod.AUDIO_POSITION, 0, it)
+    }
+    MediaType.TV -> Progress.Tracked(ProgressMethod.SEASONS, 0, 1)
+    MediaType.MOVIE -> null
+}
+
+/** Compact label for the always-visible progress control at the top of item detail. */
+fun Participation.detailProgressLabel(): String {
+    val tracked = progress as? Progress.Tracked
+    return when {
+        skipped -> "Intending to skip"
+        tracked != null -> tracked.rawLabel() ?: "${tracked.percent}%"
+        displayPercent != null -> "$displayPercent%"
+        else -> "Start"
     }
 }
 

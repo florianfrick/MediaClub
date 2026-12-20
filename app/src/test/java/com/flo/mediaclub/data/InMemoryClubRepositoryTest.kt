@@ -41,6 +41,49 @@ class InMemoryClubRepositoryTest {
     }
 
     @Test
+    fun `item like and rating auto-complete incomplete books and shows`() {
+        val repository = InMemoryClubRepository.seeded(Instant.now())
+        val before = repository.books.first { it.id == "book-1" }
+
+        var likeFailure: Throwable? = null
+        repository.setItemLiked("book-1", true) { likeFailure = it.exceptionOrNull() }
+        assertNull(likeFailure)
+        val liked = repository.books.first { it.id == "book-1" }
+        val likedMine = liked.participationOf(repository.currentMemberId)
+        assertTrue(likedMine.completed)
+        assertTrue(likedMine.liked)
+        assertEquals(304, (likedMine.progress as Progress.Tracked).current)
+        assertEquals(1, likedMine.completionDates.size)
+        assertEquals(ActivityWindow.AFTER_ACTIVITY, liked.activity.window)
+        assertTrue(liked.activity.lastActivityAt > before.activity.lastActivityAt)
+
+        var rateFailure: Throwable? = null
+        repository.setItemRating("book-1", Rating.of(8.5)) { rateFailure = it.exceptionOrNull() }
+        assertNull(rateFailure)
+        assertEquals(
+            Rating.of(8.5),
+            repository.books.first { it.id == "book-1" }
+                .participationOf(repository.currentMemberId).rating,
+        )
+
+        repository.addMedia(MediaType.TV, "1396") { assertTrue(it.isSuccess) }
+        var showFailure: Throwable? = null
+        repository.setItemRating("tv-tmdb-1396", Rating.of(9.0)) { showFailure = it.exceptionOrNull() }
+        assertNull(showFailure)
+        val show = repository.books.first { it.id == "tv-tmdb-1396" }
+            .participationOf(repository.currentMemberId)
+        assertTrue(show.completed)
+        assertEquals(Rating.of(9.0), show.rating)
+        assertEquals(1, show.completionDates.size)
+
+        repository.setItemRating("book-1", null) { assertTrue(it.isSuccess) }
+        assertNull(
+            repository.books.first { it.id == "book-1" }
+                .participationOf(repository.currentMemberId).rating,
+        )
+    }
+
+    @Test
     fun `rating a completed book updates it and refreshes activity`() {
         val repository = InMemoryClubRepository.seeded(Instant.now())
         val before = repository.books.first { it.id == "book-2" }
