@@ -109,6 +109,12 @@ sealed interface PushSendResult {
 internal fun classifyFcmResponse(statusCode: Int, responseBody: String): PushSendResult = when {
     statusCode in 200..299 -> PushSendResult.Sent
     statusCode == 404 || responseBody.contains("UNREGISTERED") -> PushSendResult.InvalidToken
+    statusCode == 400 &&
+        responseBody.contains("registration token", ignoreCase = true) &&
+        (
+            responseBody.contains("not a valid", ignoreCase = true) ||
+                responseBody.contains("invalid registration token", ignoreCase = true)
+            ) -> PushSendResult.InvalidToken
     else -> PushSendResult.Retryable("FCM HTTP $statusCode: ${responseBody.take(300)}")
 }
 

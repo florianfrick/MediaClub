@@ -31,6 +31,8 @@ import software.amazon.awssdk.services.dynamodb.DynamoDbClient
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue
 import software.amazon.awssdk.services.dynamodb.model.BatchGetItemRequest
 import software.amazon.awssdk.services.dynamodb.model.BatchGetItemResponse
+import software.amazon.awssdk.services.dynamodb.model.BatchWriteItemRequest
+import software.amazon.awssdk.services.dynamodb.model.BatchWriteItemResponse
 import software.amazon.awssdk.services.dynamodb.model.CancellationReason
 import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException
 import software.amazon.awssdk.services.dynamodb.model.DeleteItemRequest
@@ -326,6 +328,47 @@ class DynamoClubStoreTest {
         )
         val outbox = store.loadDuePushOutbox(start)
         assertEquals(setOf("push-fanout-1-maya", "push-fanout-1-sam"), outbox.map { it.id }.toSet())
+        assertEquals(1, fake.batchWriteRequests.size)
+        assertEquals(4, fake.batchWriteRequests.single().requestItems().values.single().size)
+    }
+
+    @Test
+    fun `fanout expansion batches writes and retries unprocessed items`() {
+        val fake = FakeDynamoClient()
+        fake.unprocessedFirstBatchWrite = true
+        val store = DynamoClubStore(fake.client, tableName)
+        val recipients = (1..30).map { "user-$it" }
+        val event = NotificationFanoutRecord(
+            id = "fanout-many",
+            clubId = "test",
+            kind = NotificationKind.MEETING_CANCELLED,
+            actorId = "alex",
+            recipientIds = recipients,
+            createdAt = start,
+        )
+
+        store.applyNotificationFanout(event)
+
+        // 60 writes in batches of 25, with the first batch returned unprocessed once.
+        assertEquals(4, fake.batchWriteRequests.size)
+        assertTrue(
+            fake.batchWriteRequests.all {
+                it.requestItems().values.single().size <= 25
+            },
+        )
+        val outbox = store.loadDuePushOutbox(start)
+        recipients.forEach { userId ->
+            assertEquals(
+                listOf("notification-fanout-many-$userId"),
+                store.loadNotifications(userId).map { it.id },
+            )
+            assertEquals(
+                listOf("push-fanout-many-$userId"),
+                outbox.filter { it.userId == userId }.map { it.id },
+            )
+        }
+        assertEquals(30, fake.items.keys.count { it.contains("|NOTIFICATION#") })
+        assertEquals(30, fake.items.keys.count { it.startsWith("OUTBOX|PUSH#") })
     }
 
     @Test
@@ -1777,9 +1820,11 @@ class DynamoClubStoreTest {
         val items = linkedMapOf<String, MutableMap<String, AttributeValue>>()
         val queries = mutableListOf<QueryRequest>()
         val batchRequests = mutableListOf<BatchGetItemRequest>()
+        val batchWriteRequests = mutableListOf<BatchWriteItemRequest>()
         val getRequests = mutableListOf<GetItemRequest>()
         val transactRequests = mutableListOf<TransactWriteItemsRequest>()
         var unprocessedFirstBatch = false
+        var unprocessedFirstBatchWrite = false
         var conditionalFailures = 0
         var beforeTransact: (() -> Unit)? = null
         var forcedTransactCancelCode: String? = null
@@ -1797,6 +1842,7 @@ class DynamoClubStoreTest {
                     "putItem" -> handlePut(args!![0] as PutItemRequest)
                     "getItem" -> handleGet(args!![0] as GetItemRequest)
                     "batchGetItem" -> handleBatchGet(args!![0] as BatchGetItemRequest)
+                    "batchWriteItem" -> handleBatchWrite(args!![0] as BatchWriteItemRequest)
                     "deleteItem" -> handleDelete(args!![0] as DeleteItemRequest)
                     "scan" -> handleScan(args!![0] as ScanRequest)
                     "transactWriteItems" -> handleTransact(args!![0] as TransactWriteItemsRequest)
@@ -2058,6 +2104,26 @@ class DynamoClubStoreTest {
             return BatchGetItemResponse.builder()
                 .responses(mapOf(table to found))
                 .unprocessedKeys(emptyMap())
+                .build()
+        }
+
+        private fun handleBatchWrite(request: BatchWriteItemRequest): BatchWriteItemResponse {
+            batchWriteRequests += request
+            val table = request.requestItems().keys.single()
+            val writes = request.requestItems().getValue(table)
+            if (unprocessedFirstBatchWrite) {
+                unprocessedFirstBatchWrite = false
+                return BatchWriteItemResponse.builder()
+                    .unprocessedItems(mapOf(table to writes))
+                    .build()
+            }
+            writes.forEach { write ->
+                write.putRequest()?.let { put ->
+                    items[keyOf(put.item())] = put.item().toMutableMap()
+                } ?: throw UnsupportedOperationException("Only PutRequest is supported")
+            }
+            return BatchWriteItemResponse.builder()
+                .unprocessedItems(emptyMap())
                 .build()
         }
 

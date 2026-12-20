@@ -7,6 +7,7 @@ import com.flo.mediaclub.domain.MembershipStatus
 import com.flo.mediaclub.domain.NotificationKind
 import com.flo.mediaclub.domain.NotificationPreferences
 import com.flo.mediaclub.domain.Participation
+import com.flo.mediaclub.domain.Rsvp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -400,12 +401,99 @@ class PushNotificationsTest {
     }
 
     @Test
-    fun `fcm response classification only treats unregistered tokens as invalid`() {
+    fun `series cancellation fans out early to stay within transaction item limit`() {
+        val (store, clock, api) = setup()
+        val extraIds = (1..20).map { "user-${it.toString().padStart(2, '0')}" }
+        extraIds.forEach { id ->
+            store.joinClub(
+                "book-club",
+                MemberRecord(
+                    id = id,
+                    name = "User $id",
+                    membership = Membership(status = MembershipStatus.ACTIVE, lastWriteAt = start),
+                ),
+                isNewMember = true,
+            )
+        }
+        val created = api.handle(
+            ApiRequest(
+                method = "POST",
+                path = "/clubs/book-club/series",
+                body = """{"dayOfWeek":"FRIDAY","localTime":"19:30","timeZone":"America/Denver","rotation":["alex","maya","sam"]}""",
+                authenticatedUserId = "alex",
+            ),
+        )
+        assertEquals(201, created.status)
+        val seriesId = store.loadClub("book-club")!!.series.single().series.id
+        val occurrenceIds = listOf("20260306", "20260313", "20260320").map { date ->
+            "meeting-${seriesId.removePrefix("series-")}-$date"
+        }
+        occurrenceIds.forEach { meetingId ->
+            val materialized = api.handle(
+                ApiRequest(
+                    method = "PUT",
+                    path = "/clubs/book-club/meetings/$meetingId/rsvp",
+                    body = """{"response":"YES"}""",
+                    authenticatedUserId = "maya",
+                ),
+            )
+            assertEquals(200, materialized.status)
+            (listOf("alex", "sam") + extraIds).forEach { memberId ->
+                store.setRsvp("book-club", meetingId, memberId, Rsvp.YES, start)
+            }
+        }
+
+        val cancelled = api.handle(
+            ApiRequest(
+                method = "DELETE",
+                path = "/clubs/book-club/series/$seriesId",
+                authenticatedUserId = "alex",
+            ),
+        )
+
+        assertEquals(200, cancelled.status)
+        val cancelledFanout = store.loadNotificationFanout()
+            .filter { it.kind == NotificationKind.MEETING_CANCELLED }
+        assertEquals(1, cancelledFanout.size)
+        val fanoutRecipients = cancelledFanout.single().recipientIds
+        val inlineRecipients = store.loadPushOutbox()
+            .filter { it.kind == NotificationKind.MEETING_CANCELLED }
+            .map { it.userId }
+            .toSet()
+        assertEquals(22, inlineRecipients.size + fanoutRecipients.size)
+        assertEquals(12, inlineRecipients.size)
+        assertEquals(10, fanoutRecipients.size)
+        assertTrue(inlineRecipients.intersect(fanoutRecipients.toSet()).isEmpty())
+        assertTrue(
+            store.loadNotifications(fanoutRecipients.first())
+                .none { it.kind == NotificationKind.MEETING_CANCELLED },
+        )
+
+        PushOutboxProcessor(store, FakeSender(), clock).process()
+
+        assertTrue(store.loadNotificationFanout().isEmpty())
+        fanoutRecipients.forEach { userId ->
+            assertEquals(
+                1,
+                store.loadNotifications(userId).count { it.kind == NotificationKind.MEETING_CANCELLED },
+            )
+        }
+    }
+
+    @Test
+    fun `fcm response classification treats unregistered and invalid registration tokens as invalid`() {
         assertEquals(PushSendResult.Sent, classifyFcmResponse(200, "{}"))
         assertEquals(PushSendResult.InvalidToken, classifyFcmResponse(404, "{}"))
         assertEquals(
             PushSendResult.InvalidToken,
             classifyFcmResponse(400, """{"error":{"details":[{"errorCode":"UNREGISTERED"}]}}"""),
+        )
+        assertEquals(
+            PushSendResult.InvalidToken,
+            classifyFcmResponse(
+                400,
+                """{"error":{"code":400,"message":"The registration token is not a valid FCM registration token","status":"INVALID_ARGUMENT","details":[{"@type":"type.googleapis.com/google.firebase.fcm.v1.FcmError","errorCode":"INVALID_ARGUMENT"}]}}""",
+            ),
         )
 
         val invalidArgument = classifyFcmResponse(
@@ -413,6 +501,11 @@ class PushNotificationsTest {
             """{"error":{"code":400,"message":"Invalid message payload","status":"INVALID_ARGUMENT"}}""",
         )
         assertTrue(invalidArgument is PushSendResult.Retryable)
+        val badRequest = classifyFcmResponse(
+            400,
+            """{"error":{"code":400,"message":"Request contains an invalid argument.","status":"INVALID_ARGUMENT","details":[{"@type":"type.googleapis.com/google.rpc.BadRequest","fieldViolations":[{"field":"message.data.foo","description":"Invalid data key"}]}]}}""",
+        )
+        assertTrue(badRequest is PushSendResult.Retryable)
         assertTrue(classifyFcmResponse(401, "unauthorized") is PushSendResult.Retryable)
         assertTrue(classifyFcmResponse(500, "server error") is PushSendResult.Retryable)
     }

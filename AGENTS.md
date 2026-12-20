@@ -3,6 +3,14 @@
 Instructions for coding agents working in this repository. Read this file and  
 `docs/DESIGN.md` before making any change.
 
+## Development status
+
+As of 12/20/2026 this app is in pre-release development with no users. Do not
+spend effort on migration or backward-compatibility with existing data, cloud
+table contents, or previously installed development builds unless a task
+explicitly requires it. This assumption may become stale if real users are
+onboarded later; re-check it when working far in the future.
+
 ## Source of truth
 
 - `docs/DESIGN.md` is the specification. Do not edit it while implementing.

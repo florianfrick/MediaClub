@@ -661,6 +661,7 @@ class ClubApi(
         kind: NotificationKind,
         bookId: String? = null,
         meetingId: String? = null,
+        maxInlineRecipients: Int = MAX_ATOMIC_NOTIFICATION_RECIPIENTS,
     ): NotificationWrites {
         val now = Instant.now(clock)
         val cleanBookId = bookId?.takeIf { it.isNotBlank() }
@@ -673,7 +674,10 @@ class ClubApi(
         val allowed = recipients.filter { member ->
             (preferences[member.id] ?: NotificationPreferences()).allows(kind)
         }
-        allowed.take(MAX_ATOMIC_NOTIFICATION_RECIPIENTS).forEach { member ->
+        val inlineLimit = maxInlineRecipients
+            .coerceAtLeast(0)
+            .coerceAtMost(MAX_ATOMIC_NOTIFICATION_RECIPIENTS)
+        allowed.take(inlineLimit).forEach { member ->
             val notificationId = "notification-${UUID.randomUUID()}"
             notifications += NotificationRecord(
                 userId = member.id,
@@ -697,7 +701,7 @@ class ClubApi(
                 createdAt = now,
             )
         }
-        val overflow = allowed.drop(MAX_ATOMIC_NOTIFICATION_RECIPIENTS)
+        val overflow = allowed.drop(inlineLimit)
         val fanout = if (overflow.isEmpty()) {
             emptyList()
         } else {
@@ -715,6 +719,16 @@ class ClubApi(
             )
         }
         return NotificationWrites(notifications = notifications, outbox = outbox, fanout = fanout)
+    }
+
+    /**
+     * Caps inline notification/outbox rows so the action transaction (plus the
+     * optional fanout row) stays within DynamoDB's 100-item transaction limit.
+     */
+    private fun inlineNotificationLimit(baseTransactionItems: Int): Int {
+        val remainingItems = MAX_TRANSACTION_ITEMS - baseTransactionItems - 1
+        if (remainingItems <= 0) return 0
+        return (remainingItems / 2).coerceAtMost(MAX_ATOMIC_NOTIFICATION_RECIPIENTS)
     }
 
     private sealed interface NameResult {
@@ -2058,7 +2072,13 @@ class ClubApi(
             val existing = records.meetings.firstOrNull { it.meeting.id == updated.id }
             MeetingWrite(updated, existing?.version ?: 0)
         }
-        val notificationExtras = notificationWrites(records, userId, NotificationKind.MEETING_CHANGED)
+        val baseTransactionItems = 2 + writes.size
+        val notificationExtras = notificationWrites(
+            records,
+            userId,
+            NotificationKind.MEETING_CHANGED,
+            maxInlineRecipients = inlineNotificationLimit(baseTransactionItems),
+        )
         return try {
             store.updateSeries(
                 records.club.id,
@@ -2092,7 +2112,13 @@ class ClubApi(
         val rsvpKeys = records.rsvps
             .filter { it.meetingId in futureIdSet }
             .map { it.meetingId to it.memberId }
-        val notificationExtras = notificationWrites(records, userId, NotificationKind.MEETING_CANCELLED)
+        val baseTransactionItems = 2 + futureIds.size + rsvpKeys.size
+        val notificationExtras = notificationWrites(
+            records,
+            userId,
+            NotificationKind.MEETING_CANCELLED,
+            maxInlineRecipients = inlineNotificationLimit(baseTransactionItems),
+        )
         return try {
             store.deleteSeries(
                 records.club.id,
@@ -3161,6 +3187,7 @@ class ClubApi(
 
     companion object {
         private const val MAX_INVITE_ATTEMPTS = 5
+        private const val MAX_TRANSACTION_ITEMS = 100
         private const val MAX_ATOMIC_NOTIFICATION_RECIPIENTS = 35
         private val MEETING_RETENTION: Duration = Duration.ofDays(7)
         private val MAX_MEETING_RANGE: Duration = Duration.ofDays(366)

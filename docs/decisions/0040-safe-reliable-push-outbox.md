@@ -36,9 +36,12 @@ push via an outbox worker.
   rows, sends FCM HTTP v1 messages to each not-yet-delivered registered device
   token (bounded concurrency of 4), records delivered tokens to avoid resending
   on partial multi-device failure, deletes the outbox row on success (or when
-  there are no tokens / the club is gone), removes invalid tokens, and retries
-  transient failures with exponential backoff up to 5 attempts. A row that
-  still fails on its fifth attempt is logged and deleted. Worker failures log
+  there are no tokens / the club is gone), removes invalid tokens and retries
+  transient failures with exponential backoff up to 5 attempts. Token removal
+  covers FCM `404`/`UNREGISTERED` and `400` responses whose message identifies
+  an invalid registration token; other `400 INVALID_ARGUMENT` payload/config
+  errors stay retryable. A row that still fails on its fifth attempt is logged
+  and deleted. Worker failures log
   stack traces and are rethrown so Lambda error metrics and the CloudWatch
   alarm see them.
 - **Device tokens.** Members register their FCM token via
@@ -72,12 +75,15 @@ push via an outbox worker.
   extras and open the matching club item detail, meetings screen, or club
   library while marking the notification read.
 - **Large-club fan-out.** Notification fan-out writes two rows per recipient
-  inline for up to 35 recipients (keeping the action transaction comfortably
-  below DynamoDB's 100-item limit). Any remaining recipients are represented by
-  one `NotificationFanoutRecord` row at `PK=NOTIFICATION_FANOUT` written
-  atomically with the action; the scheduled worker expands it into per-recipient
-  notification/outbox rows using deterministic ids so retries are idempotent.
-  Preference filtering still happens before the action transaction.
+  inline up to `min(35, remaining DynamoDB transaction capacity)` recipients, so
+  series updates/cancellations with many stored occurrences or RSVPs fan out
+  earlier instead of exceeding DynamoDB's 100-item transaction limit. Any
+  remaining recipients are represented by one `NotificationFanoutRecord` row at
+  `PK=NOTIFICATION_FANOUT` written atomically with the action; the scheduled
+  worker expands it into per-recipient notification/outbox rows using
+  deterministic ids and DynamoDB `BatchWriteItem` batches of 25 with
+  `UnprocessedItems` retries, so throttled batches are not dropped. Preference
+  filtering still happens before the action transaction.
 
 ## Rules out
 

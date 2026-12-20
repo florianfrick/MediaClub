@@ -28,6 +28,7 @@ import com.flo.mediaclub.domain.Vote
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue
 import software.amazon.awssdk.services.dynamodb.model.BatchGetItemRequest
+import software.amazon.awssdk.services.dynamodb.model.BatchWriteItemRequest
 import software.amazon.awssdk.services.dynamodb.model.ConditionCheck
 import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException
 import software.amazon.awssdk.services.dynamodb.model.Delete
@@ -36,6 +37,7 @@ import software.amazon.awssdk.services.dynamodb.model.GetItemRequest
 import software.amazon.awssdk.services.dynamodb.model.KeysAndAttributes
 import software.amazon.awssdk.services.dynamodb.model.Put
 import software.amazon.awssdk.services.dynamodb.model.PutItemRequest
+import software.amazon.awssdk.services.dynamodb.model.PutRequest
 import software.amazon.awssdk.services.dynamodb.model.QueryRequest
 import software.amazon.awssdk.services.dynamodb.model.ScanRequest
 import software.amazon.awssdk.services.dynamodb.model.TransactWriteItem
@@ -43,6 +45,7 @@ import software.amazon.awssdk.services.dynamodb.model.TransactWriteItemsRequest
 import software.amazon.awssdk.services.dynamodb.model.TransactionCanceledException
 import software.amazon.awssdk.services.dynamodb.model.Update
 import software.amazon.awssdk.services.dynamodb.model.UpdateItemRequest
+import software.amazon.awssdk.services.dynamodb.model.WriteRequest
 import java.time.DayOfWeek
 import java.time.Duration
 import java.time.Instant
@@ -2175,6 +2178,33 @@ class DynamoClubStore(
         return items
     }
 
+    /**
+     * Writes every request in DynamoDB batches of 25, retrying `UnprocessedItems`
+     * instead of dropping fan-out rows under throttling.
+     */
+    private fun batchPutAll(requests: List<WriteRequest>) {
+        if (requests.isEmpty()) return
+        var pending = requests
+        var attempts = 0
+        while (pending.isNotEmpty()) {
+            if (attempts >= MAX_BATCH_WRITE_ATTEMPTS) {
+                throw IllegalStateException(
+                    "DynamoDB left ${pending.size} writes unprocessed after $MAX_BATCH_WRITE_ATTEMPTS attempts",
+                )
+            }
+            attempts += 1
+            val next = mutableListOf<WriteRequest>()
+            pending.chunked(MAX_BATCH_WRITE_KEYS).forEach { chunk ->
+                val request = BatchWriteItemRequest.builder()
+                    .requestItems(mapOf(tableName to chunk))
+                    .build()
+                val response = client.batchWriteItem(request)
+                next += response.unprocessedItems().orEmpty()[tableName].orEmpty()
+            }
+            pending = next
+        }
+    }
+
     private fun parseMedia(item: Map<String, AttributeValue>): MediaRecord? {
         if (item.isEmpty()) return null
         val sk = item.sk()
@@ -2506,49 +2536,53 @@ class DynamoClubStore(
             )
 
     override fun applyNotificationFanout(event: NotificationFanoutRecord) {
+        val writes = mutableListOf<WriteRequest>()
         event.recipientIds.forEach { recipientId ->
             val notificationId = "notification-${event.id}-$recipientId"
-            client.putItem(
-                PutItemRequest.builder()
-                    .tableName(tableName)
-                    .item(
-                        notificationItem(
-                            NotificationRecord(
-                                userId = recipientId,
-                                id = notificationId,
-                                clubId = event.clubId,
-                                kind = event.kind,
-                                actorId = event.actorId,
-                                bookId = event.bookId,
-                                meetingId = event.meetingId,
-                                createdAt = event.createdAt,
+            writes += WriteRequest.builder()
+                .putRequest(
+                    PutRequest.builder()
+                        .item(
+                            notificationItem(
+                                NotificationRecord(
+                                    userId = recipientId,
+                                    id = notificationId,
+                                    clubId = event.clubId,
+                                    kind = event.kind,
+                                    actorId = event.actorId,
+                                    bookId = event.bookId,
+                                    meetingId = event.meetingId,
+                                    createdAt = event.createdAt,
+                                ),
                             ),
-                        ),
-                    )
-                    .build(),
-            )
+                        )
+                        .build(),
+                )
+                .build()
             val outboxId = "push-${event.id}-$recipientId"
-            client.putItem(
-                PutItemRequest.builder()
-                    .tableName(tableName)
-                    .item(
-                        pushOutboxItem(
-                            PushOutboxRecord(
-                                id = outboxId,
-                                notificationId = notificationId,
-                                userId = recipientId,
-                                clubId = event.clubId,
-                                kind = event.kind,
-                                actorId = event.actorId,
-                                bookId = event.bookId,
-                                meetingId = event.meetingId,
-                                createdAt = event.createdAt,
+            writes += WriteRequest.builder()
+                .putRequest(
+                    PutRequest.builder()
+                        .item(
+                            pushOutboxItem(
+                                PushOutboxRecord(
+                                    id = outboxId,
+                                    notificationId = notificationId,
+                                    userId = recipientId,
+                                    clubId = event.clubId,
+                                    kind = event.kind,
+                                    actorId = event.actorId,
+                                    bookId = event.bookId,
+                                    meetingId = event.meetingId,
+                                    createdAt = event.createdAt,
+                                ),
                             ),
-                        ),
-                    )
-                    .build(),
-            )
+                        )
+                        .build(),
+                )
+                .build()
         }
+        batchPutAll(writes)
         client.deleteItem(
             DeleteItemRequest.builder()
                 .tableName(tableName)
@@ -2996,6 +3030,8 @@ class DynamoClubStore(
     private companion object {
         const val MAX_BATCH_GET_ATTEMPTS = 5
         const val MAX_BATCH_GET_KEYS = 100
+        const val MAX_BATCH_WRITE_ATTEMPTS = 5
+        const val MAX_BATCH_WRITE_KEYS = 25
         const val MAX_DEVICE_TOKEN_TRANSACTION_ATTEMPTS = 3
 
         /** Member-owned rows and memberships kept when a club is deleted. */
