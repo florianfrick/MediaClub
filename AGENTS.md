@@ -37,6 +37,8 @@ Run from the repository root:
 | Seed dev club     | `.\gradlew.bat :backend:seedDevClub`                 |
 | Local backend     | `.\gradlew.bat :backend:run`                         |
 | Android lint      | `.\gradlew.bat :app:lint`                            |
+| App instrumentation tests | `.\gradlew.bat :app:connectedDebugAndroidTest` (needs device/emulator; JSON/HTTP contract + Compose UI tests) |
+| Scripted smoke    | `node scripts/smoke.mjs baseline --target local\|lambda` (custom feature: `node scripts/smoke.mjs run <module.mjs> --target ...`; see `scripts/smoke/README.md`) |
 | Infra tests       | `npm --prefix infra test`                            |
 | CDK synth         | `cd infra && npx cdk synth -c googleClientId=... [-c appleClientId=... -c appleTeamId=... -c appleKeyId=...]` |
 | Screenshot        | `adb exec-out screencap -p > screenshots/shot.png`   |

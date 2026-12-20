@@ -1,0 +1,213 @@
+package com.flo.mediaclub.data
+
+import com.flo.mediaclub.domain.MediaType
+import com.flo.mediaclub.domain.MeetingStatus
+import com.flo.mediaclub.domain.Outcome
+import com.flo.mediaclub.domain.Progress
+import com.flo.mediaclub.domain.ProgressMethod
+import com.flo.mediaclub.domain.ProposalKind
+import com.flo.mediaclub.domain.QuestionScope
+import com.flo.mediaclub.domain.Rating
+import com.flo.mediaclub.domain.Rsvp
+import com.flo.mediaclub.domain.SeriesFrequency
+import com.flo.mediaclub.domain.Vote
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+
+class ClubJsonParsingTest {
+    @Test
+    fun library_snapshot_parses_books_participation_media_types_and_questions() {
+        val snapshot = parseLibrarySnapshot(ApiContractFixtures.LIBRARY_JSON)
+
+        assertEquals("club-1", snapshot.club.id)
+        assertEquals("Smoke Club", snapshot.club.name)
+        assertEquals("PUBLIC", snapshot.club.privacy)
+        assertEquals(listOf("alex", "maya"), snapshot.members.map { it.id })
+        assertEquals("alex", snapshot.currentMemberId)
+        assertEquals(listOf("book-hardcover-101", "movie-tmdb-550"), snapshot.books.map { it.id })
+
+        val dune = snapshot.books[0]
+        assertEquals("hardcover:101", dune.mediaId)
+        assertEquals("Dune", dune.title)
+        assertEquals(listOf("Frank Herbert"), dune.authors)
+        assertEquals(320, dune.totalPages)
+        assertEquals(12, dune.totalChapters)
+        assertEquals(3600, dune.audioSeconds)
+        assertEquals("https://example.com/dune.jpg", dune.coverUrl)
+        assertEquals(1965, dune.releaseYear)
+        assertEquals(MediaType.BOOK, dune.mediaType)
+        assertNull(dune.overview)
+        assertEquals(Instant.parse("2026-03-01T18:00:00Z"), dune.activity.lastActivityAt)
+        assertEquals(java.time.Duration.ofDays(7), dune.activity.window)
+
+        val alex = dune.participation.getValue("alex")
+        assertEquals(Progress.Tracked(ProgressMethod.PAGES, 10, 320), alex.progress)
+        assertFalse(alex.completed)
+        assertFalse(alex.hasCompletedBefore)
+        assertNull(alex.rating)
+        assertFalse(alex.liked)
+        assertTrue(alex.answers.isEmpty())
+        assertTrue(alex.completionDates.isEmpty())
+        assertFalse(alex.hidden)
+        assertFalse(alex.skipped)
+
+        val maya = dune.participation.getValue("maya")
+        assertEquals(Progress.Untracked, maya.progress)
+        assertTrue(maya.completed)
+        assertTrue(maya.hasCompletedBefore)
+        assertEquals(Rating.of(8.5), maya.rating)
+        assertTrue(maya.liked)
+        assertEquals(
+            mapOf("q-club" to "Loved it", "default-one-word-review" to "Triumph"),
+            maya.answers,
+        )
+        assertEquals(listOf(Instant.parse("2026-02-20T12:00:00Z")), maya.completionDates)
+        assertFalse(maya.hidden)
+        assertTrue(maya.skipped)
+
+        val movie = snapshot.books[1]
+        assertEquals("tmdb_movie:550", movie.mediaId)
+        assertEquals(MediaType.MOVIE, movie.mediaType)
+        assertEquals("A movie overview.", movie.overview)
+        assertTrue(movie.authors.isEmpty())
+        assertNull(movie.totalPages)
+        assertNull(movie.totalChapters)
+        assertNull(movie.audioSeconds)
+
+        assertEquals(3, snapshot.questions.size)
+        val defaultQuestion = snapshot.questions.first()
+        assertTrue(defaultQuestion.default)
+        assertEquals("default-one-word-review", defaultQuestion.id)
+        assertEquals(QuestionScope.CLUB, defaultQuestion.scope)
+        val clubQuestion = snapshot.questions[1]
+        assertEquals("q-club", clubQuestion.id)
+        assertEquals("What did you think?", clubQuestion.prompt)
+        assertFalse(clubQuestion.default)
+        val mediaQuestion = snapshot.questions[2]
+        assertEquals("q-media", mediaQuestion.id)
+        assertEquals(QuestionScope.MEDIA_TYPE, mediaQuestion.scope)
+        assertEquals(MediaType.MOVIE, mediaQuestion.mediaType)
+    }
+
+    @Test
+    fun library_snapshot_injects_the_default_question_when_questions_are_absent() {
+        val snapshot = parseLibrarySnapshot(
+            """{
+              "club":{"id":"club-1","name":"Club","privacy":"PRIVATE"},
+              "members":[{"id":"alex","name":"Alex"}],
+              "currentMemberId":"alex",
+              "books":[]
+            }""",
+        )
+
+        assertEquals(1, snapshot.questions.size)
+        assertTrue(snapshot.questions.single().default)
+        assertEquals("default-one-word-review", snapshot.questions.single().id)
+    }
+
+    @Test
+    fun meetings_snapshot_parses_rsvps_occurrences_and_series() {
+        val snapshot = parseMeetingsSnapshot(ApiContractFixtures.MEETINGS_JSON)
+
+        assertEquals(listOf("alex", "maya"), snapshot.members.map { it.id })
+        assertEquals("alex", snapshot.currentMemberId)
+        assertEquals(2, snapshot.meetings.size)
+
+        val stored = snapshot.meetings[0]
+        assertEquals("meeting-1", stored.id)
+        assertEquals(MeetingStatus.ACTIVE, stored.status)
+        assertEquals(mapOf("alex" to Rsvp.YES, "maya" to Rsvp.NO), stored.rsvps)
+        assertNull(stored.bookId)
+        assertFalse(stored.virtual)
+        assertTrue(stored.hasTime)
+        assertNull(stored.seriesId)
+        assertNull(stored.pickerId)
+
+        val virtual = snapshot.meetings[1]
+        assertEquals("meeting-series-1-20260408", virtual.id)
+        assertEquals("book-hardcover-101", virtual.bookId)
+        assertTrue(virtual.virtual)
+        assertFalse(virtual.hasTime)
+        assertEquals("series-1", virtual.seriesId)
+        assertEquals("maya", virtual.pickerId)
+        assertTrue(virtual.rsvps.isEmpty())
+
+        val series = snapshot.series.single()
+        assertEquals("series-1", series.id)
+        assertEquals(DayOfWeek.WEDNESDAY, series.dayOfWeek)
+        assertEquals(LocalTime.of(19, 30), series.localTime)
+        assertEquals("America/Denver", series.timeZone)
+        assertEquals(listOf("alex", "maya"), series.rotation)
+        assertFalse(series.hasTime)
+        assertEquals(LocalDate.of(2026, 4, 1), series.startDate)
+        assertEquals(SeriesFrequency.MONTHLY, series.frequency)
+    }
+
+    @Test
+    fun proposals_snapshot_parses_kinds_outcomes_votes_and_targets() {
+        val snapshot = parseProposalsSnapshot(ApiContractFixtures.PROPOSALS_JSON)
+
+        assertEquals("alex", snapshot.currentMemberId)
+        assertEquals(2, snapshot.proposals.size)
+        val pending = snapshot.proposals[0]
+        assertEquals("proposal-1", pending.id)
+        assertEquals(ProposalKind.DELETE_QUESTION, pending.kind)
+        assertEquals("q-club", pending.questionId)
+        assertEquals(Outcome.PENDING, pending.outcome)
+        assertEquals(listOf("alex", "maya"), pending.eligibleVoterIds)
+        assertEquals(mapOf("alex" to Vote.YES), pending.votes)
+        assertNull(pending.cancelledBy)
+        assertEquals("alex", pending.createdBy)
+
+        val approved = snapshot.proposals[1]
+        assertEquals(ProposalKind.DELETE_ITEM, approved.kind)
+        assertEquals("book-hardcover-101", approved.bookId)
+        assertEquals(Outcome.APPROVED, approved.outcome)
+    }
+
+    @Test
+    fun public_club_response_combines_library_meetings_and_proposals_sections() {
+        val publicClub = parsePublicClub(ApiContractFixtures.PUBLIC_CLUB_JSON)
+
+        assertEquals("club-1", publicClub.club.id)
+        assertEquals("PUBLIC", publicClub.club.privacy)
+        assertEquals(listOf("alex"), publicClub.members.map { it.id })
+        assertEquals(listOf("book-hardcover-101"), publicClub.books.map { it.id })
+        assertEquals(1, publicClub.questions.size)
+        assertEquals("meeting-1", publicClub.meetings.single().id)
+        assertEquals("series-1", publicClub.series.single().id)
+        assertEquals("proposal-1", publicClub.proposals.single().id)
+        assertEquals(ProposalKind.DELETE_CLUB, publicClub.proposals.single().kind)
+    }
+
+    @Test
+    fun participation_parser_trims_answers_and_treats_missing_optional_fields_as_defaults() {
+        val participation = org.json.JSONObject(
+            """{
+              "progress":null,
+              "completed":true,
+              "hasCompletedBefore":true,
+              "rating":null,
+              "answers":{"q1":"  good  ","q2":"   "},
+              "completionDates":["2026-03-01T18:00:00Z"]
+            }""",
+        ).toParticipation()
+
+        assertEquals(Progress.Untracked, participation.progress)
+        assertTrue(participation.completed)
+        assertTrue(participation.hasCompletedBefore)
+        assertNull(participation.rating)
+        assertFalse(participation.liked)
+        assertEquals(mapOf("q1" to "good"), participation.answers)
+        assertEquals(1, participation.completionDates.size)
+        assertFalse(participation.hidden)
+        assertFalse(participation.skipped)
+    }
+}

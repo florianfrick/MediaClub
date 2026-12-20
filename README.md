@@ -18,6 +18,7 @@ schedules meetings.
 | `app/` | Android app: Compose UI, Cognito sign-in (Google, Apple, email/password, username) via Custom Tabs/AppAuth |
 | `backend/` | Kotlin/JVM local API + API Gateway HTTP API v2 Lambda + DynamoDB store |
 | `infra/` | AWS CDK v2 TypeScript stack |
+| `scripts/smoke/` | Scripted multi-user smoke harness and custom scenario docs |
 | `ios/` | iOS placeholder |
 | `design/assets/` | SVG icon masters |
 
@@ -33,16 +34,27 @@ Run from the repo root (Windows shown; use `./gradlew` on macOS/Linux):
 .\gradlew.bat :app:verifyReleaseConfig -Pmediaclub.apiBaseUrl=https://... -Pmediaclub.cognitoDomain=https://... -Pmediaclub.cognitoClientId=...
 .\gradlew.bat :backend:buildLambdaArtifact   # stages backend/build/lambda/ for CDK
 npm --prefix infra test                # CDK assertion tests (needs npm install in infra/)
+.\gradlew.bat :app:connectedDebugAndroidTest # app JSON/HTTP contract + Compose UI tests (needs device/emulator)
+node scripts/smoke.mjs baseline --target local   # scripted smoke journey (see scripts/smoke/README.md)
 ```
 
 Requires JDK 21+, Android SDK platform 37, Node.js 18+, and `adb` from the SDK
-`platform-tools`.
+`platform-tools`. Backend tests also include a DynamoDB Local integration
+suite that runs automatically when `localhost:8000` (or `DYNAMODB_ENDPOINT`) is
+reachable and is skipped otherwise, so `.\gradlew.bat build` still works without
+Docker. Set `MEDIACLUB_REQUIRE_DYNAMO_INTEGRATION=1` to fail instead of skip
+when the endpoint is missing (CI does this against its DynamoDB Local service
+container). The CI workflow also runs `npm --prefix infra test` and the app
+instrumentation tests on an Android emulator.
 
 ## Local test loop (optional)
 
 This is a fast manual loop for iterating on the backend/UI without deploying or
 signing in. Automated tests (`./gradlew build`, CI) use in-memory fakes and
-JUnit and do **not** need Docker or DynamoDB Local; the deployed stack is the
+JUnit and do **not** require Docker or DynamoDB Local locally; an optional
+integration suite exercises real DynamoDB Local semantics when it is reachable
+(CI runs it against a service container). App contract/UI tests run on an
+emulator via `:app:connectedDebugAndroidTest`, and the deployed stack is the
 target for slice verification.
 
 Local dev uses DynamoDB Local + the dev-only `X-Dev-User-Id` stub (`alex`,
@@ -140,7 +152,8 @@ Firebase HTTP v1 using the Firebase service-account JSON in SSM SecureString
 
 ### Per-feature deploy checklist
 
-1. **Full checks pass:** `.\gradlew.bat build` and `npm --prefix infra test`.
+1. **Full checks pass:** `.\gradlew.bat build`, `npm --prefix infra test`, and
+   with an emulator connected, `.\gradlew.bat :app:connectedDebugAndroidTest`.
 2. **Stage Lambda artifact:** `.\gradlew.bat :backend:buildLambdaArtifact`
    (the stack rejects a missing/nested-zip asset).
 3. **Synth** with non-secret context (never commit secrets or env-specific IDs):
@@ -179,6 +192,13 @@ Firebase HTTP v1 using the Firebase service-account JSON in SSM SecureString
    ```
 6. **Install and smoke-test** (`adb install -r` preserves the stored Cognito
    session; `am start -W -n com.flo.mediaclub/.MainActivity`):
+   - Scripted baseline: `node scripts/smoke.mjs baseline --target lambda` drives
+     the core club lifecycle against the deployed Lambda with disposable
+     `smoke-<runId>-*` fake users and cleans up its rows. For a new feature,
+     write a custom module and run
+     `node scripts/smoke.mjs run <scenario.mjs> --target lambda` (see
+     `scripts/smoke/README.md`). The harness intentionally bypasses Cognito, so
+     still check auth-visible UI changes in the emulator.
    - First request after idle must survive the Lambda cold start (client read
      timeout is 15 s); if it errors, that is a regression.
    - Exercise the new journey on the deployed table. **Never delete or
