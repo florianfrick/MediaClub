@@ -26,3 +26,18 @@ enum class NotificationKind {
     MEETING_CANCELLED,
     MEMBER_JOINED,
 }
+
+/** Important media events plus all meeting events are enabled by default. */
+val DEFAULT_NOTIFICATION_KINDS: Set<NotificationKind> = setOf(
+    NotificationKind.COMPLETED,
+    NotificationKind.SKIPPED,
+    NotificationKind.MEETING_SCHEDULED,
+    NotificationKind.MEETING_CHANGED,
+    NotificationKind.MEETING_CANCELLED,
+)
+
+data class NotificationPreferences(
+    val enabledKinds: Set<NotificationKind> = DEFAULT_NOTIFICATION_KINDS,
+) {
+    fun allows(kind: NotificationKind): Boolean = kind in enabledKinds
+}

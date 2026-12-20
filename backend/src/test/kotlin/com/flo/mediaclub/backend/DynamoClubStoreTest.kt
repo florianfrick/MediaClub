@@ -10,6 +10,7 @@ import com.flo.mediaclub.domain.MeetingStatus
 import com.flo.mediaclub.domain.Membership
 import com.flo.mediaclub.domain.MembershipStatus
 import com.flo.mediaclub.domain.NotificationKind
+import com.flo.mediaclub.domain.NotificationPreferences
 import com.flo.mediaclub.domain.Outcome
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Progress
@@ -144,6 +145,22 @@ class DynamoClubStoreTest {
         val loaded = store.loadNotifications("alex")
         assertEquals(readAt, loaded.first { it.id == "notification-1" }.readAt)
         assertNull(loaded.first { it.id == "notification-2" }.readAt)
+    }
+
+    @Test
+    fun `notification preferences default and round trip per user`() {
+        val fake = FakeDynamoClient()
+        val store = DynamoClubStore(fake.client, tableName)
+
+        assertEquals(NotificationPreferences(), store.loadNotificationPreferences("alex"))
+
+        val updated = NotificationPreferences(
+            setOf(NotificationKind.COMPLETED, NotificationKind.MEETING_CANCELLED),
+        )
+        store.saveNotificationPreferences("alex", updated)
+
+        assertEquals(updated, store.loadNotificationPreferences("alex"))
+        assertEquals(NotificationPreferences(), store.loadNotificationPreferences("maya"))
     }
 
     @Test

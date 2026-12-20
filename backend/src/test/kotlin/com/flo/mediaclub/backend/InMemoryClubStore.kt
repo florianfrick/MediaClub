@@ -12,6 +12,7 @@ import com.flo.mediaclub.domain.Membership
 import com.flo.mediaclub.domain.MembershipRules
 import com.flo.mediaclub.domain.MembershipStatus
 import com.flo.mediaclub.domain.NotificationKind
+import com.flo.mediaclub.domain.NotificationPreferences
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Question
 import com.flo.mediaclub.domain.Rsvp
@@ -30,6 +31,7 @@ class InMemoryClubStore : ClubStore {
     private val invites = mutableMapOf<String, Invite>()
     private val membershipIndex = mutableMapOf<String, MutableMap<String, Membership>>()
     private val notifications = mutableMapOf<String, MutableMap<String, NotificationRecord>>()
+    private val notificationPreferences = mutableMapOf<String, NotificationPreferences>()
     private val meetings = mutableMapOf<String, MutableMap<String, MeetingRecord>>()
     private val rsvps = mutableMapOf<String, MutableMap<Pair<String, String>, Rsvp>>()
     private val series = mutableMapOf<String, MutableMap<String, SeriesRecord>>()
@@ -298,6 +300,16 @@ class InMemoryClubStore : ClubStore {
         notifications[userId].orEmpty().values.sortedWith(
             compareByDescending<NotificationRecord> { it.createdAt }.thenBy { it.id },
         )
+    }
+
+    override fun loadNotificationPreferences(userId: String): NotificationPreferences =
+        synchronized(lock) { notificationPreferences[userId] ?: NotificationPreferences() }
+
+    override fun saveNotificationPreferences(
+        userId: String,
+        preferences: NotificationPreferences,
+    ) {
+        synchronized(lock) { notificationPreferences[userId] = preferences }
     }
 
     override fun addNotifications(notifications: List<NotificationRecord>) {

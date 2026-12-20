@@ -9,6 +9,7 @@ import com.flo.mediaclub.domain.Meeting
 import com.flo.mediaclub.domain.MeetingSeries
 import com.flo.mediaclub.domain.Membership
 import com.flo.mediaclub.domain.NotificationKind
+import com.flo.mediaclub.domain.NotificationPreferences
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Proposal
 import com.flo.mediaclub.domain.Question
@@ -362,6 +363,12 @@ interface ClubStore {
 
     /** All notification/activity rows owned by [userId]. */
     fun loadNotifications(userId: String): List<NotificationRecord>
+
+    /** Per-member notification kind preferences; missing rows use defaults. */
+    fun loadNotificationPreferences(userId: String): NotificationPreferences
+
+    /** Saves [preferences] for [userId]. */
+    fun saveNotificationPreferences(userId: String, preferences: NotificationPreferences)
 
     /** Writes new per-recipient notification rows. */
     fun addNotifications(notifications: List<NotificationRecord>)

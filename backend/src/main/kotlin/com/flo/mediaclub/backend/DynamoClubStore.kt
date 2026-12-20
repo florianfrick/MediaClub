@@ -14,6 +14,7 @@ import com.flo.mediaclub.domain.MediaTypes
 import com.flo.mediaclub.domain.Membership
 import com.flo.mediaclub.domain.MembershipStatus
 import com.flo.mediaclub.domain.NotificationKind
+import com.flo.mediaclub.domain.NotificationPreferences
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
@@ -302,6 +303,40 @@ class DynamoClubStore(
             .filter { it.sk().startsWith("NOTIFICATION#") }
             .mapNotNull(::parseNotification)
             .sortedWith(compareByDescending<NotificationRecord> { it.createdAt }.thenBy { it.id })
+
+    override fun loadNotificationPreferences(userId: String): NotificationPreferences {
+        val item = client.getItem(
+            GetItemRequest.builder()
+                .tableName(tableName)
+                .key(key(userPk(userId), "NOTIFICATION_PREFS"))
+                .consistentRead(true)
+                .build(),
+        ).item().orEmpty()
+        if (item.isEmpty()) return NotificationPreferences()
+        val enabled = item["enabledKinds"]?.l().orEmpty()
+            .mapNotNull { entry -> entry.s()?.let { runCatching { NotificationKind.valueOf(it) }.getOrNull() } }
+            .toSet()
+        return NotificationPreferences(enabled)
+    }
+
+    override fun saveNotificationPreferences(userId: String, preferences: NotificationPreferences) {
+        client.putItem(
+            PutItemRequest.builder()
+                .tableName(tableName)
+                .item(
+                    mapOf(
+                        "PK" to s(userPk(userId)),
+                        "SK" to s("NOTIFICATION_PREFS"),
+                        "entity" to s("NOTIFICATION_PREFS"),
+                        "userId" to s(userId),
+                        "enabledKinds" to AttributeValue.builder()
+                            .l(preferences.enabledKinds.map { s(it.name) })
+                            .build(),
+                    ),
+                )
+                .build(),
+        )
+    }
 
     override fun addNotifications(notifications: List<NotificationRecord>) {
         notifications.forEach { notification ->

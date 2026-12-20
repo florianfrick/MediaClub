@@ -31,6 +31,8 @@ rules are in `docs/DESIGN.md`; non-obvious choices are recorded in
 | GET | `/clubs` | 200 | `{ "clubs": [Club] }` — clubs where the caller has an active membership |
 | POST | `/clubs` | 201 | `Club` |
 | GET | `/notifications` | 200 | `NotificationsResponse` — caller's inbox across clubs |
+| GET | `/notifications/preferences` | 200 | `NotificationPreferences` — caller's enabled kinds |
+| PUT | `/notifications/preferences` | 200 | Updated `NotificationPreferences` (body `{"enabledKinds":[...]}`) |
 | PUT | `/notifications/{notificationId}/read` | 200 | Updated `NotificationsResponse` |
 | POST | `/notifications/read-all` | 200 | Updated `NotificationsResponse` |
 | POST | `/notifications/read-item` | 200 | Updated `NotificationsResponse` (body `{"clubId","bookId"}`) |
@@ -265,6 +267,10 @@ NotificationsResponse = {
   "notifications": [Notification],
   "unreadCount": 0
 }
+
+NotificationPreferences = {
+  "enabledKinds": ["COMPLETED", "SKIPPED", "MEETING_SCHEDULED", ...]
+}
 ```
 
 `rsvps` only contains members who responded; a missing key means no response
@@ -388,6 +394,27 @@ their own action. Names, titles, and meeting times are resolved from current
 data; notifications for archived items or missing clubs are omitted.
 Notification writes are best-effort after the primary action commits; reliable
 delivery/outbox handling is a follow-up. `docs/decisions/0038-in-app-notifications.md`.
+
+### GET /notifications/preferences
+
+Returns the caller's `NotificationPreferences`. A member with no saved row gets
+the defaults: `COMPLETED`, `SKIPPED`, `MEETING_SCHEDULED`, `MEETING_CHANGED`,
+and `MEETING_CANCELLED`; all other kinds start disabled.
+
+### PUT /notifications/preferences
+
+Body: `{ "enabledKinds": [NotificationKind, ...] }` (required; complete set).
+`enabledKinds` may be empty to disable all kinds. Unknown kind names, missing
+`enabledKinds`, or malformed payloads are `400`. Returns the updated
+`NotificationPreferences`.
+
+- Preferences are per member across all clubs, stored at
+  `PK=USER#<userId>, SK=NOTIFICATION_PREFS`; no new AWS resources are added.
+- Preferences filter notifications at creation time for that recipient.
+  Existing inbox notifications are unchanged when a kind is disabled.
+- Future push delivery uses the same emission path, so disabled kinds will not
+  queue push notifications either.
+  See `docs/decisions/0039-notification-preferences.md`.
 
 ### PUT /notifications/{notificationId}/read
 

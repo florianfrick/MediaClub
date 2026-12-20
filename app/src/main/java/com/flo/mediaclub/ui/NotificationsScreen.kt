@@ -41,6 +41,7 @@ import com.flo.mediaclub.data.NotificationsRepository
 fun NotificationsScreen(
     repository: NotificationsRepository,
     onBack: () -> Unit,
+    onOpenPreferences: (() -> Unit)? = null,
 ) {
     LaunchedEffect(Unit) {
         repository.refresh()
@@ -62,6 +63,14 @@ fun NotificationsScreen(
                     if (repository.unreadCount > 0) {
                         TextButton(onClick = { repository.markAllRead() }) {
                             Text("Mark all read")
+                        }
+                    }
+                    if (onOpenPreferences != null) {
+                        IconButton(onClick = onOpenPreferences) {
+                            Icon(
+                                imageVector = ImageVector.vectorResource(R.drawable.settings),
+                                contentDescription = "Notification preferences",
+                            )
                         }
                     }
                 },

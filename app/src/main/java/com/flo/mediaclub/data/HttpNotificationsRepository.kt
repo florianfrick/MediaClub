@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.flo.mediaclub.domain.NotificationKind
+import com.flo.mediaclub.domain.NotificationPreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -29,6 +30,55 @@ class HttpNotificationsRepository(
 
     override var errorMessage by mutableStateOf<String?>(null)
         private set
+
+    override var preferences by mutableStateOf(NotificationPreferences())
+        private set
+
+    override var isLoadingPreferences by mutableStateOf(false)
+        private set
+
+    override var isSavingPreferences by mutableStateOf(false)
+        private set
+
+    override var preferencesError by mutableStateOf<String?>(null)
+        private set
+
+    override fun refreshPreferences() {
+        scope.launch {
+            if (isLoadingPreferences) return@launch
+            isLoadingPreferences = true
+            try {
+                applyPreferences(parsePreferences(api.request("GET", "/notifications/preferences")))
+                preferencesError = null
+            } catch (e: Exception) {
+                preferencesError = e.message ?: "Could not load notification preferences."
+            } finally {
+                isLoadingPreferences = false
+            }
+        }
+    }
+
+    override fun setNotificationKindEnabled(kind: NotificationKind, enabled: Boolean) {
+        if (isSavingPreferences) return
+        val next = preferences.enabledKinds.toMutableSet().apply {
+            if (enabled) add(kind) else remove(kind)
+        }
+        val ordered = NotificationKind.entries.filter { it in next }
+        scope.launch {
+            isSavingPreferences = true
+            try {
+                val array = JSONArray()
+                ordered.forEach { array.put(it.name) }
+                val body = JSONObject().put("enabledKinds", array).toString()
+                applyPreferences(parsePreferences(api.request("PUT", "/notifications/preferences", body)))
+                preferencesError = null
+            } catch (e: Exception) {
+                preferencesError = e.message ?: "Could not save notification preferences."
+            } finally {
+                isSavingPreferences = false
+            }
+        }
+    }
 
     override fun refresh() {
         scope.launch {
@@ -88,6 +138,18 @@ class HttpNotificationsRepository(
 
     private fun apply(parsed: List<ClubNotification>) {
         notifications = parsed
+    }
+
+    private fun applyPreferences(parsed: NotificationPreferences) {
+        preferences = parsed
+    }
+
+    private fun parsePreferences(text: String): NotificationPreferences {
+        val array = JSONObject(text).optJSONArray("enabledKinds") ?: JSONArray()
+        val kinds = (0 until array.length()).mapNotNull { index ->
+            runCatching { NotificationKind.valueOf(array.getString(index)) }.getOrNull()
+        }.toSet()
+        return NotificationPreferences(kinds)
     }
 
     private fun parse(text: String): List<ClubNotification> {

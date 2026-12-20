@@ -1,6 +1,7 @@
 package com.flo.mediaclub.data
 
 import com.flo.mediaclub.domain.NotificationKind
+import com.flo.mediaclub.domain.NotificationPreferences
 import java.time.Instant
 
 /** One in-app notification/activity entry owned by the signed-in member. */
@@ -26,8 +27,19 @@ interface NotificationsRepository {
         get() = notifications.count { !it.read }
     val isLoading: Boolean
     val errorMessage: String?
+    val preferences: NotificationPreferences
+    val isLoadingPreferences: Boolean
+        get() = false
+    val isSavingPreferences: Boolean
+        get() = false
+    val preferencesError: String?
+        get() = null
 
     fun refresh()
+
+    fun refreshPreferences()
+
+    fun setNotificationKindEnabled(kind: NotificationKind, enabled: Boolean)
 
     /** Marks one notification read; [notificationId] is the notification's id. */
     fun markRead(notificationId: String)

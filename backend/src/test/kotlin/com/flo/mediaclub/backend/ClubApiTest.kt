@@ -1856,7 +1856,7 @@ class ClubApiTest {
     }
 
     @Test
-    fun `club visible actions notify other active members and hide stays private`() {
+    fun `default notification preferences filter noisy item actions but allow completion and skip`() {
         assertTrue(decodeNotifications(api.send(ApiRequest("GET", "/notifications", headers("alex")))).notifications.isEmpty())
 
         assertEquals(
@@ -1870,35 +1870,9 @@ class ClubApiTest {
                 ),
             ).status,
         )
-        val mayaAfterProgress = decodeNotifications(
-            api.send(ApiRequest("GET", "/notifications", headers("maya"))),
-        )
-        val progress = mayaAfterProgress.notifications.single()
-        assertEquals(NotificationKind.PROGRESS_UPDATED.name, progress.kind)
-        assertEquals("alex", progress.actorId)
-        assertEquals("Alex", progress.actorName)
-        assertEquals("book-1", progress.bookId)
-        assertEquals("The Left Hand of Darkness", progress.bookTitle)
-        assertEquals("Book Club", progress.clubName)
-        assertFalse(progress.read)
-        assertEquals(1, mayaAfterProgress.unreadCount)
-        assertTrue(decodeNotifications(api.send(ApiRequest("GET", "/notifications", headers("alex")))).notifications.isEmpty())
-
-        val beforeHide = decodeNotifications(api.send(ApiRequest("GET", "/notifications", headers("maya")))).unreadCount
-        assertEquals(
-            200,
-            api.send(
-                ApiRequest(
-                    "PUT",
-                    "/clubs/book-club/books/book-1/hidden",
-                    headers("alex"),
-                    """{"hidden":true}""",
-                ),
-            ).status,
-        )
-        assertEquals(
-            beforeHide,
-            decodeNotifications(api.send(ApiRequest("GET", "/notifications", headers("maya")))).unreadCount,
+        assertTrue(
+            decodeNotifications(api.send(ApiRequest("GET", "/notifications", headers("maya"))))
+                .notifications.isEmpty(),
         )
 
         assertEquals(
@@ -1912,14 +1886,130 @@ class ClubApiTest {
                 ),
             ).status,
         )
-        assertTrue(
-            decodeNotifications(api.send(ApiRequest("GET", "/notifications", headers("maya"))))
-                .notifications.any { it.kind == NotificationKind.SKIPPED.name },
+        val skipped = decodeNotifications(api.send(ApiRequest("GET", "/notifications", headers("maya"))))
+        assertEquals(1, skipped.notifications.size)
+        val skipNotification = skipped.notifications.single()
+        assertEquals(NotificationKind.SKIPPED.name, skipNotification.kind)
+        assertEquals("alex", skipNotification.actorId)
+        assertEquals("Alex", skipNotification.actorName)
+        assertEquals("book-1", skipNotification.bookId)
+        assertEquals("The Left Hand of Darkness", skipNotification.bookTitle)
+        assertEquals("Book Club", skipNotification.clubName)
+        assertFalse(skipNotification.read)
+        assertEquals(1, skipped.unreadCount)
+        assertTrue(decodeNotifications(api.send(ApiRequest("GET", "/notifications", headers("alex")))).notifications.isEmpty())
+
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/book-club/books/book-1/hidden",
+                    headers("alex"),
+                    """{"hidden":true}""",
+                ),
+            ).status,
+        )
+        assertEquals(
+            1,
+            decodeNotifications(api.send(ApiRequest("GET", "/notifications", headers("maya")))).notifications.size,
+        )
+    }
+
+    @Test
+    fun `notification preferences persist validate and apply only to future events`() {
+        val defaults = decodePreferences(api.send(ApiRequest("GET", "/notifications/preferences", headers("maya"))))
+        assertEquals(
+            listOf(
+                "COMPLETED",
+                "SKIPPED",
+                "MEETING_SCHEDULED",
+                "MEETING_CHANGED",
+                "MEETING_CANCELLED",
+            ),
+            defaults.enabledKinds,
+        )
+
+        val updated = api.send(
+            ApiRequest(
+                "PUT",
+                "/notifications/preferences",
+                headers("maya"),
+                """{"enabledKinds":["PROGRESS_UPDATED","COMPLETED"]}""",
+            ),
+        )
+        assertEquals(200, updated.status)
+        assertEquals(listOf("PROGRESS_UPDATED", "COMPLETED"), decodePreferences(updated).enabledKinds)
+        assertEquals(
+            listOf("PROGRESS_UPDATED", "COMPLETED"),
+            decodePreferences(api.send(ApiRequest("GET", "/notifications/preferences", headers("maya"))))
+                .enabledKinds,
+        )
+
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/book-club/books/book-1/progress",
+                    headers("alex"),
+                    """{"method":"PAGES","current":20,"total":304}""",
+                ),
+            ).status,
+        )
+        assertEquals(
+            1,
+            decodeNotifications(api.send(ApiRequest("GET", "/notifications", headers("maya")))).notifications.size,
+        )
+
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/notifications/preferences",
+                    headers("maya"),
+                    """{"enabledKinds":["COMPLETED"]}""",
+                ),
+            ).status,
+        )
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/book-club/books/book-1/progress",
+                    headers("alex"),
+                    """{"method":"PAGES","current":30,"total":304}""",
+                ),
+            ).status,
+        )
+        assertEquals(
+            1,
+            decodeNotifications(api.send(ApiRequest("GET", "/notifications", headers("maya")))).notifications.size,
+        )
+
+        assertEquals(
+            400,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/notifications/preferences",
+                    headers("maya"),
+                    """{"enabledKinds":["NOPE"]}""",
+                ),
+            ).status,
+        )
+        assertEquals(
+            400,
+            api.send(ApiRequest("PUT", "/notifications/preferences", headers("maya"), "{}")).status,
         )
     }
 
     @Test
     fun `notifications cover item actions meetings joins and read state`() {
+        enableAllNotifications("zoe")
+        enableAllNotifications("newbie")
         val created = api.send(
             ApiRequest(
                 "POST",
@@ -2091,6 +2181,7 @@ class ClubApiTest {
 
     @Test
     fun `clearing or undoing member actions uses distinct notification kinds`() {
+        enableAllNotifications("maya")
         fun kindsForMaya(): Set<String> =
             decodeNotifications(api.send(ApiRequest("GET", "/notifications", headers("maya"))))
                 .notifications.map { it.kind }.toSet()
@@ -2231,6 +2322,24 @@ class ClubApiTest {
 
     private fun decodeNotifications(response: ApiResponse): NotificationsResponse =
         json.decodeFromString(NotificationsResponse.serializer(), response.body)
+
+    private fun decodePreferences(response: ApiResponse): NotificationPreferencesDto =
+        json.decodeFromString(NotificationPreferencesDto.serializer(), response.body)
+
+    private fun enableAllNotifications(userId: String) {
+        val kinds = NotificationKind.entries.joinToString(",") { "\"${it.name}\"" }
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/notifications/preferences",
+                    headers(userId),
+                    """{"enabledKinds":[$kinds]}""",
+                ),
+            ).status,
+        )
+    }
 
     private fun decodeError(response: ApiResponse): String =
         json.decodeFromString(ErrorResponse.serializer(), response.body).error

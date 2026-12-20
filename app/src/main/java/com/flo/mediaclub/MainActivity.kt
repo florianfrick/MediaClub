@@ -57,6 +57,7 @@ import com.flo.mediaclub.ui.ClubsScreen
 import com.flo.mediaclub.ui.ItemDetailScreen
 import com.flo.mediaclub.ui.LibraryScreen
 import com.flo.mediaclub.ui.MeetingsScreen
+import com.flo.mediaclub.ui.NotificationPreferencesScreen
 import com.flo.mediaclub.ui.NotificationsScreen
 import com.flo.mediaclub.ui.PersonalLibraryScreen
 import com.flo.mediaclub.ui.PublicClubScreen
@@ -353,6 +354,7 @@ fun MediaClub(
     var showingMeetings by rememberSaveable { mutableStateOf(false) }
     var showingSettings by rememberSaveable { mutableStateOf(false) }
     var showingNotifications by rememberSaveable { mutableStateOf(false) }
+    var showingNotificationPreferences by rememberSaveable { mutableStateOf(false) }
     var departedClubId by rememberSaveable { mutableStateOf("") }
     var showingClubList by rememberSaveable { mutableStateOf(false) }
     var showingPersonalLibrary by rememberSaveable { mutableStateOf(false) }
@@ -403,6 +405,7 @@ fun MediaClub(
                 showingMeetings = false
                 showingSettings = false
                 showingNotifications = false
+                showingNotificationPreferences = false
                 showingPersonalLibrary = false
             }.onFailure { error ->
                 joinInviteError = error.message ?: "Could not join the club."
@@ -428,7 +431,14 @@ fun MediaClub(
     }
     BackHandler(
         enabled = !showingPersonalLibrary && selectedBookId.isEmpty() &&
-            !showingMeetings && !showingSettings && showingNotifications,
+            !showingMeetings && !showingSettings && showingNotificationPreferences,
+    ) {
+        showingNotificationPreferences = false
+    }
+    BackHandler(
+        enabled = !showingPersonalLibrary && selectedBookId.isEmpty() &&
+            !showingMeetings && !showingSettings && !showingNotificationPreferences &&
+            showingNotifications,
     ) {
         showingNotifications = false
     }
@@ -448,6 +458,7 @@ fun MediaClub(
                     showingClubList = false
                     showingSettings = false
                     showingNotifications = false
+                    showingNotificationPreferences = false
                     openedClubId = it
                 },
                 onSignOut = onSignOut,
@@ -475,10 +486,17 @@ fun MediaClub(
                         onBack = { showingMeetings = false },
                     )
                 }
+                showingNotificationPreferences && notificationsRepository != null -> {
+                    NotificationPreferencesScreen(
+                        repository = notificationsRepository,
+                        onBack = { showingNotificationPreferences = false },
+                    )
+                }
                 showingNotifications && notificationsRepository != null -> {
                     NotificationsScreen(
                         repository = notificationsRepository,
                         onBack = { showingNotifications = false },
+                        onOpenPreferences = { showingNotificationPreferences = true },
                     )
                 }
                 showingSettings -> {
@@ -493,6 +511,7 @@ fun MediaClub(
                             showingMeetings = false
                             showingSettings = false
                             showingNotifications = false
+                            showingNotificationPreferences = false
                             clubsRepository.refresh()
                         },
                         onClubDeleted = {
@@ -503,6 +522,7 @@ fun MediaClub(
                             selectedBookId = ""
                             showingMeetings = false
                             showingNotifications = false
+                            showingNotificationPreferences = false
                             clubsRepository.refresh()
                         },
                     )
@@ -519,13 +539,16 @@ fun MediaClub(
                             showingMeetings = false
                             showingSettings = false
                             showingNotifications = false
+                            showingNotificationPreferences = false
                         },
                         onMeetings = {
                             showingNotifications = false
+                            showingNotificationPreferences = false
                             showingMeetings = true
                         },
                         onSettings = {
                             showingNotifications = false
+                            showingNotificationPreferences = false
                             showingSettings = true
                         },
                         onPersonalLibrary = {
@@ -538,6 +561,7 @@ fun MediaClub(
                                 showingMeetings = false
                                 showingSettings = false
                                 showingNotifications = true
+                                showingNotificationPreferences = false
                             }
                         },
                     )

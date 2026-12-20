@@ -23,6 +23,7 @@ import com.flo.mediaclub.domain.Membership
 import com.flo.mediaclub.domain.MembershipRules
 import com.flo.mediaclub.domain.MembershipStatus
 import com.flo.mediaclub.domain.NotificationKind
+import com.flo.mediaclub.domain.NotificationPreferences
 import com.flo.mediaclub.domain.Outcome
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.PersonalLibrary
@@ -127,6 +128,8 @@ class ClubApi(
             is Route.CreateClub -> createClub(request, userId)
             is Route.UpdateClubPrivacy -> updateClubPrivacy(request, route.clubId, userId)
             is Route.ListNotifications -> listNotifications(userId)
+            is Route.GetNotificationPreferences -> getNotificationPreferences(userId)
+            is Route.UpdateNotificationPreferences -> updateNotificationPreferences(request, userId)
             is Route.MarkNotificationRead -> markNotificationRead(route.notificationId, userId)
             is Route.MarkAllNotificationsRead -> markAllNotificationsRead(userId)
             is Route.MarkItemNotificationsRead -> markItemNotificationsRead(request, userId)
@@ -515,6 +518,38 @@ class ClubApi(
 
     private fun listNotifications(userId: String): ApiResponse = ok(encodeNotifications(userId))
 
+    private fun getNotificationPreferences(userId: String): ApiResponse =
+        ok(encodeNotificationPreferences(store.loadNotificationPreferences(userId)))
+
+    private fun updateNotificationPreferences(request: ApiRequest, userId: String): ApiResponse {
+        val body = request.body?.takeIf { it.isNotBlank() } ?: return error(400, "Request body is required")
+        val payload = try {
+            json.decodeFromString(UpdateNotificationPreferencesRequest.serializer(), body)
+        } catch (e: SerializationException) {
+            return error(400, "Invalid notification preferences payload")
+        }
+        val raw = payload.enabledKinds ?: return error(400, "enabledKinds is required")
+        val kinds = mutableSetOf<NotificationKind>()
+        raw.forEach { name ->
+            val kind = runCatching { NotificationKind.valueOf(name) }.getOrNull()
+                ?: return error(400, "Unknown notification kind: $name")
+            kinds += kind
+        }
+        val preferences = NotificationPreferences(kinds)
+        store.saveNotificationPreferences(userId, preferences)
+        return ok(encodeNotificationPreferences(preferences))
+    }
+
+    private fun encodeNotificationPreferences(preferences: NotificationPreferences): String {
+        val ordered = NotificationKind.entries
+            .filter { it in preferences.enabledKinds }
+            .map { it.name }
+        return json.encodeToString(
+            NotificationPreferencesDto.serializer(),
+            NotificationPreferencesDto(enabledKinds = ordered),
+        )
+    }
+
     private fun markNotificationRead(rawId: String, userId: String): ApiResponse {
         val id = decodePathSegment(rawId)
         val row = store.loadNotifications(userId).firstOrNull { it.id == id }
@@ -608,7 +643,10 @@ class ClubApi(
             }
             if (recipients.isEmpty()) return
             store.addNotifications(
-                recipients.map { member ->
+                recipients.mapNotNull { member ->
+                    if (!store.loadNotificationPreferences(member.id).allows(kind)) {
+                        return@mapNotNull null
+                    }
                     NotificationRecord(
                         userId = member.id,
                         id = "notification-${UUID.randomUUID()}",
@@ -2876,6 +2914,8 @@ class ClubApi(
         data class UpdateClubPrivacy(val clubId: String) : Route
         data class GetPublicInvite(val code: String) : Route
         data object ListNotifications : Route
+        data object GetNotificationPreferences : Route
+        data object UpdateNotificationPreferences : Route
         data class MarkNotificationRead(val notificationId: String) : Route
         data object MarkAllNotificationsRead : Route
         data object MarkItemNotificationsRead : Route
@@ -2927,6 +2967,10 @@ class ClubApi(
                     segments[1] == "invites" -> GetPublicInvite(segments[2])
                 method == "GET" && segments.size == 1 && segments[0] == "notifications" ->
                     ListNotifications
+                method == "GET" && segments.size == 2 && segments[0] == "notifications" &&
+                    segments[1] == "preferences" -> GetNotificationPreferences
+                method == "PUT" && segments.size == 2 && segments[0] == "notifications" &&
+                    segments[1] == "preferences" -> UpdateNotificationPreferences
                 method == "PUT" && segments.size == 3 && segments[0] == "notifications" &&
                     segments[2] == "read" -> MarkNotificationRead(segments[1])
                 method == "POST" && segments.size == 2 && segments[0] == "notifications" &&

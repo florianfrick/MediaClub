@@ -383,6 +383,16 @@ data class ReadItemNotificationsRequest(
 )
 
 @Serializable
+data class NotificationPreferencesDto(
+    val enabledKinds: List<String>,
+)
+
+@Serializable
+data class UpdateNotificationPreferencesRequest(
+    val enabledKinds: List<String>? = null,
+)
+
+@Serializable
 data class ErrorResponse(
     val error: String,
 )

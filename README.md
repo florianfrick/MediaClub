@@ -264,9 +264,12 @@ link, with the same library/meetings/proposals data as members, while joining
 still requires an invite (decision 0037). Members receive in-app notifications
 for club-visible item activity, meeting scheduled/changed/cancelled, and
 member joins, with library-card unread activity indicators, a per-item recent
-activity list, and a notification inbox; event kinds are split for future
-notification preferences and push delivery (decision 0038). Not yet
-implemented: goal-date-specific meeting UI, push/email delivery, notification
-preferences, reminders/digest.
+activity list, and a notification inbox; event kinds are split for
+preferences and push delivery (decision 0038). Per-member notification
+preferences are configurable per event kind from the Notifications screen,
+defaulting to completion, intending to skip, and all meeting notifications,
+and filter future notifications only (decision 0039). Not yet implemented:
+goal-date-specific meeting UI, push/email delivery, reminders/digest, and
+targeted invite-received notifications.
 
 Read [AGENTS.md](AGENTS.md) before touching code.

@@ -31,6 +31,25 @@ fun ClubNotification.itemDetailActionPhrase(): String = when (kind) {
     else -> actionPhrase()
 }
 
+fun notificationKindLabel(kind: NotificationKind): String = when (kind) {
+    NotificationKind.ITEM_ADDED -> "Item added"
+    NotificationKind.PROGRESS_UPDATED -> "Progress updated"
+    NotificationKind.PROGRESS_CLEARED -> "Progress cleared"
+    NotificationKind.COMPLETED -> "Completed"
+    NotificationKind.RATED -> "Rated"
+    NotificationKind.RATING_CLEARED -> "Rating cleared"
+    NotificationKind.ANSWERED -> "Question answered"
+    NotificationKind.ANSWER_CLEARED -> "Answer cleared"
+    NotificationKind.LIKED -> "Liked"
+    NotificationKind.LIKE_REMOVED -> "Like removed"
+    NotificationKind.SKIPPED -> "Intending to skip"
+    NotificationKind.SKIPPED_UNDONE -> "Skip undone"
+    NotificationKind.MEETING_SCHEDULED -> "Meeting scheduled"
+    NotificationKind.MEETING_CHANGED -> "Meeting changed"
+    NotificationKind.MEETING_CANCELLED -> "Meeting cancelled"
+    NotificationKind.MEMBER_JOINED -> "New member joined"
+}
+
 fun ClubNotification.message(): String {
     val title = bookTitle?.let { "\"$it\"" }
     return when (kind) {
