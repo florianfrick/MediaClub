@@ -228,7 +228,8 @@ username that works as a sign-in alias for email/password accounts), create/pick
 clubs, create reusable invites, join by code or deep link, leave/rejoin without
 duplicate rows, member display names (username preferred), search Hardcover and
 add books with fetched cover/author/page/audio metadata and an optional chapter
-count (idempotent per club), track progress, mark complete, rate completed books
+count (idempotent per club), track progress by pages, chapters, or audio
+position (entered in hours and minutes, stored in seconds), mark complete, rate completed books
 (0.0–10.0), hide items from your own Ongoing view, mark books and shows as
 "Intending to skip" (undoable), switch between the computed Ongoing view and
 the full Club Archive with filters for media type and member, title/author

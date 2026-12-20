@@ -375,6 +375,26 @@ class ClubApiTest {
     }
 
     @Test
+    fun `book audio position stores seconds and refreshes the activity window`() {
+        clock.now = start.plus(Duration.ofDays(20))
+        val response = api.send(
+            ApiRequest(
+                method = "PUT",
+                path = "/clubs/book-club/books/book-1/progress",
+                headers = headers("alex"),
+                body = """{"method":"AUDIO_POSITION","current":18000,"total":58253}""",
+            ),
+        )
+
+        assertEquals(200, response.status)
+        val book = decodeLibrary(response).books.first { it.id == "book-1" }
+        val alex = book.participation.getValue("alex")
+        assertEquals(ProgressDto("AUDIO_POSITION", 18000, 58253), alex.progress)
+        assertEquals(7, book.activity.windowDays)
+        assertEquals(clock.now.toString(), book.activity.lastActivityAt)
+    }
+
+    @Test
     fun `progress completion rating hide and skip record member activity`() {
         fun lastWrite(memberId: String): Instant? =
             store.loadClub("book-club")!!.members.first { it.id == memberId }.membership.lastWriteAt
@@ -980,6 +1000,7 @@ class ClubApiTest {
             """{"method":"PAGES","current":-1,"total":304}""",
             """{"method":"PAGES","current":10,"total":0}""",
             """{"method":"AUDIO","current":10,"total":100}""",
+            """{"method":"PERCENT","current":10,"total":100}""",
             """{"method":"PAGES","current":10}""",
             """not json""",
         )

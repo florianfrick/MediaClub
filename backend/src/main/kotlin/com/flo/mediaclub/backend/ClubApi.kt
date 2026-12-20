@@ -926,10 +926,14 @@ class ClubApi(
         val method = when (payload.method) {
             ProgressMethod.PAGES.name -> ProgressMethod.PAGES
             ProgressMethod.CHAPTERS.name -> ProgressMethod.CHAPTERS
+            ProgressMethod.AUDIO_POSITION.name -> ProgressMethod.AUDIO_POSITION
             ProgressMethod.WATCHED.name -> ProgressMethod.WATCHED
             ProgressMethod.SEASONS.name -> ProgressMethod.SEASONS
             ProgressMethod.EPISODES.name -> ProgressMethod.EPISODES
-            else -> return error(400, "Method must be PAGES, CHAPTERS, WATCHED, SEASONS, or EPISODES")
+            else -> return error(
+                400,
+                "Method must be PAGES, CHAPTERS, AUDIO_POSITION, WATCHED, SEASONS, or EPISODES",
+            )
         }
         val current = payload.current ?: return error(400, "Current is required")
         val total = payload.total ?: return error(400, "Total is required")

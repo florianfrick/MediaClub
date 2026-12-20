@@ -3,7 +3,7 @@ package com.flo.mediaclub.domain
 import kotlin.math.roundToInt
 
 /** How a member measures progress. Each member picks their own method per item. */
-enum class ProgressMethod { PAGES, CHAPTERS, WATCHED, SEASONS, EPISODES }
+enum class ProgressMethod { PAGES, CHAPTERS, AUDIO_POSITION, WATCHED, SEASONS, EPISODES }
 
 /**
  * A member's position through one item, in that member's own units.
@@ -54,12 +54,33 @@ fun Progress.finished(): Progress = when (this) {
 }
 
 /**
- * Which progress methods belong to each media type. Books use pages/chapters,
- * movies are watched/unwatched (`WATCHED` 0/1), and shows use seasons/episodes.
+ * Roughly converts tracked progress to [targetMethod] using [targetTotal],
+ * preserving the same completion fraction rounded to the nearest unit.
+ * Returns null when [targetTotal] is missing or not positive.
+ */
+fun Progress.Tracked.convertedTo(
+    targetMethod: ProgressMethod,
+    targetTotal: Int?,
+): Progress.Tracked? {
+    if (targetTotal == null || targetTotal <= 0) return null
+    val converted = ((current.toDouble() / total) * targetTotal)
+        .roundToInt()
+        .coerceIn(0, targetTotal)
+    return Progress.Tracked(targetMethod, converted, targetTotal)
+}
+
+/**
+ * Which progress methods belong to each media type. Books use pages, chapters,
+ * or audio position (in seconds); movies are watched/unwatched (`WATCHED` 0/1),
+ * and shows use seasons/episodes.
  */
 object ProgressRules {
     fun methodsFor(mediaType: MediaType): Set<ProgressMethod> = when (mediaType) {
-        MediaType.BOOK -> setOf(ProgressMethod.PAGES, ProgressMethod.CHAPTERS)
+        MediaType.BOOK -> setOf(
+            ProgressMethod.PAGES,
+            ProgressMethod.CHAPTERS,
+            ProgressMethod.AUDIO_POSITION,
+        )
         MediaType.MOVIE -> setOf(ProgressMethod.WATCHED)
         MediaType.TV -> setOf(ProgressMethod.SEASONS, ProgressMethod.EPISODES)
     }

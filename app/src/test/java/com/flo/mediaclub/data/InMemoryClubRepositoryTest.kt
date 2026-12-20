@@ -469,6 +469,25 @@ class InMemoryClubRepositoryTest {
     }
 
     @Test
+    fun `book audio position progress is tracked in seconds`() {
+        val repository = InMemoryClubRepository.seeded(Instant.now())
+
+        repository.updateProgress(
+            "book-3",
+            Progress.Tracked(ProgressMethod.AUDIO_POSITION, 18000, 58253),
+        )
+
+        val book = repository.books.single { it.id == "book-3" }
+        val progress = book.participationOf(repository.currentMemberId)
+        assertEquals(
+            Progress.Tracked(ProgressMethod.AUDIO_POSITION, 18000, 58253),
+            progress.progress,
+        )
+        assertEquals(31, progress.displayPercent)
+        assertEquals(58253, book.audioSeconds)
+    }
+
+    @Test
     fun `search trims blank queries and preserves catalog ordering`() {
         val repository = InMemoryClubRepository.seeded(Instant.now())
         var blankFailure: Throwable? = null

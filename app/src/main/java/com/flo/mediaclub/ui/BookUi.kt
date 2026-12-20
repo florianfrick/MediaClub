@@ -131,10 +131,19 @@ fun MediaCandidate.metadataLabel(): String = listOfNotNull(
     releaseYear?.toString(),
 ).joinToString(" · ")
 
-fun formatAudioDuration(seconds: Int): String {
+fun audioHoursMinutes(seconds: Int): Pair<Int, Int> {
     val totalMinutes = seconds / 60
-    val hours = totalMinutes / 60
-    val minutes = totalMinutes % 60
+    return (totalMinutes / 60) to (totalMinutes % 60)
+}
+
+fun audioSeconds(hours: Int, minutes: Int): Int {
+    val seconds = hours.toLong() * 3600 + minutes.toLong() * 60
+    require(seconds in 0..Int.MAX_VALUE) { "Audio duration is out of range" }
+    return seconds.toInt()
+}
+
+fun formatAudioDuration(seconds: Int): String {
+    val (hours, minutes) = audioHoursMinutes(seconds)
     return when {
         hours > 0 && minutes > 0 -> "${hours}h ${minutes}m"
         hours > 0 -> "${hours}h"
@@ -157,6 +166,7 @@ fun BookCandidate.metadataLabel(): String = listOfNotNull(
 fun methodLabel(method: ProgressMethod): String = when (method) {
     ProgressMethod.PAGES -> "Pages"
     ProgressMethod.CHAPTERS -> "Chapters"
+    ProgressMethod.AUDIO_POSITION -> "Audio"
     ProgressMethod.WATCHED -> "Watched"
     ProgressMethod.SEASONS -> "Seasons"
     ProgressMethod.EPISODES -> "Episodes"
@@ -165,6 +175,7 @@ fun methodLabel(method: ProgressMethod): String = when (method) {
 fun unitLabel(method: ProgressMethod): String = when (method) {
     ProgressMethod.PAGES -> "pages"
     ProgressMethod.CHAPTERS -> "chapters"
+    ProgressMethod.AUDIO_POSITION -> "audio"
     ProgressMethod.WATCHED -> "watched"
     ProgressMethod.SEASONS -> "seasons"
     ProgressMethod.EPISODES -> "episodes"
@@ -177,6 +188,8 @@ fun Progress.rawLabel(): String? = when (this) {
         ProgressMethod.WATCHED -> if (current >= total) "Watched" else "Unwatched"
         ProgressMethod.SEASONS -> "S$current / $total seasons"
         ProgressMethod.EPISODES -> "E$current / $total episodes"
+        ProgressMethod.AUDIO_POSITION ->
+            "${formatAudioDuration(current)} / ${formatAudioDuration(total)} audio"
         else -> "$current / $total ${unitLabel(method)}"
     }
 }

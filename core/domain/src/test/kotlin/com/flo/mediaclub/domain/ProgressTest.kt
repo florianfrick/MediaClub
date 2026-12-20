@@ -98,9 +98,42 @@ class ProgressTest {
     }
 
     @Test
+    fun `audio position progress normalizes in seconds`() {
+        assertEquals(50, Progress.Tracked(ProgressMethod.AUDIO_POSITION, 18000, 36000).percent)
+        assertEquals(100, Progress.Tracked(ProgressMethod.AUDIO_POSITION, 36000, 36000).percent)
+    }
+
+    @Test
+    fun `progress converts between pages and audio by completion fraction`() {
+        val pages = Progress.Tracked(ProgressMethod.PAGES, 150, 300)
+        val audio = pages.convertedTo(ProgressMethod.AUDIO_POSITION, 36000)
+        assertEquals(Progress.Tracked(ProgressMethod.AUDIO_POSITION, 18000, 36000), audio)
+
+        val back = audio!!.convertedTo(ProgressMethod.PAGES, 300)
+        assertEquals(Progress.Tracked(ProgressMethod.PAGES, 150, 300), back)
+        assertEquals(
+            Progress.Tracked(ProgressMethod.PAGES, 33, 100),
+            Progress.Tracked(ProgressMethod.AUDIO_POSITION, 1, 3)
+                .convertedTo(ProgressMethod.PAGES, 100),
+        )
+        assertEquals(
+            Progress.Tracked(ProgressMethod.AUDIO_POSITION, 36000, 36000),
+            Progress.Tracked(ProgressMethod.PAGES, 300, 300)
+                .convertedTo(ProgressMethod.AUDIO_POSITION, 36000),
+        )
+    }
+
+    @Test
+    fun `conversion needs a positive target total`() {
+        val pages = Progress.Tracked(ProgressMethod.PAGES, 100, 300)
+        assertEquals(null, pages.convertedTo(ProgressMethod.AUDIO_POSITION, null))
+        assertEquals(null, pages.convertedTo(ProgressMethod.AUDIO_POSITION, 0))
+    }
+
+    @Test
     fun `progress methods are restricted by media type`() {
         assertEquals(
-            setOf(ProgressMethod.PAGES, ProgressMethod.CHAPTERS),
+            setOf(ProgressMethod.PAGES, ProgressMethod.CHAPTERS, ProgressMethod.AUDIO_POSITION),
             ProgressRules.methodsFor(MediaType.BOOK),
         )
         assertEquals(setOf(ProgressMethod.WATCHED), ProgressRules.methodsFor(MediaType.MOVIE))
@@ -108,9 +141,12 @@ class ProgressTest {
             setOf(ProgressMethod.SEASONS, ProgressMethod.EPISODES),
             ProgressRules.methodsFor(MediaType.TV),
         )
+        assertTrue(ProgressRules.allows(MediaType.BOOK, ProgressMethod.AUDIO_POSITION))
         assertTrue(ProgressRules.allows(MediaType.MOVIE, ProgressMethod.WATCHED))
         assertFalse(ProgressRules.allows(MediaType.MOVIE, ProgressMethod.PAGES))
+        assertFalse(ProgressRules.allows(MediaType.MOVIE, ProgressMethod.AUDIO_POSITION))
         assertFalse(ProgressRules.allows(MediaType.BOOK, ProgressMethod.SEASONS))
+        assertFalse(ProgressRules.allows(MediaType.TV, ProgressMethod.AUDIO_POSITION))
         assertTrue(ProgressRules.allows(MediaType.TV, ProgressMethod.EPISODES))
     }
 }

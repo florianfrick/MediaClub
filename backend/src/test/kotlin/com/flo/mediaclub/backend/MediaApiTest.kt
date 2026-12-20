@@ -334,9 +334,11 @@ class MediaApiTest {
 
         val badBodies = listOf(
             "movie-tmdb-550" to """{"method":"PAGES","current":10,"total":100}""",
+            "movie-tmdb-550" to """{"method":"AUDIO_POSITION","current":10,"total":100}""",
             "movie-tmdb-550" to """{"method":"WATCHED","current":1,"total":2}""",
             "movie-tmdb-550" to """{"method":"SEASONS","current":1,"total":4}""",
             "tv-tmdb-1396" to """{"method":"WATCHED","current":1,"total":1}""",
+            "tv-tmdb-1396" to """{"method":"AUDIO_POSITION","current":10,"total":100}""",
             "tv-tmdb-1396" to """{"method":"SEASONS","current":9,"total":8}""",
             "book-1" to """{"method":"WATCHED","current":1,"total":1}""",
             "movie-tmdb-550" to """{"progress":null,"memberId":"maya"}""",

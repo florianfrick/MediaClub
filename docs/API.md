@@ -262,10 +262,12 @@ items use TMDB metadata with `coverUrl` as the poster URL, `releaseYear`,
 list of author names (empty only if the provider has none; empty for TMDB
 items).
 `progress` is `null` when untracked (displayed blank, not 0%). Methods are
-media-type specific: books use `PAGES` or `CHAPTERS`; movies use `WATCHED`
-with `current` 0 or 1 and `total` 1; TV shows use `SEASONS` or `EPISODES`
-(each `current`/`total`, member-entered total). Percentages are rounded
-`current * 100 / total`; completion counts as 100%. Movie/TV completion,
+media-type specific: books use `PAGES`, `CHAPTERS`, or `AUDIO_POSITION`
+(`current` and `total` in seconds); movies use `WATCHED` with `current` 0 or 1
+and `total` 1; TV shows use `SEASONS` or `EPISODES` (each `current`/`total`,
+member-entered total). Percentages are rounded `current * 100 / total`;
+completion counts as 100%. There is no backend `PERCENT` progress method
+(`docs/decisions/0036-book-audio-position-progress.md`). Movie/TV completion,
 reread, and clearing rules match books
 (`docs/decisions/0028-movie-tv-progress-semantics.md`).
 `rating` is a number from `0.0` to `10.0` with at most one decimal place.
@@ -461,7 +463,7 @@ Body: `{ "mediaType": "MOVIE" | "TV", "tmdbId": "550" }`
 
 ### PUT /clubs/{clubId}/books/{bookId}/progress
 
-Body: `{ "method": "PAGES" | "CHAPTERS" | "WATCHED" | "SEASONS" | "EPISODES", "current": 10, "total": 320 }`
+Body: `{ "method": "PAGES" | "CHAPTERS" | "AUDIO_POSITION" | "WATCHED" | "SEASONS" | "EPISODES", "current": 10, "total": 320 }`
 or `{ "progress": null }` (also accepts `{ "method": null, "current": null, "total": null }`) to clear.
 
 - Writes the caller's own member-owned row for the item's canonical `mediaId`
@@ -470,8 +472,9 @@ or `{ "progress": null }` (also accepts `{ "method": null, "current": null, "tot
   `lastWriteAt` in that club. Other clubs' item activity windows are not
   touched.
 - Methods must match the item's `mediaType` (`400` otherwise): books accept
-  `PAGES`/`CHAPTERS`, movies accept `WATCHED` (`total` must be 1, `current` 0
-  or 1), TV shows accept `SEASONS`/`EPISODES`.
+  `PAGES`, `CHAPTERS`, or `AUDIO_POSITION` (`current` and `total` in seconds),
+  movies accept `WATCHED` (`total` must be 1, `current` 0 or 1), TV shows accept
+  `SEASONS`/`EPISODES`. `PERCENT` is not a backend method (`400`).
 - `current` must be `0..total` and `total` positive (`400` otherwise).
 - Clearing resets progress to untracked (`progress: null`) and clears the
   current `completed` flag while preserving completion-date history,
