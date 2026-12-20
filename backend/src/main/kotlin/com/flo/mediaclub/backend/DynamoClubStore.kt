@@ -608,12 +608,17 @@ class DynamoClubStore(
         val archivedAt = item.string("archivedAt")?.let {
             parseInstantOrThrow("$row archivedAt", it)
         }
+        val mediaType = item.string("mediaType")?.takeIf { it.isNotBlank() }?.let { raw ->
+            runCatching { MediaType.valueOf(raw) }.getOrNull()
+                ?: throw IllegalStateException("Malformed $row: invalid mediaType")
+        }
         return try {
             Question(
                 id = id,
                 prompt = prompt,
                 scope = scope,
                 bookId = item.string("bookId")?.takeIf { it.isNotBlank() },
+                mediaType = mediaType,
                 createdBy = item.string("createdBy").orEmpty(),
                 createdAt = createdAt,
                 updatedAt = updatedAt,
@@ -2318,6 +2323,7 @@ class DynamoClubStore(
         put("prompt", s(question.prompt))
         put("scope", s(question.scope.name))
         question.bookId?.let { put("bookId", s(it)) }
+        question.mediaType?.let { put("mediaType", s(it.name)) }
         put("createdBy", s(question.createdBy))
         put("createdAt", s(question.createdAt.toString()))
         put("updatedAt", s(question.updatedAt.toString()))

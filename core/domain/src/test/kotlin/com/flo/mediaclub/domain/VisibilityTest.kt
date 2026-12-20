@@ -39,6 +39,13 @@ class VisibilityTest {
     }
 
     @Test
+    fun `skip is allowed for books and shows but not movies`() {
+        assertTrue(ItemVisibility.allowsSkip(MediaType.BOOK))
+        assertTrue(ItemVisibility.allowsSkip(MediaType.TV))
+        assertFalse(ItemVisibility.allowsSkip(MediaType.MOVIE))
+    }
+
+    @Test
     fun `hidden is only exposed to its owner`() {
         val hidden = Participation(hidden = true)
 

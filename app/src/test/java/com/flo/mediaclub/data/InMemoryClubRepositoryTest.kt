@@ -74,6 +74,25 @@ class InMemoryClubRepositoryTest {
     }
 
     @Test
+    fun `tv shows can be skipped but movies cannot`() {
+        val repository = InMemoryClubRepository.seeded(Instant.now())
+        repository.addMedia(MediaType.MOVIE, "550") { assertTrue(it.isSuccess) }
+        repository.addMedia(MediaType.TV, "1396") { assertTrue(it.isSuccess) }
+
+        repository.setSkipped("tv-tmdb-1396", true)
+        repository.setSkipped("movie-tmdb-550", true)
+
+        assertTrue(
+            repository.books.single { it.id == "tv-tmdb-1396" }
+                .participationOf(repository.currentMemberId).skipped,
+        )
+        assertFalse(
+            repository.books.single { it.id == "movie-tmdb-550" }
+                .participationOf(repository.currentMemberId).skipped,
+        )
+    }
+
+    @Test
     fun `search and add book uses catalog candidate and is idempotent`() {
         val repository = InMemoryClubRepository.seeded(Instant.now())
         var results: List<BookCandidate>? = null
@@ -836,6 +855,76 @@ class InMemoryClubRepositoryTest {
             .participationOf(repository2.currentMemberId)
         assertTrue(completed.completed)
         assertTrue(Questions.needsAnswer(repository2.questions, "book-3", completed))
+    }
+
+    @Test
+    fun `media type questions apply only to matching items`() {
+        val repository = InMemoryClubRepository.seeded(Instant.now())
+        repository.addMedia(MediaType.TV, "1396") { assertTrue(it.isSuccess) }
+        repository.addMedia(MediaType.MOVIE, "550") { assertTrue(it.isSuccess) }
+
+        var failure: Throwable? = null
+        repository.createQuestion(
+            "Best episode?",
+            QuestionScope.MEDIA_TYPE,
+            mediaType = MediaType.TV,
+        ) {
+            failure = it.exceptionOrNull()
+        }
+        assertNull(failure)
+        val question = repository.questions.first { it.prompt == "Best episode?" }
+        assertEquals(QuestionScope.MEDIA_TYPE, question.scope)
+        assertEquals(MediaType.TV, question.mediaType)
+        assertNull(question.bookId)
+
+        val tvApplicable = Questions.applicable(
+            repository.questions,
+            "tv-tmdb-1396",
+            MediaType.TV,
+        )
+        val movieApplicable = Questions.applicable(
+            repository.questions,
+            "movie-tmdb-550",
+            MediaType.MOVIE,
+        )
+        val bookApplicable = Questions.applicable(
+            repository.questions,
+            "book-1",
+            MediaType.BOOK,
+        )
+        assertTrue(tvApplicable.any { it.id == question.id })
+        assertFalse(movieApplicable.any { it.id == question.id })
+        assertFalse(bookApplicable.any { it.id == question.id })
+
+        repository.completeBook("tv-tmdb-1396", null, emptyMap()) { assertTrue(it.isSuccess) }
+        repository.completeBook("movie-tmdb-550", null, emptyMap()) { assertTrue(it.isSuccess) }
+        repository.setAnswer("tv-tmdb-1396", question.id, "Ozymandias")
+        repository.setAnswer("movie-tmdb-550", question.id, "Wrong type")
+        assertEquals(
+            "Ozymandias",
+            repository.books.single { it.id == "tv-tmdb-1396" }
+                .participationOf(repository.currentMemberId).answers[question.id],
+        )
+        assertFalse(
+            repository.books.single { it.id == "movie-tmdb-550" }
+                .participationOf(repository.currentMemberId).answers.containsKey(question.id),
+        )
+
+        var missingMediaType: Throwable? = null
+        repository.createQuestion("Bad", QuestionScope.MEDIA_TYPE) {
+            missingMediaType = it.exceptionOrNull()
+        }
+        assertNotNull(missingMediaType)
+        var mediaTypeWithBook: Throwable? = null
+        repository.createQuestion(
+            "Bad",
+            QuestionScope.MEDIA_TYPE,
+            bookId = "book-1",
+            mediaType = MediaType.TV,
+        ) {
+            mediaTypeWithBook = it.exceptionOrNull()
+        }
+        assertNotNull(mediaTypeWithBook)
     }
 
     @Test

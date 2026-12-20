@@ -61,6 +61,7 @@ data class QuestionDto(
     val prompt: String,
     val scope: String,
     val bookId: String? = null,
+    val mediaType: String? = null,
     val createdBy: String,
     val createdAt: String,
     val updatedAt: String,
@@ -277,6 +278,7 @@ data class CreateQuestionRequest(
     val prompt: String? = null,
     val scope: String? = null,
     val bookId: String? = null,
+    val mediaType: String? = null,
 )
 
 @Serializable

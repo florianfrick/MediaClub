@@ -586,7 +586,7 @@ fun LibraryScreen(
     if (completeBook != null) {
         val participation = completeBook.participationOf(repository.currentMemberId)
         CompleteBookDialog(
-            questions = repository.applicableQuestions(completeBook.id),
+            questions = repository.applicableQuestions(completeBook.id, completeBook.mediaType),
             existingRating = participation.rating,
             existingLiked = participation.liked,
             existingAnswers = participation.answers,

@@ -2,8 +2,8 @@ package com.flo.mediaclub.domain
 
 import java.time.Instant
 
-/** What a custom question applies to. Media-type scope is deferred. */
-enum class QuestionScope { ITEM, CLUB }
+/** What a custom question applies to. */
+enum class QuestionScope { ITEM, CLUB, MEDIA_TYPE }
 
 /**
  * A club-owned custom question. The built-in default question is projected by
@@ -14,6 +14,7 @@ data class Question(
     val prompt: String,
     val scope: QuestionScope,
     val bookId: String? = null,
+    val mediaType: MediaType? = null,
     val createdBy: String = "",
     val createdAt: Instant = Instant.EPOCH,
     val updatedAt: Instant = Instant.EPOCH,
@@ -23,14 +24,20 @@ data class Question(
     init {
         require(id.isNotBlank()) { "Question id is required" }
         when (scope) {
-            QuestionScope.ITEM -> require(!bookId.isNullOrBlank()) {
-                "ITEM questions require a bookId"
+            QuestionScope.ITEM -> {
+                require(!bookId.isNullOrBlank()) { "ITEM questions require a bookId" }
+                require(mediaType == null) { "ITEM questions do not take a mediaType" }
             }
-            QuestionScope.CLUB -> require(bookId == null) {
-                "CLUB questions do not take a bookId"
+            QuestionScope.CLUB -> {
+                require(bookId == null) { "CLUB questions do not take a bookId" }
+                require(mediaType == null) { "CLUB questions do not take a mediaType" }
+            }
+            QuestionScope.MEDIA_TYPE -> {
+                require(bookId == null) { "MEDIA_TYPE questions do not take a bookId" }
+                require(mediaType != null) { "MEDIA_TYPE questions require a mediaType" }
             }
         }
-        require(!default || (scope == QuestionScope.CLUB && bookId == null)) {
+        require(!default || (scope == QuestionScope.CLUB && bookId == null && mediaType == null)) {
             "The default question is club-wide"
         }
     }
@@ -78,20 +85,36 @@ object Questions {
         return answer
     }
 
+    /** True when [question]'s scope covers the item identified by [bookId] and [mediaType]. */
+    fun appliesTo(question: Question, bookId: String, mediaType: MediaType): Boolean =
+        when (question.scope) {
+            QuestionScope.CLUB -> true
+            QuestionScope.MEDIA_TYPE -> question.mediaType == mediaType
+            QuestionScope.ITEM -> question.bookId == bookId
+        }
+
     /**
-     * Questions that apply to [bookId], excluding archived ones: the built-in
-     * default first, then club-wide questions, then item questions for that
-     * book. The default is included even when the caller did not pass it.
+     * Questions that apply to an item, excluding archived ones: the built-in
+     * default first, then club-wide questions, then media-type questions for
+     * [mediaType], then item questions for [bookId]. The default is included
+     * even when the caller did not pass it.
      */
-    fun applicable(questions: List<Question>, bookId: String): List<Question> {
+    fun applicable(
+        questions: List<Question>,
+        bookId: String,
+        mediaType: MediaType = MediaType.BOOK,
+    ): List<Question> {
         val active = questions.filter { it.archivedAt == null }
         val default = active.firstOrNull { it.default } ?: defaultQuestion
         val others = active.filter { !it.default }
         val clubWide = others.filter { it.scope == QuestionScope.CLUB }
+        val mediaTypeSpecific = others.filter {
+            it.scope == QuestionScope.MEDIA_TYPE && it.mediaType == mediaType
+        }
         val itemSpecific = others.filter {
             it.scope == QuestionScope.ITEM && it.bookId == bookId
         }
-        return listOf(default) + clubWide + itemSpecific
+        return listOf(default) + clubWide + mediaTypeSpecific + itemSpecific
     }
 
     /**
@@ -104,12 +127,13 @@ object Questions {
                 participation.answers[question.id].isNullOrBlank()
         }
 
-    /** Convenience overload that resolves applicable questions for [bookId]. */
+    /** Convenience overload that resolves applicable questions for an item. */
     fun needsAnswer(
         questions: List<Question>,
         bookId: String,
         participation: Participation,
-    ): Boolean = needsAnswer(applicable(questions, bookId), participation)
+        mediaType: MediaType = MediaType.BOOK,
+    ): Boolean = needsAnswer(applicable(questions, bookId, mediaType), participation)
 
     /**
      * Sets or clears one answer on a completed participation. A null

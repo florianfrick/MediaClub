@@ -108,15 +108,16 @@ interface ClubRepository {
     /** Sets (true) or returns to neutral (false) the caller's like on a completed item. */
     fun setLiked(bookId: String, liked: Boolean)
 
-    /** Creates a club-wide or book-scoped question (active members only). */
+    /** Creates a club-wide, media-type-scoped, or item-scoped question. */
     fun createQuestion(
         prompt: String,
         scope: QuestionScope,
         bookId: String? = null,
+        mediaType: MediaType? = null,
         onResult: (Result<Unit>) -> Unit,
     )
 
-    /** Edits a stored question's prompt; scope and bookId are immutable. */
+    /** Edits a stored question's prompt; scope, bookId, and mediaType are immutable. */
     fun updateQuestion(
         questionId: String,
         prompt: String,
@@ -144,7 +145,7 @@ interface ClubRepository {
         onResult: (Result<Unit>) -> Unit = {},
     )
 
-    /** Marks the caller as intending to skip a book, or undoes it. */
+    /** Marks the caller as intending to skip a book or show, or undoes it. */
     fun setSkipped(bookId: String, skipped: Boolean)
 
     /** Creates a reusable invite link for this club (active members only). */

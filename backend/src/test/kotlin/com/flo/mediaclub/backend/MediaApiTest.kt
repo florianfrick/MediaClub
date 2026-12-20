@@ -236,6 +236,54 @@ class MediaApiTest {
     }
 
     @Test
+    fun `tv shows can be skipped but movies are rejected`() {
+        api.send(addMedia("alex", """{"mediaType":"MOVIE","tmdbId":"550"}"""))
+        api.send(addMedia("alex", """{"mediaType":"TV","tmdbId":"1396"}"""))
+        val before = store.loadClub("book-club")!!.books.single { it.id == "tv-tmdb-1396" }
+
+        val skipped = api.send(
+            ApiRequest(
+                "PUT",
+                "/clubs/book-club/books/tv-tmdb-1396/skipped",
+                headers("alex"),
+                """{"skipped":true}""",
+            ),
+        )
+        assertEquals(200, skipped.status)
+        val show = decodeLibrary(skipped).books.single { it.id == "tv-tmdb-1396" }
+        assertTrue(show.participation.getValue("alex").skipped)
+        assertEquals(before.activity.lastActivityAt.toString(), show.activity.lastActivityAt)
+        assertEquals(before.activity.window.toDays().toInt(), show.activity.windowDays)
+
+        val movieSkipped = api.send(
+            ApiRequest(
+                "PUT",
+                "/clubs/book-club/books/movie-tmdb-550/skipped",
+                headers("alex"),
+                """{"skipped":true}""",
+            ),
+        )
+        assertEquals(400, movieSkipped.status)
+        val movieStored = store.loadClub("book-club")!!.participations
+            .firstOrNull { it.bookId == "movie-tmdb-550" && it.memberId == "alex" }
+        assertTrue(movieStored == null || !movieStored.participation.skipped)
+
+        val undone = api.send(
+            ApiRequest(
+                "PUT",
+                "/clubs/book-club/books/tv-tmdb-1396/skipped",
+                headers("alex"),
+                """{"skipped":false}""",
+            ),
+        )
+        assertEquals(200, undone.status)
+        assertFalse(
+            decodeLibrary(undone).books.single { it.id == "tv-tmdb-1396" }
+                .participation.getValue("alex").skipped,
+        )
+    }
+
+    @Test
     fun `movie progress is watched or unwatched and refreshes the activity window`() {
         api.send(addMedia("alex", """{"mediaType":"MOVIE","tmdbId":"550"}"""))
         clock.now = start.plus(Duration.ofDays(20))

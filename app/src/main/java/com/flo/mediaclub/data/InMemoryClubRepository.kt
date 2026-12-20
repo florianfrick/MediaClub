@@ -373,7 +373,7 @@ class InMemoryClubRepository(
         }
         try {
             answers.forEach { (questionId, raw) ->
-                val question = resolveQuestion(questionId, bookId)
+                val question = resolveQuestion(questionId, bookId, book.mediaType)
                     ?: throw IllegalArgumentException("Question not found")
                 participation = Questions.withAnswer(
                     participation,
@@ -426,6 +426,7 @@ class InMemoryClubRepository(
         prompt: String,
         scope: QuestionScope,
         bookId: String?,
+        mediaType: MediaType?,
         onResult: (Result<Unit>) -> Unit,
     ) {
         val normalized = try {
@@ -444,9 +445,44 @@ class InMemoryClubRepository(
                     )
                     return
                 }
+                if (mediaType != null) {
+                    onResult(
+                        Result.failure(
+                            IllegalArgumentException("CLUB questions do not take a mediaType"),
+                        ),
+                    )
+                    return
+                }
+                null
+            }
+            QuestionScope.MEDIA_TYPE -> {
+                if (bookId != null) {
+                    onResult(
+                        Result.failure(
+                            IllegalArgumentException("MEDIA_TYPE questions do not take a bookId"),
+                        ),
+                    )
+                    return
+                }
+                if (mediaType == null) {
+                    onResult(
+                        Result.failure(
+                            IllegalArgumentException("MEDIA_TYPE questions require a mediaType"),
+                        ),
+                    )
+                    return
+                }
                 null
             }
             QuestionScope.ITEM -> {
+                if (mediaType != null) {
+                    onResult(
+                        Result.failure(
+                            IllegalArgumentException("ITEM questions do not take a mediaType"),
+                        ),
+                    )
+                    return
+                }
                 val id = bookId?.trim()
                 if (id.isNullOrEmpty()) {
                     onResult(
@@ -469,6 +505,7 @@ class InMemoryClubRepository(
             prompt = normalized,
             scope = scope,
             bookId = resolvedBookId,
+            mediaType = mediaType.takeIf { scope == QuestionScope.MEDIA_TYPE },
             createdBy = currentMemberId,
             createdAt = now,
             updatedAt = now,
@@ -515,7 +552,7 @@ class InMemoryClubRepository(
         val book = books.firstOrNull { it.id == bookId } ?: return
         val participation = book.participationOf(currentMemberId)
         if (!participation.completed) return
-        val question = resolveQuestion(questionId, bookId) ?: return
+        val question = resolveQuestion(questionId, bookId, book.mediaType) ?: return
         val normalized = try {
             Questions.normalizeAnswer(answer)
         } catch (e: IllegalArgumentException) {
@@ -558,7 +595,7 @@ class InMemoryClubRepository(
         }
         val resolved = mutableListOf<Pair<Question, String?>>()
         for ((questionId, raw) in answers) {
-            val question = resolveQuestion(questionId, bookId)
+            val question = resolveQuestion(questionId, bookId, book.mediaType)
             if (question == null) {
                 onResult(Result.failure(IllegalArgumentException("Question not found")))
                 return
@@ -588,13 +625,17 @@ class InMemoryClubRepository(
         onResult(Result.success(Unit))
     }
 
-    private fun resolveQuestion(questionId: String, bookId: String): Question? {
+    private fun resolveQuestion(
+        questionId: String,
+        bookId: String,
+        mediaType: MediaType,
+    ): Question? {
         val question = if (questionId == Questions.DEFAULT_QUESTION_ID) {
             Questions.defaultQuestion
         } else {
             storedQuestions.firstOrNull { it.id == questionId && it.archivedAt == null }
         } ?: return null
-        if (question.scope == QuestionScope.ITEM && question.bookId != bookId) return null
+        if (!Questions.appliesTo(question, bookId, mediaType)) return null
         return question
     }
 
@@ -614,6 +655,8 @@ class InMemoryClubRepository(
     }
 
     override fun setSkipped(bookId: String, skipped: Boolean) {
+        val book = books.firstOrNull { it.id == bookId } ?: return
+        if (!ItemVisibility.allowsSkip(book.mediaType)) return
         updateCurrentMember(bookId, now = null) { participation ->
             ItemVisibility.setSkipped(participation, skipped)
         }

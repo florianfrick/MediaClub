@@ -49,10 +49,30 @@ class QuestionsTest {
             updatedAt = now,
         )
         assertEquals("book-1", item.bookId)
+        assertNull(item.mediaType)
         assertFalse(item.default)
+
+        val mediaTypeQuestion = Question(
+            id = "question-2",
+            prompt = "Best episode?",
+            scope = QuestionScope.MEDIA_TYPE,
+            mediaType = MediaType.TV,
+            createdBy = "alex",
+        )
+        assertEquals(MediaType.TV, mediaTypeQuestion.mediaType)
+        assertNull(mediaTypeQuestion.bookId)
 
         assertThrows(IllegalArgumentException::class.java) {
             Question(id = "q", prompt = "P", scope = QuestionScope.ITEM)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Question(
+                id = "q",
+                prompt = "P",
+                scope = QuestionScope.ITEM,
+                bookId = "book-1",
+                mediaType = MediaType.BOOK,
+            )
         }
         assertThrows(IllegalArgumentException::class.java) {
             Question(id = "q", prompt = "P", scope = QuestionScope.CLUB, bookId = "book-1")
@@ -61,8 +81,37 @@ class QuestionsTest {
             Question(
                 id = "q",
                 prompt = "P",
+                scope = QuestionScope.CLUB,
+                mediaType = MediaType.BOOK,
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Question(id = "q", prompt = "P", scope = QuestionScope.MEDIA_TYPE)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Question(
+                id = "q",
+                prompt = "P",
+                scope = QuestionScope.MEDIA_TYPE,
+                mediaType = MediaType.TV,
+                bookId = "book-1",
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Question(
+                id = "q",
+                prompt = "P",
                 scope = QuestionScope.ITEM,
                 bookId = "book-1",
+                default = true,
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Question(
+                id = "q",
+                prompt = "P",
+                scope = QuestionScope.MEDIA_TYPE,
+                mediaType = MediaType.TV,
                 default = true,
             )
         }
@@ -126,6 +175,54 @@ class QuestionsTest {
             ),
             result.map { it.id },
         )
+    }
+
+    @Test
+    fun `applicable orders media-type questions between club and item scopes`() {
+        val club = Question(
+            id = "club-1",
+            prompt = "Club",
+            scope = QuestionScope.CLUB,
+            createdBy = "alex",
+        )
+        val tvQuestion = Question(
+            id = "media-tv",
+            prompt = "Best episode?",
+            scope = QuestionScope.MEDIA_TYPE,
+            mediaType = MediaType.TV,
+            createdBy = "alex",
+        )
+        val movieQuestion = Question(
+            id = "media-movie",
+            prompt = "Best scene?",
+            scope = QuestionScope.MEDIA_TYPE,
+            mediaType = MediaType.MOVIE,
+            createdBy = "alex",
+        )
+        val itemThis = Question(
+            id = "item-tv",
+            prompt = "This show",
+            scope = QuestionScope.ITEM,
+            bookId = "tv-1",
+            createdBy = "alex",
+        )
+        val archived = tvQuestion.copy(id = "media-archived", archivedAt = now)
+
+        val result = Questions.applicable(
+            listOf(itemThis, movieQuestion, archived, tvQuestion, club),
+            bookId = "tv-1",
+            mediaType = MediaType.TV,
+        )
+
+        assertEquals(
+            listOf(Questions.DEFAULT_QUESTION_ID, "club-1", "media-tv", "item-tv"),
+            result.map { it.id },
+        )
+        assertTrue(Questions.appliesTo(tvQuestion, "book-1", MediaType.TV))
+        assertFalse(Questions.appliesTo(tvQuestion, "book-1", MediaType.MOVIE))
+        assertTrue(Questions.appliesTo(club, "book-1", MediaType.BOOK))
+        assertTrue(Questions.appliesTo(itemThis, "tv-1", MediaType.TV))
+        assertFalse(Questions.appliesTo(itemThis, "tv-2", MediaType.TV))
     }
 
     @Test
@@ -201,6 +298,17 @@ class QuestionsTest {
         )
         assertFalse(Questions.needsAnswer(all, "book-1", answeredForBook1))
         assertTrue(Questions.needsAnswer(all, "book-2", answeredForBook1))
+
+        val mediaQuestion = Question(
+            id = "q-tv",
+            prompt = "Best episode?",
+            scope = QuestionScope.MEDIA_TYPE,
+            mediaType = MediaType.TV,
+            createdBy = "alex",
+        )
+        val mediaAll = questions + mediaQuestion
+        assertFalse(Questions.needsAnswer(mediaAll, "book-1", answeredForBook1, MediaType.BOOK))
+        assertTrue(Questions.needsAnswer(mediaAll, "book-1", answeredForBook1, MediaType.TV))
     }
 
     @Test

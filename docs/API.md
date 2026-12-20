@@ -109,8 +109,9 @@ LibraryResponse = {
 Question = {
   "id": "question-<uuid>" | "default-one-word-review",
   "prompt": "...",
-  "scope": "ITEM" | "CLUB",
+  "scope": "ITEM" | "CLUB" | "MEDIA_TYPE",
   "bookId": "book-hardcover-44767458" | null,
+  "mediaType": "BOOK" | "MOVIE" | "TV" | null,
   "createdBy": "<userId>" | "system",
   "createdAt": "<instant>",
   "updatedAt": "<instant>",
@@ -285,9 +286,11 @@ Stored (non-default, non-archived) questions follow, ordered by `createdAt`
 then id. `answers` maps question id to the member's current trimmed answer;
 legacy rows and unanswered questions have no key. Member-owned answers are
 stored once per user + canonical item, but a club response only exposes answers
-to that club's applicable questions (the built-in default plus the club's
-non-archived stored questions for that item); answers to another club's custom
-questions are omitted. Answers follow the same visibility rules as `rating`:
+to that club's applicable questions (the built-in default, club-wide questions,
+media-type questions matching the item's media type, and item questions for
+that item, in that order); answers to another club's custom questions are
+omitted. `mediaType` is set only for `MEDIA_TYPE` questions; legacy rows omit
+it. Answers follow the same visibility rules as `rating`:
 the owner always sees their own; other members see them only while the
 member's item row is club-readable (`docs/decisions/0030-member-owned-data-model.md`).
 See `docs/decisions/0020-questions-and-answers.md`.
@@ -511,7 +514,7 @@ Body: `{ "liked": true }` or `{ "liked": false }` (false returns to neutral).
 
 Body: `{ "hidden": true }` or `{ "hidden": false }`.
 
-- Private to the caller: removes the book only from the caller's Ongoing view;
+- Private to the caller: removes the item only from the caller's Ongoing view;
   other members' responses never reveal it (`hidden` is `null` for them).
 - Does not refresh the item activity window; records the caller's `lastWriteAt`.
   `400` missing/non-boolean flag; `404` unknown club/book; `409` concurrent change.
@@ -520,22 +523,25 @@ Body: `{ "hidden": true }` or `{ "hidden": false }`.
 
 Body: `{ "skipped": true }` or `{ "skipped": false }` (undo).
 
-- Visible to the club; keeps the book in Ongoing and replaces progress display
-  with "Intending to skip". Books only. Does not refresh the item activity
-  window; records the caller's `lastWriteAt`. `400` missing/non-boolean flag;
-  `404` unknown club/book; `409` concurrent change.
+- Visible to the club; keeps the item in Ongoing and replaces progress display
+  with "Intending to skip". Books and TV shows only; movies return `400`. Does
+  not refresh the item activity window; records the caller's `lastWriteAt`.
+  `400` missing/non-boolean flag; `404` unknown club/book; `409` concurrent
+  change.
 
 ### POST /clubs/{clubId}/questions
 
-Body: `{ "prompt": "...", "scope": "ITEM" | "CLUB", "bookId": "<bookId>"? }`
+Body: `{ "prompt": "...", "scope": "ITEM" | "CLUB" | "MEDIA_TYPE", "bookId": "<bookId>"?, "mediaType": "BOOK" | "MOVIE" | "TV"? }`
 
 - Any `ACTIVE` member may add a question (`403` otherwise); records the
   caller's `lastWriteAt` but does not refresh any item's activity window.
   Unknown JSON keys are `400`.
 - `prompt` is trimmed and must be 1–280 characters (`400` otherwise). `scope`
-  must be `ITEM` or `CLUB`. `CLUB` forbids `bookId` (`400`); `ITEM` requires a
-  non-blank `bookId` of a book in the club (`400` missing/blank, `404` unknown
-  book). The server generates `question-<uuid>` and stores it at
+  must be `ITEM`, `CLUB`, or `MEDIA_TYPE`. `CLUB` forbids both `bookId` and
+  `mediaType` (`400`); `MEDIA_TYPE` requires a valid `mediaType` and forbids
+  `bookId` (`400`); `ITEM` requires a non-blank `bookId` of a book in the club
+  and forbids `mediaType` (`400` missing/blank, `404` unknown book). The server
+  generates `question-<uuid>` and stores it at
   `PK=CLUB#<clubId>, SK=QUESTION#<questionId>`.
 - Returns `201` `LibraryResponse`. `401` missing identity; `404` unknown club;
   `409` retryable conflict.
@@ -544,9 +550,9 @@ Body: `{ "prompt": "...", "scope": "ITEM" | "CLUB", "bookId": "<bookId>"? }`
 
 Body: `{ "prompt": "..." }` only.
 
-- Only `prompt` is accepted; any other key (including `scope` or `bookId`) is
-  `400`. Scope and bookId are immutable. Prompt is trimmed, 1–280 characters
-  (`400` otherwise).
+- Only `prompt` is accepted; any other key (including `scope`, `bookId`, or
+  `mediaType`) is `400`. Scope, bookId, and mediaType are immutable. Prompt is
+  trimmed, 1–280 characters (`400` otherwise).
 - The built-in default question cannot be edited or deleted (`400`); an unknown
   or archived question is `404`. Any `ACTIVE` member may edit (`403`
   otherwise); records the caller's `lastWriteAt` and does not refresh item
@@ -565,7 +571,8 @@ Body: `{ "answer": "..." }` or `{ "answer": null }` to clear.
 - Writes only the caller's own participation; the book must be currently
   completed (`409` otherwise). `questionId` must be the built-in default
   question or a non-archived stored question (`404` otherwise); an `ITEM`
-  question that belongs to another book is `400`. Unknown book is `404`.
+  question that belongs to another item or a `MEDIA_TYPE` question for another
+  media type is `400`. Unknown book is `404`.
 - Setting or clearing an answer refreshes the book's 7-day activity window and
   records the caller's `lastWriteAt`. Answers are optional, editable,
   clearable, and survive rereads.

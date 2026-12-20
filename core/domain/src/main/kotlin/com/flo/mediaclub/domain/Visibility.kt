@@ -13,6 +13,10 @@ object ItemVisibility {
     fun setHidden(participation: Participation, hidden: Boolean): Participation =
         participation.copy(hidden = hidden)
 
+    /** Skipping applies to books and shows, not movies (see `docs/DESIGN.md`). */
+    fun allowsSkip(mediaType: MediaType): Boolean =
+        mediaType == MediaType.BOOK || mediaType == MediaType.TV
+
     fun setSkipped(participation: Participation, skipped: Boolean): Participation =
         participation.copy(skipped = skipped)
 

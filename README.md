@@ -229,13 +229,13 @@ clubs, create reusable invites, join by code or deep link, leave/rejoin without
 duplicate rows, member display names (username preferred), search Hardcover and
 add books with fetched cover/author/page/audio metadata and an optional chapter
 count (idempotent per club), track progress, mark complete, rate completed books
-(0.0–10.0), hide items from your own Ongoing view, mark items as "Intending to
-skip" (undoable), switch between the computed Ongoing view and the full Club
-Archive with filters for media type and member, title/author search, and
-recent-activity or title sorting, and view meetings on a month calendar
-(navigate months, select a day, see recurring occurrences projected logically
-without stored rows) where you
-can schedule/edit/cancel one-off meetings with an optional linked book and
+(0.0–10.0), hide items from your own Ongoing view, mark books and shows as
+"Intending to skip" (undoable), switch between the computed Ongoing view and
+the full Club Archive with filters for media type and member, title/author
+search, and recent-activity or title sorting, and view meetings on a month
+calendar (navigate months, select a day, see recurring occurrences projected
+logically without stored rows) where you can schedule/edit/cancel one-off
+meetings with an optional linked book and
 strictly yes/no RSVP (a linked meeting refreshes the book's activity window),
 configure weekly recurring meeting series with picker rotation (set/change
 order, exclude members, RSVP no advances the rotation and defers members,
@@ -244,9 +244,9 @@ older than a 7-day grace period, and vote on club proposals from club
 settings (delete a book, delete a question, kick a member, revoke a member's
 data, delete the club; unanimous yes, change/withdraw a vote, cancel as a
 blocking voter, see outcomes and who cancelled), and manage custom questions
-in club settings (club-wide or book-specific questions, edit prompts, built-in
-"Give a one word review" default first) with optional, editable, clearable
-answers on completed books (shown with ratings, editable from item detail,
+in club settings (club-wide, media-type-specific, or item-specific questions,
+edit prompts, built-in "Give a one word review" default first) with optional,
+editable, clearable answers on completed items (shown with ratings, editable from item detail,
 saved in the completion dialog, and flagged with a dot when a completed book
 has unanswered questions; answers refresh the book's activity window). Movies
 and TV shows can be searched on TMDB and added to a club with media type,
@@ -257,8 +257,7 @@ percentages on library cards and item detail rows, inspect raw values per
 member, and adjust or clear their own progress (decision 0028). Movies and TV
 shows share the item detail/card flow with books for completion, ratings,
 optional questions/answers, and the binary heart/like flag (decision 0029),
-which also applies retroactively to books. Not yet implemented: hide/skip for
-movies and TV, media-type question scope, goal-date-specific meeting UI,
-public club views.
+which also applies retroactively to books. Not yet implemented:
+goal-date-specific meeting UI, public club views.
 
 Read [AGENTS.md](AGENTS.md) before touching code.

@@ -51,16 +51,24 @@ fun MissingAnswerDot(modifier: Modifier = Modifier) {
     )
 }
 
-/** Questions that apply to [bookId], built-in default first, excluding archived. */
-fun ClubRepository.applicableQuestions(bookId: String): List<Question> =
-    Questions.applicable(questions, bookId)
+/** Questions that apply to an item, built-in default first, excluding archived. */
+fun ClubRepository.applicableQuestions(bookId: String, mediaType: MediaType): List<Question> =
+    Questions.applicable(questions, bookId, mediaType)
 
-/** True when [memberId] completed the book and any applicable answer is missing. */
+/** True when [memberId] completed the item and any applicable answer is missing. */
 fun ClubBook.needsAnswer(questions: List<Question>, memberId: String): Boolean =
-    Questions.needsAnswer(questions, id, participationOf(memberId))
+    Questions.needsAnswer(questions, id, participationOf(memberId), mediaType)
+
+fun mediaTypePluralLabel(mediaType: MediaType): String = when (mediaType) {
+    MediaType.BOOK -> "Books"
+    MediaType.MOVIE -> "Movies"
+    MediaType.TV -> "TV shows"
+}
 
 fun Question.scopeLabel(bookTitle: String?): String = when (scope) {
     QuestionScope.CLUB -> "Club-wide"
+    QuestionScope.MEDIA_TYPE -> mediaType?.let { "For ${mediaTypePluralLabel(it)}" }
+        ?: "For a media type"
     QuestionScope.ITEM -> bookTitle?.let { "For $it" } ?: "For one item"
 }
 

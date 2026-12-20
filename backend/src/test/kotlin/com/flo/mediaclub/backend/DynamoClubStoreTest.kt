@@ -2,6 +2,7 @@ package com.flo.mediaclub.backend
 
 import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.ItemShare
+import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.Meeting
 import com.flo.mediaclub.domain.MeetingSeries
 import com.flo.mediaclub.domain.MeetingStatus
@@ -1007,9 +1008,22 @@ class DynamoClubStoreTest {
         )
         store.createQuestion("test", itemQuestion, "alex", now.plusSeconds(10))
         assertEquals("book-1", fake.items["CLUB#test|QUESTION#question-2"]!!["bookId"]?.s())
+        assertNull(fake.items["CLUB#test|QUESTION#question-2"]!!["mediaType"])
         assertThrows(QuestionConflictException::class.java) {
             store.createQuestion("test", itemQuestion, "alex", now.plusSeconds(20))
         }
+
+        val mediaQuestion = Question(
+            id = "question-media",
+            prompt = "Best episode?",
+            scope = QuestionScope.MEDIA_TYPE,
+            mediaType = MediaType.TV,
+            createdBy = "alex",
+            createdAt = now.plusSeconds(15),
+            updatedAt = now.plusSeconds(15),
+        )
+        store.createQuestion("test", mediaQuestion, "alex", now.plusSeconds(15))
+        assertEquals("TV", fake.items["CLUB#test|QUESTION#question-media"]!!["mediaType"]?.s())
 
         val edited = question.copy(prompt = "Edited", updatedAt = now.plusSeconds(30))
         store.updateQuestion("test", edited, "alex", now.plusSeconds(30))
@@ -1019,9 +1033,11 @@ class DynamoClubStoreTest {
             fake.items["CLUB#test|MEMBER#alex"]!!["lastWriteAt"]?.s(),
         )
         val loaded = store.loadClub("test")!!.questions
-        assertEquals(listOf("question-1", "question-2"), loaded.map { it.id })
+        assertEquals(listOf("question-1", "question-2", "question-media"), loaded.map { it.id })
         assertEquals("Edited", loaded.first().prompt)
-        assertEquals("book-1", loaded.last().bookId)
+        assertEquals("book-1", loaded[1].bookId)
+        assertEquals(MediaType.TV, loaded.last().mediaType)
+        assertNull(loaded.last().bookId)
         assertThrows(QuestionConflictException::class.java) {
             store.updateQuestion("test", question.copy(id = "question-missing"), "alex", now)
         }

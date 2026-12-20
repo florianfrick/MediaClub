@@ -60,6 +60,7 @@ import com.flo.mediaclub.data.DataScope
 import com.flo.mediaclub.data.Member
 import com.flo.mediaclub.data.PersonalLibraryRepository
 import com.flo.mediaclub.domain.ItemSharing
+import com.flo.mediaclub.domain.ItemVisibility
 import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.MeetingStatus
 import com.flo.mediaclub.domain.OngoingView
@@ -99,7 +100,7 @@ fun ItemDetailScreen(
     val zone = remember { ZoneId.systemDefault() }
     val currentParticipation = book.participationOf(repository.currentMemberId)
     val questions = repository.questions
-    val applicableQuestions = repository.applicableQuestions(book.id)
+    val applicableQuestions = repository.applicableQuestions(book.id, book.mediaType)
     val onMarkComplete: (() -> Unit)? = if (currentParticipation.completed) {
         null
     } else {
@@ -156,7 +157,7 @@ fun ItemDetailScreen(
                     repository.setHidden(book.id, !currentParticipation.hidden)
                 },
                 hidden = currentParticipation.hidden,
-                onToggleSkipped = if (book.mediaType == MediaType.BOOK) {
+                onToggleSkipped = if (ItemVisibility.allowsSkip(book.mediaType)) {
                     { repository.setSkipped(book.id, !currentParticipation.skipped) }
                 } else {
                     null

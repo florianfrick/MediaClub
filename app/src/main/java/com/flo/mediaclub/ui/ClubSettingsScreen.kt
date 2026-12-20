@@ -47,6 +47,7 @@ import com.flo.mediaclub.data.ClubBook
 import com.flo.mediaclub.data.ClubProposal
 import com.flo.mediaclub.data.ClubRepository
 import com.flo.mediaclub.data.InviteInfo
+import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.Outcome
 import com.flo.mediaclub.domain.ProposalKind
 import com.flo.mediaclub.domain.Question
@@ -198,7 +199,7 @@ fun ClubSettingsScreen(
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Text(
-                        text = "Questions appear when a member completes an item. Club-wide questions apply to every item; item questions apply only to that item.",
+                        text = "Questions appear when a member completes an item. Club-wide questions apply to every item; media-type questions apply to one media type; item questions apply only to that item.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -405,8 +406,8 @@ fun ClubSettingsScreen(
             editing = editing,
             books = repository.books,
             onDismiss = { questionDialog = null },
-            onCreate = { prompt, scope, bookId, onResult ->
-                repository.createQuestion(prompt, scope, bookId) { result ->
+            onCreate = { prompt, scope, bookId, mediaType, onResult ->
+                repository.createQuestion(prompt, scope, bookId, mediaType) { result ->
                     if (result.isSuccess) questionDialog = null
                     onResult(result)
                 }
@@ -572,12 +573,13 @@ private fun QuestionEditorDialog(
     editing: Question?,
     books: List<ClubBook>,
     onDismiss: () -> Unit,
-    onCreate: (String, QuestionScope, String?, (Result<Unit>) -> Unit) -> Unit,
+    onCreate: (String, QuestionScope, String?, MediaType?, (Result<Unit>) -> Unit) -> Unit,
     onUpdate: (String, String, (Result<Unit>) -> Unit) -> Unit,
 ) {
     var prompt by remember { mutableStateOf(editing?.prompt.orEmpty()) }
     var scope by remember { mutableStateOf(editing?.scope ?: QuestionScope.CLUB) }
     var selectedBookId by remember { mutableStateOf(editing?.bookId.orEmpty()) }
+    var selectedMediaType by remember { mutableStateOf(editing?.mediaType ?: MediaType.BOOK) }
     var error by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
 
@@ -618,6 +620,15 @@ private fun QuestionEditorDialog(
                             enabled = !saving,
                         )
                         FilterChip(
+                            selected = scope == QuestionScope.MEDIA_TYPE,
+                            onClick = {
+                                scope = QuestionScope.MEDIA_TYPE
+                                error = null
+                            },
+                            label = { Text("Media type") },
+                            enabled = !saving,
+                        )
+                        FilterChip(
                             selected = scope == QuestionScope.ITEM,
                             onClick = {
                                 scope = QuestionScope.ITEM
@@ -626,6 +637,25 @@ private fun QuestionEditorDialog(
                             label = { Text("One item") },
                             enabled = !saving,
                         )
+                    }
+                    if (scope == QuestionScope.MEDIA_TYPE) {
+                        Text(
+                            text = "Media type",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            MediaType.values().forEach { mediaType ->
+                                FilterChip(
+                                    selected = selectedMediaType == mediaType,
+                                    onClick = {
+                                        selectedMediaType = mediaType
+                                        error = null
+                                    },
+                                    label = { Text(mediaTypePluralLabel(mediaType)) },
+                                    enabled = !saving,
+                                )
+                            }
+                        }
                     }
                     if (scope == QuestionScope.ITEM) {
                         if (books.isEmpty()) {
@@ -717,6 +747,7 @@ private fun QuestionEditorDialog(
                             normalizedPrompt,
                             scope,
                             selectedBookId.takeIf { scope == QuestionScope.ITEM },
+                            selectedMediaType.takeIf { scope == QuestionScope.MEDIA_TYPE },
                             onResult,
                         )
                     } else {

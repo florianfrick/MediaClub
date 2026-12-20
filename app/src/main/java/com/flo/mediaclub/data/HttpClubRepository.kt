@@ -602,6 +602,7 @@ class HttpClubRepository(
         prompt: String,
         scope: QuestionScope,
         bookId: String?,
+        mediaType: MediaType?,
         onResult: (Result<Unit>) -> Unit,
     ) {
         this@HttpClubRepository.scope.launch {
@@ -611,6 +612,7 @@ class HttpClubRepository(
                     .put("scope", scope.name)
                     .apply {
                         if (bookId != null) put("bookId", bookId)
+                        if (mediaType != null) put("mediaType", mediaType.name)
                     }
                     .toString()
                 applySnapshot(
@@ -1151,6 +1153,9 @@ class HttpClubRepository(
                     prompt = item.getString("prompt"),
                     scope = scope,
                     bookId = item.optNullableString("bookId"),
+                    mediaType = item.optNullableString("mediaType")?.let { raw ->
+                        MediaType.valueOf(raw)
+                    },
                     createdBy = item.optString("createdBy"),
                     createdAt = item.optNullableInstant("createdAt") ?: Instant.EPOCH,
                     updatedAt = item.optNullableInstant("updatedAt") ?: Instant.EPOCH,

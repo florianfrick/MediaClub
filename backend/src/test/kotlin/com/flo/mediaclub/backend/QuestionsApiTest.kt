@@ -1,6 +1,7 @@
 package com.flo.mediaclub.backend
 
 import com.flo.mediaclub.domain.ItemActivity
+import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.Membership
 import com.flo.mediaclub.domain.MembershipStatus
 import com.flo.mediaclub.domain.Participation
@@ -52,6 +53,7 @@ class QuestionsApiTest {
         assertEquals("Give a one word review", default.prompt)
         assertEquals("CLUB", default.scope)
         assertNull(default.bookId)
+        assertNull(default.mediaType)
         assertTrue(default.default)
         assertEquals("system", default.createdBy)
         assertTrue(library.questions.all { it.archivedAt == null })
@@ -112,12 +114,91 @@ class QuestionsApiTest {
     }
 
     @Test
+    fun `active members can add media type questions and answer them only on matching media`() {
+        clock.now = start.plus(Duration.ofHours(1))
+        val created = createQuestion(
+            "alex",
+            """{"prompt":"  Best episode?  ","scope":"MEDIA_TYPE","mediaType":"tv"}""",
+        )
+        assertEquals(201, created.status)
+        val question = decodeLibrary(created).questions.last()
+        assertEquals("Best episode?", question.prompt)
+        assertEquals("MEDIA_TYPE", question.scope)
+        assertEquals("TV", question.mediaType)
+        assertNull(question.bookId)
+        val records = store.loadClub("book-club")!!
+        assertEquals(MediaType.TV, records.questions.single { it.id == question.id }.mediaType)
+        assertEquals(
+            start.minus(Duration.ofDays(2)),
+            records.books.first { it.id == "book-1" }.activity.lastActivityAt,
+        )
+
+        val now = clock.now
+        store.putMediaIfAbsent(
+            MediaRecord(
+                provider = "TMDB_TV",
+                providerId = "1396",
+                title = "Breaking Bad",
+                authors = emptyList(),
+                totalPages = null,
+                audioSeconds = null,
+                coverUrl = null,
+                releaseYear = 2008,
+                fetchedAt = now,
+                mediaType = MediaType.TV,
+                overview = "Chemistry teacher.",
+            ),
+        )
+        store.addBook(
+            "book-club",
+            BookItemRecord(
+                id = "tv-1",
+                mediaId = "tmdb_tv:1396",
+                totalChapters = null,
+                activity = ItemActivity(now),
+                createdAt = now,
+            ),
+        )
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest("POST", "/clubs/book-club/books/tv-1/complete", headers("alex")),
+            ).status,
+        )
+
+        val answered = setAnswer("alex", "tv-1", question.id, """{"answer":"Ozymandias"}""")
+        assertEquals(200, answered.status)
+        assertEquals(
+            "Ozymandias",
+            decodeLibrary(answered).books.first { it.id == "tv-1" }
+                .participation.getValue("alex").answers[question.id],
+        )
+        assertEquals(
+            400,
+            setAnswer("alex", "book-2", question.id, """{"answer":"Wrong type"}""").status,
+        )
+
+        val edited = updateQuestion("maya", question.id, """{"prompt":"Best episode overall?"}""")
+        assertEquals(200, edited.status)
+        val editedQuestion = decodeLibrary(edited).questions.first { it.id == question.id }
+        assertEquals("Best episode overall?", editedQuestion.prompt)
+        assertEquals("MEDIA_TYPE", editedQuestion.scope)
+        assertEquals("TV", editedQuestion.mediaType)
+        assertNull(editedQuestion.bookId)
+    }
+
+    @Test
     fun `creating a question validates scope prompt book and membership`() {
         val invalidBodies = listOf(
             """{"prompt":"","scope":"CLUB"}""",
             """{"prompt":"   ","scope":"CLUB"}""",
             """{"prompt":"${"a".repeat(281)}","scope":"CLUB"}""",
             """{"prompt":"Prompt","scope":"MEDIA_TYPE"}""",
+            """{"prompt":"Prompt","scope":"MEDIA_TYPE","mediaType":""}""",
+            """{"prompt":"Prompt","scope":"MEDIA_TYPE","mediaType":"AUDIO"}""",
+            """{"prompt":"Prompt","scope":"MEDIA_TYPE","mediaType":"TV","bookId":"book-1"}""",
+            """{"prompt":"Prompt","scope":"CLUB","mediaType":"TV"}""",
+            """{"prompt":"Prompt","scope":"ITEM","bookId":"book-1","mediaType":"BOOK"}""",
             """{"prompt":"Prompt","scope":"UNKNOWN"}""",
             """{"prompt":"Prompt"}""",
             """{"scope":"CLUB"}""",

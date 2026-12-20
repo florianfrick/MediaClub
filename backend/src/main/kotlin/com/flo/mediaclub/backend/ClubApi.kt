@@ -1089,7 +1089,8 @@ class ClubApi(
         val scope = when (payload.scope?.trim()) {
             QuestionScope.ITEM.name -> QuestionScope.ITEM
             QuestionScope.CLUB.name -> QuestionScope.CLUB
-            else -> return error(400, "Scope must be ITEM or CLUB")
+            QuestionScope.MEDIA_TYPE.name -> QuestionScope.MEDIA_TYPE
+            else -> return error(400, "Scope must be ITEM, CLUB, or MEDIA_TYPE")
         }
         val prompt = try {
             Questions.normalizePrompt(payload.prompt.orEmpty())
@@ -1101,9 +1102,21 @@ class ClubApi(
                 if (payload.bookId != null) {
                     return error(400, "CLUB questions do not take a bookId")
                 }
+                if (payload.mediaType != null) {
+                    return error(400, "CLUB questions do not take a mediaType")
+                }
+                null
+            }
+            QuestionScope.MEDIA_TYPE -> {
+                if (payload.bookId != null) {
+                    return error(400, "MEDIA_TYPE questions do not take a bookId")
+                }
                 null
             }
             QuestionScope.ITEM -> {
+                if (payload.mediaType != null) {
+                    return error(400, "ITEM questions do not take a mediaType")
+                }
                 val raw = payload.bookId
                 if (raw.isNullOrBlank()) {
                     return error(400, "bookId is required for ITEM questions")
@@ -1113,12 +1126,24 @@ class ClubApi(
                 id
             }
         }
+        val mediaType = when (scope) {
+            QuestionScope.MEDIA_TYPE -> {
+                val raw = payload.mediaType
+                if (raw.isNullOrBlank()) {
+                    return error(400, "mediaType is required for MEDIA_TYPE questions")
+                }
+                MediaTypes.parse(raw)
+                    ?: return error(400, "mediaType must be BOOK, MOVIE, or TV")
+            }
+            else -> null
+        }
         val now = Instant.now(clock)
         val question = Question(
             id = "question-${UUID.randomUUID()}",
             prompt = prompt,
             scope = scope,
             bookId = bookId,
+            mediaType = mediaType,
             createdBy = userId,
             createdAt = now,
             updatedAt = now,
@@ -1208,8 +1233,8 @@ class ClubApi(
             records.questions.firstOrNull { it.id == questionId && it.archivedAt == null }
                 ?: return error(404, "Question not found")
         }
-        if (question.scope == QuestionScope.ITEM && question.bookId != bookId) {
-            return error(400, "Question does not apply to this book")
+        if (!Questions.appliesTo(question, book.id, book.mediaType)) {
+            return error(400, "Question does not apply to this item")
         }
         val existing = records.participationRecord(bookId, userId)
         val current = existing?.participation ?: Participation()
@@ -1283,6 +1308,9 @@ class ClubApi(
         val skipped = payload.skipped ?: return error(400, "Skipped flag is required")
 
         val book = records.books.firstOrNull { it.id == bookId } ?: return error(404, "Book not found")
+        if (!ItemVisibility.allowsSkip(book.mediaType)) {
+            return error(400, "Movies cannot be skipped")
+        }
         val existing = records.participationRecord(bookId, userId)
         val updated = ItemVisibility.setSkipped(
             existing?.participation ?: Participation(),
@@ -2474,7 +2502,11 @@ class ClubApi(
             members = records.members.map { MemberDto(it.id, it.name) },
             currentMemberId = userId,
             books = records.books.map { book ->
-                val allowedQuestionIds = Questions.applicable(clubQuestions, book.id)
+                val allowedQuestionIds = Questions.applicable(
+                    clubQuestions,
+                    book.id,
+                    book.mediaType,
+                )
                     .map { it.id }
                     .toSet()
                 BookDto(
@@ -2532,6 +2564,7 @@ class ClubApi(
         prompt = prompt,
         scope = scope.name,
         bookId = bookId,
+        mediaType = mediaType?.name,
         createdBy = createdBy,
         createdAt = createdAt.toString(),
         updatedAt = updatedAt.toString(),
