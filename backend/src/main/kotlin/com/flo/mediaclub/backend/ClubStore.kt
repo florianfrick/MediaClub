@@ -8,6 +8,7 @@ import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.Meeting
 import com.flo.mediaclub.domain.MeetingSeries
 import com.flo.mediaclub.domain.Membership
+import com.flo.mediaclub.domain.NotificationKind
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Proposal
 import com.flo.mediaclub.domain.Question
@@ -95,6 +96,19 @@ data class MemberItemRecord(
     val participation: Participation,
     val share: ItemShare,
     val version: Int,
+)
+
+/** One per-recipient in-app notification/activity row. */
+data class NotificationRecord(
+    val userId: String,
+    val id: String,
+    val clubId: String,
+    val kind: NotificationKind,
+    val actorId: String,
+    val bookId: String? = null,
+    val meetingId: String? = null,
+    val createdAt: Instant,
+    val readAt: Instant? = null,
 )
 
 /** One membership edge, used to find every club that may read a member's data. */
@@ -345,6 +359,15 @@ interface ClubStore {
 
     /** All member-owned item rows for [userId], including revoked-from-club rows. */
     fun loadMemberItems(userId: String): List<MemberItemRecord>
+
+    /** All notification/activity rows owned by [userId]. */
+    fun loadNotifications(userId: String): List<NotificationRecord>
+
+    /** Writes new per-recipient notification rows. */
+    fun addNotifications(notifications: List<NotificationRecord>)
+
+    /** Marks the given notification rows read at [readAt]. */
+    fun markNotificationsRead(notifications: List<NotificationRecord>, readAt: Instant)
 
     /** Every membership edge for [userId], including former (`LEFT`/`KICKED`) ones. */
     fun listMemberships(userId: String): List<MembershipRecord>

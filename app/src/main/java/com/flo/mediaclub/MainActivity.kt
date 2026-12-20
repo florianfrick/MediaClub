@@ -43,11 +43,13 @@ import com.flo.mediaclub.data.ClubsRepository
 import com.flo.mediaclub.data.DevApiAuth
 import com.flo.mediaclub.data.HttpClubRepository
 import com.flo.mediaclub.data.HttpClubsRepository
+import com.flo.mediaclub.data.HttpNotificationsRepository
 import com.flo.mediaclub.data.HttpPersonalLibraryRepository
 import com.flo.mediaclub.data.HttpPublicClubRepository
 import com.flo.mediaclub.data.InMemoryClubRepository
 import com.flo.mediaclub.data.InMemoryClubsRepository
 import com.flo.mediaclub.data.InMemoryPersonalLibraryRepository
+import com.flo.mediaclub.data.NotificationsRepository
 import com.flo.mediaclub.data.PersonalLibraryRepository
 import com.flo.mediaclub.data.PublicClub
 import com.flo.mediaclub.ui.ClubSettingsScreen
@@ -55,6 +57,7 @@ import com.flo.mediaclub.ui.ClubsScreen
 import com.flo.mediaclub.ui.ItemDetailScreen
 import com.flo.mediaclub.ui.LibraryScreen
 import com.flo.mediaclub.ui.MeetingsScreen
+import com.flo.mediaclub.ui.NotificationsScreen
 import com.flo.mediaclub.ui.PersonalLibraryScreen
 import com.flo.mediaclub.ui.PublicClubScreen
 import com.flo.mediaclub.ui.SignInScreen
@@ -92,9 +95,16 @@ class MainActivity : ComponentActivity() {
                                 auth = auth,
                             )
                         }
+                        val notificationsRepository = remember {
+                            HttpNotificationsRepository(
+                                baseUrl = BuildConfig.API_BASE_URL,
+                                auth = auth,
+                            )
+                        }
                         MediaClub(
                             clubsRepository = clubsRepository,
                             personalLibraryRepository = personalLibraryRepository,
+                            notificationsRepository = notificationsRepository,
                             clubRepositoryFactory = { clubId ->
                                 HttpClubRepository(
                                     baseUrl = BuildConfig.API_BASE_URL,
@@ -174,9 +184,16 @@ private fun CognitoGate(
                     auth = authManager,
                 )
             }
+            val notificationsRepository = remember {
+                HttpNotificationsRepository(
+                    baseUrl = BuildConfig.API_BASE_URL,
+                    auth = authManager,
+                )
+            }
             MediaClub(
                 clubsRepository = clubsRepository,
                 personalLibraryRepository = personalLibraryRepository,
+                notificationsRepository = notificationsRepository,
                 clubRepositoryFactory = { clubId ->
                     HttpClubRepository(
                         baseUrl = BuildConfig.API_BASE_URL,
@@ -326,6 +343,7 @@ fun MediaClub(
     clubRepositoryFactory: (String) -> ClubRepository,
     modifier: Modifier = Modifier,
     personalLibraryRepository: PersonalLibraryRepository? = null,
+    notificationsRepository: NotificationsRepository? = null,
     onSignOut: (() -> Unit)? = null,
     pendingInviteCode: String? = null,
     onInviteCodeConsumed: (() -> Unit)? = null,
@@ -334,6 +352,7 @@ fun MediaClub(
     var selectedBookId by rememberSaveable { mutableStateOf("") }
     var showingMeetings by rememberSaveable { mutableStateOf(false) }
     var showingSettings by rememberSaveable { mutableStateOf(false) }
+    var showingNotifications by rememberSaveable { mutableStateOf(false) }
     var departedClubId by rememberSaveable { mutableStateOf("") }
     var showingClubList by rememberSaveable { mutableStateOf(false) }
     var showingPersonalLibrary by rememberSaveable { mutableStateOf(false) }
@@ -366,6 +385,10 @@ fun MediaClub(
         clubsRepository.refresh()
     }
 
+    LaunchedEffect(activeClubId) {
+        if (activeClubId.isNotEmpty()) notificationsRepository?.refresh()
+    }
+
     LaunchedEffect(pendingInviteCode) {
         val code = pendingInviteCode ?: return@LaunchedEffect
         joiningInvite = true
@@ -379,6 +402,7 @@ fun MediaClub(
                 selectedBookId = ""
                 showingMeetings = false
                 showingSettings = false
+                showingNotifications = false
                 showingPersonalLibrary = false
             }.onFailure { error ->
                 joinInviteError = error.message ?: "Could not join the club."
@@ -402,6 +426,12 @@ fun MediaClub(
     ) {
         closeSettings()
     }
+    BackHandler(
+        enabled = !showingPersonalLibrary && selectedBookId.isEmpty() &&
+            !showingMeetings && !showingSettings && showingNotifications,
+    ) {
+        showingNotifications = false
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         if (showingPersonalLibrary && personalLibraryRepository != null) {
@@ -417,6 +447,7 @@ fun MediaClub(
                     departedClubId = ""
                     showingClubList = false
                     showingSettings = false
+                    showingNotifications = false
                     openedClubId = it
                 },
                 onSignOut = onSignOut,
@@ -435,12 +466,19 @@ fun MediaClub(
                             repository.refresh()
                             clubsRepository.refresh()
                         },
+                        notificationsRepository = notificationsRepository,
                     )
                 }
                 showingMeetings -> {
                     MeetingsScreen(
                         repository = repository,
                         onBack = { showingMeetings = false },
+                    )
+                }
+                showingNotifications && notificationsRepository != null -> {
+                    NotificationsScreen(
+                        repository = notificationsRepository,
+                        onBack = { showingNotifications = false },
                     )
                 }
                 showingSettings -> {
@@ -454,6 +492,7 @@ fun MediaClub(
                             selectedBookId = ""
                             showingMeetings = false
                             showingSettings = false
+                            showingNotifications = false
                             clubsRepository.refresh()
                         },
                         onClubDeleted = {
@@ -463,6 +502,7 @@ fun MediaClub(
                             openedClubId = ""
                             selectedBookId = ""
                             showingMeetings = false
+                            showingNotifications = false
                             clubsRepository.refresh()
                         },
                     )
@@ -478,11 +518,27 @@ fun MediaClub(
                             selectedBookId = ""
                             showingMeetings = false
                             showingSettings = false
+                            showingNotifications = false
                         },
-                        onMeetings = { showingMeetings = true },
-                        onSettings = { showingSettings = true },
+                        onMeetings = {
+                            showingNotifications = false
+                            showingMeetings = true
+                        },
+                        onSettings = {
+                            showingNotifications = false
+                            showingSettings = true
+                        },
                         onPersonalLibrary = {
                             personalLibraryRepository?.let { showingPersonalLibrary = true }
+                        },
+                        notificationsRepository = notificationsRepository,
+                        onNotifications = notificationsRepository?.let {
+                            {
+                                selectedBookId = ""
+                                showingMeetings = false
+                                showingSettings = false
+                                showingNotifications = true
+                            }
                         },
                     )
                 }

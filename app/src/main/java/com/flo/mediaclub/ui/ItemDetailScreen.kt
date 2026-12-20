@@ -58,6 +58,7 @@ import com.flo.mediaclub.data.ClubMeeting
 import com.flo.mediaclub.data.ClubRepository
 import com.flo.mediaclub.data.DataScope
 import com.flo.mediaclub.data.Member
+import com.flo.mediaclub.data.NotificationsRepository
 import com.flo.mediaclub.data.PersonalLibraryRepository
 import com.flo.mediaclub.domain.ItemSharing
 import com.flo.mediaclub.domain.ItemVisibility
@@ -82,6 +83,7 @@ fun ItemDetailScreen(
     onBack: () -> Unit,
     personalLibrary: PersonalLibraryRepository? = null,
     onMemberDataChanged: (() -> Unit)? = null,
+    notificationsRepository: NotificationsRepository? = null,
 ) {
     val book = repository.books.firstOrNull { it.id == bookId }
     if (book == null) {
@@ -110,6 +112,11 @@ fun ItemDetailScreen(
 
     LaunchedEffect(bookId) {
         repository.loadMeetings()
+    }
+    LaunchedEffect(bookId, repository.club.id) {
+        if (repository.club.id.isNotBlank()) {
+            notificationsRepository?.markItemRead(repository.club.id, bookId)
+        }
     }
 
     val editorTarget = meetingEditorTarget
@@ -273,6 +280,38 @@ fun ItemDetailScreen(
                 repository = repository,
                 onEditMeeting = { meeting -> meetingEditorTarget = MeetingEditorTarget.Meeting(meeting) },
             )
+
+            if (notificationsRepository != null) {
+                val activity = notificationsRepository.notifications
+                    .filter { it.clubId == repository.club.id && it.bookId == book.id }
+                    .sortedByDescending { it.createdAt }
+                    .take(20)
+                if (activity.isNotEmpty()) {
+                    HorizontalDivider()
+                    Text(
+                        text = "Recent activity",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    activity.forEach { notification ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "${notification.actorName} ${notification.itemDetailActionPhrase()}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = formatNotificationTime(notification.createdAt),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
 
             HorizontalDivider()
 

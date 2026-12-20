@@ -4,6 +4,7 @@ import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.ItemShare
 import com.flo.mediaclub.domain.Membership
 import com.flo.mediaclub.domain.MembershipStatus
+import com.flo.mediaclub.domain.NotificationKind
 import com.flo.mediaclub.domain.Participation
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
@@ -1854,6 +1855,356 @@ class ClubApiTest {
         assertEquals(400, api.send(ApiRequest("GET", "/public/invites/nope")).status)
     }
 
+    @Test
+    fun `club visible actions notify other active members and hide stays private`() {
+        assertTrue(decodeNotifications(api.send(ApiRequest("GET", "/notifications", headers("alex")))).notifications.isEmpty())
+
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/book-club/books/book-1/progress",
+                    headers("alex"),
+                    """{"method":"PAGES","current":10,"total":304}""",
+                ),
+            ).status,
+        )
+        val mayaAfterProgress = decodeNotifications(
+            api.send(ApiRequest("GET", "/notifications", headers("maya"))),
+        )
+        val progress = mayaAfterProgress.notifications.single()
+        assertEquals(NotificationKind.PROGRESS_UPDATED.name, progress.kind)
+        assertEquals("alex", progress.actorId)
+        assertEquals("Alex", progress.actorName)
+        assertEquals("book-1", progress.bookId)
+        assertEquals("The Left Hand of Darkness", progress.bookTitle)
+        assertEquals("Book Club", progress.clubName)
+        assertFalse(progress.read)
+        assertEquals(1, mayaAfterProgress.unreadCount)
+        assertTrue(decodeNotifications(api.send(ApiRequest("GET", "/notifications", headers("alex")))).notifications.isEmpty())
+
+        val beforeHide = decodeNotifications(api.send(ApiRequest("GET", "/notifications", headers("maya")))).unreadCount
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/book-club/books/book-1/hidden",
+                    headers("alex"),
+                    """{"hidden":true}""",
+                ),
+            ).status,
+        )
+        assertEquals(
+            beforeHide,
+            decodeNotifications(api.send(ApiRequest("GET", "/notifications", headers("maya")))).unreadCount,
+        )
+
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/book-club/books/book-1/skipped",
+                    headers("alex"),
+                    """{"skipped":true}""",
+                ),
+            ).status,
+        )
+        assertTrue(
+            decodeNotifications(api.send(ApiRequest("GET", "/notifications", headers("maya"))))
+                .notifications.any { it.kind == NotificationKind.SKIPPED.name },
+        )
+    }
+
+    @Test
+    fun `notifications cover item actions meetings joins and read state`() {
+        val created = api.send(
+            ApiRequest(
+                "POST",
+                "/clubs",
+                headers("zoe"),
+                """{"name":"Notify Club","memberName":"Zoe"}""",
+            ),
+        )
+        assertEquals(201, created.status)
+        val clubId = json.decodeFromString(ClubDto.serializer(), created.body).id
+        val invite = json.decodeFromString(
+            InviteResponse.serializer(),
+            api.send(ApiRequest("POST", "/clubs/$clubId/invites", headers("zoe"))).body,
+        )
+        assertEquals(
+            201,
+            api.send(
+                ApiRequest(
+                    "POST",
+                    "/clubs/join",
+                    headers("newbie"),
+                    """{"code":"${invite.code}","memberName":"Newbie"}""",
+                ),
+            ).status,
+        )
+        val joined = decodeNotifications(api.send(ApiRequest("GET", "/notifications", headers("zoe"))))
+        assertEquals(NotificationKind.MEMBER_JOINED.name, joined.notifications.single().kind)
+        assertEquals("newbie", joined.notifications.single().actorId)
+        assertEquals("Newbie", joined.notifications.single().actorName)
+
+        metadata.books = metadata.books + (
+            "202" to BookMetadata(
+                providerId = "202",
+                title = "Notified Book",
+                authors = listOf("Author"),
+                totalPages = 100,
+            )
+        )
+        val added = api.send(
+            ApiRequest(
+                "POST",
+                "/clubs/$clubId/books",
+                headers("zoe"),
+                """{"hardcoverId":"202"}""",
+            ),
+        )
+        assertEquals(201, added.status)
+        val bookId = decodeLibrary(added).books.single().id
+        val afterAdd = decodeNotifications(api.send(ApiRequest("GET", "/notifications", headers("newbie"))))
+        assertTrue(afterAdd.notifications.any { it.kind == NotificationKind.ITEM_ADDED.name })
+
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    "POST",
+                    "/clubs/$clubId/books/$bookId/complete",
+                    headers("zoe"),
+                ),
+            ).status,
+        )
+        assertTrue(
+            decodeNotifications(api.send(ApiRequest("GET", "/notifications", headers("newbie"))))
+                .notifications.any { it.kind == NotificationKind.COMPLETED.name },
+        )
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/$clubId/books/$bookId/rating",
+                    headers("zoe"),
+                    """{"rating":8.5}""",
+                ),
+            ).status,
+        )
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/$clubId/books/$bookId/liked",
+                    headers("zoe"),
+                    """{"liked":true}""",
+                ),
+            ).status,
+        )
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/$clubId/books/$bookId/answers/default-one-word-review",
+                    headers("zoe"),
+                    """{"answer":"Great"}""",
+                ),
+            ).status,
+        )
+        val kinds = decodeNotifications(api.send(ApiRequest("GET", "/notifications", headers("newbie"))))
+            .notifications.map { it.kind }.toSet()
+        assertTrue(NotificationKind.RATED.name in kinds)
+        assertTrue(NotificationKind.LIKED.name in kinds)
+        assertTrue(NotificationKind.ANSWERED.name in kinds)
+
+        val meeting = api.send(
+            ApiRequest(
+                "POST",
+                "/clubs/$clubId/meetings",
+                headers("zoe"),
+                """{"startsAt":"${start.plus(Duration.ofDays(2))}","bookId":"$bookId"}""",
+            ),
+        )
+        assertEquals(201, meeting.status)
+        val meetingId = json.decodeFromString(MeetingsResponse.serializer(), meeting.body).meetings.single().id
+        val scheduled = decodeNotifications(api.send(ApiRequest("GET", "/notifications", headers("newbie"))))
+            .notifications.first { it.kind == NotificationKind.MEETING_SCHEDULED.name }
+        assertEquals(meetingId, scheduled.meetingId)
+        assertEquals(start.plus(Duration.ofDays(2)).toString(), scheduled.meetingStartsAt)
+
+        val updatedTime = start.plus(Duration.ofDays(3))
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/$clubId/meetings/$meetingId",
+                    headers("zoe"),
+                    """{"startsAt":"$updatedTime","bookId":"$bookId"}""",
+                ),
+            ).status,
+        )
+        assertTrue(
+            decodeNotifications(api.send(ApiRequest("GET", "/notifications", headers("newbie"))))
+                .notifications.any { it.kind == NotificationKind.MEETING_CHANGED.name },
+        )
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest("POST", "/clubs/$clubId/meetings/$meetingId/cancel", headers("zoe")),
+            ).status,
+        )
+        val afterCancel = decodeNotifications(api.send(ApiRequest("GET", "/notifications", headers("newbie"))))
+        assertTrue(afterCancel.notifications.any { it.kind == NotificationKind.MEETING_CANCELLED.name })
+
+        val target = afterCancel.notifications.first { !it.read }
+        val markedOne = decodeNotifications(
+            api.send(ApiRequest("PUT", "/notifications/${target.id}/read", headers("newbie"))),
+        )
+        assertTrue(markedOne.notifications.first { it.id == target.id }.read)
+        assertEquals(404, api.send(ApiRequest("PUT", "/notifications/missing/read", headers("newbie"))).status)
+
+        val itemRead = decodeNotifications(
+            api.send(
+                ApiRequest(
+                    "POST",
+                    "/notifications/read-item",
+                    headers("newbie"),
+                    """{"clubId":"$clubId","bookId":"$bookId"}""",
+                ),
+            ),
+        )
+        assertTrue(itemRead.notifications.filter { it.bookId == bookId }.all { it.read })
+        val allRead = decodeNotifications(
+            api.send(ApiRequest("POST", "/notifications/read-all", headers("newbie"))),
+        )
+        assertEquals(0, allRead.unreadCount)
+        assertEquals(400, api.send(ApiRequest("POST", "/notifications/read-item", headers("newbie"), "{}")).status)
+    }
+
+    @Test
+    fun `clearing or undoing member actions uses distinct notification kinds`() {
+        fun kindsForMaya(): Set<String> =
+            decodeNotifications(api.send(ApiRequest("GET", "/notifications", headers("maya"))))
+                .notifications.map { it.kind }.toSet()
+
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/book-club/books/book-1/progress",
+                    headers("alex"),
+                    """{"progress":null}""",
+                ),
+            ).status,
+        )
+        assertTrue(NotificationKind.PROGRESS_CLEARED.name in kindsForMaya())
+
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/book-club/books/book-2/rating",
+                    headers("alex"),
+                    """{"rating":9.0}""",
+                ),
+            ).status,
+        )
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/book-club/books/book-2/rating",
+                    headers("alex"),
+                    """{"rating":null}""",
+                ),
+            ).status,
+        )
+        assertTrue(NotificationKind.RATING_CLEARED.name in kindsForMaya())
+
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/book-club/books/book-2/liked",
+                    headers("alex"),
+                    """{"liked":true}""",
+                ),
+            ).status,
+        )
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/book-club/books/book-2/liked",
+                    headers("alex"),
+                    """{"liked":false}""",
+                ),
+            ).status,
+        )
+        assertTrue(NotificationKind.LIKE_REMOVED.name in kindsForMaya())
+
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/book-club/books/book-2/answers/default-one-word-review",
+                    headers("alex"),
+                    """{"answer":"Great"}""",
+                ),
+            ).status,
+        )
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/book-club/books/book-2/answers/default-one-word-review",
+                    headers("alex"),
+                    """{"answer":null}""",
+                ),
+            ).status,
+        )
+        assertTrue(NotificationKind.ANSWER_CLEARED.name in kindsForMaya())
+
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/book-club/books/book-1/skipped",
+                    headers("alex"),
+                    """{"skipped":true}""",
+                ),
+            ).status,
+        )
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/book-club/books/book-1/skipped",
+                    headers("alex"),
+                    """{"skipped":false}""",
+                ),
+            ).status,
+        )
+        assertTrue(NotificationKind.SKIPPED_UNDONE.name in kindsForMaya())
+    }
+
     /** Mimics the local HTTP transport: resolves the dev-only identity header. */
     private fun ClubApi.send(request: ApiRequest): ApiResponse =
         handle(request.copy(authenticatedUserId = DevIdentity.fromHeaders(request.headers)))
@@ -1877,6 +2228,9 @@ class ClubApiTest {
 
     private fun decodeClubs(response: ApiResponse): ClubsResponse =
         json.decodeFromString(ClubsResponse.serializer(), response.body)
+
+    private fun decodeNotifications(response: ApiResponse): NotificationsResponse =
+        json.decodeFromString(NotificationsResponse.serializer(), response.body)
 
     private fun decodeError(response: ApiResponse): String =
         json.decodeFromString(ErrorResponse.serializer(), response.body).error

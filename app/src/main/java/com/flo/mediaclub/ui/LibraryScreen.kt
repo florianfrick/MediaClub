@@ -65,6 +65,7 @@ import com.flo.mediaclub.data.ClubBook
 import com.flo.mediaclub.data.ClubRepository
 import com.flo.mediaclub.data.InviteInfo
 import com.flo.mediaclub.data.Member
+import com.flo.mediaclub.data.NotificationsRepository
 import com.flo.mediaclub.domain.ArchiveQuery
 import com.flo.mediaclub.domain.ArchiveSort
 import com.flo.mediaclub.domain.ClubArchive
@@ -94,6 +95,8 @@ fun LibraryScreen(
     onMeetings: (() -> Unit)? = null,
     onSettings: (() -> Unit)? = null,
     onPersonalLibrary: (() -> Unit)? = null,
+    notificationsRepository: NotificationsRepository? = null,
+    onNotifications: (() -> Unit)? = null,
 ) {
     var showAddBook by remember { mutableStateOf(false) }
     var showAddMedia by remember { mutableStateOf(false) }
@@ -145,6 +148,21 @@ fun LibraryScreen(
         emptyList()
     }
     val archiveItems = archiveSections.flatMap { it.items }
+    val unreadActivityByBook = remember(
+        notificationsRepository?.notifications,
+        repository.club.id,
+        repository.currentMemberId,
+    ) {
+        notificationsRepository?.notifications.orEmpty()
+            .filter {
+                !it.read &&
+                    it.clubId == repository.club.id &&
+                    it.bookId != null &&
+                    it.actorId != repository.currentMemberId
+            }
+            .groupBy({ it.bookId!! }, { it.actorName })
+            .mapValues { (_, names) -> names.distinct() }
+    }
     val renderCard: @Composable (ClubBook, Boolean) -> Unit = { book, dense ->
         val participation = book.participationOf(repository.currentMemberId)
         val watched = participation.completed ||
@@ -176,6 +194,7 @@ fun LibraryScreen(
                 }
             },
             rememberedMovieRating = repository.rememberedMovieRating(book.id),
+            newActivityNames = unreadActivityByBook[book.id].orEmpty(),
         )
     }
 
@@ -224,6 +243,18 @@ fun LibraryScreen(
                         expanded = showMoreMenu,
                         onDismissRequest = { showMoreMenu = false },
                     ) {
+                        if (onNotifications != null) {
+                            val unread = notificationsRepository?.unreadCount ?: 0
+                            DropdownMenuItem(
+                                text = {
+                                    Text(if (unread > 0) "Notifications ($unread)" else "Notifications")
+                                },
+                                onClick = {
+                                    showMoreMenu = false
+                                    onNotifications()
+                                },
+                            )
+                        }
                         if (onPersonalLibrary != null) {
                             DropdownMenuItem(
                                 text = { Text("My Library") },
@@ -866,6 +897,7 @@ private fun ItemCard(
     onToggleMovieLiked: (Boolean, (Result<Unit>) -> Unit) -> Unit,
     onEditMovieRating: ((Result<Unit>) -> Unit) -> Unit,
     rememberedMovieRating: Rating?,
+    newActivityNames: List<String> = emptyList(),
 ) {
     val ownParticipation = book.participationOf(currentMemberId)
     Card(
@@ -967,6 +999,20 @@ private fun ItemCard(
                         }
                     }
                 }
+            }
+
+            if (newActivityNames.isNotEmpty()) {
+                Text(
+                    text = "New activity: ${newActivityNames.joinToString(", ")}",
+                    style = if (dense) {
+                        MaterialTheme.typography.labelSmall
+                    } else {
+                        MaterialTheme.typography.labelMedium
+                    },
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
 
             if (book.mediaType == MediaType.BOOK && !dense) {

@@ -11,6 +11,7 @@ import com.flo.mediaclub.domain.MediaTypes
 import com.flo.mediaclub.domain.Membership
 import com.flo.mediaclub.domain.MembershipRules
 import com.flo.mediaclub.domain.MembershipStatus
+import com.flo.mediaclub.domain.NotificationKind
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Question
 import com.flo.mediaclub.domain.Rsvp
@@ -28,6 +29,7 @@ class InMemoryClubStore : ClubStore {
     private val completionDates = mutableMapOf<Pair<String, String>, MutableList<Instant>>()
     private val invites = mutableMapOf<String, Invite>()
     private val membershipIndex = mutableMapOf<String, MutableMap<String, Membership>>()
+    private val notifications = mutableMapOf<String, MutableMap<String, NotificationRecord>>()
     private val meetings = mutableMapOf<String, MutableMap<String, MeetingRecord>>()
     private val rsvps = mutableMapOf<String, MutableMap<Pair<String, String>, Rsvp>>()
     private val series = mutableMapOf<String, MutableMap<String, SeriesRecord>>()
@@ -290,6 +292,34 @@ class InMemoryClubStore : ClubStore {
                 )
             }
             .sortedWith(compareBy({ it.media.title.lowercase() }, { it.media.mediaId }))
+    }
+
+    override fun loadNotifications(userId: String): List<NotificationRecord> = synchronized(lock) {
+        notifications[userId].orEmpty().values.sortedWith(
+            compareByDescending<NotificationRecord> { it.createdAt }.thenBy { it.id },
+        )
+    }
+
+    override fun addNotifications(notifications: List<NotificationRecord>) {
+        synchronized(lock) {
+            notifications.forEach { notification ->
+                this.notifications.getOrPut(notification.userId) { mutableMapOf() }[notification.id] =
+                    notification
+            }
+        }
+    }
+
+    override fun markNotificationsRead(
+        notifications: List<NotificationRecord>,
+        readAt: Instant,
+    ) {
+        synchronized(lock) {
+            notifications.forEach { notification ->
+                val rows = this.notifications[notification.userId] ?: return@forEach
+                val existing = rows[notification.id] ?: return@forEach
+                rows[notification.id] = existing.copy(readAt = existing.readAt ?: readAt)
+            }
+        }
     }
 
     override fun listMemberships(userId: String): List<MembershipRecord> = synchronized(lock) {

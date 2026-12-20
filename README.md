@@ -261,7 +261,12 @@ optional questions/answers, and the binary heart/like flag (decision 0029),
 which also applies retroactively to books. Clubs can be private (the default)
 or public: a public club is viewable read-only before sign-in from an invite
 link, with the same library/meetings/proposals data as members, while joining
-still requires an invite (decision 0037). Not yet implemented:
-goal-date-specific meeting UI.
+still requires an invite (decision 0037). Members receive in-app notifications
+for club-visible item activity, meeting scheduled/changed/cancelled, and
+member joins, with library-card unread activity indicators, a per-item recent
+activity list, and a notification inbox; event kinds are split for future
+notification preferences and push delivery (decision 0038). Not yet
+implemented: goal-date-specific meeting UI, push/email delivery, notification
+preferences, reminders/digest.
 
 Read [AGENTS.md](AGENTS.md) before touching code.

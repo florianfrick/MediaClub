@@ -1,0 +1,68 @@
+package com.flo.mediaclub.ui
+
+import com.flo.mediaclub.data.ClubNotification
+import com.flo.mediaclub.domain.NotificationKind
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+fun ClubNotification.actionPhrase(): String = when (kind) {
+    NotificationKind.ITEM_ADDED -> "added an item"
+    NotificationKind.PROGRESS_UPDATED -> "updated progress"
+    NotificationKind.PROGRESS_CLEARED -> "cleared progress"
+    NotificationKind.COMPLETED -> "completed"
+    NotificationKind.RATED -> "rated"
+    NotificationKind.RATING_CLEARED -> "cleared the rating"
+    NotificationKind.ANSWERED -> "answered a question"
+    NotificationKind.ANSWER_CLEARED -> "cleared an answer"
+    NotificationKind.LIKED -> "liked"
+    NotificationKind.LIKE_REMOVED -> "removed the like"
+    NotificationKind.SKIPPED -> "is intending to skip"
+    NotificationKind.SKIPPED_UNDONE -> "is no longer intending to skip"
+    NotificationKind.MEETING_SCHEDULED -> "scheduled a meeting"
+    NotificationKind.MEETING_CHANGED -> "changed a meeting"
+    NotificationKind.MEETING_CANCELLED -> "cancelled a meeting"
+    NotificationKind.MEMBER_JOINED -> "joined the club"
+}
+
+fun ClubNotification.itemDetailActionPhrase(): String = when (kind) {
+    NotificationKind.ITEM_ADDED -> "added this item"
+    else -> actionPhrase()
+}
+
+fun ClubNotification.message(): String {
+    val title = bookTitle?.let { "\"$it\"" }
+    return when (kind) {
+        NotificationKind.ITEM_ADDED ->
+            "$actorName added ${title ?: "an item"} to $clubName"
+        NotificationKind.MEMBER_JOINED ->
+            "$actorName joined $clubName"
+        NotificationKind.MEETING_SCHEDULED,
+        NotificationKind.MEETING_CHANGED,
+        NotificationKind.MEETING_CANCELLED,
+        -> if (title != null) {
+            "$actorName ${actionPhrase()} for $title in $clubName"
+        } else {
+            "$actorName ${actionPhrase()} in $clubName"
+        }
+        else -> if (title != null) {
+            val connector = when (kind) {
+                NotificationKind.PROGRESS_CLEARED,
+                NotificationKind.RATING_CLEARED,
+                NotificationKind.ANSWER_CLEARED,
+                NotificationKind.LIKE_REMOVED,
+                -> " on "
+                else -> " "
+            }
+            "$actorName ${actionPhrase()}$connector$title in $clubName"
+        } else {
+            "$actorName ${actionPhrase()} in $clubName"
+        }
+    }
+}
+
+fun formatNotificationTime(instant: Instant): String =
+    DateTimeFormatter.ofPattern("MMM d, h:mm a", Locale.getDefault())
+        .withZone(ZoneId.systemDefault())
+        .format(instant)

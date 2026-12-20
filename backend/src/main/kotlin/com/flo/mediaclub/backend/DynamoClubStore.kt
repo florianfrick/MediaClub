@@ -13,6 +13,7 @@ import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.MediaTypes
 import com.flo.mediaclub.domain.Membership
 import com.flo.mediaclub.domain.MembershipStatus
+import com.flo.mediaclub.domain.NotificationKind
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
@@ -40,6 +41,7 @@ import software.amazon.awssdk.services.dynamodb.model.TransactWriteItem
 import software.amazon.awssdk.services.dynamodb.model.TransactWriteItemsRequest
 import software.amazon.awssdk.services.dynamodb.model.TransactionCanceledException
 import software.amazon.awssdk.services.dynamodb.model.Update
+import software.amazon.awssdk.services.dynamodb.model.UpdateItemRequest
 import java.time.DayOfWeek
 import java.time.Duration
 import java.time.Instant
@@ -293,6 +295,37 @@ class DynamoClubStore(
                 version = parsed.version,
             )
         }.sortedWith(compareBy({ it.media.title.lowercase() }, { it.media.mediaId }))
+    }
+
+    override fun loadNotifications(userId: String): List<NotificationRecord> =
+        queryAll(userPk(userId))
+            .filter { it.sk().startsWith("NOTIFICATION#") }
+            .mapNotNull(::parseNotification)
+            .sortedWith(compareByDescending<NotificationRecord> { it.createdAt }.thenBy { it.id })
+
+    override fun addNotifications(notifications: List<NotificationRecord>) {
+        notifications.forEach { notification ->
+            client.putItem(
+                PutItemRequest.builder()
+                    .tableName(tableName)
+                    .item(notificationItem(notification))
+                    .build(),
+            )
+        }
+    }
+
+    override fun markNotificationsRead(notifications: List<NotificationRecord>, readAt: Instant) {
+        notifications.forEach { notification ->
+            client.updateItem(
+                UpdateItemRequest.builder()
+                    .tableName(tableName)
+                    .key(key(userPk(notification.userId), notificationSk(notification)))
+                    .updateExpression("SET readAt = :readAt")
+                    .conditionExpression("attribute_exists(PK)")
+                    .expressionAttributeValues(mapOf(":readAt" to s(readAt.toString())))
+                    .build(),
+            )
+        }
     }
 
     override fun listMemberships(userId: String): List<MembershipRecord> =
@@ -2153,6 +2186,49 @@ class DynamoClubStore(
 
     private fun parsePrivacy(raw: String?): ClubPrivacy =
         raw?.let { runCatching { ClubPrivacy.valueOf(it) }.getOrNull() } ?: ClubPrivacy.PRIVATE
+
+    private fun notificationSk(notification: NotificationRecord): String =
+        "NOTIFICATION#${notification.createdAt}#${notification.id}"
+
+    private fun notificationItem(notification: NotificationRecord): Map<String, AttributeValue> = buildMap {
+        put("PK", s(userPk(notification.userId)))
+        put("SK", s(notificationSk(notification)))
+        put("entity", s("NOTIFICATION"))
+        put("userId", s(notification.userId))
+        put("notificationId", s(notification.id))
+        put("clubId", s(notification.clubId))
+        put("kind", s(notification.kind.name))
+        put("actorId", s(notification.actorId))
+        notification.bookId?.let { put("bookId", s(it)) }
+        notification.meetingId?.let { put("meetingId", s(it)) }
+        put("createdAt", s(notification.createdAt.toString()))
+        notification.readAt?.let { put("readAt", s(it.toString())) }
+    }
+
+    private fun parseNotification(item: Map<String, AttributeValue>): NotificationRecord? {
+        val sk = item.sk()
+        val id = item.string("notificationId")?.takeIf { it.isNotBlank() }
+            ?: sk.substringAfterLast('#').takeIf { it.isNotBlank() }
+            ?: return null
+        val clubId = item.string("clubId")?.takeIf { it.isNotBlank() } ?: return null
+        val kind = item.string("kind")
+            ?.let { runCatching { NotificationKind.valueOf(it) }.getOrNull() }
+            ?: return null
+        val actorId = item.string("actorId")?.takeIf { it.isNotBlank() } ?: return null
+        val createdAt = item.string("createdAt")?.let { runCatching { Instant.parse(it) }.getOrNull() }
+            ?: return null
+        return NotificationRecord(
+            userId = item.string("userId") ?: item.string("PK").orEmpty().removePrefix("USER#"),
+            id = id,
+            clubId = clubId,
+            kind = kind,
+            actorId = actorId,
+            bookId = item.string("bookId")?.takeIf { it.isNotBlank() },
+            meetingId = item.string("meetingId")?.takeIf { it.isNotBlank() },
+            createdAt = createdAt,
+            readAt = item.string("readAt")?.let { runCatching { Instant.parse(it) }.getOrNull() },
+        )
+    }
 
     private fun mediaItem(media: MediaRecord): Map<String, AttributeValue> = buildMap {
         put("PK", s(mediaPk(media.mediaId)))

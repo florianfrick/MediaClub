@@ -9,6 +9,7 @@ import com.flo.mediaclub.domain.MeetingSeries
 import com.flo.mediaclub.domain.MeetingStatus
 import com.flo.mediaclub.domain.Membership
 import com.flo.mediaclub.domain.MembershipStatus
+import com.flo.mediaclub.domain.NotificationKind
 import com.flo.mediaclub.domain.Outcome
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Progress
@@ -44,6 +45,8 @@ import software.amazon.awssdk.services.dynamodb.model.ScanResponse
 import software.amazon.awssdk.services.dynamodb.model.TransactWriteItemsRequest
 import software.amazon.awssdk.services.dynamodb.model.TransactWriteItemsResponse
 import software.amazon.awssdk.services.dynamodb.model.TransactionCanceledException
+import software.amazon.awssdk.services.dynamodb.model.UpdateItemRequest
+import software.amazon.awssdk.services.dynamodb.model.UpdateItemResponse
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Proxy
 import java.time.DayOfWeek
@@ -105,6 +108,42 @@ class DynamoClubStoreTest {
         val records = store.loadClub("test")!!
         assertEquals(ClubPrivacy.PUBLIC, records.club.privacy)
         assertEquals(now, records.members.single().membership.lastWriteAt)
+    }
+
+    @Test
+    fun `notifications are stored loaded and marked read`() {
+        val fake = FakeDynamoClient()
+        val store = DynamoClubStore(fake.client, tableName)
+        val first = NotificationRecord(
+            userId = "alex",
+            id = "notification-1",
+            clubId = "test",
+            kind = NotificationKind.COMPLETED,
+            actorId = "maya",
+            bookId = "book-1",
+            createdAt = start,
+        )
+        val second = NotificationRecord(
+            userId = "alex",
+            id = "notification-2",
+            clubId = "test",
+            kind = NotificationKind.MEETING_SCHEDULED,
+            actorId = "maya",
+            meetingId = "meeting-1",
+            createdAt = start.plusSeconds(1),
+        )
+
+        store.addNotifications(listOf(first, second))
+
+        assertEquals(listOf("notification-2", "notification-1"), store.loadNotifications("alex").map { it.id })
+        assertTrue(store.loadNotifications("maya").isEmpty())
+
+        val readAt = start.plusSeconds(5)
+        store.markNotificationsRead(listOf(first), readAt)
+
+        val loaded = store.loadNotifications("alex")
+        assertEquals(readAt, loaded.first { it.id == "notification-1" }.readAt)
+        assertNull(loaded.first { it.id == "notification-2" }.readAt)
     }
 
     @Test
@@ -1577,6 +1616,7 @@ class DynamoClubStoreTest {
                     "deleteItem" -> handleDelete(args!![0] as DeleteItemRequest)
                     "scan" -> handleScan(args!![0] as ScanRequest)
                     "transactWriteItems" -> handleTransact(args!![0] as TransactWriteItemsRequest)
+                    "updateItem" -> handleUpdateItem(args!![0] as UpdateItemRequest)
                     "serviceName" -> "dynamodb"
                     "close" -> null
                     "toString" -> "FakeDynamoClient"
@@ -1708,6 +1748,32 @@ class DynamoClubStoreTest {
             }
             items[key] = request.item().toMutableMap()
             return PutItemResponse.builder().build()
+        }
+
+        private fun handleUpdateItem(request: UpdateItemRequest): UpdateItemResponse {
+            val key = keyOf(request.key())
+            val existing = items[key]?.toMutableMap()
+            if (existing == null ||
+                !conditionHolds(
+                    request.conditionExpression(),
+                    request.expressionAttributeNames(),
+                    request.expressionAttributeValues(),
+                    existing,
+                )
+            ) {
+                throw ConditionalCheckFailedException.builder()
+                    .message("The conditional request failed")
+                    .build()
+            }
+            val values = request.expressionAttributeValues().orEmpty()
+            val expression = request.updateExpression().orEmpty().removePrefix("SET ").trim()
+            expression.split(", ").forEach { assignment ->
+                val (name, placeholder) = assignment.split(" = ").map { it.trim() }
+                existing[name] = values[placeholder]
+                    ?: throw IllegalStateException("Missing value $placeholder")
+            }
+            items[key] = existing
+            return UpdateItemResponse.builder().build()
         }
 
         private fun handleGet(request: GetItemRequest): GetItemResponse {

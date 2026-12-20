@@ -30,6 +30,10 @@ rules are in `docs/DESIGN.md`; non-obvious choices are recorded in
 | --- | --- | --- | --- |
 | GET | `/clubs` | 200 | `{ "clubs": [Club] }` — clubs where the caller has an active membership |
 | POST | `/clubs` | 201 | `Club` |
+| GET | `/notifications` | 200 | `NotificationsResponse` — caller's inbox across clubs |
+| PUT | `/notifications/{notificationId}/read` | 200 | Updated `NotificationsResponse` |
+| POST | `/notifications/read-all` | 200 | Updated `NotificationsResponse` |
+| POST | `/notifications/read-item` | 200 | Updated `NotificationsResponse` (body `{"clubId","bookId"}`) |
 | PUT | `/clubs/{clubId}/privacy` | 200 | `Club` |
 | GET | `/public/invites/{code}` | 200 | `PublicClubResponse` (no auth, PUBLIC clubs only) |
 | POST | `/clubs/join` | 200/201 | `Club` (201 new member, 200 reactivated or already active) |
@@ -237,6 +241,30 @@ PublicClubResponse = {
   "series": [Series],
   "proposals": [Proposal]
 }
+
+Notification = {
+  "id": "notification-<uuid>",
+  "clubId": "club-<uuid>",
+  "clubName": "...",
+  "kind": "ITEM_ADDED" | "PROGRESS_UPDATED" | "PROGRESS_CLEARED" |
+          "COMPLETED" | "RATED" | "RATING_CLEARED" | "ANSWERED" |
+          "ANSWER_CLEARED" | "LIKED" | "LIKE_REMOVED" | "SKIPPED" |
+          "SKIPPED_UNDONE" | "MEETING_SCHEDULED" | "MEETING_CHANGED" |
+          "MEETING_CANCELLED" | "MEMBER_JOINED",
+  "actorId": "<userId>",
+  "actorName": "...",
+  "bookId": "book-hardcover-44767458" | null,
+  "bookTitle": "..." | null,
+  "meetingId": "meeting-<uuid>" | null,
+  "meetingStartsAt": "<instant>" | null,
+  "createdAt": "<instant>",
+  "read": true | false
+}
+
+NotificationsResponse = {
+  "notifications": [Notification],
+  "unreadCount": 0
+}
 ```
 
 `rsvps` only contains members who responded; a missing key means no response
@@ -347,6 +375,35 @@ Body: `{ "privacy": "PRIVATE" | "PUBLIC" }`
   or `PUBLIC` (`400` otherwise). Returns `200` with the updated `Club`.
 - Public clubs expose `GET /public/invites/{code}` read-only; joining always
   requires an invite. See `docs/decisions/0037-public-clubs-preauth-preview.md`.
+
+### GET /notifications
+
+Requires an authenticated identity. Returns `NotificationsResponse` for the
+caller across all clubs, newest first. Each entry is one club-visible action by
+another `ACTIVE` member: item added, progress updated/cleared, completed, rated
+or rating cleared, answered or answer cleared, liked or like removed, skipped
+or skip undone, meeting/series scheduled/changed/cancelled, or member joined.
+Private hiding creates no notification and a member is never notified about
+their own action. Names, titles, and meeting times are resolved from current
+data; notifications for archived items or missing clubs are omitted.
+Notification writes are best-effort after the primary action commits; reliable
+delivery/outbox handling is a follow-up. `docs/decisions/0038-in-app-notifications.md`.
+
+### PUT /notifications/{notificationId}/read
+
+Marks one caller-owned notification read and returns the updated
+`NotificationsResponse`. Unknown id: `404`; already read: idempotent `200`.
+
+### POST /notifications/read-all
+
+Marks every notification owned by the caller read and returns the updated
+`NotificationsResponse`.
+
+### POST /notifications/read-item
+
+Body: `{ "clubId": "...", "bookId": "..." }`. Marks all of the caller's
+notifications for that club item read and returns the updated
+`NotificationsResponse`. Missing/blank fields: `400`.
 
 ### GET /public/invites/{code}
 

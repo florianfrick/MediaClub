@@ -193,7 +193,7 @@ describe("MediaClubStack", () => {
     expect(JSON.stringify(kms.Condition)).not.toContain("kms:ResourceAliases");
   });
 
-  test("HTTP API has thirty-six JWT-authorized routes, one public route, and a 2.0 Lambda integration", () => {
+  test("HTTP API has forty JWT-authorized routes, one public route, and a 2.0 Lambda integration", () => {
     const { template } = synthStack();
     template.hasResourceProperties("AWS::ApiGatewayV2::Api", {
       ProtocolType: "HTTP",
@@ -221,6 +221,10 @@ describe("MediaClubStack", () => {
       [
         "GET /clubs",
         "POST /clubs",
+        "GET /notifications",
+        "PUT /notifications/{notificationId}/read",
+        "POST /notifications/read-all",
+        "POST /notifications/read-item",
         "PUT /clubs/{clubId}/privacy",
         "GET /public/invites/{code}",
         "POST /clubs/join",
@@ -268,7 +272,7 @@ describe("MediaClubStack", () => {
         expect(props.AuthorizerId).toBeDefined();
       }
     }
-    template.resourceCountIs("AWS::ApiGatewayV2::Route", 37);
+    template.resourceCountIs("AWS::ApiGatewayV2::Route", 41);
   });
 
   test("Cognito user pool is Essentials with managed login and deploy-time IdP custom resources", () => {

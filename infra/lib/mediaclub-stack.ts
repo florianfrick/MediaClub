@@ -436,6 +436,22 @@ export class MediaClubStack extends cdk.Stack {
     }> = [
       { method: apigwv2.HttpMethod.GET, path: "/clubs", id: "ListClubs" },
       { method: apigwv2.HttpMethod.POST, path: "/clubs", id: "CreateClub" },
+      { method: apigwv2.HttpMethod.GET, path: "/notifications", id: "ListNotifications" },
+      {
+        method: apigwv2.HttpMethod.PUT,
+        path: "/notifications/{notificationId}/read",
+        id: "MarkNotificationRead",
+      },
+      {
+        method: apigwv2.HttpMethod.POST,
+        path: "/notifications/read-all",
+        id: "MarkAllNotificationsRead",
+      },
+      {
+        method: apigwv2.HttpMethod.POST,
+        path: "/notifications/read-item",
+        id: "MarkItemNotificationsRead",
+      },
       {
         method: apigwv2.HttpMethod.PUT,
         path: "/clubs/{clubId}/privacy",

@@ -355,6 +355,34 @@ data class CreateProposalRequest(
 )
 
 @Serializable
+data class NotificationDto(
+    val id: String,
+    val clubId: String,
+    val clubName: String,
+    val kind: String,
+    val actorId: String,
+    val actorName: String,
+    val bookId: String? = null,
+    val bookTitle: String? = null,
+    val meetingId: String? = null,
+    val meetingStartsAt: String? = null,
+    val createdAt: String,
+    val read: Boolean,
+)
+
+@Serializable
+data class NotificationsResponse(
+    val notifications: List<NotificationDto>,
+    val unreadCount: Int,
+)
+
+@Serializable
+data class ReadItemNotificationsRequest(
+    val clubId: String? = null,
+    val bookId: String? = null,
+)
+
+@Serializable
 data class ErrorResponse(
     val error: String,
 )
