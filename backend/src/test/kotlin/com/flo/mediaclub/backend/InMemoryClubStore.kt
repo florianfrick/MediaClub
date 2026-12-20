@@ -1,5 +1,6 @@
 package com.flo.mediaclub.backend
 
+import com.flo.mediaclub.domain.ClubPrivacy
 import com.flo.mediaclub.domain.Invite
 import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.ItemShare
@@ -121,6 +122,23 @@ class InMemoryClubStore : ClubStore {
             clubMembers[creator.id] = creator
             membershipIndex.getOrPut(creator.id) { mutableMapOf() }[club.id] = creator.membership
             bookItems.putIfAbsent(club.id, mutableMapOf())
+        }
+    }
+
+    override fun updateClubPrivacy(
+        clubId: String,
+        privacy: ClubPrivacy,
+        memberId: String,
+        now: Instant,
+    ) {
+        synchronized(lock) {
+            val club = clubs[clubId] ?: throw ClubConflictException("Club $clubId not found")
+            try {
+                recordMemberWrite(clubId, memberId, now)
+            } catch (e: MeetingConflictException) {
+                throw ClubConflictException(e.message ?: "Member is not active", e)
+            }
+            clubs[clubId] = club.copy(privacy = privacy)
         }
     }
 

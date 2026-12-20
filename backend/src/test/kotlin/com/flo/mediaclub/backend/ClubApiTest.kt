@@ -1137,7 +1137,7 @@ class ClubApiTest {
             """{"name":""}""",
             """{"name":"   "}""",
             """{"name":"${"a".repeat(81)}"}""",
-            """{"name":"Club","privacy":"PUBLIC"}""",
+            """{"name":"Club","privacy":"SECRET"}""",
         )
         badBodies.forEach { body ->
             val response = api.send(ApiRequest("POST", "/clubs", headers("zoe"), body))
@@ -1701,6 +1701,157 @@ class ClubApiTest {
             MembershipStatus.KICKED,
             store.loadClub("kicked-club")!!.members.single().membership.status,
         )
+    }
+
+    @Test
+    fun `club privacy can be set on create and changed by any active member`() {
+        val created = api.send(
+            ApiRequest(
+                "POST",
+                "/clubs",
+                headers("zoe"),
+                """{"name":"Public Club","memberName":"Zoe","privacy":"PUBLIC"}""",
+            ),
+        )
+        assertEquals(201, created.status)
+        val club = json.decodeFromString(ClubDto.serializer(), created.body)
+        assertEquals("PUBLIC", club.privacy)
+
+        val invalid = api.send(
+            ApiRequest(
+                "POST",
+                "/clubs",
+                headers("zoe"),
+                """{"name":"Bad Privacy","privacy":"SECRET"}""",
+            ),
+        )
+        assertEquals(400, invalid.status)
+
+        val outsider = api.send(
+            ApiRequest(
+                "PUT",
+                "/clubs/${club.id}/privacy",
+                headers("alex"),
+                """{"privacy":"PRIVATE"}""",
+            ),
+        )
+        assertEquals(403, outsider.status)
+
+        clock.now = start.plus(Duration.ofDays(1))
+        val updated = api.send(
+            ApiRequest(
+                "PUT",
+                "/clubs/${club.id}/privacy",
+                headers("zoe"),
+                """{"privacy":"PRIVATE"}""",
+            ),
+        )
+        assertEquals(200, updated.status)
+        assertEquals("PRIVATE", json.decodeFromString(ClubDto.serializer(), updated.body).privacy)
+        val records = store.loadClub(club.id)!!
+        assertEquals("PRIVATE", records.club.privacy.name)
+        assertEquals(clock.now, records.members.single().membership.lastWriteAt)
+    }
+
+    @Test
+    fun `public invite preview returns full club snapshot without auth`() {
+        val privacy = api.send(
+            ApiRequest(
+                "PUT",
+                "/clubs/book-club/privacy",
+                headers("alex"),
+                """{"privacy":"PUBLIC"}""",
+            ),
+        )
+        assertEquals(200, privacy.status)
+        val meeting = api.send(
+            ApiRequest(
+                "POST",
+                "/clubs/book-club/meetings",
+                headers("alex"),
+                """{"startsAt":"${start.plus(Duration.ofDays(2))}","hasTime":true}""",
+            ),
+        )
+        assertEquals(201, meeting.status)
+        val code = json.decodeFromString(
+            InviteResponse.serializer(),
+            api.send(ApiRequest("POST", "/clubs/book-club/invites", headers("alex"))).body,
+        ).code
+
+        val preview = api.send(ApiRequest("GET", "/public/invites/$code"))
+
+        assertEquals(200, preview.status)
+        val decoded = json.decodeFromString(PublicClubResponse.serializer(), preview.body)
+        assertEquals("book-club", decoded.club.id)
+        assertEquals("PUBLIC", decoded.club.privacy)
+        assertEquals(listOf("alex", "maya", "sam"), decoded.members.map { it.id })
+        assertTrue(decoded.books.isNotEmpty())
+        assertTrue(decoded.questions.any { it.default })
+        assertTrue(decoded.meetings.isNotEmpty())
+        assertTrue(decoded.books.flatMap { it.participation.values }.all { it.hidden == null })
+    }
+
+    @Test
+    fun `public invite preview excludes member data revoked from clubs`() {
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/book-club/privacy",
+                    headers("alex"),
+                    """{"privacy":"PUBLIC"}""",
+                ),
+            ).status,
+        )
+        val library = decodeLibrary(api.send(getLibrary("alex")))
+        val book = library.books.first { "maya" in it.participation }
+        val revoke = api.send(
+            ApiRequest(
+                "POST",
+                "/me/items/${book.mediaId}/revoke",
+                headers("maya"),
+                """{"scope":"CLUB"}""",
+            ),
+        )
+        assertEquals(200, revoke.status)
+        val code = json.decodeFromString(
+            InviteResponse.serializer(),
+            api.send(ApiRequest("POST", "/clubs/book-club/invites", headers("alex"))).body,
+        ).code
+
+        val preview = api.send(ApiRequest("GET", "/public/invites/$code"))
+
+        assertEquals(200, preview.status)
+        val decoded = json.decodeFromString(PublicClubResponse.serializer(), preview.body)
+        val publicBook = decoded.books.first { it.mediaId == book.mediaId }
+        assertFalse("maya" in publicBook.participation)
+        assertTrue("alex" in publicBook.participation)
+    }
+
+    @Test
+    fun `public invite preview rejects private expired unknown and malformed invites`() {
+        val privateInvite = json.decodeFromString(
+            InviteResponse.serializer(),
+            api.send(ApiRequest("POST", "/clubs/book-club/invites", headers("alex"))).body,
+        )
+        val privatePreview = api.send(ApiRequest("GET", "/public/invites/${privateInvite.code}"))
+        assertEquals(403, privatePreview.status)
+        assertFalse(privatePreview.body.contains("Book Club"))
+
+        api.send(
+            ApiRequest(
+                "PUT",
+                "/clubs/book-club/privacy",
+                headers("alex"),
+                """{"privacy":"PUBLIC"}""",
+            ),
+        )
+        clock.now = start.plus(Duration.ofDays(15))
+        val expired = api.send(ApiRequest("GET", "/public/invites/${privateInvite.code}"))
+        assertEquals(410, expired.status)
+        assertEquals(404, api.send(ApiRequest("GET", "/public/invites/ABCD2345")).status)
+        assertEquals(400, api.send(ApiRequest("GET", "/public/invites/nope")).status)
     }
 
     /** Mimics the local HTTP transport: resolves the dev-only identity header. */

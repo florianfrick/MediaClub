@@ -18,6 +18,12 @@ data class ClubsResponse(
 data class CreateClubRequest(
     val name: String? = null,
     val memberName: String? = null,
+    val privacy: String? = null,
+)
+
+@Serializable
+data class UpdateClubPrivacyRequest(
+    val privacy: String? = null,
 )
 
 @Serializable
@@ -134,6 +140,17 @@ data class LibraryResponse(
     val books: List<BookDto>,
     /** Default question first, then stored non-archived questions. */
     val questions: List<QuestionDto> = emptyList(),
+)
+
+@Serializable
+data class PublicClubResponse(
+    val club: ClubDto,
+    val members: List<MemberDto>,
+    val books: List<BookDto>,
+    val questions: List<QuestionDto> = emptyList(),
+    val meetings: List<MeetingDto> = emptyList(),
+    val series: List<SeriesDto> = emptyList(),
+    val proposals: List<ProposalDto> = emptyList(),
 )
 
 @Serializable

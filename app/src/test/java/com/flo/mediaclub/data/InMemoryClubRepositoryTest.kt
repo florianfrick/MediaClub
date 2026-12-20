@@ -30,6 +30,17 @@ import java.time.LocalTime
 
 class InMemoryClubRepositoryTest {
     @Test
+    fun `club privacy can be switched by a member`() {
+        val repository = InMemoryClubRepository.seeded(Instant.now())
+
+        repository.setClubPrivacy("PUBLIC") { assertTrue(it.isSuccess) }
+        assertEquals("PUBLIC", repository.club.privacy)
+
+        repository.setClubPrivacy("SECRET") { assertTrue(it.isFailure) }
+        assertEquals("PUBLIC", repository.club.privacy)
+    }
+
+    @Test
     fun `rating a completed book updates it and refreshes activity`() {
         val repository = InMemoryClubRepository.seeded(Instant.now())
         val before = repository.books.first { it.id == "book-2" }

@@ -44,16 +44,19 @@ import com.flo.mediaclub.data.DevApiAuth
 import com.flo.mediaclub.data.HttpClubRepository
 import com.flo.mediaclub.data.HttpClubsRepository
 import com.flo.mediaclub.data.HttpPersonalLibraryRepository
+import com.flo.mediaclub.data.HttpPublicClubRepository
 import com.flo.mediaclub.data.InMemoryClubRepository
 import com.flo.mediaclub.data.InMemoryClubsRepository
 import com.flo.mediaclub.data.InMemoryPersonalLibraryRepository
 import com.flo.mediaclub.data.PersonalLibraryRepository
+import com.flo.mediaclub.data.PublicClub
 import com.flo.mediaclub.ui.ClubSettingsScreen
 import com.flo.mediaclub.ui.ClubsScreen
 import com.flo.mediaclub.ui.ItemDetailScreen
 import com.flo.mediaclub.ui.LibraryScreen
 import com.flo.mediaclub.ui.MeetingsScreen
 import com.flo.mediaclub.ui.PersonalLibraryScreen
+import com.flo.mediaclub.ui.PublicClubScreen
 import com.flo.mediaclub.ui.SignInScreen
 import com.flo.mediaclub.ui.UsernameScreen
 import com.flo.mediaclub.ui.theme.MediaClubTheme
@@ -149,6 +152,14 @@ private fun CognitoGate(
         authManager.handleAuthorizationResult(result.data)
     }
 
+    val launchSignIn: () -> Unit = {
+        val intent = authManager.createAuthorizationIntent()
+        if (intent != null) {
+            runCatching { launcher.launch(intent) }
+                .onFailure { authManager.reportLaunchFailure() }
+        }
+    }
+
     when (val state = authManager.uiState) {
         AuthUiState.SignedIn -> {
             val clubsRepository = remember {
@@ -182,14 +193,61 @@ private fun CognitoGate(
             onSubmit = { username -> authManager.setUsername(username) },
             onSignOut = { authManager.signOut(activity) },
         )
-        else -> SignInScreen(
-            state = state,
-            onSignIn = {
-                val intent = authManager.createAuthorizationIntent()
-                if (intent != null) {
-                    runCatching { launcher.launch(intent) }
-                        .onFailure { authManager.reportLaunchFailure() }
-                }
+        else -> {
+            val code = pendingInviteCode
+            if (code != null) {
+                PublicInviteGate(
+                    code = code,
+                    state = state,
+                    onSignIn = launchSignIn,
+                )
+            } else {
+                SignInScreen(state = state, onSignIn = launchSignIn)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PublicInviteGate(
+    code: String,
+    state: AuthUiState,
+    onSignIn: () -> Unit,
+) {
+    val repository = remember { HttpPublicClubRepository(BuildConfig.API_BASE_URL) }
+    var result by remember(code) { mutableStateOf<Result<PublicClub>?>(null) }
+
+    LaunchedEffect(code) {
+        result = null
+        repository.loadInvite(code) { loaded -> result = loaded }
+    }
+
+    val loaded = result
+    if (loaded == null) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                CircularProgressIndicator()
+                Text("Loading public club preview...")
+            }
+        }
+    } else {
+        loaded.fold(
+            onSuccess = { preview ->
+                PublicClubScreen(
+                    preview = preview,
+                    signingIn = state == AuthUiState.SigningIn,
+                    signInError = (state as? AuthUiState.Error)?.message,
+                    onSignIn = onSignIn,
+                )
+            },
+            onFailure = {
+                SignInScreen(state = state, onSignIn = onSignIn)
             },
         )
     }
@@ -302,6 +360,11 @@ fun MediaClub(
         activeRepository?.refresh()
         clubsRepository.refresh()
     }
+    val closeSettings = {
+        showingSettings = false
+        activeRepository?.refresh()
+        clubsRepository.refresh()
+    }
 
     LaunchedEffect(pendingInviteCode) {
         val code = pendingInviteCode ?: return@LaunchedEffect
@@ -337,7 +400,7 @@ fun MediaClub(
         enabled = !showingPersonalLibrary && selectedBookId.isEmpty() &&
             !showingMeetings && showingSettings,
     ) {
-        showingSettings = false
+        closeSettings()
     }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -383,10 +446,7 @@ fun MediaClub(
                 showingSettings -> {
                     ClubSettingsScreen(
                         repository = repository,
-                        onBack = {
-                            showingSettings = false
-                            repository.refresh()
-                        },
+                        onBack = closeSettings,
                         onLeft = {
                             departedClubId = activeClubId
                             showingClubList = false

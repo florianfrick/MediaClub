@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -15,6 +16,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -177,10 +179,10 @@ fun ClubsScreen(
             onDismiss = {
                 if (!creating) showCreateDialog = false
             },
-            onCreate = { name ->
+            onCreate = { name, privacy ->
                 creating = true
                 createError = null
-                repository.createClub(name) { result ->
+                repository.createClub(name, privacy) { result ->
                     creating = false
                     result.onSuccess { club ->
                         showCreateDialog = false
@@ -358,9 +360,10 @@ private fun CreateClubDialog(
     isCreating: Boolean,
     errorMessage: String?,
     onDismiss: () -> Unit,
-    onCreate: (String) -> Unit,
+    onCreate: (String, String) -> Unit,
 ) {
     var name by remember { mutableStateOf("") }
+    var privacy by remember { mutableStateOf("PRIVATE") }
     var localError by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
@@ -378,6 +381,33 @@ private fun CreateClubDialog(
                     singleLine = true,
                     enabled = !isCreating,
                     modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    text = "Privacy",
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = privacy == "PRIVATE",
+                        onClick = { privacy = "PRIVATE" },
+                        label = { Text("Private") },
+                        enabled = !isCreating,
+                    )
+                    FilterChip(
+                        selected = privacy == "PUBLIC",
+                        onClick = { privacy = "PUBLIC" },
+                        label = { Text("Public") },
+                        enabled = !isCreating,
+                    )
+                }
+                Text(
+                    text = if (privacy == "PUBLIC") {
+                        "Anyone with an invite link can view this club read-only. Joining still requires an invite."
+                    } else {
+                        "Only members can see this club."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 (localError ?: errorMessage)?.let { message ->
                     Text(
@@ -398,7 +428,7 @@ private fun CreateClubDialog(
                         localError = e.message ?: "Invalid club name."
                         null
                     }
-                    if (normalized != null) onCreate(normalized)
+                    if (normalized != null) onCreate(normalized, privacy)
                 },
             ) {
                 Text(if (isCreating) "Creating..." else "Create")

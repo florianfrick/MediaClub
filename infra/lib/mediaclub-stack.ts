@@ -428,9 +428,25 @@ export class MediaClubStack extends cdk.Stack {
       identitySource: ["$request.header.Authorization"],
     });
 
-    const routes: Array<{ method: apigwv2.HttpMethod; path: string; id: string }> = [
+    const routes: Array<{
+      method: apigwv2.HttpMethod;
+      path: string;
+      id: string;
+      public?: boolean;
+    }> = [
       { method: apigwv2.HttpMethod.GET, path: "/clubs", id: "ListClubs" },
       { method: apigwv2.HttpMethod.POST, path: "/clubs", id: "CreateClub" },
+      {
+        method: apigwv2.HttpMethod.PUT,
+        path: "/clubs/{clubId}/privacy",
+        id: "UpdateClubPrivacy",
+      },
+      {
+        method: apigwv2.HttpMethod.GET,
+        path: "/public/invites/{code}",
+        id: "GetPublicInvite",
+        public: true,
+      },
       { method: apigwv2.HttpMethod.POST, path: "/clubs/join", id: "JoinClub" },
       { method: apigwv2.HttpMethod.GET, path: "/me/library", id: "GetPersonalLibrary" },
       { method: apigwv2.HttpMethod.POST, path: "/me/items/{mediaId}/revoke", id: "RevokePersonalItem" },
@@ -526,12 +542,20 @@ export class MediaClubStack extends cdk.Stack {
       },
     ];
     for (const route of routes) {
-      this.httpApi.addRoutes({
-        path: route.path,
-        methods: [route.method],
-        integration,
-        authorizer,
-      });
+      if (route.public) {
+        this.httpApi.addRoutes({
+          path: route.path,
+          methods: [route.method],
+          integration,
+        });
+      } else {
+        this.httpApi.addRoutes({
+          path: route.path,
+          methods: [route.method],
+          integration,
+          authorizer,
+        });
+      }
     }
 
     const cognitoDomainBaseUrl = `https://${domainPrefix}.auth.${this.region}.amazoncognito.com`;

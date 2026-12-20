@@ -267,6 +267,12 @@ interface ClubStore {
     fun createClub(club: ClubRecord, creator: MemberRecord)
 
     /**
+     * Updates the club's stored privacy and records [memberId]'s last write at
+     * [now] in one transaction. Only active members may call this through the API.
+     */
+    fun updateClubPrivacy(clubId: String, privacy: ClubPrivacy, memberId: String, now: Instant)
+
+    /**
      * Inserts [media] when absent and returns the stored row. Concurrent writers
      * racing on the same provider id all receive the same canonical row.
      */

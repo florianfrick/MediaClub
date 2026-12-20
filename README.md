@@ -258,7 +258,10 @@ percentages on library cards and item detail rows, inspect raw values per
 member, and adjust or clear their own progress (decision 0028). Movies and TV
 shows share the item detail/card flow with books for completion, ratings,
 optional questions/answers, and the binary heart/like flag (decision 0029),
-which also applies retroactively to books. Not yet implemented:
-goal-date-specific meeting UI, public club views.
+which also applies retroactively to books. Clubs can be private (the default)
+or public: a public club is viewable read-only before sign-in from an invite
+link, with the same library/meetings/proposals data as members, while joining
+still requires an invite (decision 0037). Not yet implemented:
+goal-date-specific meeting UI.
 
 Read [AGENTS.md](AGENTS.md) before touching code.

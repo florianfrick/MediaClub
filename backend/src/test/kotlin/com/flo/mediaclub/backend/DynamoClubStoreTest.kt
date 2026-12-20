@@ -1,5 +1,6 @@
 package com.flo.mediaclub.backend
 
+import com.flo.mediaclub.domain.ClubPrivacy
 import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.ItemShare
 import com.flo.mediaclub.domain.MediaType
@@ -89,6 +90,21 @@ class DynamoClubStoreTest {
                 request.requestItems().values.all { it.consistentRead() == true }
             },
         )
+    }
+
+    @Test
+    fun `updateClubPrivacy updates club meta and member last write atomically`() {
+        val fake = FakeDynamoClient()
+        fake.putRaw(clubRow("test"))
+        fake.putRaw(memberRow("test", "alex"))
+        val store = DynamoClubStore(fake.client, tableName)
+        val now = start.plusSeconds(60)
+
+        store.updateClubPrivacy("test", ClubPrivacy.PUBLIC, "alex", now)
+
+        val records = store.loadClub("test")!!
+        assertEquals(ClubPrivacy.PUBLIC, records.club.privacy)
+        assertEquals(now, records.members.single().membership.lastWriteAt)
     }
 
     @Test

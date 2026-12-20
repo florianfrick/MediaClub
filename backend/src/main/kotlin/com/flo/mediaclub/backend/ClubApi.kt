@@ -2,6 +2,7 @@ package com.flo.mediaclub.backend
 
 import com.flo.mediaclub.domain.Access
 import com.flo.mediaclub.domain.ClubCreation
+import com.flo.mediaclub.domain.ClubPrivacy
 import com.flo.mediaclub.domain.Completion
 import com.flo.mediaclub.domain.Invite
 import com.flo.mediaclub.domain.Invites
@@ -112,13 +113,18 @@ class ClubApi(
     fun handle(request: ApiRequest): ApiResponse {
         val segments = request.path.trim('/').split('/').filter { it.isNotEmpty() }
         val route = Route.match(request.method, segments) ?: return error(404, "Not found")
+        if (route is Route.GetPublicInvite) {
+            return publicInvite(route.code)
+        }
 
         val userId = request.authenticatedUserId?.trim()?.takeIf { it.isNotEmpty() }
             ?: return error(401, "Authentication required")
 
         return when (route) {
+            is Route.GetPublicInvite -> error(500, "Unreachable")
             is Route.ListClubs -> listClubs(userId)
             is Route.CreateClub -> createClub(request, userId)
+            is Route.UpdateClubPrivacy -> updateClubPrivacy(request, route.clubId, userId)
             is Route.GetPersonalLibrary -> personalLibrary(userId)
             is Route.RevokePersonalItem -> revokePersonalItem(request, route.mediaId, userId)
             is Route.SharePersonalItem -> sharePersonalItem(route.mediaId, userId)
@@ -421,6 +427,12 @@ class ClubApi(
             return error(400, "Invalid club payload")
         }
 
+        val privacy = when (val raw = payload.privacy) {
+            null -> ClubCreation.DEFAULT_PRIVACY
+            "PRIVATE" -> ClubPrivacy.PRIVATE
+            "PUBLIC" -> ClubPrivacy.PUBLIC
+            else -> return error(400, "Privacy must be PRIVATE or PUBLIC")
+        }
         val now = Instant.now(clock)
         val bootstrap = try {
             ClubCreation.create(
@@ -428,6 +440,7 @@ class ClubApi(
                 rawName = payload.name.orEmpty(),
                 creatorId = userId,
                 now = now,
+                privacy = privacy,
             )
         } catch (e: IllegalArgumentException) {
             return error(400, e.message ?: "Invalid club name")
@@ -456,6 +469,44 @@ class ClubApi(
     }
 
     private fun ClubRecord.toDto(): ClubDto = ClubDto(id, name, privacy.name)
+
+    private fun updateClubPrivacy(request: ApiRequest, clubId: String, userId: String): ApiResponse {
+        val body = request.body?.takeIf { it.isNotBlank() } ?: return error(400, "Request body is required")
+        val payload = try {
+            json.decodeFromString(UpdateClubPrivacyRequest.serializer(), body)
+        } catch (e: SerializationException) {
+            return error(400, "Invalid privacy payload")
+        }
+        val privacy = when (payload.privacy) {
+            "PRIVATE" -> ClubPrivacy.PRIVATE
+            "PUBLIC" -> ClubPrivacy.PUBLIC
+            else -> return error(400, "Privacy must be PRIVATE or PUBLIC")
+        }
+        return withActiveMember(clubId, userId) { records ->
+            val now = Instant.now(clock)
+            try {
+                store.updateClubPrivacy(clubId, privacy, userId, now)
+            } catch (e: ClubConflictException) {
+                return@withActiveMember error(409, "Club privacy changed concurrently; retry")
+            }
+            ok(json.encodeToString(ClubDto.serializer(), records.club.copy(privacy = privacy).toDto()))
+        }
+    }
+
+    private fun publicInvite(rawCode: String): ApiResponse {
+        val code = try {
+            Invites.normalizeCode(decodePathSegment(rawCode))
+        } catch (e: IllegalArgumentException) {
+            return error(400, e.message ?: "Invalid invite code")
+        }
+        val invite = store.findInvite(code) ?: return error(404, "Invite not found")
+        if (Invites.isExpired(invite, Instant.now(clock))) return error(410, "Invite has expired")
+        val records = store.loadClub(invite.clubId) ?: return error(404, "Club not found")
+        if (records.club.privacy != ClubPrivacy.PUBLIC) {
+            return error(403, "Club is private")
+        }
+        return ok(json.encodeToString(PublicClubResponse.serializer(), publicClubResponse(records)))
+    }
 
     private sealed interface NameResult {
         data class Valid(val value: String) : NameResult
@@ -2287,11 +2338,14 @@ class ClubApi(
         )
     }
 
-    private fun encodeProposals(records: ClubRecords, userId: String): String {
-        val response = ProposalsResponse(
+    private fun encodeProposals(records: ClubRecords, userId: String): String =
+        json.encodeToString(ProposalsResponse.serializer(), proposalsResponse(records, userId))
+
+    private fun proposalsResponse(records: ClubRecords, userId: String?): ProposalsResponse =
+        ProposalsResponse(
             club = records.club.toDto(),
             members = records.members.map { MemberDto(it.id, it.name) },
-            currentMemberId = userId,
+            currentMemberId = userId.orEmpty(),
             proposals = records.proposals.map { record ->
                 val proposal = record.proposal
                 ProposalDto(
@@ -2310,8 +2364,6 @@ class ClubApi(
                 )
             },
         )
-        return json.encodeToString(ProposalsResponse.serializer(), response)
-    }
 
     private fun validateRotation(records: ClubRecords, rotation: List<String>): String? {
         rotation.forEach { memberId ->
@@ -2374,7 +2426,16 @@ class ClubApi(
         records: ClubRecords,
         userId: String,
         range: MeetingRange? = null,
-    ): String {
+    ): String = json.encodeToString(
+        MeetingsResponse.serializer(),
+        meetingsResponse(records, userId, range),
+    )
+
+    private fun meetingsResponse(
+        records: ClubRecords,
+        userId: String?,
+        range: MeetingRange? = null,
+    ): MeetingsResponse {
         val now = Instant.now(clock)
         val noRsvps = noRsvpsByMeeting(records)
         val projectedById = mutableMapOf<String, SeriesOccurrence>()
@@ -2435,10 +2496,10 @@ class ClubApi(
                 hasTime = occurrence.hasTime,
             )
         }
-        val response = MeetingsResponse(
+        return MeetingsResponse(
             club = records.club.toDto(),
             members = records.members.map { MemberDto(it.id, it.name) },
-            currentMemberId = userId,
+            currentMemberId = userId.orEmpty(),
             meetings = meetings
                 .sortedWith(compareBy({ it.first }, { it.second.id }))
                 .map { it.second },
@@ -2457,7 +2518,6 @@ class ClubApi(
                 )
             },
         )
-        return json.encodeToString(MeetingsResponse.serializer(), response)
     }
 
     private fun writeParticipation(
@@ -2498,13 +2558,16 @@ class ClubApi(
     private fun loadClubOrThrow(clubId: String): ClubRecords =
         store.loadClub(clubId) ?: error("Club $clubId disappeared during request")
 
-    private fun encodeSnapshot(records: ClubRecords, userId: String): String {
+    private fun encodeSnapshot(records: ClubRecords, userId: String): String =
+        json.encodeToString(LibraryResponse.serializer(), libraryResponse(records, userId))
+
+    private fun libraryResponse(records: ClubRecords, userId: String?): LibraryResponse {
         val memberships = records.members.associate { it.id to it.membership }
         val clubQuestions = listOf(Questions.defaultQuestion) + records.questions
-        val response = LibraryResponse(
+        return LibraryResponse(
             club = records.club.toDto(),
             members = records.members.map { MemberDto(it.id, it.name) },
-            currentMemberId = userId,
+            currentMemberId = userId.orEmpty(),
             books = records.books.map { book ->
                 val allowedQuestionIds = Questions.applicable(
                     clubQuestions,
@@ -2533,7 +2596,7 @@ class ClubApi(
                         .filter { it.bookId == book.id }
                         .filter { record ->
                             val membership = memberships[record.memberId] ?: Membership()
-                            if (record.memberId == userId) {
+                            if (userId != null && record.memberId == userId) {
                                 Access.ownerCanRead(membership, record.share)
                             } else {
                                 Access.clubCanRead(membership, record.share)
@@ -2546,11 +2609,13 @@ class ClubApi(
                                 },
                             )
                             record.memberId to visible.toDto(
-                                hidden = ItemVisibility.hiddenForViewer(
-                                    participation = visible,
-                                    ownerId = record.memberId,
-                                    viewerId = userId,
-                                ),
+                                hidden = userId?.let { viewerId ->
+                                    ItemVisibility.hiddenForViewer(
+                                        participation = visible,
+                                        ownerId = record.memberId,
+                                        viewerId = viewerId,
+                                    )
+                                },
                             )
                         },
                 )
@@ -2560,7 +2625,21 @@ class ClubApi(
                 .sortedWith(compareBy({ it.createdAt }, { it.id }))
                 .map { it.toDto() },
         )
-        return json.encodeToString(LibraryResponse.serializer(), response)
+    }
+
+    private fun publicClubResponse(records: ClubRecords): PublicClubResponse {
+        val library = libraryResponse(records, userId = null)
+        val meetings = meetingsResponse(records, userId = null)
+        val proposals = proposalsResponse(records, userId = null)
+        return PublicClubResponse(
+            club = library.club,
+            members = library.members,
+            books = library.books,
+            questions = library.questions,
+            meetings = meetings.meetings,
+            series = meetings.series,
+            proposals = proposals.proposals,
+        )
     }
 
     private fun Question.toDto(): QuestionDto = QuestionDto(
@@ -2604,6 +2683,8 @@ class ClubApi(
     private sealed interface Route {
         data object ListClubs : Route
         data object CreateClub : Route
+        data class UpdateClubPrivacy(val clubId: String) : Route
+        data class GetPublicInvite(val code: String) : Route
         data object GetPersonalLibrary : Route
         data class RevokePersonalItem(val mediaId: String) : Route
         data class SharePersonalItem(val mediaId: String) : Route
@@ -2646,6 +2727,10 @@ class ClubApi(
             fun match(method: String, segments: List<String>): Route? = when {
                 method == "GET" && segments.size == 1 && segments[0] == "clubs" -> ListClubs
                 method == "POST" && segments.size == 1 && segments[0] == "clubs" -> CreateClub
+                method == "PUT" && segments.size == 3 && segments[0] == "clubs" &&
+                    segments[2] == "privacy" -> UpdateClubPrivacy(segments[1])
+                method == "GET" && segments.size == 3 && segments[0] == "public" &&
+                    segments[1] == "invites" -> GetPublicInvite(segments[2])
                 method == "GET" && segments.size == 2 && segments[0] == "me" && segments[1] == "library" ->
                     GetPersonalLibrary
                 method == "POST" && segments.size == 4 && segments[0] == "me" && segments[1] == "items" &&

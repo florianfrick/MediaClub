@@ -19,6 +19,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -84,6 +85,8 @@ fun ClubSettingsScreen(
     var inviteLoading by remember { mutableStateOf(false) }
     var inviteInfo by remember { mutableStateOf<InviteInfo?>(null) }
     var inviteError by remember { mutableStateOf<String?>(null) }
+    var privacyChanging by remember { mutableStateOf(false) }
+    var privacyError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         repository.loadProposals()
@@ -185,6 +188,56 @@ fun ClubSettingsScreen(
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                         }
+                    }
+                }
+            }
+            item {
+                HorizontalDivider()
+                val isPublic = repository.club.privacy.equals("PUBLIC", ignoreCase = true)
+                fun changePrivacy(target: String) {
+                    if (privacyChanging || target == repository.club.privacy) return
+                    privacyChanging = true
+                    privacyError = null
+                    repository.setClubPrivacy(target) { result ->
+                        privacyChanging = false
+                        result.onFailure { error ->
+                            privacyError = error.message ?: "Could not update privacy."
+                        }
+                    }
+                }
+                Column(
+                    modifier = Modifier.padding(top = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = "Privacy",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Text(
+                        text = "Public clubs are read-only for anyone with an invite link; joining still requires an invite. Only active members can write.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = !isPublic,
+                            onClick = { changePrivacy("PRIVATE") },
+                            label = { Text("Private") },
+                            enabled = !privacyChanging,
+                        )
+                        FilterChip(
+                            selected = isPublic,
+                            onClick = { changePrivacy("PUBLIC") },
+                            label = { Text("Public") },
+                            enabled = !privacyChanging,
+                        )
+                    }
+                    privacyError?.let { message ->
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
                     }
                 }
             }

@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.flo.mediaclub.domain.ClubCreation
+import com.flo.mediaclub.domain.ClubPrivacy
 import com.flo.mediaclub.domain.Invites
 import java.time.Instant
 
@@ -25,14 +26,21 @@ class InMemoryClubsRepository(
 
     override fun refresh() = Unit
 
-    override fun createClub(name: String, onResult: (Result<Club>) -> Unit) {
+    override fun createClub(
+        name: String,
+        privacy: String,
+        onResult: (Result<Club>) -> Unit,
+    ) {
         val result = runCatching {
             val id = "club-$nextClubNumber"
+            val parsedPrivacy = runCatching { ClubPrivacy.valueOf(privacy) }.getOrNull()
+                ?: throw IllegalArgumentException("Privacy must be PRIVATE or PUBLIC")
             val bootstrap = ClubCreation.create(
                 clubId = id,
                 rawName = name,
                 creatorId = "in-memory-user",
                 now = Instant.now(),
+                privacy = parsedPrivacy,
             )
             nextClubNumber += 1
             Club(

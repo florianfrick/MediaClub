@@ -23,6 +23,18 @@ class InMemoryClubsRepositoryTest {
     }
 
     @Test
+    fun `creating a public club stores public privacy`() {
+        val repository = InMemoryClubsRepository()
+        var created: Club? = null
+
+        repository.createClub("Open Club", "PUBLIC") { result ->
+            created = result.getOrNull()
+        }
+
+        assertEquals("PUBLIC", created?.privacy)
+    }
+
+    @Test
     fun `invalid club name fails without changing my clubs`() {
         val repository = InMemoryClubsRepository(
             listOf(Club("book-club", "Book Club")),

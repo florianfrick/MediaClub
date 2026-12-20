@@ -23,12 +23,12 @@ private data class HttpResult(val status: Int, val text: String)
  */
 internal class ApiClient(
     private val baseUrl: String,
-    private val auth: ApiAuth,
+    private val auth: ApiAuth?,
 ) {
     suspend fun request(method: String, path: String, body: String? = null): String {
         val first = performRequest(method, path, body, forceRefresh = false)
         if (first.status in 200..299) return first.text
-        if (first.status != 401) {
+        if (first.status != 401 || auth == null) {
             throw ClubApiException(errorMessage(first.text, first.status))
         }
         if (auth.devUserId != null) {
@@ -62,13 +62,15 @@ internal class ApiClient(
         forceRefresh: Boolean,
     ): HttpResult = withContext(Dispatchers.IO) {
         val headers = mutableMapOf("Accept" to "application/json")
-        val devUserId = auth.devUserId
-        if (devUserId != null) {
-            headers["X-Dev-User-Id"] = devUserId
-        } else {
-            val token = auth.accessToken(forceRefresh)
-                ?: throw ClubApiException("Please sign in to continue.", sessionExpired = true)
-            headers["Authorization"] = "Bearer $token"
+        if (auth != null) {
+            val devUserId = auth.devUserId
+            if (devUserId != null) {
+                headers["X-Dev-User-Id"] = devUserId
+            } else {
+                val token = auth.accessToken(forceRefresh)
+                    ?: throw ClubApiException("Please sign in to continue.", sessionExpired = true)
+                headers["Authorization"] = "Bearer $token"
+            }
         }
 
         val connection = try {

@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.flo.mediaclub.domain.ActivityWindow
+import com.flo.mediaclub.domain.ClubPrivacy
 import com.flo.mediaclub.domain.Completion
 import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.ItemVisibility
@@ -47,8 +48,12 @@ class InMemoryClubRepository(
     initialBooks: List<ClubBook>,
     override val currentMemberId: String,
     initialMeetings: List<ClubMeeting> = emptyList(),
+    initialClub: Club = Club("book-club", "Book Club"),
 ) : ClubRepository {
     private val rememberedMovieRatings = mutableMapOf<String, Rating>()
+
+    override var club by mutableStateOf(initialClub)
+        private set
 
     override var members by mutableStateOf(initialMembers)
         private set
@@ -236,6 +241,14 @@ class InMemoryClubRepository(
                 Completion.editProgress(participation, progress)
             }
         }
+    }
+
+    override fun setClubPrivacy(privacy: String, onResult: (Result<Unit>) -> Unit) {
+        val result = runCatching {
+            val parsed = ClubPrivacy.valueOf(privacy)
+            club = club.copy(privacy = parsed.name)
+        }
+        onResult(result)
     }
 
     override fun markComplete(bookId: String) {

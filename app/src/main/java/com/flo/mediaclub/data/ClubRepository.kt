@@ -19,6 +19,7 @@ import java.time.LocalTime
  * [InMemoryClubRepository] stays available for previews and tests.
  */
 interface ClubRepository {
+    val club: Club
     val currentMemberId: String
     val members: List<Member>
     val books: List<ClubBook>
@@ -58,6 +59,9 @@ interface ClubRepository {
     fun addMedia(mediaType: MediaType, tmdbId: String, onResult: (Result<Unit>) -> Unit)
 
     fun updateProgress(bookId: String, progress: Progress)
+
+    /** Changes the club's PRIVATE/PUBLIC privacy; the callback reports success or failure. */
+    fun setClubPrivacy(privacy: String, onResult: (Result<Unit>) -> Unit = {})
 
     fun markComplete(bookId: String)
 

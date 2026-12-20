@@ -17,7 +17,8 @@ rules are in `docs/DESIGN.md`; non-obvious choices are recorded in
   `503` means the metadata provider (Hardcover for books, TMDB for movies/TV)
   is unavailable, rate-limited, or not configured; `502` means the provider
   returned an invalid response or rejected its credentials.
-- Every route requires an authenticated identity; a missing identity is `401`.
+- Every route requires an authenticated identity; a missing identity is `401`,
+  except the read-only public invite preview `GET /public/invites/{code}`.
   - Deployed path: API Gateway JWT authorizer validates the Cognito access
     token (`Authorization: Bearer <token>`); the Lambda reads the `sub` claim.
     `X-Dev-User-Id` is never read by the Lambda.
@@ -29,6 +30,8 @@ rules are in `docs/DESIGN.md`; non-obvious choices are recorded in
 | --- | --- | --- | --- |
 | GET | `/clubs` | 200 | `{ "clubs": [Club] }` — clubs where the caller has an active membership |
 | POST | `/clubs` | 201 | `Club` |
+| PUT | `/clubs/{clubId}/privacy` | 200 | `Club` |
+| GET | `/public/invites/{code}` | 200 | `PublicClubResponse` (no auth, PUBLIC clubs only) |
 | POST | `/clubs/join` | 200/201 | `Club` (201 new member, 200 reactivated or already active) |
 | GET | `/me/library` | 200 | `PersonalLibraryResponse` — caller's own member-owned items outside any club |
 | POST | `/me/items/{mediaId}/revoke` | 200 | Updated `PersonalLibraryResponse` (body `{ "scope": "CLUB" \| "PERSONAL" }`) |
@@ -224,6 +227,16 @@ ProposalsResponse = {
   "currentMemberId": "<userId>",
   "proposals": [Proposal]
 }
+
+PublicClubResponse = {
+  "club": Club,
+  "members": [ { "id": "<userId>", "name": "..." } ],
+  "books": [Book],
+  "questions": [Question],
+  "meetings": [Meeting],
+  "series": [Series],
+  "proposals": [Proposal]
+}
 ```
 
 `rsvps` only contains members who responded; a missing key means no response
@@ -314,7 +327,7 @@ revoked access. See `docs/decisions/0030-member-owned-data-model.md`.
 
 ### POST /clubs
 
-Body: `{ "name": "...", "memberName": "..."? }`
+Body: `{ "name": "...", "memberName": "..."?, "privacy": "PRIVATE" | "PUBLIC"? }`
 
 - `name` is trimmed and must be 1–80 characters; `privacy` defaults to
   `PRIVATE`; the server generates `club-<uuid>`.
@@ -322,7 +335,33 @@ Body: `{ "name": "...", "memberName": "..."? }`
   (`docs/decisions/0010-club-creation.md`).
 - `memberName` is optional, trimmed, 1–80 characters; an explicit blank or
   over-long value is `400`. Omitting it falls back to the user id.
-- Errors: `400` invalid body/name/memberName; `409` retry.
+- `privacy` must be `PRIVATE` or `PUBLIC` (`400` otherwise).
+- Errors: `400` invalid body/name/memberName/privacy; `409` retry.
+
+### PUT /clubs/{clubId}/privacy
+
+Body: `{ "privacy": "PRIVATE" | "PUBLIC" }`
+
+- Any `ACTIVE` member may change the club's privacy (`403` otherwise); no vote
+  is required. Records the caller's `lastWriteAt`. `privacy` must be `PRIVATE`
+  or `PUBLIC` (`400` otherwise). Returns `200` with the updated `Club`.
+- Public clubs expose `GET /public/invites/{code}` read-only; joining always
+  requires an invite. See `docs/decisions/0037-public-clubs-preauth-preview.md`.
+
+### GET /public/invites/{code}
+
+No authentication required. Read-only preview of a `PUBLIC` club from an
+invite link, intended for the app's pre-sign-in public club view.
+
+- `code` is normalized like `POST /clubs/join`: malformed `400`, unknown `404`,
+  expired `410`, private club `403` without club data.
+- Returns `PublicClubResponse`: the same club-readable library snapshot
+  (`club`, `members`, `books`, `questions`), plus `meetings`, `series`, and
+  `proposals`. There is no `currentMemberId`; `hidden` is `null` for every
+  participation, and member data the club cannot read due to revocation is
+  excluded. Raw progress, completion dates, ratings, likes, skipped flags,
+  answers, meetings/RSVPs, series, and proposals/votes are visible. The route
+  performs no writes.
 
 ### POST /clubs/join
 

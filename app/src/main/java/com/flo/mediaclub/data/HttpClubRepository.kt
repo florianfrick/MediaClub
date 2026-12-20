@@ -54,6 +54,9 @@ class HttpClubRepository(
     private var calendarFrom: Instant? = null
     private var calendarTo: Instant? = null
     private var meetingsRequestId = 0
+    override var club by mutableStateOf(Club(id = clubId, name = ""))
+        private set
+
     override var currentMemberId by mutableStateOf(auth.devUserId.orEmpty())
         private set
 
@@ -101,8 +104,8 @@ class HttpClubRepository(
             isLoading = true
             try {
                 val requestId = ++meetingsRequestId
-                applySnapshot(parseSnapshot(api.request("GET", "/clubs/$clubId/library")))
-                val snapshot = parseMeetings(api.request("GET", meetingsUrl()))
+                applySnapshot(parseLibrarySnapshot(api.request("GET", "/clubs/$clubId/library")))
+                val snapshot = parseMeetingsSnapshot(api.request("GET", meetingsUrl()))
                 if (requestId == meetingsRequestId) applyMeetings(snapshot)
                 errorMessage = null
             } catch (e: Exception) {
@@ -119,7 +122,7 @@ class HttpClubRepository(
         val requestId = ++meetingsRequestId
         scope.launch {
             try {
-                val snapshot = parseMeetings(api.request("GET", meetingsUrl()))
+                val snapshot = parseMeetingsSnapshot(api.request("GET", meetingsUrl()))
                 if (requestId == meetingsRequestId) {
                     applyMeetings(snapshot)
                     errorMessage = null
@@ -138,7 +141,7 @@ class HttpClubRepository(
         val requestId = ++meetingsRequestId
         scope.launch {
             try {
-                val snapshot = parseMeetings(api.request("GET", meetingsUrl()))
+                val snapshot = parseMeetingsSnapshot(api.request("GET", meetingsUrl()))
                 if (requestId == meetingsRequestId) {
                     applyMeetings(snapshot)
                     errorMessage = null
@@ -165,7 +168,7 @@ class HttpClubRepository(
 
     /** Re-fetches the visible calendar range (or the default snapshot) after a mutation. */
     private suspend fun reloadMeetings() {
-        val snapshot = parseMeetings(api.request("GET", meetingsUrl()))
+        val snapshot = parseMeetingsSnapshot(api.request("GET", meetingsUrl()))
         applyMeetings(snapshot)
     }
 
@@ -208,7 +211,7 @@ class HttpClubRepository(
                         if (totalChapters != null) put("totalChapters", totalChapters)
                     }
                     .toString()
-                applySnapshot(parseSnapshot(api.request("POST", "/clubs/$clubId/books", body)))
+                applySnapshot(parseLibrarySnapshot(api.request("POST", "/clubs/$clubId/books", body)))
                 errorMessage = null
                 onResult(Result.success(Unit))
             } catch (e: Exception) {
@@ -265,7 +268,7 @@ class HttpClubRepository(
                     .put("mediaType", mediaType.name)
                     .put("tmdbId", tmdbId)
                     .toString()
-                applySnapshot(parseSnapshot(api.request("POST", "/clubs/$clubId/media", body)))
+                applySnapshot(parseLibrarySnapshot(api.request("POST", "/clubs/$clubId/media", body)))
                 errorMessage = null
                 onResult(Result.success(Unit))
             } catch (e: Exception) {
@@ -289,6 +292,22 @@ class HttpClubRepository(
                         .toString()
                 }
                 api.request("PUT", "/clubs/$clubId/books/$bookId/progress", body)
+            }
+        }
+    }
+
+    override fun setClubPrivacy(privacy: String, onResult: (Result<Unit>) -> Unit) {
+        scope.launch {
+            try {
+                val body = JSONObject().put("privacy", privacy).toString()
+                val updated = parseClubJson(
+                    JSONObject(api.request("PUT", "/clubs/$clubId/privacy", body)),
+                )
+                club = updated
+                errorMessage = null
+                onResult(Result.success(Unit))
+            } catch (e: Exception) {
+                onResult(Result.failure(e))
             }
         }
     }
@@ -347,7 +366,7 @@ class HttpClubRepository(
                         )
                     }
                     if (lastSnapshot != null) {
-                        applySnapshot(parseSnapshot(lastSnapshot!!))
+                        applySnapshot(parseLibrarySnapshot(lastSnapshot!!))
                     }
                     rememberedMovieRatings.remove(bookId)
                 } else {
@@ -410,7 +429,7 @@ class HttpClubRepository(
                         "/clubs/$clubId/books/$bookId/progress",
                         body,
                     )
-                    applySnapshot(parseSnapshot(lastSnapshot!!))
+                    applySnapshot(parseLibrarySnapshot(lastSnapshot!!))
                 }
                 errorMessage = null
                 onResult(Result.success(Unit))
@@ -475,7 +494,7 @@ class HttpClubRepository(
                     "/clubs/$clubId/books/$bookId/liked",
                     body,
                 )
-                applySnapshot(parseSnapshot(lastSnapshot!!))
+                applySnapshot(parseLibrarySnapshot(lastSnapshot!!))
                 rememberedMovieRatings.remove(bookId)
                 errorMessage = null
                 onResult(Result.success(Unit))
@@ -513,7 +532,7 @@ class HttpClubRepository(
     private fun restoreLocalMovieState(previousBooks: List<ClubBook>, lastSnapshot: String?) {
         if (lastSnapshot != null) {
             try {
-                applySnapshot(parseSnapshot(lastSnapshot))
+                applySnapshot(parseLibrarySnapshot(lastSnapshot))
                 return
             } catch (_: Exception) {
                 // Fall back to the pre-mutation list below.
@@ -534,14 +553,14 @@ class HttpClubRepository(
                 val book = books.firstOrNull { it.id == bookId }
                 if (book == null || !book.participationOf(currentMemberId).completed) {
                     applySnapshot(
-                        parseSnapshot(api.request("POST", "/clubs/$clubId/books/$bookId/complete")),
+                        parseLibrarySnapshot(api.request("POST", "/clubs/$clubId/books/$bookId/complete")),
                     )
                 }
                 val ratingBody = JSONObject()
                     .put("rating", rating?.value ?: JSONObject.NULL)
                     .toString()
                 applySnapshot(
-                    parseSnapshot(
+                    parseLibrarySnapshot(
                         api.request("PUT", "/clubs/$clubId/books/$bookId/rating", ratingBody),
                     ),
                 )
@@ -550,7 +569,7 @@ class HttpClubRepository(
                         .put("liked", liked)
                         .toString()
                     applySnapshot(
-                        parseSnapshot(
+                        parseLibrarySnapshot(
                             api.request("PUT", "/clubs/$clubId/books/$bookId/liked", likedBody),
                         ),
                     )
@@ -560,7 +579,7 @@ class HttpClubRepository(
                         .put("answer", answer ?: JSONObject.NULL)
                         .toString()
                     applySnapshot(
-                        parseSnapshot(
+                        parseLibrarySnapshot(
                             api.request(
                                 "PUT",
                                 "/clubs/$clubId/books/$bookId/answers/$questionId",
@@ -616,7 +635,7 @@ class HttpClubRepository(
                     }
                     .toString()
                 applySnapshot(
-                    parseSnapshot(api.request("POST", "/clubs/$clubId/questions", body)),
+                    parseLibrarySnapshot(api.request("POST", "/clubs/$clubId/questions", body)),
                 )
                 errorMessage = null
                 onResult(Result.success(Unit))
@@ -635,7 +654,7 @@ class HttpClubRepository(
             try {
                 val body = JSONObject().put("prompt", prompt).toString()
                 applySnapshot(
-                    parseSnapshot(
+                    parseLibrarySnapshot(
                         api.request("PUT", "/clubs/$clubId/questions/$questionId", body),
                     ),
                 )
@@ -674,7 +693,7 @@ class HttpClubRepository(
                         .put("answer", answer ?: JSONObject.NULL)
                         .toString()
                     applySnapshot(
-                        parseSnapshot(
+                        parseLibrarySnapshot(
                             api.request(
                                 "PUT",
                                 "/clubs/$clubId/books/$bookId/answers/$questionId",
@@ -701,7 +720,7 @@ class HttpClubRepository(
             try {
                 val body = JSONObject().put("hidden", hidden).toString()
                 applySnapshot(
-                    parseSnapshot(
+                    parseLibrarySnapshot(
                         api.request("PUT", "/clubs/$clubId/books/$bookId/hidden", body),
                     ),
                 )
@@ -895,7 +914,7 @@ class HttpClubRepository(
     override fun loadProposals() {
         scope.launch {
             try {
-                applyProposals(parseProposals(api.request("GET", "/clubs/$clubId/proposals")))
+                applyProposals(parseProposalsSnapshot(api.request("GET", "/clubs/$clubId/proposals")))
                 errorMessage = null
             } catch (e: Exception) {
                 errorMessage = e.message ?: "Could not load proposals."
@@ -920,7 +939,7 @@ class HttpClubRepository(
                         questionId?.let { put("questionId", it) }
                     }
                     .toString()
-                applyProposals(parseProposals(api.request("POST", "/clubs/$clubId/proposals", body)))
+                applyProposals(parseProposalsSnapshot(api.request("POST", "/clubs/$clubId/proposals", body)))
                 errorMessage = null
                 onResult(Result.success(Unit))
             } catch (e: Exception) {
@@ -940,7 +959,7 @@ class HttpClubRepository(
                     .put("vote", vote?.name ?: JSONObject.NULL)
                     .toString()
                 applyProposals(
-                    parseProposals(
+                    parseProposalsSnapshot(
                         api.request("PUT", "/clubs/$clubId/proposals/$proposalId/vote", body),
                     ),
                 )
@@ -956,7 +975,7 @@ class HttpClubRepository(
         scope.launch {
             try {
                 applyProposals(
-                    parseProposals(
+                    parseProposalsSnapshot(
                         api.request("POST", "/clubs/$clubId/proposals/$proposalId/cancel"),
                     ),
                 )
@@ -987,50 +1006,6 @@ class HttpClubRepository(
         }
     }
 
-    private fun parseProposals(text: String): ProposalsSnapshot {
-        val root = JSONObject(text)
-        val membersJson = root.getJSONArray("members")
-        val parsedMembers = (0 until membersJson.length()).map { index ->
-            val item = membersJson.getJSONObject(index)
-            Member(item.getString("id"), item.getString("name"))
-        }
-        val proposalsJson = root.optJSONArray("proposals") ?: JSONArray()
-        val parsedProposals = (0 until proposalsJson.length()).mapNotNull { index ->
-            val item = proposalsJson.getJSONObject(index)
-            val kind = runCatching { ProposalKind.valueOf(item.getString("kind")) }.getOrNull()
-                ?: return@mapNotNull null
-            val votesJson = item.optJSONObject("votes")
-            val votes = if (votesJson == null) {
-                emptyMap()
-            } else {
-                votesJson.keys().asSequence().mapNotNull { memberId ->
-                    val vote = runCatching { Vote.valueOf(votesJson.getString(memberId)) }.getOrNull()
-                        ?: return@mapNotNull null
-                    memberId to vote
-                }.toMap()
-            }
-            ClubProposal(
-                id = item.getString("id"),
-                kind = kind,
-                bookId = item.optNullableString("bookId"),
-                questionId = item.optNullableString("questionId"),
-                targetId = item.optNullableString("targetId"),
-                outcome = Outcome.valueOf(item.getString("outcome")),
-                eligibleVoterIds = item.optJSONArray("eligibleVoterIds").toStringList(),
-                votes = votes,
-                cancelledBy = item.optNullableString("cancelledBy"),
-                createdBy = item.optString("createdBy"),
-                createdAt = item.optString("createdAt"),
-                updatedAt = item.optString("updatedAt"),
-            )
-        }
-        return ProposalsSnapshot(
-            members = parsedMembers,
-            currentMemberId = root.getString("currentMemberId"),
-            proposals = parsedProposals,
-        )
-    }
-
     private suspend fun runMeetingMutation(block: suspend () -> String) {
         try {
             block()
@@ -1053,7 +1028,7 @@ class HttpClubRepository(
 
     private suspend fun runMutation(block: suspend () -> String) {
         try {
-            applySnapshot(parseSnapshot(block()))
+            applySnapshot(parseLibrarySnapshot(block()))
             errorMessage = null
         } catch (e: Exception) {
             errorMessage = e.message ?: "Request failed."
@@ -1061,210 +1036,11 @@ class HttpClubRepository(
     }
 
     private fun applySnapshot(snapshot: LibrarySnapshot) {
+        club = snapshot.club
         members = snapshot.members
         books = snapshot.books
         currentMemberId = snapshot.currentMemberId
         questions = snapshot.questions
     }
 
-    private fun parseSnapshot(text: String): LibrarySnapshot {
-        val root = JSONObject(text)
-        val membersJson = root.getJSONArray("members")
-        val parsedMembers = (0 until membersJson.length()).map { index ->
-            val item = membersJson.getJSONObject(index)
-            Member(item.getString("id"), item.getString("name"))
-        }
-        val booksJson = root.getJSONArray("books")
-        val parsedBooks = (0 until booksJson.length()).map { index ->
-            val item = booksJson.getJSONObject(index)
-            val activityJson = item.getJSONObject("activity")
-            val participationJson = item.getJSONObject("participation")
-            val participation = participationJson.keys().asSequence().associateWith { memberId ->
-                val p = participationJson.getJSONObject(memberId)
-                val progressJson = p.optJSONObject("progress")
-                val progress = if (progressJson == null) {
-                    Progress.Untracked
-                } else {
-                    Progress.Tracked(
-                        method = ProgressMethod.valueOf(progressJson.getString("method")),
-                        current = progressJson.getInt("current"),
-                        total = progressJson.getInt("total"),
-                    )
-                }
-                val datesJson = p.getJSONArray("completionDates")
-                val completionDates = (0 until datesJson.length()).map { dateIndex ->
-                    Instant.parse(datesJson.getString(dateIndex))
-                }
-                val rating = if (p.isNull("rating")) {
-                    null
-                } else {
-                    Rating.of(p.getDouble("rating"))
-                }
-                val answersJson = p.optJSONObject("answers")
-                val answers = if (answersJson == null) {
-                    emptyMap()
-                } else {
-                    answersJson.keys().asSequence().mapNotNull { key ->
-                        val value = answersJson.optString(key).trim()
-                        if (value.isEmpty()) null else key to value
-                    }.toMap()
-                }
-                Participation(
-                    progress = progress,
-                    completed = p.getBoolean("completed"),
-                    hasCompletedBefore = p.getBoolean("hasCompletedBefore"),
-                    rating = rating,
-                    liked = p.optBoolean("liked", false),
-                    answers = answers,
-                    completionDates = completionDates,
-                    hidden = p.optBoolean("hidden", false),
-                    skipped = p.optBoolean("skipped", false),
-                )
-            }
-            ClubBook(
-                id = item.getString("id"),
-                mediaId = item.optString("mediaId"),
-                title = item.getString("title"),
-                authors = item.optJSONArray("authors").toStringList(),
-                totalPages = item.optNullableInt("totalPages"),
-                totalChapters = item.optNullableInt("totalChapters"),
-                audioSeconds = item.optNullableInt("audioSeconds"),
-                coverUrl = item.optNullableString("coverUrl"),
-                releaseYear = item.optNullableInt("releaseYear"),
-                activity = ItemActivity(
-                    lastActivityAt = Instant.parse(activityJson.getString("lastActivityAt")),
-                    window = Duration.ofDays(activityJson.getInt("windowDays").toLong()),
-                ),
-                participation = participation,
-                mediaType = runCatching {
-                    MediaType.valueOf(item.optString("mediaType", "BOOK"))
-                }.getOrDefault(MediaType.BOOK),
-                overview = item.optNullableString("overview"),
-            )
-        }
-        val questionsJson = root.optJSONArray("questions") ?: JSONArray()
-        val parsedQuestions = (0 until questionsJson.length()).mapNotNull { index ->
-            val item = questionsJson.getJSONObject(index)
-            val scope = runCatching { QuestionScope.valueOf(item.getString("scope")) }.getOrNull()
-                ?: return@mapNotNull null
-            runCatching {
-                Question(
-                    id = item.getString("id"),
-                    prompt = item.getString("prompt"),
-                    scope = scope,
-                    bookId = item.optNullableString("bookId"),
-                    mediaType = item.optNullableString("mediaType")?.let { raw ->
-                        MediaType.valueOf(raw)
-                    },
-                    createdBy = item.optString("createdBy"),
-                    createdAt = item.optNullableInstant("createdAt") ?: Instant.EPOCH,
-                    updatedAt = item.optNullableInstant("updatedAt") ?: Instant.EPOCH,
-                    archivedAt = item.optNullableInstant("archivedAt"),
-                    default = item.optBoolean("default", false),
-                )
-            }.getOrNull()
-        }
-        val questions = if (parsedQuestions.any { it.default }) {
-            parsedQuestions
-        } else {
-            listOf(Questions.defaultQuestion) + parsedQuestions
-        }
-        return LibrarySnapshot(
-            members = parsedMembers,
-            currentMemberId = root.getString("currentMemberId"),
-            books = parsedBooks,
-            questions = questions,
-        )
-    }
-
-    private fun parseMeetings(text: String): MeetingsSnapshot {
-        val root = JSONObject(text)
-        val membersJson = root.getJSONArray("members")
-        val parsedMembers = (0 until membersJson.length()).map { index ->
-            val item = membersJson.getJSONObject(index)
-            Member(item.getString("id"), item.getString("name"))
-        }
-        val meetingsJson = root.getJSONArray("meetings")
-        val parsedMeetings = (0 until meetingsJson.length()).map { index ->
-            val item = meetingsJson.getJSONObject(index)
-            val rsvpsJson = item.optJSONObject("rsvps")
-            val rsvps = if (rsvpsJson == null) {
-                emptyMap()
-            } else {
-                rsvpsJson.keys().asSequence().associateWith { memberId ->
-                    Rsvp.valueOf(rsvpsJson.getString(memberId))
-                }
-            }
-            ClubMeeting(
-                id = item.getString("id"),
-                startsAt = Instant.parse(item.getString("startsAt")),
-                bookId = item.optNullableString("bookId"),
-                status = MeetingStatus.valueOf(item.getString("status")),
-                rsvps = rsvps,
-                seriesId = item.optNullableString("seriesId"),
-                pickerId = item.optNullableString("pickerId"),
-                virtual = item.optBoolean("virtual", false),
-                hasTime = item.optBoolean("hasTime", true),
-            )
-        }
-        val seriesJson = root.optJSONArray("series") ?: JSONArray()
-        val parsedSeries = (0 until seriesJson.length()).map { index ->
-            val item = seriesJson.getJSONObject(index)
-            ClubSeries(
-                id = item.getString("id"),
-                dayOfWeek = DayOfWeek.valueOf(item.getString("dayOfWeek")),
-                localTime = LocalTime.parse(item.getString("localTime")),
-                timeZone = item.getString("timeZone"),
-                rotation = item.optJSONArray("rotation").toStringList(),
-                hasTime = item.optBoolean("hasTime", true),
-                startDate = item.optNullableString("startDate")?.let { LocalDate.parse(it) }
-                    ?: LocalDate.now(),
-                frequency = runCatching {
-                    SeriesFrequency.valueOf(item.optString("frequency", "WEEKLY"))
-                }.getOrDefault(SeriesFrequency.WEEKLY),
-            )
-        }
-        return MeetingsSnapshot(
-            members = parsedMembers,
-            currentMemberId = root.getString("currentMemberId"),
-            meetings = parsedMeetings,
-            series = parsedSeries,
-        )
-    }
-
-    private fun JSONObject.optNullableInt(name: String): Int? =
-        if (!has(name) || isNull(name)) null else getInt(name)
-
-    private fun JSONObject.optNullableString(name: String): String? =
-        if (!has(name) || isNull(name)) null else optString(name).takeIf { it.isNotBlank() }
-
-    private fun JSONObject.optNullableInstant(name: String): Instant? =
-        optNullableString(name)?.let { runCatching { Instant.parse(it) }.getOrNull() }
-
-    private fun JSONArray?.toStringList(): List<String> {
-        if (this == null) return emptyList()
-        return (0 until length()).mapNotNull { index ->
-            optString(index).trim().takeIf { it.isNotEmpty() }
-        }
-    }
-
-    private data class LibrarySnapshot(
-        val members: List<Member>,
-        val currentMemberId: String,
-        val books: List<ClubBook>,
-        val questions: List<Question>,
-    )
-
-    private data class MeetingsSnapshot(
-        val members: List<Member>,
-        val currentMemberId: String,
-        val meetings: List<ClubMeeting>,
-        val series: List<ClubSeries>,
-    )
-
-    private data class ProposalsSnapshot(
-        val members: List<Member>,
-        val currentMemberId: String,
-        val proposals: List<ClubProposal>,
-    )
 }

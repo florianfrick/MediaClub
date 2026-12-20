@@ -56,11 +56,16 @@ class HttpClubsRepository(
         }
     }
 
-    override fun createClub(name: String, onResult: (Result<Club>) -> Unit) {
+    override fun createClub(
+        name: String,
+        privacy: String,
+        onResult: (Result<Club>) -> Unit,
+    ) {
         scope.launch {
             try {
                 val body = JSONObject()
                     .put("name", name)
+                    .put("privacy", privacy)
                     .put("memberName", memberName())
                     .toString()
                 val created = parseClub(JSONObject(api.request("POST", "/clubs", body)))
@@ -102,9 +107,5 @@ class HttpClubsRepository(
         return (0 until array.length()).map { index -> parseClub(array.getJSONObject(index)) }
     }
 
-    private fun parseClub(item: JSONObject): Club = Club(
-        id = item.getString("id"),
-        name = item.getString("name"),
-        privacy = item.optString("privacy").ifBlank { "PRIVATE" },
-    )
+    private fun parseClub(item: JSONObject): Club = parseClubJson(item)
 }

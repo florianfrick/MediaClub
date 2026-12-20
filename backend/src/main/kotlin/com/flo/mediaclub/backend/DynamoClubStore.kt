@@ -816,6 +816,41 @@ class DynamoClubStore(
         }
     }
 
+    override fun updateClubPrivacy(
+        clubId: String,
+        privacy: ClubPrivacy,
+        memberId: String,
+        now: Instant,
+    ) {
+        val clubPk = pk(clubId)
+        val clubUpdate = Update.builder()
+            .tableName(tableName)
+            .key(key(clubPk, "META"))
+            .updateExpression("SET privacy = :privacy")
+            .conditionExpression("attribute_exists(PK) AND entity = :club")
+            .expressionAttributeValues(
+                mapOf(
+                    ":privacy" to s(privacy.name),
+                    ":club" to s("CLUB"),
+                ),
+            )
+            .build()
+        try {
+            client.transactWriteItems(
+                TransactWriteItemsRequest.builder()
+                    .transactItems(
+                        listOf(
+                            TransactWriteItem.builder().update(clubUpdate).build(),
+                            memberLastWriteItem(clubPk, memberId, now),
+                        ),
+                    )
+                    .build(),
+            )
+        } catch (e: TransactionCanceledException) {
+            throw ClubConflictException("Club privacy update conflicted", e)
+        }
+    }
+
     override fun putMediaIfAbsent(media: MediaRecord): MediaRecord {
         val mediaKey = key(mediaPk(media.mediaId), "META")
         try {
