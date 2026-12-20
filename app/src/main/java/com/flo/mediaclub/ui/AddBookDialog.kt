@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.Button
@@ -26,6 +27,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SearchBar
 import androidx.compose.material3.SearchBarDefaults
 import androidx.compose.material3.rememberSearchBarState
@@ -43,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -53,14 +56,15 @@ import com.flo.mediaclub.data.BookCandidate
 /**
  * Full-screen add-book flow: a Material3 search bar at the top, a scrollable
  * result list, and add once a result is selected. Chapter metadata is filled
- * automatically by the server from provider metadata.
+ * automatically by the server from provider metadata; an optional manual total
+ * chapters override can be entered after selecting a result.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AddBookDialog(
     onDismiss: () -> Unit,
     onSearch: (String, (Result<List<BookCandidate>>) -> Unit) -> Unit,
-    onAdd: (BookCandidate, (Result<Unit>) -> Unit) -> Unit,
+    onAdd: (BookCandidate, Int?, (Result<Unit>) -> Unit) -> Unit,
 ) {
     val textFieldState = rememberTextFieldState()
     val searchBarState = rememberSearchBarState()
@@ -69,6 +73,7 @@ internal fun AddBookDialog(
     var hasSearched by remember { mutableStateOf(false) }
     var searchError by remember { mutableStateOf<String?>(null) }
     var selected by remember { mutableStateOf<BookCandidate?>(null) }
+    var chapters by remember { mutableStateOf("") }
     var adding by remember { mutableStateOf(false) }
     var addError by remember { mutableStateOf<String?>(null) }
     var addedMessage by remember { mutableStateOf<String?>(null) }
@@ -311,6 +316,18 @@ internal fun AddBookDialog(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        OutlinedTextField(
+                            value = chapters,
+                            onValueChange = { input ->
+                                chapters = input.filter { ch -> ch.isDigit() }
+                                addError = null
+                            },
+                            label = { Text("Total chapters (optional)") },
+                            singleLine = true,
+                            enabled = !adding,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                         addError?.let { message ->
                             Text(
                                 text = message,
@@ -347,16 +364,22 @@ internal fun AddBookDialog(
                     onClick = {
                         if (adding || searching) return@Button
                         val candidate = selected ?: return@Button
+                        val totalChapters = chapters.toIntOrNull()
+                        if (chapters.isNotEmpty() && (totalChapters == null || totalChapters <= 0)) {
+                            addError = "Total chapters must be a positive number."
+                            return@Button
+                        }
                         val token = requestGate.begin()
                         adding = true
                         addError = null
                         addedMessage = null
-                        onAdd(candidate) { result ->
+                        onAdd(candidate, totalChapters) { result ->
                             if (!requestGate.isCurrent(token)) return@onAdd
                             adding = false
                             result.onSuccess {
                                 addedMessage = "Added \"${candidate.title}\". You can add another."
                                 selected = null
+                                chapters = ""
                                 addError = null
                             }.onFailure { addError = it.message ?: "Could not add the book." }
                         }

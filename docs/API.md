@@ -17,8 +17,10 @@ rules are in `docs/DESIGN.md`; non-obvious choices are recorded in
   `503` means the metadata provider (Hardcover for books, TMDB for movies/TV)
   is unavailable, rate-limited, or not configured; `502` means the provider
   returned an invalid response or rejected its credentials. Chapter metadata
-  for books is looked up best-effort from Open Library; lookup failures never
-  change a request's status and simply leave chapter metadata unset.
+  for books is looked up best-effort from Open Library when a shared `MEDIA#`
+  row is first created; later adds of the same book reuse the stored catalogue
+  row without external calls. Lookup failures never change a request's status
+  and simply leave chapter metadata unset.
 - Every route requires an authenticated identity; a missing identity is `401`,
   except the read-only public invite preview `GET /public/invites/{code}`.
   - Deployed path: API Gateway JWT authorizer validates the Cognito access
@@ -615,19 +617,22 @@ Body: `{ "hardcoverId": "44767458", "totalChapters": 24? }`
 
 - `hardcoverId` is required (trimmed, non-empty). `totalChapters`, when
   present, must be positive and acts as an optional manual override; the
-  Android app no longer asks for it because the server fills chapter metadata
-  automatically (`docs/decisions/0044-book-chapter-metadata-and-progress.md`).
-- The server fetches the book from Hardcover; unknown id: `404`. Metadata comes
-  from the provider and is stored once in the shared `MEDIA#hardcover:<id>` row;
-  the club item uses deterministic id `book-hardcover-<hardcoverId>` and
-  references `mediaId = hardcover:<id>` (`docs/decisions/0014-hardcover-book-metadata.md`).
-  It then performs a best-effort Open Library `jscmd=details` lookup using the
-  Hardcover default physical edition's ISBN (preferring ISBN-13) and stores
-  `totalChapters` plus optional `chapterStartPages` on the shared media row.
-  Lookup failures, missing ISBNs, or absent tables of contents leave chapter
-  metadata unset without failing the add. A manual `totalChapters` override is
-  stored on the club item and wins; start pages remain exposed only when their
-  count matches the resolved chapter total.
+  Android add-book dialog offers an optional field for it alongside automatic
+  chapter metadata (`docs/decisions/0044-book-chapter-metadata-and-progress.md`).
+- If the shared `MEDIA#hardcover:<id>` row already exists, the server reuses it
+  directly without calling Hardcover or Open Library, so repeated adds across
+  clubs hit the stored catalogue. Otherwise the server fetches the book from
+  Hardcover; unknown id: `404`. Metadata comes from the provider and is stored
+  once in the shared `MEDIA#hardcover:<id>` row; the club item uses deterministic
+  id `book-hardcover-<hardcoverId>` and references `mediaId = hardcover:<id>`
+  (`docs/decisions/0014-hardcover-book-metadata.md`). It then performs a
+  best-effort Open Library `jscmd=details` lookup using the Hardcover default
+  physical edition's ISBN (preferring ISBN-13) and stores `totalChapters` plus
+  optional `chapterStartPages` on the shared media row. Lookup failures, missing
+  ISBNs, or absent tables of contents leave chapter metadata unset without
+  failing the add. A manual `totalChapters` override is stored on the club item
+  and wins; start pages remain exposed only when their count matches the resolved
+  chapter total.
 - Any club member may add a book. A new item returns `201`; adding the same
   book to the same club again is idempotent and returns `200` with the updated
   library snapshot, without creating a duplicate row. Adding an item only adds

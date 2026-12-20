@@ -1054,38 +1054,45 @@ class ClubApi(
             return ok(encodeSnapshot(records, userId))
         }
 
-        val metadata = try {
-            metadataProvider.fetchBook(hardcoverId)
-        } catch (e: MetadataUnavailableException) {
-            return error(503, e.message ?: "Book metadata is unavailable")
-        } catch (e: MetadataUpstreamException) {
-            return error(502, e.message ?: "Book metadata provider returned an error")
-        } ?: return error(404, "Book not found")
-
-        val chapterMetadata = try {
-            chapterMetadataProvider.fetch(metadata.isbn13, metadata.isbn10, metadata.totalPages)
-        } catch (e: Exception) {
-            // Chapter lookup is best-effort and must never fail adding a book.
-            null
-        }
         val now = Instant.now(clock)
-        val storedMedia = store.putMediaIfAbsent(
-            MediaRecord(
-                provider = metadata.provider,
-                providerId = metadata.providerId,
-                title = metadata.title,
-                authors = metadata.authors,
-                totalPages = metadata.totalPages,
-                audioSeconds = metadata.audioSeconds,
-                coverUrl = metadata.coverUrl,
-                releaseYear = metadata.releaseYear,
-                fetchedAt = now,
-                overview = metadata.description,
-                totalChapters = chapterMetadata?.totalChapters,
-                chapterStartPages = chapterMetadata?.chapterStartPages.orEmpty(),
-                genres = metadata.genres,
-            ),
-        )
+        // The shared MEDIA row is the catalogue cache: re-adding an already
+        // catalogued book skips both Hardcover and Open Library.
+        val existingMedia = store.findMedia("hardcover:$hardcoverId")
+        val storedMedia = if (existingMedia != null) {
+            existingMedia
+        } else {
+            val metadata = try {
+                metadataProvider.fetchBook(hardcoverId)
+            } catch (e: MetadataUnavailableException) {
+                return error(503, e.message ?: "Book metadata is unavailable")
+            } catch (e: MetadataUpstreamException) {
+                return error(502, e.message ?: "Book metadata provider returned an error")
+            } ?: return error(404, "Book not found")
+
+            val chapterMetadata = try {
+                chapterMetadataProvider.fetch(metadata.isbn13, metadata.isbn10, metadata.totalPages)
+            } catch (e: Exception) {
+                // Chapter lookup is best-effort and must never fail adding a book.
+                null
+            }
+            store.putMediaIfAbsent(
+                MediaRecord(
+                    provider = metadata.provider,
+                    providerId = metadata.providerId,
+                    title = metadata.title,
+                    authors = metadata.authors,
+                    totalPages = metadata.totalPages,
+                    audioSeconds = metadata.audioSeconds,
+                    coverUrl = metadata.coverUrl,
+                    releaseYear = metadata.releaseYear,
+                    fetchedAt = now,
+                    overview = metadata.description,
+                    totalChapters = chapterMetadata?.totalChapters,
+                    chapterStartPages = chapterMetadata?.chapterStartPages.orEmpty(),
+                    genres = metadata.genres,
+                ),
+            )
+        }
         val newBookId = "book-hardcover-${storedMedia.providerId}"
         val writes = notificationWrites(records, userId, NotificationKind.ITEM_ADDED, bookId = newBookId)
         val created = store.addBook(

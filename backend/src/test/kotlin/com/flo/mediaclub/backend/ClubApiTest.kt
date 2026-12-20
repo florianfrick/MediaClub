@@ -253,6 +253,56 @@ class ClubApiTest {
     }
 
     @Test
+    fun `adding a book already in the shared catalogue skips external lookups`() {
+        val cachedStore = InMemoryClubStore()
+        DevSeed.seed(cachedStore, start)
+        cachedStore.putMediaIfAbsent(
+            MediaRecord(
+                provider = MediaRecord.PROVIDER_HARDCOVER,
+                providerId = "101",
+                title = "Cached Book",
+                authors = listOf("Cached Author"),
+                totalPages = 320,
+                audioSeconds = null,
+                coverUrl = null,
+                releaseYear = 2024,
+                fetchedAt = start,
+                totalChapters = 2,
+                chapterStartPages = listOf(1, 160),
+            ),
+        )
+        val cachedMetadata = FakeMetadataProvider().apply {
+            failure = IllegalStateException("should not call Hardcover for cached media")
+        }
+        val cachedChapters = FakeChapterMetadataProvider().apply {
+            failure = IllegalStateException("should not call Open Library for cached media")
+        }
+        val cachedApi = ClubApi(
+            cachedStore,
+            clock,
+            cachedMetadata,
+            chapterMetadataProvider = cachedChapters,
+        )
+
+        val response = cachedApi.send(
+            ApiRequest(
+                method = "POST",
+                path = "/clubs/book-club/books",
+                headers = headers("alex"),
+                body = """{"hardcoverId":"101"}""",
+            ),
+        )
+
+        assertEquals(201, response.status)
+        val added = decodeLibrary(response).books.first { it.id == "book-hardcover-101" }
+        assertEquals("Cached Book", added.title)
+        assertEquals(2, added.totalChapters)
+        assertEquals(listOf(1, 160), added.chapterStartPages)
+        assertEquals(0, cachedMetadata.fetchCalls)
+        assertTrue(cachedChapters.calls.isEmpty())
+    }
+
+    @Test
     fun `chapter metadata lookup failure does not block adding a book`() {
         chapterMetadata.failure = IllegalStateException("Open Library down")
         val response = api.send(

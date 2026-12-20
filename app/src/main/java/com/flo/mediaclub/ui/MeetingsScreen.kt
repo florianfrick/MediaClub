@@ -259,8 +259,8 @@ fun MeetingsScreen(
         AddBookDialog(
             onDismiss = { showAddBook = false },
             onSearch = { query, onResult -> repository.searchBooks(query, onResult) },
-            onAdd = { candidate, onResult ->
-                repository.addBook(candidate.hardcoverId, null, onResult)
+            onAdd = { candidate, chapters, onResult ->
+                repository.addBook(candidate.hardcoverId, chapters, onResult)
             },
         )
     }

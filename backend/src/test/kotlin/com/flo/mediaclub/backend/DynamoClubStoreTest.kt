@@ -683,6 +683,10 @@ class DynamoClubStoreTest {
         val persisted = fake.items.values.single { it["PK"]?.s() == "MEDIA#hardcover:1" }
         assertEquals(2, persisted["totalChapters"]?.n()?.toInt())
         assertEquals(listOf("1", "50"), persisted["chapterStartPages"]?.l()?.map { it.n() })
+        val found = store.findMedia("hardcover:1")!!
+        assertEquals(2, found.totalChapters)
+        assertEquals(listOf(1, 50), found.chapterStartPages)
+        assertEquals(listOf("hardcover:1"), store.loadAllMedia().map { it.mediaId })
     }
 
     @Test

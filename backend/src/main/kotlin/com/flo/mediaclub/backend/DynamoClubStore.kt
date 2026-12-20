@@ -965,6 +965,33 @@ class DynamoClubStore(
         }
     }
 
+    override fun findMedia(mediaId: String): MediaRecord? {
+        val item = client.getItem(
+            GetItemRequest.builder()
+                .tableName(tableName)
+                .key(key(mediaPk(mediaId), "META"))
+                .consistentRead(true)
+                .build(),
+        ).item().orEmpty()
+        return parseMedia(item)
+    }
+
+    override fun loadAllMedia(): List<MediaRecord> {
+        val items = mutableListOf<Map<String, AttributeValue>>()
+        var startKey: Map<String, AttributeValue>? = null
+        do {
+            val builder = ScanRequest.builder()
+                .tableName(tableName)
+                .filterExpression("entity = :entity")
+                .expressionAttributeValues(mapOf(":entity" to s("MEDIA")))
+            if (startKey != null) builder.exclusiveStartKey(startKey)
+            val response = client.scan(builder.build())
+            items += response.items()
+            startKey = response.lastEvaluatedKey()?.takeIf { it.isNotEmpty() }
+        } while (startKey != null)
+        return items.mapNotNull(::parseMedia)
+    }
+
     override fun putMediaIfAbsent(media: MediaRecord): MediaRecord {
         val mediaKey = key(mediaPk(media.mediaId), "META")
         try {

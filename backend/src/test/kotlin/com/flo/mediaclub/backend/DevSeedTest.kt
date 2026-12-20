@@ -16,6 +16,13 @@ class DevSeedTest {
         val club = store.loadClub(DevSeed.CLUB_ID)!!
         assertEquals(listOf("alex", "maya", "sam"), club.members.map { it.id })
         assertTrue(club.participations.all { it.memberId in setOf("alex", "maya", "sam") })
+        assertTrue(
+            club.books.all { book ->
+                book.totalChapters != null &&
+                    book.chapterStartPages.size == book.totalChapters &&
+                    book.chapterStartPages.zipWithNext().all { (first, second) -> first < second }
+            },
+        )
     }
 
     @Test

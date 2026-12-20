@@ -161,6 +161,14 @@ class InMemoryClubStore : ClubStore {
         }
     }
 
+    override fun findMedia(mediaId: String): MediaRecord? = synchronized(lock) {
+        media[mediaId]
+    }
+
+    override fun loadAllMedia(): List<MediaRecord> = synchronized(lock) {
+        media.values.toList()
+    }
+
     override fun putMediaIfAbsent(media: MediaRecord): MediaRecord = synchronized(lock) {
         val existing = this.media[media.mediaId]
         if (existing != null) {

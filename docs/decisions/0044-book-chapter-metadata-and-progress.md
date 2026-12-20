@@ -21,12 +21,21 @@ pages/chapters translation when the chapter metadata includes a page breakdown.
   prefers ISBN-13 and falls back to ISBN-10. No token, AWS resource, or
   dependency is added.
 - **Best-effort automatic fill.** `POST /clubs/{clubId}/books` performs the
-  lookup on add. Missing ISBN/chapter data, non-2xx responses, malformed JSON,
-  or timeouts are swallowed and never fail the add; existing provider error
-  mapping for Hardcover is unchanged. `BookMetadata` keeps the ISBNs internal
-  to the backend. The Android add-book dialog no longer asks for a chapter
-  total; the API still accepts optional positive `totalChapters` as a manual
-  override.
+  lookup when creating a new shared `MEDIA#` row. Missing ISBN/chapter data,
+  non-2xx responses, malformed JSON, or timeouts are swallowed and never fail
+  the add; existing provider error mapping for Hardcover is unchanged.
+  `BookMetadata` keeps the ISBNs internal to the backend. The Android add-book
+  dialog offers an optional positive `totalChapters` manual override (restored
+  by owner request); when present, it is stored on the club item and wins over
+  automatic provider metadata.
+- **Catalogue cache and offline backfill.** A shared `MEDIA#` row is the
+  catalogue cache: adding a book already present there reuses the stored row
+  (including chapter metadata) without calling Hardcover or Open Library.
+  Legacy book rows missing chapter metadata can be upgraded outside the request
+  path with `:backend:backfillChapters` (paced provider calls; only fills rows
+  where metadata is found and never fails active requests). Book-media rows
+  without provider TOC data remain unset rather than guessing from another
+  edition.
 - **TOC normalization.** Open Library `table_of_contents` entries are parsed
   from `title`/`label`/`pagenum` (or plain strings). Entries explicitly
   matching a chapter marker (`Chapter N`/`Ch. N`) win when present; otherwise
@@ -44,7 +53,8 @@ pages/chapters translation when the chapter metadata includes a page breakdown.
   override; resolved book DTOs return the override when present and expose
   `chapterStartPages` only when its length equals the resolved chapter count.
   `PersonalItemDto`/Android `PersonalItem` also expose `totalChapters` and
-  `chapterStartPages`. Legacy rows read as `null`/empty. No migration is added.
+  `chapterStartPages`. Legacy rows read as `null`/empty until upgraded by the
+  offline backfill tool; no request-path migration is added.
 - **Combined pages/chapters dialog.** The book `ProgressDialog` shows Pages and
   Chapters current/total fields together whenever a non-audio method is
   selected, pre-filled from existing progress and metadata totals. Either
@@ -70,4 +80,5 @@ pages/chapters translation when the chapter metadata includes a page breakdown.
 - Failing book adds when Open Library is unavailable or rate-limited.
 - Storing both a pages and a chapters method simultaneously on a member row.
 - Backend-side progress conversion or automatic method switching on save.
-- Migrating legacy media rows or adding tables, indexes, routes, or secrets.
+- Request-path migration of legacy media rows, cross-edition chapter fallback
+  at add time, or adding tables, indexes, routes, or secrets.

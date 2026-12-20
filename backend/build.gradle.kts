@@ -38,6 +38,13 @@ tasks.register<JavaExec>("seedDevClub") {
     classpath = sourceSets["main"].runtimeClasspath
 }
 
+tasks.register<JavaExec>("backfillChapters") {
+    group = "application"
+    description = "Backfill chapter metadata on shared MEDIA rows in DynamoDB Local (or AWS with DEV_SEED_TARGET=aws)"
+    mainClass.set("com.flo.mediaclub.backend.BackfillChaptersKt")
+    classpath = sourceSets["main"].runtimeClasspath
+}
+
 /**
  * Stages the unpacked Lambda deployment contents at `build/lambda/`: backend
  * runtime classes at the root and every runtime dependency jar (including

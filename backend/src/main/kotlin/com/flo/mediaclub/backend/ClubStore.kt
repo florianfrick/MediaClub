@@ -364,13 +364,19 @@ interface ClubStore {
      */
     fun updateClubPrivacy(clubId: String, privacy: ClubPrivacy, memberId: String, now: Instant)
 
+    /** Looks up one shared media row by canonical id, or null when absent. */
+    fun findMedia(mediaId: String): MediaRecord?
+
+    /** All shared media rows in the catalogue (used by offline maintenance tools). */
+    fun loadAllMedia(): List<MediaRecord>
+
     /**
      * Inserts [media] when absent and returns the stored row. Concurrent writers
      * racing on the same provider id all receive the same canonical row.
      */
     fun putMediaIfAbsent(media: MediaRecord): MediaRecord
 
-    /** Overwrites an existing shared media row, used to refresh stale TMDB metadata. */
+    /** Overwrites an existing shared media row, used to refresh stale provider metadata. */
     fun replaceMedia(media: MediaRecord)
 
     /**
