@@ -1,6 +1,7 @@
 package com.flo.mediaclub
 
 import android.content.Context
+import com.google.firebase.messaging.FirebaseMessaging
 
 /** Local cache of the current FCM token so sign-out can unregister it. */
 object PushTokenStore {
@@ -25,5 +26,15 @@ object PushTokenStore {
             .edit()
             .remove(KEY_TOKEN)
             .apply()
+    }
+
+    /**
+     * Clears the cached token and deletes the local FCM registration so a
+     * signed-out device cannot receive pushes for the previous member even if
+     * the server unregister request fails or the session expires.
+     */
+    fun invalidate(context: Context) {
+        clear(context)
+        runCatching { FirebaseMessaging.getInstance().deleteToken() }
     }
 }

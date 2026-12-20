@@ -990,7 +990,11 @@ class DynamoClubStore(
             )
             true
         } catch (e: TransactionCanceledException) {
-            false
+            if (e.cancellationReasons().orEmpty().any { it.code() == "ConditionalCheckFailed" }) {
+                false
+            } else {
+                throw e
+            }
         }
     }
 
@@ -2034,15 +2038,21 @@ class DynamoClubStore(
         return TransactWriteItem.builder().put(put).build()
     }
 
-    private fun deleteItem(clubPk: String, sk: String): TransactWriteItem =
-        TransactWriteItem.builder()
-            .delete(
-                Delete.builder()
-                    .tableName(tableName)
-                    .key(key(clubPk, sk))
-                    .build(),
-            )
-            .build()
+    private fun deleteItem(
+        clubPk: String,
+        sk: String,
+        condition: String? = null,
+        names: Map<String, String>? = null,
+        values: Map<String, AttributeValue>? = null,
+    ): TransactWriteItem {
+        val builder = Delete.builder()
+            .tableName(tableName)
+            .key(key(clubPk, sk))
+        condition?.let { builder.conditionExpression(it) }
+        names?.let { builder.expressionAttributeNames(it) }
+        values?.let { builder.expressionAttributeValues(it) }
+        return TransactWriteItem.builder().delete(builder.build()).build()
+    }
 
     private fun memberLastWriteItem(
         clubPk: String,
@@ -2291,57 +2301,101 @@ class DynamoClubStore(
             .mapNotNull(::parseDeviceToken)
 
     override fun registerDeviceToken(userId: String, token: String, platform: String, now: Instant) {
-        val existingOwner = client.getItem(
-            GetItemRequest.builder()
-                .tableName(tableName)
-                .key(key(devicePk(token), "META"))
-                .consistentRead(true)
-                .build(),
-        ).item().orEmpty().string("userId")
-        val writes = mutableListOf(
-            TransactWriteItem.builder().put(
-                Put.builder()
+        var lastCancel: TransactionCanceledException? = null
+        for (attempt in 1..MAX_DEVICE_TOKEN_TRANSACTION_ATTEMPTS) {
+            val existingOwner = client.getItem(
+                GetItemRequest.builder()
                     .tableName(tableName)
-                    .item(deviceTokenItem(userId, token, platform, now))
+                    .key(key(devicePk(token), "META"))
+                    .consistentRead(true)
                     .build(),
-            ).build(),
-            TransactWriteItem.builder().put(
-                Put.builder()
-                    .tableName(tableName)
-                    .item(deviceMetaItem(token, userId, platform, now))
-                    .build(),
-            ).build(),
-        )
-        if (existingOwner != null && existingOwner != userId) {
-            writes += deleteItem(userPk(existingOwner), "DEVICE#$token")
-        }
-        try {
-            client.transactWriteItems(
-                TransactWriteItemsRequest.builder().transactItems(writes).build(),
+            ).item().orEmpty().string("userId")
+            val metaCondition = if (existingOwner == null) {
+                "attribute_not_exists(PK)"
+            } else {
+                "attribute_exists(PK) AND #owner = :owner"
+            }
+            val writes = mutableListOf(
+                TransactWriteItem.builder().put(
+                    Put.builder()
+                        .tableName(tableName)
+                        .item(deviceTokenItem(userId, token, platform, now))
+                        .build(),
+                ).build(),
+                TransactWriteItem.builder().put(
+                    Put.builder()
+                        .tableName(tableName)
+                        .item(deviceMetaItem(token, userId, platform, now))
+                        .conditionExpression(metaCondition)
+                        .apply {
+                            if (existingOwner != null) {
+                                expressionAttributeNames(mapOf("#owner" to "userId"))
+                                expressionAttributeValues(mapOf(":owner" to s(existingOwner)))
+                            }
+                        }
+                        .build(),
+                ).build(),
             )
-        } catch (e: TransactionCanceledException) {
-            throw IllegalStateException("Device token registration conflicted", e)
+            if (existingOwner != null && existingOwner != userId) {
+                writes += deleteItem(userPk(existingOwner), "DEVICE#$token")
+            }
+            try {
+                client.transactWriteItems(
+                    TransactWriteItemsRequest.builder().transactItems(writes).build(),
+                )
+                return
+            } catch (e: TransactionCanceledException) {
+                lastCancel = e
+                if (attempt == MAX_DEVICE_TOKEN_TRANSACTION_ATTEMPTS) {
+                    throw IllegalStateException("Device token registration conflicted", e)
+                }
+            }
         }
+        throw IllegalStateException("Device token registration conflicted", lastCancel)
     }
 
     override fun unregisterDeviceToken(userId: String, token: String) {
-        val owner = client.getItem(
-            GetItemRequest.builder()
-                .tableName(tableName)
-                .key(key(devicePk(token), "META"))
-                .consistentRead(true)
-                .build(),
-        ).item().orEmpty().string("userId")
-        val writes = mutableListOf(deleteItem(userPk(userId), "DEVICE#$token"))
-        if (owner == null || owner == userId) {
-            writes += deleteItem(devicePk(token), "META")
+        for (attempt in 1..MAX_DEVICE_TOKEN_TRANSACTION_ATTEMPTS) {
+            val owner = client.getItem(
+                GetItemRequest.builder()
+                    .tableName(tableName)
+                    .key(key(devicePk(token), "META"))
+                    .consistentRead(true)
+                    .build(),
+            ).item().orEmpty().string("userId")
+            val writes = mutableListOf(deleteItem(userPk(userId), "DEVICE#$token"))
+            when (owner) {
+                null -> writes += deleteItem(
+                    devicePk(token),
+                    "META",
+                    condition = "attribute_not_exists(PK)",
+                )
+                userId -> writes += deleteItem(
+                    devicePk(token),
+                    "META",
+                    condition = "attribute_exists(PK) AND #owner = :owner",
+                    names = mapOf("#owner" to "userId"),
+                    values = mapOf(":owner" to s(userId)),
+                )
+                else -> Unit
+            }
+            try {
+                client.transactWriteItems(
+                    TransactWriteItemsRequest.builder().transactItems(writes).build(),
+                )
+                return
+            } catch (e: TransactionCanceledException) {
+                // Retry: the owner row may have moved concurrently.
+            }
         }
-        try {
-            client.transactWriteItems(
-                TransactWriteItemsRequest.builder().transactItems(writes).build(),
+        // Preserve idempotent removal of the caller's own row if retries race out.
+        runCatching {
+            client.deleteItem(
+                DeleteItemRequest.builder()
+                    .tableName(tableName)
+                    .key(key(userPk(userId), "DEVICE#$token"))
+                    .build(),
             )
-        } catch (e: TransactionCanceledException) {
-            // Already removed or concurrently moved; unregister is idempotent.
         }
     }
 
@@ -2745,6 +2799,7 @@ class DynamoClubStore(
     private companion object {
         const val MAX_BATCH_GET_ATTEMPTS = 5
         const val MAX_BATCH_GET_KEYS = 100
+        const val MAX_DEVICE_TOKEN_TRANSACTION_ATTEMPTS = 3
 
         /** Member-owned rows and memberships kept when a club is deleted. */
         val RETAINED_CLUB_ROW_PREFIXES = listOf(

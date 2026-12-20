@@ -188,7 +188,13 @@ private fun CognitoGate(
         }
     }
 
-    when (val state = authManager.uiState) {
+    val state = authManager.uiState
+    LaunchedEffect(state) {
+        if (state == AuthUiState.SignedOut && PushTokenStore.get(activity) != null) {
+            PushTokenStore.invalidate(activity)
+        }
+    }
+    when (state) {
         AuthUiState.SignedIn -> {
             val clubsRepository = remember {
                 HttpClubsRepository(
@@ -221,9 +227,12 @@ private fun CognitoGate(
                 },
                 onSignOut = {
                     val pushToken = PushTokenStore.get(activity)
+                    // Invalidate FCM immediately so a slow/failed server removal
+                    // cannot leave this signed-out device receiving pushes.
+                    PushTokenStore.invalidate(activity)
                     if (pushToken != null) {
                         notificationsRepository.unregisterDeviceToken(pushToken) {
-                            PushTokenStore.clear(activity)
+                            PushTokenStore.invalidate(activity)
                             authManager.signOut(activity)
                         }
                     } else {

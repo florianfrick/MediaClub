@@ -31,6 +31,7 @@ import software.amazon.awssdk.services.dynamodb.DynamoDbClient
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue
 import software.amazon.awssdk.services.dynamodb.model.BatchGetItemRequest
 import software.amazon.awssdk.services.dynamodb.model.BatchGetItemResponse
+import software.amazon.awssdk.services.dynamodb.model.CancellationReason
 import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException
 import software.amazon.awssdk.services.dynamodb.model.DeleteItemRequest
 import software.amazon.awssdk.services.dynamodb.model.DeleteItemResponse
@@ -185,6 +186,79 @@ class DynamoClubStoreTest {
 
         store.deletePushOutbox(outbox)
         assertTrue(store.loadPushOutbox().isEmpty())
+    }
+
+    @Test
+    fun `device token unregister retries when owner moves concurrently`() {
+        val fake = FakeDynamoClient()
+        val store = DynamoClubStore(fake.client, tableName)
+        store.registerDeviceToken("alex", "shared-token", "ANDROID", start)
+        fake.beforeTransact = {
+            fake.beforeTransact = null
+            store.registerDeviceToken("maya", "shared-token", "ANDROID", start.plusSeconds(1))
+        }
+
+        store.unregisterDeviceToken("alex", "shared-token")
+
+        assertTrue(store.loadDeviceTokens("alex").isEmpty())
+        assertEquals("maya", store.loadDeviceTokens("maya").single().userId)
+        assertEquals("maya", fake.items["DEVICE#shared-token|META"]?.get("userId")?.s())
+    }
+
+    @Test
+    fun `device token registration retries and keeps newest owner`() {
+        val fake = FakeDynamoClient()
+        val store = DynamoClubStore(fake.client, tableName)
+        store.registerDeviceToken("alex", "shared-token", "ANDROID", start)
+        fake.beforeTransact = {
+            fake.beforeTransact = null
+            store.registerDeviceToken("sam", "shared-token", "ANDROID", start.plusSeconds(1))
+        }
+
+        store.registerDeviceToken("maya", "shared-token", "ANDROID", start.plusSeconds(2))
+
+        assertTrue(store.loadDeviceTokens("alex").isEmpty())
+        assertTrue(store.loadDeviceTokens("sam").isEmpty())
+        assertEquals(listOf("shared-token"), store.loadDeviceTokens("maya").map { it.token })
+        assertEquals("maya", fake.items["DEVICE#shared-token|META"]?.get("userId")?.s())
+    }
+
+    @Test
+    fun `addBook transaction only treats conditional failure as duplicate`() {
+        val fake = FakeDynamoClient()
+        val store = DynamoClubStore(fake.client, tableName)
+        val notification = NotificationRecord(
+            userId = "maya",
+            id = "notification-1",
+            clubId = "test",
+            kind = NotificationKind.COMPLETED,
+            actorId = "alex",
+            createdAt = start,
+        )
+        val writes = NotificationWrites(notifications = listOf(notification))
+        val book = BookItemRecord(
+            id = "book-hardcover-1",
+            mediaId = "hardcover:1",
+            totalChapters = null,
+            activity = ItemActivity(start),
+            createdAt = start,
+        )
+
+        assertTrue(store.addBook("test", book, writes))
+        assertFalse(store.addBook("test", book, writes))
+        assertTrue(fake.items.containsKey("CLUB#test|BOOK#book-hardcover-1"))
+        assertTrue(fake.items.containsKey("USER#maya|NOTIFICATION#$start#notification-1"))
+
+        fake.forcedTransactCancelCode = "TransactionConflict"
+        assertThrows(TransactionCanceledException::class.java) {
+            store.addBook(
+                "test",
+                book.copy(id = "book-hardcover-2"),
+                writes.copy(notifications = listOf(notification.copy(id = "notification-2"))),
+            )
+        }
+        assertFalse(fake.items.containsKey("CLUB#test|BOOK#book-hardcover-2"))
+        assertFalse(fake.items.containsKey("USER#maya|NOTIFICATION#$start#notification-2"))
     }
 
     @Test
@@ -1656,6 +1730,8 @@ class DynamoClubStoreTest {
         val transactRequests = mutableListOf<TransactWriteItemsRequest>()
         var unprocessedFirstBatch = false
         var conditionalFailures = 0
+        var beforeTransact: (() -> Unit)? = null
+        var forcedTransactCancelCode: String? = null
 
         fun putRaw(item: Map<String, AttributeValue>) {
             items[keyOf(item)] = item.toMutableMap()
@@ -1688,6 +1764,16 @@ class DynamoClubStoreTest {
 
         private fun handleTransact(request: TransactWriteItemsRequest): TransactWriteItemsResponse {
             transactRequests += request
+            val hook = beforeTransact
+            if (hook != null) {
+                beforeTransact = null
+                hook()
+            }
+            val forcedCancel = forcedTransactCancelCode
+            if (forcedCancel != null) {
+                forcedTransactCancelCode = null
+                throw cancelled(forcedCancel)
+            }
             // Evaluate all conditions before applying any write, mirroring DynamoDB.
             val staged = mutableListOf<() -> Unit>()
             request.transactItems().forEach { item ->
@@ -1738,6 +1824,15 @@ class DynamoClubStoreTest {
                 }
                 item.delete()?.let { delete ->
                     val key = keyOf(delete.key())
+                    if (!conditionHolds(
+                            delete.conditionExpression(),
+                            delete.expressionAttributeNames(),
+                            delete.expressionAttributeValues(),
+                            items[key],
+                        )
+                    ) {
+                        throw cancelled()
+                    }
                     staged += { items.remove(key) }
                 }
             }
@@ -1778,8 +1873,11 @@ class DynamoClubStoreTest {
             }
         }
 
-        private fun cancelled(): TransactionCanceledException =
-            TransactionCanceledException.builder().message("Transaction cancelled").build()
+        private fun cancelled(code: String = "ConditionalCheckFailed"): TransactionCanceledException =
+            TransactionCanceledException.builder()
+                .message("Transaction cancelled")
+                .cancellationReasons(listOf(CancellationReason.builder().code(code).build()))
+                .build()
 
         private fun handleQuery(request: QueryRequest): QueryResponse {
             queries += request

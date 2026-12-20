@@ -321,6 +321,24 @@ class PushNotificationsTest {
     }
 
     @Test
+    fun `fcm response classification only treats unregistered tokens as invalid`() {
+        assertEquals(PushSendResult.Sent, classifyFcmResponse(200, "{}"))
+        assertEquals(PushSendResult.InvalidToken, classifyFcmResponse(404, "{}"))
+        assertEquals(
+            PushSendResult.InvalidToken,
+            classifyFcmResponse(400, """{"error":{"details":[{"errorCode":"UNREGISTERED"}]}}"""),
+        )
+
+        val invalidArgument = classifyFcmResponse(
+            400,
+            """{"error":{"code":400,"message":"Invalid message payload","status":"INVALID_ARGUMENT"}}""",
+        )
+        assertTrue(invalidArgument is PushSendResult.Retryable)
+        assertTrue(classifyFcmResponse(401, "unauthorized") is PushSendResult.Retryable)
+        assertTrue(classifyFcmResponse(500, "server error") is PushSendResult.Retryable)
+    }
+
+    @Test
     fun `firebase service account json parses required fields`() {
         val parsed = SsmFirebaseCredentials.parseServiceAccount(
             """

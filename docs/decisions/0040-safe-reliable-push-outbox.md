@@ -38,7 +38,11 @@ push via an outbox worker.
   `POST /notifications/device-tokens/remove`. Registration stores a per-user
   row (`USER#<userId> / DEVICE#<token>`) and a global owner row
   (`DEVICE#<token> / META`) so a token moves to the newest signed-in member on
-  a shared device. Sign-out unregisters the token before clearing the session.
+  a shared device. Owner moves and removals use conditional transactions with
+  retry on conflict. Sign-out unregisters the token before clearing the session
+  and deletes the local FCM registration; session expiry and signed-out state
+  also clear any cached token and delete the FCM registration so a signed-out
+  device cannot receive pushes for the previous member.
 - **Push content and preferences.** FCM uses HTTP v1 with OAuth2 JWT signed by
   the service account read from SSM (no Firebase Admin SDK dependency). Push
   uses the same per-kind preferences as in-app notifications; disabled kinds

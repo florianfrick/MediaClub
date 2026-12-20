@@ -103,6 +103,12 @@ sealed interface PushSendResult {
     data class Retryable(val message: String) : PushSendResult
 }
 
+internal fun classifyFcmResponse(statusCode: Int, responseBody: String): PushSendResult = when {
+    statusCode in 200..299 -> PushSendResult.Sent
+    statusCode == 404 || responseBody.contains("UNREGISTERED") -> PushSendResult.InvalidToken
+    else -> PushSendResult.Retryable("FCM HTTP $statusCode: ${responseBody.take(300)}")
+}
+
 interface PushSender {
     fun send(message: PushMessage): PushSendResult
 }
@@ -150,16 +156,7 @@ class FcmPushSender(
                 .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
                 .build()
             val response = http.send(request, HttpResponse.BodyHandlers.ofString())
-            val responseBody = response.body().orEmpty()
-            when {
-                response.statusCode() in 200..299 -> PushSendResult.Sent
-                response.statusCode() == 404 ||
-                    responseBody.contains("UNREGISTERED") ||
-                    responseBody.contains("INVALID_ARGUMENT") -> PushSendResult.InvalidToken
-                else -> PushSendResult.Retryable(
-                    "FCM HTTP ${response.statusCode()}: ${responseBody.take(300)}",
-                )
-            }
+            classifyFcmResponse(response.statusCode(), response.body().orEmpty())
         } catch (e: Exception) {
             PushSendResult.Retryable(e.message ?: e.javaClass.simpleName)
         }
