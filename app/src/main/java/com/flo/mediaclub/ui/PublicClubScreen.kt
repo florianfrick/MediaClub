@@ -36,6 +36,7 @@ import com.flo.mediaclub.data.PublicClub
 import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Progress
+import com.flo.mediaclub.domain.ProgressMethod
 import com.flo.mediaclub.domain.Question
 
 /**
@@ -367,6 +368,17 @@ private fun PublicParticipationDetails(
                 )
                 Text(
                     text = "Method: ${methodLabel(progress.method)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            is Progress.SeasonEpisode -> {
+                Text(
+                    text = progress.rawLabel() ?: "${progress.percent}%",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Text(
+                    text = "Method: ${methodLabel(ProgressMethod.SEASON_EPISODE)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

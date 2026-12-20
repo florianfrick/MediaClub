@@ -1577,6 +1577,59 @@ class DynamoClubStoreTest {
     }
 
     @Test
+    fun `combined tv season episode progress and metadata round trip through dynamo rows`() {
+        val fake = FakeDynamoClient()
+        val counts = listOf(7, 13, 13, 13, 16)
+        fake.putRaw(clubRow("test"))
+        fake.putRaw(bookRow("test", "tv-tmdb-1396", mediaId = "tmdb_tv:1396"))
+        fake.putRaw(
+            mediaRow(
+                "tmdb_tv:1396",
+                title = "Breaking Bad",
+                mediaType = "TV",
+                provider = "TMDB_TV",
+                authors = emptyList(),
+            ) + mapOf(
+                "totalSeasons" to n(5),
+                "totalEpisodes" to n(62),
+                "seasonEpisodeCounts" to AttributeValue.builder()
+                    .l(counts.map { n(it) })
+                    .build(),
+            ),
+        )
+        fake.putRaw(memberRow("test", "alex"))
+        val store = DynamoClubStore(fake.client, tableName)
+        val progress = Progress.SeasonEpisode(currentSeason = 2, currentEpisode = 5, counts)
+
+        store.updateParticipation(
+            clubId = "test",
+            bookId = "tv-tmdb-1396",
+            mediaId = "tmdb_tv:1396",
+            memberId = "alex",
+            expectedVersion = 0,
+            participation = Participation(progress = progress),
+            activity = ItemActivity(start, Duration.ofDays(7)),
+            newCompletionDate = null,
+            recordWriteAt = start,
+        )
+
+        val row = fake.items["USER#alex|ITEM#tmdb_tv:1396"]!!
+        assertEquals("SEASON_EPISODE", row["progressMethod"]?.s())
+        assertEquals("2", row["currentSeason"]?.n())
+        assertEquals("5", row["currentEpisode"]?.n())
+        assertEquals(counts, row["seasonEpisodeCounts"]?.l()?.map { it.n()!!.toInt() })
+        assertNull(row["current"])
+        assertNull(row["total"])
+
+        val club = store.loadClub("test")!!
+        val show = club.books.single()
+        assertEquals(5, show.totalSeasons)
+        assertEquals(62, show.totalEpisodes)
+        assertEquals(counts, show.seasonEpisodeCounts)
+        assertEquals(progress, club.participations.single().participation.progress)
+    }
+
+    @Test
     fun `participation liked flag round trips only when true and legacy rows are ignored`() {
         val fake = FakeDynamoClient()
         fake.putRaw(clubRow("test"))

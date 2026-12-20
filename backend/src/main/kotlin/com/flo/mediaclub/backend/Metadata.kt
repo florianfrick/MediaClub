@@ -49,6 +49,9 @@ data class MovieTvMetadata(
     val overview: String? = null,
     val coverUrl: String? = null,
     val releaseYear: Int? = null,
+    val totalSeasons: Int? = null,
+    val totalEpisodes: Int? = null,
+    val seasonEpisodeCounts: List<Int>? = null,
 )
 
 /**

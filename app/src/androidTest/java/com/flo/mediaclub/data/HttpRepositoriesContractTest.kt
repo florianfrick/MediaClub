@@ -142,6 +142,23 @@ class HttpRepositoriesContractTest {
             assertEquals(10, progress.getInt("current"))
             assertEquals(320, progress.getInt("total"))
 
+            repository.updateProgress(
+                "tv-tmdb-1396",
+                Progress.SeasonEpisode(2, 5, listOf(7, 13, 13, 13, 16)),
+            )
+            val tvProgress = waitForRequest(server) {
+                it.method == "PUT" && it.path == "/clubs/club-1/books/tv-tmdb-1396/progress"
+            }.bodyJson()
+            assertEquals("SEASON_EPISODE", tvProgress.getString("method"))
+            assertEquals(2, tvProgress.getInt("currentSeason"))
+            assertEquals(5, tvProgress.getInt("currentEpisode"))
+            assertEquals(
+                listOf(7, 13, 13, 13, 16),
+                tvProgress.getJSONArray("seasonEpisodeCounts").let { array ->
+                    (0 until array.length()).map { array.getInt(it) }
+                },
+            )
+
             repository.markComplete("book-hardcover-101")
             waitForRequest(server) {
                 it.method == "POST" && it.path == "/clubs/club-1/books/book-hardcover-101/complete"

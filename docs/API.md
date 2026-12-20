@@ -98,10 +98,18 @@ LibraryResponse = {
       "releaseYear": 1965,
       "mediaType": "BOOK" | "MOVIE" | "TV",
       "overview": "..." | null,
+      "totalSeasons": 5 | null,
+      "totalEpisodes": 62 | null,
+      "seasonEpisodeCounts": [7, 13, 13, 13, 16] | null,
       "activity": { "lastActivityAt": "<instant>", "windowDays": 30 },
       "participation": {
         "<memberId>": {
-          "progress": { "method": "PAGES", "current": 10, "total": 320 },
+          "progress": {
+            "method": "PAGES", "current": 10, "total": 320,
+            "currentSeason": null, "currentEpisode": null,
+            "totalSeasons": null, "totalEpisodes": null,
+            "seasonEpisodeCounts": null
+          },
           "completed": false,
           "hasCompletedBefore": false,
           "rating": null,
@@ -143,6 +151,9 @@ PersonalLibraryResponse = {
       "releaseYear": 1965 | null,
       "mediaType": "BOOK" | "MOVIE" | "TV",
       "overview": "..." | null,
+      "totalSeasons": 5 | null,
+      "totalEpisodes": 62 | null,
+      "seasonEpisodeCounts": [7, 13, 13, 13, 16] | null,
       "participation": Participation,
       "clubRevokedAt": "<instant>" | null
     }
@@ -150,7 +161,7 @@ PersonalLibraryResponse = {
 }
 
 Participation = {
-  "progress": { "method": "PAGES", "current": 10, "total": 320 } | null,
+  "progress": Progress | null,
   "completed": false,
   "hasCompletedBefore": false,
   "rating": null,
@@ -160,6 +171,18 @@ Participation = {
   "hidden": false | null,
   "skipped": false
 }
+
+Progress =
+  { "method": "PAGES" | "CHAPTERS" | "AUDIO_POSITION" | "WATCHED",
+    "current": 10, "total": 320,
+    "currentSeason": null, "currentEpisode": null,
+    "totalSeasons": null, "totalEpisodes": null,
+    "seasonEpisodeCounts": null }
+  | { "method": "SEASON_EPISODE",
+      "current": null, "total": null,
+      "currentSeason": 2, "currentEpisode": 5,
+      "totalSeasons": 5, "totalEpisodes": 62,
+      "seasonEpisodeCounts": [7, 13, 13, 13, 16] }
 
 BookCandidate = {
   "hardcoverId": "44767458",
@@ -307,20 +330,24 @@ meeting (past and canceled meetings are excluded).
 canonical shared-catalogue id: `hardcover:<id>`, `tmdb_movie:<id>`, or
 `tmdb_tv:<id>`) and `mediaType` (`BOOK` default, `MOVIE`, or `TV`); movie/TV
 items use TMDB metadata with `coverUrl` as the poster URL, `releaseYear`,
-`overview`, and empty `authors`.
+`overview`, and empty `authors`; TV items also carry `totalSeasons`,
+`totalEpisodes`, and per-season `seasonEpisodeCounts` when TMDB provides them.
 `totalPages`, `totalChapters`, `audioSeconds`, `coverUrl`, `releaseYear`,
-`overview`, `progress`, and `rating` may be `null` when unset. `authors` is a
+`overview`, `totalSeasons`, `totalEpisodes`, `seasonEpisodeCounts`, `progress`,
+and `rating` may be `null` when unset. `authors` is a
 list of author names (empty only if the provider has none; empty for TMDB
 items).
 `progress` is `null` when untracked (displayed blank, not 0%). Methods are
 media-type specific: books use `PAGES`, `CHAPTERS`, or `AUDIO_POSITION`
 (`current` and `total` in seconds); movies use `WATCHED` with `current` 0 or 1
-and `total` 1; TV shows use `SEASONS` or `EPISODES` (each `current`/`total`,
-member-entered total). Percentages are rounded `current * 100 / total`;
+and `total` 1; TV shows use one combined `SEASON_EPISODE` progress with
+`currentSeason`/`currentEpisode` and per-season `seasonEpisodeCounts` (TMDB
+defaults `totalSeasons`/`totalEpisodes`; season 0/episode 0 is tracked 0%).
+Percentages are rounded; TV percent is weighted by actual episode counts;
 completion counts as 100%. There is no backend `PERCENT` progress method
 (`docs/decisions/0036-book-audio-position-progress.md`). Movie/TV completion,
-reread, and clearing rules match books
-(`docs/decisions/0028-movie-tv-progress-semantics.md`).
+reread, and clearing rules match books; combined TV progress and metadata are
+in `docs/decisions/0042-tv-combined-season-episode-progress.md`.
 `rating` is a number from `0.0` to `10.0` with at most one decimal place.
 `liked` is a binary heart flag (`true` = liked, `false` = default neutral, not a
 dislike); legacy rows read as `false`. Only completed media can be liked, and,
@@ -606,8 +633,13 @@ Body: `{ "mediaType": "MOVIE" | "TV", "tmdbId": "550" }`
 
 ### PUT /clubs/{clubId}/books/{bookId}/progress
 
-Body: `{ "method": "PAGES" | "CHAPTERS" | "AUDIO_POSITION" | "WATCHED" | "SEASONS" | "EPISODES", "current": 10, "total": 320 }`
-or `{ "progress": null }` (also accepts `{ "method": null, "current": null, "total": null }`) to clear.
+Body: `{ "method": "PAGES" | "CHAPTERS" | "AUDIO_POSITION" | "WATCHED", "current": 10, "total": 320 }`
+or `{ "progress": null }` (also accepts an all-null progress body) to clear.
+TV shows use
+`{ "method": "SEASON_EPISODE", "currentSeason": 2, "currentEpisode": 5, "seasonEpisodeCounts": [7, 13, 13, 13, 16] }`.
+`seasonEpisodeCounts` may be omitted when the show has TMDB metadata counts or
+when `totalSeasons`/`totalEpisodes` are supplied instead (uniform counts are
+built).
 
 - Writes the caller's own member-owned row for the item's canonical `mediaId`
   (the same row is shared by every club that contains the item); updates the
@@ -617,8 +649,11 @@ or `{ "progress": null }` (also accepts `{ "method": null, "current": null, "tot
 - Methods must match the item's `mediaType` (`400` otherwise): books accept
   `PAGES`, `CHAPTERS`, or `AUDIO_POSITION` (`current` and `total` in seconds),
   movies accept `WATCHED` (`total` must be 1, `current` 0 or 1), TV shows accept
-  `SEASONS`/`EPISODES`. `PERCENT` is not a backend method (`400`).
-- `current` must be `0..total` and `total` positive (`400` otherwise).
+  `SEASON_EPISODE`. `PERCENT` is not a backend method (`400`).
+- For non-TV methods `current` must be `0..total` and `total` positive
+  (`400` otherwise). For TV, counts must be positive, `currentSeason` 0 means
+  `currentEpisode` 0, otherwise `currentEpisode` must be within that season's
+  episode count; `currentSeason` cannot exceed total seasons.
 - Clearing resets progress to untracked (`progress: null`) and clears the
   current `completed` flag while preserving completion-date history,
   `hasCompletedBefore`, rating, and answers. It works for all media types.

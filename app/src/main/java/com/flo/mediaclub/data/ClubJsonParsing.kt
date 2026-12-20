@@ -80,16 +80,7 @@ internal fun parseLibrarySnapshot(text: String): LibrarySnapshot {
         val participationJson = item.getJSONObject("participation")
         val participation = participationJson.keys().asSequence().associateWith { memberId ->
             val p = participationJson.getJSONObject(memberId)
-            val progressJson = p.optJSONObject("progress")
-            val progress = if (progressJson == null) {
-                Progress.Untracked
-            } else {
-                Progress.Tracked(
-                    method = ProgressMethod.valueOf(progressJson.getString("method")),
-                    current = progressJson.getInt("current"),
-                    total = progressJson.getInt("total"),
-                )
-            }
+            val progress = parseProgressJson(p.optJSONObject("progress"))
             val datesJson = p.getJSONArray("completionDates")
             val completionDates = (0 until datesJson.length()).map { dateIndex ->
                 Instant.parse(datesJson.getString(dateIndex))
@@ -139,6 +130,9 @@ internal fun parseLibrarySnapshot(text: String): LibrarySnapshot {
                 MediaType.valueOf(item.optString("mediaType", "BOOK"))
             }.getOrDefault(MediaType.BOOK),
             overview = item.optNullableString("overview"),
+            totalSeasons = item.optNullableInt("totalSeasons"),
+            totalEpisodes = item.optNullableInt("totalEpisodes"),
+            seasonEpisodeCounts = item.optNullableIntList("seasonEpisodeCounts"),
         )
     }
     val questionsJson = root.optJSONArray("questions") ?: JSONArray()

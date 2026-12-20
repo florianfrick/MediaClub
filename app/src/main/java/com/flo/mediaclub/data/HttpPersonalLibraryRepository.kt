@@ -134,6 +134,9 @@ class HttpPersonalLibraryRepository(
                     MediaType.valueOf(item.optString("mediaType", "BOOK"))
                 }.getOrDefault(MediaType.BOOK),
                 overview = item.optNullableString("overview"),
+                totalSeasons = item.optNullableInt("totalSeasons"),
+                totalEpisodes = item.optNullableInt("totalEpisodes"),
+                seasonEpisodeCounts = item.optNullableIntList("seasonEpisodeCounts"),
                 participation = item.getJSONObject("participation").toParticipation(),
                 clubRevokedAt = item.optNullableString("clubRevokedAt")
                     ?.let { runCatching { Instant.parse(it) }.getOrNull() },
@@ -145,18 +148,37 @@ class HttpPersonalLibraryRepository(
     private data class PersonalLibrarySnapshot(val items: List<PersonalItem>)
 }
 
+/** Parses tracked progress from club/personal JSON, including combined TV season/episode. */
+internal fun parseProgressJson(progressJson: JSONObject?): Progress {
+    if (progressJson == null || progressJson.isNull("method")) return Progress.Untracked
+    return runCatching {
+        val method = ProgressMethod.valueOf(progressJson.getString("method"))
+        if (method == ProgressMethod.SEASON_EPISODE) {
+            val counts = progressJson.optJSONArray("seasonEpisodeCounts")
+                ?.let { array -> (0 until array.length()).map { array.getInt(it) } }
+                ?: run {
+                    val seasons = progressJson.optInt("totalSeasons", 0)
+                    val episodes = progressJson.optInt("totalEpisodes", 0)
+                    Progress.SeasonEpisode.countsFor(seasons, episodes)
+                }
+            Progress.SeasonEpisode(
+                currentSeason = progressJson.optInt("currentSeason", 0),
+                currentEpisode = progressJson.optInt("currentEpisode", 0),
+                seasonEpisodeCounts = counts,
+            )
+        } else {
+            Progress.Tracked(
+                method = method,
+                current = progressJson.getInt("current"),
+                total = progressJson.getInt("total"),
+            )
+        }
+    }.getOrElse { Progress.Untracked }
+}
+
 /** Parses the shared `Participation` payload used by club and personal libraries. */
 internal fun JSONObject.toParticipation(): Participation {
-    val progressJson = optJSONObject("progress")
-    val progress = if (progressJson == null || progressJson.isNull("method")) {
-        Progress.Untracked
-    } else {
-        Progress.Tracked(
-            method = ProgressMethod.valueOf(progressJson.getString("method")),
-            current = progressJson.getInt("current"),
-            total = progressJson.getInt("total"),
-        )
-    }
+    val progress = parseProgressJson(optJSONObject("progress"))
     val datesJson = optJSONArray("completionDates") ?: JSONArray()
     val completionDates = (0 until datesJson.length()).map { index ->
         Instant.parse(datesJson.getString(index))
@@ -189,6 +211,12 @@ internal fun JSONObject.optNullableInt(name: String): Int? =
 
 internal fun JSONObject.optNullableString(name: String): String? =
     if (!has(name) || isNull(name)) null else optString(name).takeIf { it.isNotBlank() }
+
+internal fun JSONObject.optNullableIntList(name: String): List<Int>? {
+    if (!has(name) || isNull(name)) return null
+    val array = optJSONArray(name) ?: return null
+    return (0 until array.length()).map { array.getInt(it) }
+}
 
 internal fun JSONArray?.toStringList(): List<String> {
     if (this == null) return emptyList()

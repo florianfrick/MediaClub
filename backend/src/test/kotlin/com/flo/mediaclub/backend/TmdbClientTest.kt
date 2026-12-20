@@ -109,6 +109,35 @@ class TmdbClientTest {
     }
 
     @Test
+    fun `fetch tv maps total seasons episodes and per-season counts`() {
+        val transport = FakeTransport {
+            MetadataHttpResponse(
+                200,
+                """{"id":1396,"name":"Breaking Bad","overview":"Chemistry teacher.",
+                   "poster_path":"/bb.jpg","first_air_date":"2008-01-20",
+                   "number_of_seasons":5,"number_of_episodes":62,
+                   "seasons":[
+                     {"season_number":0,"episode_count":11},
+                     {"season_number":3,"episode_count":13},
+                     {"season_number":1,"episode_count":7},
+                     {"season_number":5,"episode_count":16},
+                     {"season_number":2,"episode_count":13},
+                     {"season_number":4,"episode_count":13}
+                   ]}""",
+            )
+        }
+        val client = TmdbClient(tokenProvider = { "token" }, transport = transport)
+
+        val show = client.fetch(MediaType.TV, "1396")!!
+
+        assertEquals(5, show.totalSeasons)
+        assertEquals(62, show.totalEpisodes)
+        assertEquals(listOf(7, 13, 13, 13, 16), show.seasonEpisodeCounts)
+        assertEquals(MediaTypesProvider.TV, show.provider)
+        assertTrue(transport.url.orEmpty().endsWith("/tv/1396?language=en-US"))
+    }
+
+    @Test
     fun `upstream failures map to unavailable or upstream errors without leaking the token`() {
         val noToken = TmdbClient(
             tokenProvider = { null },

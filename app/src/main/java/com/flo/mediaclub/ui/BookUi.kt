@@ -169,8 +169,7 @@ fun methodLabel(method: ProgressMethod): String = when (method) {
     ProgressMethod.CHAPTERS -> "Chapters"
     ProgressMethod.AUDIO_POSITION -> "Audio"
     ProgressMethod.WATCHED -> "Watched"
-    ProgressMethod.SEASONS -> "Seasons"
-    ProgressMethod.EPISODES -> "Episodes"
+    ProgressMethod.SEASON_EPISODE -> "Seasons & episodes"
 }
 
 fun unitLabel(method: ProgressMethod): String = when (method) {
@@ -178,21 +177,29 @@ fun unitLabel(method: ProgressMethod): String = when (method) {
     ProgressMethod.CHAPTERS -> "chapters"
     ProgressMethod.AUDIO_POSITION -> "audio"
     ProgressMethod.WATCHED -> "watched"
-    ProgressMethod.SEASONS -> "seasons"
-    ProgressMethod.EPISODES -> "episodes"
+    ProgressMethod.SEASON_EPISODE -> "seasons/episodes"
 }
+
+fun ClubBook.tvMetadataLabel(): String = listOfNotNull(
+    totalSeasons?.let { "$it ${if (it == 1) "season" else "seasons"}" },
+    totalEpisodes?.let { "$it ${if (it == 1) "episode" else "episodes"}" },
+).joinToString(" · ")
 
 /** Raw progress text shown when a member is selected on an item detail screen. */
 fun Progress.rawLabel(): String? = when (this) {
     Progress.Untracked -> null
     is Progress.Tracked -> when (method) {
         ProgressMethod.WATCHED -> if (current >= total) "Watched" else "Unwatched"
-        ProgressMethod.SEASONS -> "S$current / $total seasons"
-        ProgressMethod.EPISODES -> "E$current / $total episodes"
         ProgressMethod.AUDIO_POSITION ->
             "${formatAudioDuration(current)} / ${formatAudioDuration(total)} audio"
         else -> "$current / $total ${unitLabel(method)}"
     }
+    is Progress.SeasonEpisode ->
+        if (currentSeason == 0) {
+            "0 / $totalEpisodes episodes"
+        } else {
+            "S${currentSeason}E$currentEpisode / S${totalSeasons}E$finalSeasonEpisodes"
+        }
 }
 
 /** True when tapping the progress control should begin tracking at 0%. */
@@ -201,12 +208,11 @@ fun Participation.isStartState(): Boolean =
 
 /**
  * The default real 0% progress saved when an untracked book/show taps Start.
- * Books use metadata pages, then chapters, then audio; shows start at 0/1
- * seasons until combined season/episode metadata is available. Returns null
- * when no positive metadata total exists, in which case the UI falls back to
- * the progress dialog.
+ * Books use metadata pages, then chapters, then audio; shows use combined
+ * TMDB season/episode counts. Returns null when no positive metadata total
+ * exists, in which case the UI falls back to the progress dialog.
  */
-fun ClubBook.startProgress(): Progress.Tracked? = when (mediaType) {
+fun ClubBook.startProgress(): Progress? = when (mediaType) {
     MediaType.BOOK -> totalPages?.takeIf { it > 0 }?.let {
         Progress.Tracked(ProgressMethod.PAGES, 0, it)
     } ?: totalChapters?.takeIf { it > 0 }?.let {
@@ -214,16 +220,20 @@ fun ClubBook.startProgress(): Progress.Tracked? = when (mediaType) {
     } ?: audioSeconds?.takeIf { it > 0 }?.let {
         Progress.Tracked(ProgressMethod.AUDIO_POSITION, 0, it)
     }
-    MediaType.TV -> Progress.Tracked(ProgressMethod.SEASONS, 0, 1)
+    MediaType.TV -> defaultSeasonEpisodeCounts()?.let {
+        Progress.SeasonEpisode(0, 0, it)
+    }
     MediaType.MOVIE -> null
 }
 
 /** Compact label for the always-visible progress control at the top of item detail. */
 fun Participation.detailProgressLabel(): String {
-    val tracked = progress as? Progress.Tracked
+    val progress = progress
     return when {
         skipped -> "Intending to skip"
-        tracked != null -> tracked.rawLabel() ?: "${tracked.percent}%"
+        progress is Progress.Tracked -> progress.rawLabel() ?: "${progress.percent}%"
+        progress is Progress.SeasonEpisode ->
+            progress.rawLabel() ?: "${progress.percent}%"
         displayPercent != null -> "$displayPercent%"
         else -> "Start"
     }

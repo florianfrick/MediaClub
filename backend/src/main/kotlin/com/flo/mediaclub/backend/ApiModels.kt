@@ -41,8 +41,13 @@ data class ActivityDto(
 @Serializable
 data class ProgressDto(
     val method: String,
-    val current: Int,
-    val total: Int,
+    val current: Int? = null,
+    val total: Int? = null,
+    val currentSeason: Int? = null,
+    val currentEpisode: Int? = null,
+    val totalSeasons: Int? = null,
+    val totalEpisodes: Int? = null,
+    val seasonEpisodeCounts: List<Int>? = null,
 )
 
 @Serializable
@@ -91,6 +96,10 @@ data class BookDto(
     val mediaType: String = "BOOK",
     /** Short TMDB overview for movies and TV shows; null for books. */
     val overview: String? = null,
+    /** TMDB TV metadata: total seasons/episodes and episodes per season (season 1 first). */
+    val totalSeasons: Int? = null,
+    val totalEpisodes: Int? = null,
+    val seasonEpisodeCounts: List<Int>? = null,
     val activity: ActivityDto,
     val participation: Map<String, ParticipationDto>,
 )
@@ -164,6 +173,9 @@ data class PersonalItemDto(
     val releaseYear: Int? = null,
     val mediaType: String = "BOOK",
     val overview: String? = null,
+    val totalSeasons: Int? = null,
+    val totalEpisodes: Int? = null,
+    val seasonEpisodeCounts: List<Int>? = null,
     val participation: ParticipationDto,
     /** Set when the member revoked this item from the club view only. */
     val clubRevokedAt: String? = null,
@@ -278,6 +290,11 @@ data class ProgressRequest(
     val method: String? = null,
     val current: Int? = null,
     val total: Int? = null,
+    val currentSeason: Int? = null,
+    val currentEpisode: Int? = null,
+    val totalSeasons: Int? = null,
+    val totalEpisodes: Int? = null,
+    val seasonEpisodeCounts: List<Int>? = null,
 )
 
 @Serializable

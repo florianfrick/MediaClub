@@ -37,10 +37,10 @@ cards (extending decision `0033` to books and shows).
   action buttons are removed, keeping reset progress and clear rating.
 - **Start behavior.** Untracked books and shows show **Start** on the progress
   control. Tapping it immediately saves a tracked 0% progress using metadata
-  pages (then chapters, then audio) for books and `SEASONS 0/1` for shows until
-  combined season/episode metadata is added; no progress dialog opens. If a book
-  has no positive metadata total, the progress dialog remains the fallback.
-  Marking tracked 0% is distinct from untracked/blank.
+  pages (then chapters, then audio) for books and combined TV season/episode
+  metadata counts for shows (see decision 0042); no progress dialog opens. If
+  the item has no positive metadata total, the progress dialog remains the
+  fallback. Marking tracked 0% is distinct from untracked/blank.
 
 ## Rules out
 

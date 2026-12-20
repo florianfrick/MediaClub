@@ -245,6 +245,7 @@ fun ItemDetailScreen(
                             listOfNotNull(
                                 mediaTypeLabel(book.mediaType),
                                 book.releaseYear?.toString(),
+                                book.tvMetadataLabel().takeIf { it.isNotEmpty() },
                             ).joinToString(" · ")
                         }
                         if (details.isNotEmpty()) {
@@ -690,6 +691,7 @@ internal fun ItemProgressDialog(
         )
         MediaType.MOVIE -> MovieProgressDialog(participation, onDismiss, onSave, onMarkComplete)
         MediaType.TV -> TvProgressDialog(
+            book,
             participation,
             onDismiss,
             onSave,
@@ -775,23 +777,26 @@ private fun MovieProgressDialog(
 
 @Composable
 private fun TvProgressDialog(
+    book: ClubBook,
     participation: Participation,
     onDismiss: () -> Unit,
     onSave: (Progress) -> Unit,
     onMarkComplete: (() -> Unit)?,
     onToggleSkip: (() -> Unit)? = null,
 ) {
-    val existing = participation.progress as? Progress.Tracked
-    var method by remember {
-        mutableStateOf(
-            when (existing?.method) {
-                ProgressMethod.EPISODES -> ProgressMethod.EPISODES
-                else -> ProgressMethod.SEASONS
-            },
-        )
+    val existing = participation.progress as? Progress.SeasonEpisode
+    val metadataCounts = book.defaultSeasonEpisodeCounts()
+    val templateCounts = existing?.seasonEpisodeCounts ?: metadataCounts
+    val initialTotalSeasons = existing?.totalSeasons ?: metadataCounts?.size
+    val initialTotalEpisodes = existing?.totalEpisodes ?: metadataCounts?.sum()
+    var currentSeasonText by remember { mutableStateOf((existing?.currentSeason ?: 0).toString()) }
+    var currentEpisodeText by remember { mutableStateOf((existing?.currentEpisode ?: 0).toString()) }
+    var totalSeasonsText by remember {
+        mutableStateOf(initialTotalSeasons?.toString().orEmpty())
     }
-    var currentText by remember { mutableStateOf(existing?.current?.toString() ?: "0") }
-    var totalText by remember { mutableStateOf(existing?.total?.toString().orEmpty()) }
+    var totalEpisodesText by remember {
+        mutableStateOf(initialTotalEpisodes?.toString().orEmpty())
+    }
     var error by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
@@ -800,59 +805,61 @@ private fun TvProgressDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Track a TV show by season or by episode.",
+                    text = "Track a TV show by season and episode together. Totals default to TMDB metadata when available.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Text(
-                    text = "Method",
-                    style = MaterialTheme.typography.labelLarge,
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    MethodOption(
-                        label = "Seasons",
-                        selected = method == ProgressMethod.SEASONS,
-                        onSelect = {
-                            if (method != ProgressMethod.SEASONS) {
-                                method = ProgressMethod.SEASONS
-                                currentText = "0"
-                                totalText = ""
-                                error = null
-                            }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = currentSeasonText,
+                        onValueChange = {
+                            currentSeasonText = it.filter { ch -> ch.isDigit() }
+                            error = null
                         },
+                        label = { Text("Current season") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
                     )
-                    MethodOption(
-                        label = "Episodes",
-                        selected = method == ProgressMethod.EPISODES,
-                        onSelect = {
-                            if (method != ProgressMethod.EPISODES) {
-                                method = ProgressMethod.EPISODES
-                                currentText = "0"
-                                totalText = ""
-                                error = null
-                            }
+                    OutlinedTextField(
+                        value = currentEpisodeText,
+                        onValueChange = {
+                            currentEpisodeText = it.filter { ch -> ch.isDigit() }
+                            error = null
                         },
+                        label = { Text("Current episode") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
                     )
                 }
-                OutlinedTextField(
-                    value = currentText,
-                    onValueChange = { currentText = it.filter { ch -> ch.isDigit() } },
-                    label = { Text("Current ${unitLabel(method)}") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = totalText,
-                    onValueChange = { totalText = it.filter { ch -> ch.isDigit() } },
-                    label = { Text("Total ${unitLabel(method)}") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = totalSeasonsText,
+                        onValueChange = {
+                            totalSeasonsText = it.filter { ch -> ch.isDigit() }
+                            error = null
+                        },
+                        label = { Text("Total seasons") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = totalEpisodesText,
+                        onValueChange = {
+                            totalEpisodesText = it.filter { ch -> ch.isDigit() }
+                            error = null
+                        },
+                        label = { Text("Total episodes") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
                 if (participation.completed) {
                     Text(
-                        text = "Saving below 100% starts a new watch. Your rating and watch history stay.",
+                        text = "Saving below the final episode starts a new watch. Your rating and watch history stay.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -869,17 +876,50 @@ private fun TvProgressDialog(
         confirmButton = {
             TextButton(
                 onClick = {
-                    val current = currentText.toIntOrNull()
-                    val total = totalText.toIntOrNull()
+                    val currentSeason = currentSeasonText.toIntOrNull()
+                    val currentEpisode = currentEpisodeText.toIntOrNull()
+                    val totalSeasons = totalSeasonsText.toIntOrNull()
+                    val totalEpisodes = totalEpisodesText.toIntOrNull()
+                    var next: Progress.SeasonEpisode? = null
                     error = when {
-                        current == null -> "Enter your current ${unitLabel(method)}."
-                        total == null || total <= 0 -> "Total must be a positive number."
-                        current > total -> "Current cannot exceed total."
-                        else -> null
+                        currentSeason == null -> "Enter your current season."
+                        currentEpisode == null -> "Enter your current episode."
+                        totalSeasons == null || totalSeasons <= 0 ->
+                            "Total seasons must be a positive number."
+                        totalEpisodes == null || totalEpisodes < totalSeasons ->
+                            "Total episodes must be at least the number of seasons."
+                        currentSeason < 0 || currentSeason > totalSeasons ->
+                            "Current season cannot exceed total seasons."
+                        currentSeason == 0 && currentEpisode != 0 ->
+                            "Current episode must be 0 when current season is 0."
+                        currentSeason > 0 && currentEpisode < 1 ->
+                            "Current episode must be at least 1."
+                        else -> {
+                            val counts = runCatching {
+                                Progress.SeasonEpisode.countsFor(
+                                    totalSeasons,
+                                    totalEpisodes,
+                                    templateCounts,
+                                )
+                            }.getOrNull()
+                            if (counts == null) {
+                                "Could not build season totals."
+                            } else {
+                                runCatching {
+                                    Progress.SeasonEpisode(currentSeason, currentEpisode, counts)
+                                }.fold(
+                                    onSuccess = { candidate ->
+                                        next = candidate
+                                        null
+                                    },
+                                    onFailure = { failure ->
+                                        failure.message ?: "Invalid progress."
+                                    },
+                                )
+                            }
+                        }
                     }
-                    if (error == null && current != null && total != null) {
-                        onSave(Progress.Tracked(method, current, total))
-                    }
+                    next?.let(onSave)
                 },
             ) {
                 Text("Save")
@@ -1094,6 +1134,17 @@ private fun SelectedMemberDetails(
                     )
                     Text(
                         text = "Method: ${methodLabel(progress.method)}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                is Progress.SeasonEpisode -> {
+                    Text(
+                        text = progress.rawLabel() ?: "${progress.percent}%",
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    Text(
+                        text = "Method: ${methodLabel(ProgressMethod.SEASON_EPISODE)}",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

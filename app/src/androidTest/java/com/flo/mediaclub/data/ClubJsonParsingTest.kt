@@ -97,6 +97,66 @@ class ClubJsonParsingTest {
     }
 
     @Test
+    fun library_snapshot_parses_combined_tv_progress_and_metadata() {
+        val snapshot = parseLibrarySnapshot(
+            """{
+              "club":{"id":"club-1","name":"Club","privacy":"PRIVATE"},
+              "members":[{"id":"alex","name":"Alex"}],
+              "currentMemberId":"alex",
+              "books":[
+                {
+                  "id":"tv-tmdb-1396",
+                  "mediaId":"tmdb_tv:1396",
+                  "title":"Breaking Bad",
+                  "authors":[],
+                  "coverUrl":null,
+                  "releaseYear":2008,
+                  "mediaType":"TV",
+                  "overview":"Chemistry teacher.",
+                  "totalSeasons":5,
+                  "totalEpisodes":62,
+                  "seasonEpisodeCounts":[7,13,13,13,16],
+                  "activity":{"lastActivityAt":"2026-03-01T18:00:00Z","windowDays":30},
+                  "participation":{
+                    "alex":{
+                      "progress":{
+                        "method":"SEASON_EPISODE",
+                        "current":null,
+                        "total":null,
+                        "currentSeason":2,
+                        "currentEpisode":5,
+                        "totalSeasons":5,
+                        "totalEpisodes":62,
+                        "seasonEpisodeCounts":[7,13,13,13,16]
+                      },
+                      "completed":false,
+                      "hasCompletedBefore":false,
+                      "rating":null,
+                      "liked":false,
+                      "answers":{},
+                      "completionDates":[],
+                      "hidden":false,
+                      "skipped":false
+                    }
+                  }
+                }
+              ],
+              "questions":[]
+            }""",
+        )
+        val show = snapshot.books.single()
+        assertEquals(5, show.totalSeasons)
+        assertEquals(62, show.totalEpisodes)
+        assertEquals(listOf(7, 13, 13, 13, 16), show.seasonEpisodeCounts)
+        val progress = show.participation.getValue("alex").progress
+        assertEquals(
+            Progress.SeasonEpisode(2, 5, listOf(7, 13, 13, 13, 16)),
+            progress,
+        )
+        assertEquals(19, show.participation.getValue("alex").displayPercent)
+    }
+
+    @Test
     fun library_snapshot_injects_the_default_question_when_questions_are_absent() {
         val snapshot = parseLibrarySnapshot(
             """{

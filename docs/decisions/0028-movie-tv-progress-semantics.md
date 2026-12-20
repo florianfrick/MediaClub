@@ -1,7 +1,7 @@
 # 0028 — Movie/TV progress semantics
 
 Date: 2026-12-18
-Status: accepted (owner request)
+Status: accepted (owner request); show-progress bullets superseded by 0042
 
 ## Context
 

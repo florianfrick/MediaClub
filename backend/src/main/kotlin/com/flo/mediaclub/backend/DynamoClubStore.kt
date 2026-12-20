@@ -128,6 +128,9 @@ class DynamoClubStore(
                 createdAt = item.createdAt,
                 mediaType = media.mediaType,
                 overview = media.overview,
+                totalSeasons = media.totalSeasons,
+                totalEpisodes = media.totalEpisodes,
+                seasonEpisodeCounts = media.seasonEpisodeCounts,
             )
         }.sortedWith(compareBy({ it.createdAt }, { it.id }))
 
@@ -248,13 +251,30 @@ class DynamoClubStore(
         completionDates: List<Instant>,
     ): ParsedMemberItem {
         val row = "MEMBER_ITEM row ${item.sk()}"
-        val progress = item.string("progressMethod")?.let { method ->
-            Progress.Tracked(
-                method = ProgressMethod.valueOf(method),
-                current = item.int("current") ?: 0,
-                total = item.int("total") ?: 0,
-            )
-        } ?: Progress.Untracked
+        val progress = when (val method = item.string("progressMethod")) {
+            null -> Progress.Untracked
+            ProgressMethod.SEASON_EPISODE.name -> {
+                val counts = item["seasonEpisodeCounts"]?.l().orEmpty().mapNotNull { value ->
+                    value.n()?.toIntOrNull()
+                }
+                if (counts.isEmpty()) {
+                    Progress.Untracked
+                } else {
+                    Progress.SeasonEpisode(
+                        currentSeason = item.int("currentSeason") ?: 0,
+                        currentEpisode = item.int("currentEpisode") ?: 0,
+                        seasonEpisodeCounts = counts,
+                    )
+                }
+            }
+            else -> runCatching {
+                Progress.Tracked(
+                    method = ProgressMethod.valueOf(method),
+                    current = item.int("current") ?: 0,
+                    total = item.int("total") ?: 0,
+                )
+            }.getOrElse { Progress.Untracked }
+        }
         val answers = item["answers"]?.m()
             ?.mapValues { (_, value) -> value.s().orEmpty() }
             .orEmpty()
@@ -1291,6 +1311,9 @@ class DynamoClubStore(
                 fetchedAt = book.createdAt,
                 mediaType = book.mediaType,
                 overview = book.overview,
+                totalSeasons = book.totalSeasons,
+                totalEpisodes = book.totalEpisodes,
+                seasonEpisodeCounts = book.seasonEpisodeCounts,
             )
             client.putItem(
                 PutItemRequest.builder()
@@ -2246,7 +2269,22 @@ class DynamoClubStore(
             fetchedAt = fetchedAt,
             mediaType = mediaType,
             overview = item.string("overview")?.takeIf { it.isNotEmpty() },
+            totalSeasons = item.optionalInt(row, "totalSeasons"),
+            totalEpisodes = item.optionalInt(row, "totalEpisodes"),
+            seasonEpisodeCounts = item.optionalIntList(row, "seasonEpisodeCounts"),
         )
+    }
+
+    private fun Map<String, AttributeValue>.optionalIntList(
+        row: String,
+        name: String,
+    ): List<Int>? {
+        val value = this[name] ?: return null
+        val values = value.l() ?: throw IllegalStateException("Malformed $row: invalid $name")
+        return values.map { entry ->
+            entry.n()?.toIntOrNull()
+                ?: throw IllegalStateException("Malformed $row: invalid $name")
+        }
     }
 
     private fun parseInstantOrThrow(label: String, raw: String?): Instant {
@@ -2925,6 +2963,14 @@ class DynamoClubStore(
             put("mediaType", s(media.mediaType.name))
         }
         media.overview?.let { put("overview", s(it)) }
+        media.totalSeasons?.let { put("totalSeasons", n(it.toString())) }
+        media.totalEpisodes?.let { put("totalEpisodes", n(it.toString())) }
+        media.seasonEpisodeCounts?.let { counts ->
+            put(
+                "seasonEpisodeCounts",
+                AttributeValue.builder().l(counts.map { n(it.toString()) }).build(),
+            )
+        }
         put("fetchedAt", s(media.fetchedAt.toString()))
     }
 
@@ -2982,6 +3028,17 @@ class DynamoClubStore(
                 put("progressMethod", s(progress.method.name))
                 put("current", n(progress.current.toString()))
                 put("total", n(progress.total.toString()))
+            }
+            is Progress.SeasonEpisode -> {
+                put("progressMethod", s(ProgressMethod.SEASON_EPISODE.name))
+                put("currentSeason", n(progress.currentSeason.toString()))
+                put("currentEpisode", n(progress.currentEpisode.toString()))
+                put(
+                    "seasonEpisodeCounts",
+                    AttributeValue.builder()
+                        .l(progress.seasonEpisodeCounts.map { n(it.toString()) })
+                        .build(),
+                )
             }
         }
     }

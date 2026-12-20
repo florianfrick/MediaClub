@@ -290,6 +290,12 @@ class HttpClubRepository(
                         .put("current", progress.current)
                         .put("total", progress.total)
                         .toString()
+                    is Progress.SeasonEpisode -> JSONObject()
+                        .put("method", ProgressMethod.SEASON_EPISODE.name)
+                        .put("currentSeason", progress.currentSeason)
+                        .put("currentEpisode", progress.currentEpisode)
+                        .put("seasonEpisodeCounts", JSONArray(progress.seasonEpisodeCounts))
+                        .toString()
                 }
                 api.request("PUT", "/clubs/$clubId/books/$bookId/progress", body)
             }

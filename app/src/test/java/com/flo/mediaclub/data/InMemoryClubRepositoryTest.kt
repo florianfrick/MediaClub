@@ -502,24 +502,29 @@ class InMemoryClubRepositoryTest {
         assertTrue(cleared.hasCompletedBefore)
         assertTrue(cleared.completionDates.isNotEmpty())
 
+        val counts = listOf(7, 13, 13, 13, 16)
         repository.updateProgress(
             "tv-tmdb-1396",
-            Progress.Tracked(ProgressMethod.SEASONS, 3, 8),
-        )
-        assertEquals(
-            38,
-            repository.books.single { it.id == "tv-tmdb-1396" }
-                .participationOf(repository.currentMemberId).displayPercent,
-        )
-        repository.updateProgress(
-            "tv-tmdb-1396",
-            Progress.Tracked(ProgressMethod.EPISODES, 12, 62),
+            Progress.SeasonEpisode(currentSeason = 2, currentEpisode = 5, seasonEpisodeCounts = counts),
         )
         assertEquals(
             19,
             repository.books.single { it.id == "tv-tmdb-1396" }
                 .participationOf(repository.currentMemberId).displayPercent,
         )
+        repository.updateProgress(
+            "tv-tmdb-1396",
+            Progress.SeasonEpisode(0, 0, counts),
+        )
+        assertEquals(
+            0,
+            repository.books.single { it.id == "tv-tmdb-1396" }
+                .participationOf(repository.currentMemberId).displayPercent,
+        )
+        val show = repository.books.single { it.id == "tv-tmdb-1396" }
+        assertEquals(counts, show.seasonEpisodeCounts)
+        assertEquals(5, show.totalSeasons)
+        assertEquals(62, show.totalEpisodes)
     }
 
     @Test

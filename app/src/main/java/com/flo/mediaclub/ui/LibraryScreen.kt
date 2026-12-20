@@ -707,10 +707,11 @@ private fun OwnProgressText(
 
     val progress = participation.progress
     val label = when {
-        progress is Progress.Tracked -> when (progress.method) {
-            ProgressMethod.SEASONS -> "S${progress.current}/${progress.total}"
-            ProgressMethod.EPISODES -> "E${progress.current}/${progress.total}"
-            else -> "${progress.percent}%"
+        progress is Progress.Tracked -> "${progress.percent}%"
+        progress is Progress.SeasonEpisode -> if (progress.currentSeason == 0) {
+            "0%"
+        } else {
+            "S${progress.currentSeason}E${progress.currentEpisode}"
         }
         participation.displayPercent != null -> "${participation.displayPercent}%"
         else -> "Start"

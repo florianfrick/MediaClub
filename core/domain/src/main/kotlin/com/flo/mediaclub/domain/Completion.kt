@@ -35,6 +35,7 @@ data class Participation(
             skipped -> null
             completed -> 100
             progress is Progress.Tracked -> progress.percent
+            progress is Progress.SeasonEpisode -> progress.percent
             else -> null
         }
 }

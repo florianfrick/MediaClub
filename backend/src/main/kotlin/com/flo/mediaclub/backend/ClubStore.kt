@@ -43,6 +43,10 @@ data class MediaRecord(
     val fetchedAt: Instant,
     val mediaType: MediaType = MediaType.BOOK,
     val overview: String? = null,
+    /** TV metadata from TMDB: total seasons, total episodes, and episodes per season. */
+    val totalSeasons: Int? = null,
+    val totalEpisodes: Int? = null,
+    val seasonEpisodeCounts: List<Int>? = null,
 ) {
     val mediaId: String get() = "${provider.lowercase()}:$providerId"
 
@@ -78,6 +82,9 @@ data class BookRecord(
     val createdAt: Instant,
     val mediaType: MediaType = MediaType.BOOK,
     val overview: String? = null,
+    val totalSeasons: Int? = null,
+    val totalEpisodes: Int? = null,
+    val seasonEpisodeCounts: List<Int>? = null,
 )
 
 data class ParticipationRecord(

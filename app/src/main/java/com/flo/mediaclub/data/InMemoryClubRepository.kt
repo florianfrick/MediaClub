@@ -227,6 +227,9 @@ class InMemoryClubRepository(
             activity = ItemActivity(lastActivityAt = Instant.now()),
             mediaType = mediaType,
             overview = candidate.overview,
+            totalSeasons = candidate.totalSeasons,
+            totalEpisodes = candidate.totalEpisodes,
+            seasonEpisodeCounts = candidate.seasonEpisodeCounts,
         )
         books = books + item
         onResult(Result.success(Unit))
@@ -1445,6 +1448,9 @@ class InMemoryClubRepository(
                 title = "Breaking Bad",
                 overview = "A chemistry teacher turned methamphetamine manufacturer.",
                 releaseYear = 2008,
+                totalSeasons = 5,
+                totalEpisodes = 62,
+                seasonEpisodeCounts = listOf(7, 13, 13, 13, 16),
             ),
         )
 

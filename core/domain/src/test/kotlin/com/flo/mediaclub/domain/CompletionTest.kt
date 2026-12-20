@@ -210,17 +210,18 @@ class CompletionTest {
     }
 
     @Test
-    fun `show season progress completes to the member's total and restarts at zero`() {
+    fun `show season episode progress completes to final episode and restarts at zero`() {
+        val counts = listOf(7, 13, 13, 13, 16)
         val watching = Participation(
-            progress = Progress.Tracked(ProgressMethod.SEASONS, 3, 8),
+            progress = Progress.SeasonEpisode(currentSeason = 2, currentEpisode = 5, counts),
         )
         val complete = Completion.markComplete(watching, thirdRead)
-        assertEquals(Progress.Tracked(ProgressMethod.SEASONS, 8, 8), complete.progress)
+        assertEquals(Progress.SeasonEpisode(5, 16, counts), complete.progress)
         assertEquals(100, complete.displayPercent)
 
         val rewatch = Completion.editProgress(
             complete,
-            Progress.Tracked(ProgressMethod.SEASONS, 0, 8),
+            Progress.SeasonEpisode(0, 0, counts),
         )
         assertFalse(rewatch.completed)
         assertEquals(0, rewatch.displayPercent)

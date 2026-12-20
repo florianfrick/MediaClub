@@ -267,6 +267,9 @@ class ClubApi(
                     releaseYear = record.media.releaseYear,
                     mediaType = record.media.mediaType.name,
                     overview = record.media.overview,
+                    totalSeasons = record.media.totalSeasons,
+                    totalEpisodes = record.media.totalEpisodes,
+                    seasonEpisodeCounts = record.media.seasonEpisodeCounts,
                     participation = record.participation.toDto(
                         hidden = record.participation.hidden,
                     ),
@@ -1132,6 +1135,9 @@ class ClubApi(
             fetchedAt = now,
             mediaType = metadata.mediaType,
             overview = metadata.overview,
+            totalSeasons = metadata.totalSeasons,
+            totalEpisodes = metadata.totalEpisodes,
+            seasonEpisodeCounts = metadata.seasonEpisodeCounts,
         )
         val stored = store.putMediaIfAbsent(fetched)
         val media = if (MediaCache.isStale(stored.fetchedAt, now)) {
@@ -1173,11 +1179,18 @@ class ClubApi(
         }
         val obj = element as? JsonObject ?: return error(400, "Invalid progress payload")
 
+        val progressKeys = setOf(
+            "method",
+            "current",
+            "total",
+            "currentSeason",
+            "currentEpisode",
+            "totalSeasons",
+            "totalEpisodes",
+            "seasonEpisodeCounts",
+        )
         val clear = (obj.keys == setOf("progress") && obj["progress"] is JsonNull) ||
-            (
-                obj.keys == setOf("method", "current", "total") &&
-                    obj.values.all { it is JsonNull }
-                )
+            (obj.keys.isNotEmpty() && obj.keys.all { it in progressKeys } && obj.values.all { it is JsonNull })
         if (clear) {
             val book = records.books.firstOrNull { it.id == bookId }
                 ?: return error(404, "Book not found")
@@ -1212,24 +1225,50 @@ class ClubApi(
             ProgressMethod.CHAPTERS.name -> ProgressMethod.CHAPTERS
             ProgressMethod.AUDIO_POSITION.name -> ProgressMethod.AUDIO_POSITION
             ProgressMethod.WATCHED.name -> ProgressMethod.WATCHED
-            ProgressMethod.SEASONS.name -> ProgressMethod.SEASONS
-            ProgressMethod.EPISODES.name -> ProgressMethod.EPISODES
+            ProgressMethod.SEASON_EPISODE.name -> ProgressMethod.SEASON_EPISODE
             else -> return error(
                 400,
-                "Method must be PAGES, CHAPTERS, AUDIO_POSITION, WATCHED, SEASONS, or EPISODES",
+                "Method must be PAGES, CHAPTERS, AUDIO_POSITION, WATCHED, or SEASON_EPISODE",
             )
         }
-        val current = payload.current ?: return error(400, "Current is required")
-        val total = payload.total ?: return error(400, "Total is required")
-        val progress = try {
-            Progress.Tracked(method, current, total)
-        } catch (e: IllegalArgumentException) {
-            return error(400, e.message ?: "Invalid progress")
-        }
-
         val book = records.books.firstOrNull { it.id == bookId } ?: return error(404, "Book not found")
         if (!ProgressRules.allows(book.mediaType, method)) {
             return error(400, "Method $method is not valid for ${book.mediaType} items")
+        }
+        val progress = if (method == ProgressMethod.SEASON_EPISODE) {
+            val counts = try {
+                when {
+                    payload.seasonEpisodeCounts != null -> payload.seasonEpisodeCounts
+                    payload.totalSeasons != null || payload.totalEpisodes != null -> {
+                        val totalSeasons = payload.totalSeasons
+                            ?: return error(400, "Total seasons is required with total episodes")
+                        val totalEpisodes = payload.totalEpisodes
+                            ?: return error(400, "Total episodes is required with total seasons")
+                        Progress.SeasonEpisode.countsFor(totalSeasons, totalEpisodes)
+                    }
+                    book.seasonEpisodeCounts != null -> book.seasonEpisodeCounts
+                    else -> return error(400, "Season episode counts are required")
+                }
+            } catch (e: IllegalArgumentException) {
+                return error(400, e.message ?: "Invalid season episode counts")
+            }
+            val currentSeason = payload.currentSeason
+                ?: return error(400, "Current season is required")
+            val currentEpisode = payload.currentEpisode
+                ?: return error(400, "Current episode is required")
+            try {
+                Progress.SeasonEpisode(currentSeason, currentEpisode, counts)
+            } catch (e: IllegalArgumentException) {
+                return error(400, e.message ?: "Invalid progress")
+            }
+        } else {
+            val current = payload.current ?: return error(400, "Current is required")
+            val total = payload.total ?: return error(400, "Total is required")
+            try {
+                Progress.Tracked(method, current, total)
+            } catch (e: IllegalArgumentException) {
+                return error(400, e.message ?: "Invalid progress")
+            }
         }
         val existing = records.participationRecord(bookId, userId)
         val now = Instant.now(clock)
@@ -2941,6 +2980,9 @@ class ClubApi(
                     releaseYear = book.releaseYear,
                     mediaType = book.mediaType.name,
                     overview = book.overview,
+                    totalSeasons = book.totalSeasons,
+                    totalEpisodes = book.totalEpisodes,
+                    seasonEpisodeCounts = book.seasonEpisodeCounts,
                     activity = ActivityDto(
                         lastActivityAt = book.activity.lastActivityAt.toString(),
                         windowDays = book.activity.window.toDays().toInt(),
@@ -3011,7 +3053,15 @@ class ClubApi(
     private fun Participation.toDto(hidden: Boolean?): ParticipationDto = ParticipationDto(
         progress = when (val p = progress) {
             Progress.Untracked -> null
-            is Progress.Tracked -> ProgressDto(p.method.name, p.current, p.total)
+            is Progress.Tracked -> ProgressDto(p.method.name, current = p.current, total = p.total)
+            is Progress.SeasonEpisode -> ProgressDto(
+                method = ProgressMethod.SEASON_EPISODE.name,
+                currentSeason = p.currentSeason,
+                currentEpisode = p.currentEpisode,
+                totalSeasons = p.totalSeasons,
+                totalEpisodes = p.totalEpisodes,
+                seasonEpisodeCounts = p.seasonEpisodeCounts,
+            )
         },
         completed = completed,
         hasCompletedBefore = hasCompletedBefore,

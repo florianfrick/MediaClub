@@ -105,6 +105,32 @@ class TmdbClient(
             }
         }
         val releaseYear = item.stringOrNull(dateField)?.trim()?.take(4)?.toIntOrNull()
+        val seasonEpisodeCounts = if (mediaType == MediaType.TV) {
+            item["seasons"]?.jsonArrayOrNull()
+                ?.mapNotNull { season ->
+                    val obj = season.jsonObjectOrNull() ?: return@mapNotNull null
+                    val number = obj.intOrNull("season_number") ?: return@mapNotNull null
+                    val count = obj.intOrNull("episode_count") ?: return@mapNotNull null
+                    if (number > 0 && count > 0) number to count else null
+                }
+                ?.sortedBy { it.first }
+                ?.map { it.second }
+                ?.takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
+        val totalSeasons = if (mediaType == MediaType.TV) {
+            item.intOrNull("number_of_seasons")?.takeIf { it > 0 }
+                ?: seasonEpisodeCounts?.size
+        } else {
+            null
+        }
+        val totalEpisodes = if (mediaType == MediaType.TV) {
+            item.intOrNull("number_of_episodes")?.takeIf { it > 0 }
+                ?: seasonEpisodeCounts?.sum()
+        } else {
+            null
+        }
         return MovieTvMetadata(
             provider = MediaTypes.provider(mediaType),
             providerId = id,
@@ -113,6 +139,9 @@ class TmdbClient(
             overview = item.stringOrNull("overview")?.trim()?.takeIf { it.isNotEmpty() },
             coverUrl = coverUrl,
             releaseYear = releaseYear,
+            totalSeasons = totalSeasons,
+            totalEpisodes = totalEpisodes,
+            seasonEpisodeCounts = seasonEpisodeCounts,
         )
     }
 

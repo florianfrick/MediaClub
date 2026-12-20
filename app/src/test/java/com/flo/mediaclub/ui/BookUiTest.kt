@@ -66,11 +66,25 @@ class BookUiTest {
             base.copy(totalPages = null, totalChapters = null).startProgress(),
         )
         assertNull(base.copy(totalPages = null, totalChapters = null, audioSeconds = null).startProgress())
-        assertEquals(
-            Progress.Tracked(ProgressMethod.SEASONS, 0, 1),
-            base.copy(mediaType = MediaType.TV).startProgress(),
+        val show = base.copy(
+            mediaType = MediaType.TV,
+            totalSeasons = 5,
+            totalEpisodes = 62,
+            seasonEpisodeCounts = listOf(7, 13, 13, 13, 16),
         )
+        assertEquals(
+            Progress.SeasonEpisode(0, 0, listOf(7, 13, 13, 13, 16)),
+            show.startProgress(),
+        )
+        assertNull(base.copy(mediaType = MediaType.TV).startProgress())
         assertNull(base.copy(mediaType = MediaType.MOVIE).startProgress())
+    }
+
+    @Test
+    fun `tv raw progress label includes season and episode`() {
+        val progress: Progress = Progress.SeasonEpisode(2, 5, listOf(7, 13, 13, 13, 16))
+        assertEquals("S2E5 / S5E16", progress.rawLabel())
+        assertEquals("0 / 62 episodes", Progress.SeasonEpisode(0, 0, listOf(7, 13, 13, 13, 16)).rawLabel())
     }
 
     @Test

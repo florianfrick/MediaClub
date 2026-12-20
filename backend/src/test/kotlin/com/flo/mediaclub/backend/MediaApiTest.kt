@@ -73,6 +73,9 @@ class MediaApiTest {
                     overview = "Chemistry teacher.",
                     coverUrl = "https://image.tmdb.org/t/p/w500/bb.jpg",
                     releaseYear = 2008,
+                    totalSeasons = 5,
+                    totalEpisodes = 62,
+                    seasonEpisodeCounts = listOf(7, 13, 13, 13, 16),
                 ),
             )
             searchResults = listOf(
@@ -162,6 +165,9 @@ class MediaApiTest {
         assertEquals("TV", show.mediaType)
         assertEquals("Chemistry teacher.", show.overview)
         assertEquals(2008, show.releaseYear)
+        assertEquals(5, show.totalSeasons)
+        assertEquals(62, show.totalEpisodes)
+        assertEquals(listOf(7, 13, 13, 13, 16), show.seasonEpisodeCounts)
         val media = store.loadClub("book-club")!!.books.single { it.id == "tv-tmdb-1396" }
         assertEquals("tmdb_tv:1396", media.mediaId)
         assertEquals(MediaType.TV, media.mediaType)
@@ -336,10 +342,12 @@ class MediaApiTest {
             "movie-tmdb-550" to """{"method":"PAGES","current":10,"total":100}""",
             "movie-tmdb-550" to """{"method":"AUDIO_POSITION","current":10,"total":100}""",
             "movie-tmdb-550" to """{"method":"WATCHED","current":1,"total":2}""",
-            "movie-tmdb-550" to """{"method":"SEASONS","current":1,"total":4}""",
+            "movie-tmdb-550" to """{"method":"SEASON_EPISODE","currentSeason":1,"currentEpisode":1,"seasonEpisodeCounts":[7]}""",
             "tv-tmdb-1396" to """{"method":"WATCHED","current":1,"total":1}""",
             "tv-tmdb-1396" to """{"method":"AUDIO_POSITION","current":10,"total":100}""",
-            "tv-tmdb-1396" to """{"method":"SEASONS","current":9,"total":8}""",
+            "tv-tmdb-1396" to """{"method":"SEASON_EPISODE","currentSeason":6,"currentEpisode":1,"seasonEpisodeCounts":[7,13,13,13,16]}""",
+            "tv-tmdb-1396" to """{"method":"SEASON_EPISODE","currentSeason":1,"currentEpisode":8,"seasonEpisodeCounts":[7,13,13,13,16]}""",
+            "tv-tmdb-1396" to """{"method":"SEASONS","current":1,"total":5}""",
             "book-1" to """{"method":"WATCHED","current":1,"total":1}""",
             "movie-tmdb-550" to """{"progress":null,"memberId":"maya"}""",
         )
@@ -429,27 +437,65 @@ class MediaApiTest {
     }
 
     @Test
-    fun `tv show tracks seasons and episodes and clears progress`() {
-        api.send(addMedia("alex", """{"mediaType":"TV","tmdbId":"1396"}"""))
+    fun `tv show tracks combined season and episode progress and clears progress`() {
+        val added = api.send(addMedia("alex", """{"mediaType":"TV","tmdbId":"1396"}"""))
+        val addedShow = decodeLibrary(added).books.single { it.id == "tv-tmdb-1396" }
+        assertEquals(5, addedShow.totalSeasons)
+        assertEquals(62, addedShow.totalEpisodes)
+        assertEquals(listOf(7, 13, 13, 13, 16), addedShow.seasonEpisodeCounts)
 
-        val seasons = api.send(
-            putProgress("alex", "tv-tmdb-1396", """{"method":"SEASONS","current":3,"total":8}"""),
+        val watched = api.send(
+            putProgress(
+                "alex",
+                "tv-tmdb-1396",
+                """{"method":"SEASON_EPISODE","currentSeason":2,"currentEpisode":5,"seasonEpisodeCounts":[7,13,13,13,16]}""",
+            ),
         )
-        assertEquals(200, seasons.status)
+        assertEquals(200, watched.status)
+        val expected = ProgressDto(
+            method = "SEASON_EPISODE",
+            currentSeason = 2,
+            currentEpisode = 5,
+            totalSeasons = 5,
+            totalEpisodes = 62,
+            seasonEpisodeCounts = listOf(7, 13, 13, 13, 16),
+        )
         assertEquals(
-            ProgressDto("SEASONS", 3, 8),
-            decodeLibrary(seasons).books.single { it.id == "tv-tmdb-1396" }
+            expected,
+            decodeLibrary(watched).books.single { it.id == "tv-tmdb-1396" }
                 .participation.getValue("alex").progress,
         )
 
-        val episodes = api.send(
-            putProgress("alex", "tv-tmdb-1396", """{"method":"EPISODES","current":12,"total":62}"""),
+        val metadataDefaults = api.send(
+            putProgress(
+                "alex",
+                "tv-tmdb-1396",
+                """{"method":"SEASON_EPISODE","currentSeason":0,"currentEpisode":0}""",
+            ),
         )
-        assertEquals(200, episodes.status)
+        assertEquals(200, metadataDefaults.status)
         assertEquals(
-            ProgressDto("EPISODES", 12, 62),
-            decodeLibrary(episodes).books.single { it.id == "tv-tmdb-1396" }
-                .participation.getValue("alex").progress,
+            "0 / 62 episodes",
+            (store.loadClub("book-club")!!.participations.single {
+                it.bookId == "tv-tmdb-1396" && it.memberId == "alex"
+            }.participation.progress as com.flo.mediaclub.domain.Progress.SeasonEpisode)
+                .let { "0 / ${it.totalEpisodes} episodes" },
+        )
+
+        val totalOverrides = api.send(
+            putProgress(
+                "alex",
+                "tv-tmdb-1396",
+                """{"method":"SEASON_EPISODE","currentSeason":1,"currentEpisode":1,"totalSeasons":2,"totalEpisodes":5}""",
+            ),
+        )
+        assertEquals(200, totalOverrides.status)
+        assertEquals(
+            listOf(3, 2),
+            (store.loadClub("book-club")!!.participations.single {
+                it.bookId == "tv-tmdb-1396" && it.memberId == "alex"
+            }.participation.progress as com.flo.mediaclub.domain.Progress.SeasonEpisode)
+                .seasonEpisodeCounts,
         )
 
         val completed = api.send(
@@ -458,15 +504,12 @@ class MediaApiTest {
         assertEquals(200, completed.status)
         val complete = decodeLibrary(completed).books.single { it.id == "tv-tmdb-1396" }
             .participation.getValue("alex")
-        assertEquals(ProgressDto("EPISODES", 62, 62), complete.progress)
+        assertEquals(2, complete.progress?.currentSeason)
+        assertEquals(2, complete.progress?.currentEpisode)
         assertTrue(complete.completed)
 
         val cleared = api.send(
-            putProgress(
-                "alex",
-                "tv-tmdb-1396",
-                """{"method":null,"current":null,"total":null}""",
-            ),
+            putProgress("alex", "tv-tmdb-1396", """{"progress":null}"""),
         )
         assertEquals(200, cleared.status)
         val afterClear = decodeLibrary(cleared).books.single { it.id == "tv-tmdb-1396" }
@@ -530,7 +573,11 @@ class MediaApiTest {
         assertEquals("The soap", movie.answers[itemQuestion.id])
 
         api.send(
-            putProgress("alex", "tv-tmdb-1396", """{"method":"EPISODES","current":62,"total":62}"""),
+            putProgress(
+                "alex",
+                "tv-tmdb-1396",
+                """{"method":"SEASON_EPISODE","currentSeason":5,"currentEpisode":16,"seasonEpisodeCounts":[7,13,13,13,16]}""",
+            ),
         )
         val showCompleted = api.send(
             ApiRequest("POST", "/clubs/book-club/books/tv-tmdb-1396/complete", headers("alex")),

@@ -92,9 +92,61 @@ class ProgressTest {
     }
 
     @Test
-    fun `season and episode progress normalize like book units`() {
-        assertEquals(38, Progress.Tracked(ProgressMethod.SEASONS, 3, 8).percent)
-        assertEquals(19, Progress.Tracked(ProgressMethod.EPISODES, 12, 62).percent)
+    fun `combined season and episode progress normalizes by actual episode counts`() {
+        val counts = listOf(7, 13, 13, 13, 16)
+        assertEquals(
+            19,
+            Progress.SeasonEpisode(currentSeason = 2, currentEpisode = 5, seasonEpisodeCounts = counts)
+                .percent,
+        )
+        assertEquals(
+            0,
+            Progress.SeasonEpisode(0, 0, counts).percent,
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            Progress.SeasonEpisode(2, 14, counts)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Progress.SeasonEpisode(0, 1, counts)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Progress.SeasonEpisode(1, 1, emptyList())
+        }
+    }
+
+    @Test
+    fun `season episode counts preserve metadata template and absorb total changes`() {
+        val template = listOf(7, 13, 13, 13, 16)
+        assertEquals(template, Progress.SeasonEpisode.countsFor(5, 62, template))
+        assertEquals(
+            listOf(7, 13, 13, 13, 17),
+            Progress.SeasonEpisode.countsFor(5, 63, template),
+        )
+        assertEquals(
+            listOf(7, 13, 13, 13, 10),
+            Progress.SeasonEpisode.countsFor(5, 56, template),
+        )
+        assertEquals(listOf(5, 5, 5), Progress.SeasonEpisode.countsFor(3, 15))
+    }
+
+    @Test
+    fun `combined season episode completion and restart use totals`() {
+        val progress = Progress.SeasonEpisode(
+            currentSeason = 2,
+            currentEpisode = 5,
+            seasonEpisodeCounts = listOf(7, 13, 13, 13, 16),
+        )
+        val finished = progress.finished()
+        assertEquals(
+            Progress.SeasonEpisode(5, 16, listOf(7, 13, 13, 13, 16)),
+            finished,
+        )
+        assertTrue(finished.isFull)
+        assertEquals(100, (finished as Progress.SeasonEpisode).percent)
+        assertEquals(
+            Progress.SeasonEpisode(0, 0, listOf(7, 13, 13, 13, 16)),
+            finished.restarted(),
+        )
     }
 
     @Test
@@ -138,15 +190,15 @@ class ProgressTest {
         )
         assertEquals(setOf(ProgressMethod.WATCHED), ProgressRules.methodsFor(MediaType.MOVIE))
         assertEquals(
-            setOf(ProgressMethod.SEASONS, ProgressMethod.EPISODES),
+            setOf(ProgressMethod.SEASON_EPISODE),
             ProgressRules.methodsFor(MediaType.TV),
         )
         assertTrue(ProgressRules.allows(MediaType.BOOK, ProgressMethod.AUDIO_POSITION))
         assertTrue(ProgressRules.allows(MediaType.MOVIE, ProgressMethod.WATCHED))
         assertFalse(ProgressRules.allows(MediaType.MOVIE, ProgressMethod.PAGES))
         assertFalse(ProgressRules.allows(MediaType.MOVIE, ProgressMethod.AUDIO_POSITION))
-        assertFalse(ProgressRules.allows(MediaType.BOOK, ProgressMethod.SEASONS))
+        assertFalse(ProgressRules.allows(MediaType.BOOK, ProgressMethod.SEASON_EPISODE))
         assertFalse(ProgressRules.allows(MediaType.TV, ProgressMethod.AUDIO_POSITION))
-        assertTrue(ProgressRules.allows(MediaType.TV, ProgressMethod.EPISODES))
+        assertTrue(ProgressRules.allows(MediaType.TV, ProgressMethod.SEASON_EPISODE))
     }
 }

@@ -5,6 +5,7 @@ import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.MeetingStatus
 import com.flo.mediaclub.domain.Outcome
 import com.flo.mediaclub.domain.Participation
+import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
 import com.flo.mediaclub.domain.ProposalKind
 import com.flo.mediaclub.domain.Rsvp
@@ -54,6 +55,9 @@ data class ClubBook(
     val participation: Map<String, Participation> = emptyMap(),
     val mediaType: MediaType = MediaType.BOOK,
     val overview: String? = null,
+    val totalSeasons: Int? = null,
+    val totalEpisodes: Int? = null,
+    val seasonEpisodeCounts: List<Int>? = null,
 ) {
     fun participationOf(memberId: String): Participation =
         participation[memberId] ?: Participation()
@@ -64,7 +68,17 @@ data class ClubBook(
         ProgressMethod.CHAPTERS -> totalChapters
         ProgressMethod.AUDIO_POSITION -> audioSeconds
         ProgressMethod.WATCHED -> 1
-        ProgressMethod.SEASONS, ProgressMethod.EPISODES -> null
+        ProgressMethod.SEASON_EPISODE -> null
+    }
+
+    /** TV totals from TMDB metadata, falling back to uniform counts when only totals exist. */
+    fun defaultSeasonEpisodeCounts(): List<Int>? {
+        seasonEpisodeCounts
+            ?.takeIf { counts -> counts.isNotEmpty() && counts.all { it > 0 } }
+            ?.let { return it }
+        val seasons = totalSeasons ?: return null
+        val episodes = totalEpisodes ?: return null
+        return runCatching { Progress.SeasonEpisode.countsFor(seasons, episodes) }.getOrNull()
     }
 }
 
@@ -83,6 +97,9 @@ data class PersonalItem(
     val releaseYear: Int? = null,
     val mediaType: MediaType = MediaType.BOOK,
     val overview: String? = null,
+    val totalSeasons: Int? = null,
+    val totalEpisodes: Int? = null,
+    val seasonEpisodeCounts: List<Int>? = null,
     val participation: Participation = Participation(),
     /** Set when the member revoked this item from the club view only. */
     val clubRevokedAt: Instant? = null,
@@ -107,6 +124,9 @@ data class MediaCandidate(
     val overview: String? = null,
     val coverUrl: String? = null,
     val releaseYear: Int? = null,
+    val totalSeasons: Int? = null,
+    val totalEpisodes: Int? = null,
+    val seasonEpisodeCounts: List<Int>? = null,
 )
 
 /**
