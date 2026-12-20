@@ -1,8 +1,32 @@
 import * as fs from "fs";
+import * as os from "os";
 import * as path from "path";
 import * as cdk from "aws-cdk-lib";
 import { Match, Template } from "aws-cdk-lib/assertions";
 import { MediaClubStack } from "../lib/mediaclub-stack";
+
+/**
+ * Assertion tests only need a structurally valid Lambda asset directory.
+ * Keep them independent of a local Gradle build; the dedicated asset-layout
+ * test below still checks the real `backend/build/lambda` output.
+ */
+const fixtureLambdaAssetPath = fs.mkdtempSync(
+  path.join(os.tmpdir(), "mediaclub-lambda-asset-"),
+);
+
+beforeAll(() => {
+  const classesDir = path.join(fixtureLambdaAssetPath, "com", "flo", "mediaclub", "backend");
+  fs.mkdirSync(classesDir, { recursive: true });
+  fs.writeFileSync(path.join(classesDir, "ApiGatewayHandler.class"), "");
+  fs.writeFileSync(path.join(classesDir, "PushOutboxHandler.class"), "");
+  const libDir = path.join(fixtureLambdaAssetPath, "lib");
+  fs.mkdirSync(libDir, { recursive: true });
+  fs.writeFileSync(path.join(libDir, "fixture.jar"), "");
+});
+
+afterAll(() => {
+  fs.rmSync(fixtureLambdaAssetPath, { recursive: true, force: true });
+});
 
 function synthStack(
   options: {
@@ -30,6 +54,7 @@ function synthStack(
     cognitoDomainPrefix: "mediaclub-test-domain",
     callbackUrl: "com.flo.mediaclub://callback",
     tableName: "MediaClub",
+    lambdaAssetPath: fixtureLambdaAssetPath,
     hardcoverApiTokenKmsKeyArn: options.hardcoverApiTokenKmsKeyArn,
     tmdbApiTokenKmsKeyArn: options.tmdbApiTokenKmsKeyArn,
     firebaseServiceAccountParamName: options.firebaseServiceAccountParamName,

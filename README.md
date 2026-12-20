@@ -33,7 +33,7 @@ Run from the repo root (Windows shown; use `./gradlew` on macOS/Linux):
 .\gradlew.bat :app:assembleDebug       # debug APK
 .\gradlew.bat :app:verifyReleaseConfig -Pmediaclub.apiBaseUrl=https://... -Pmediaclub.cognitoDomain=https://... -Pmediaclub.cognitoClientId=...
 .\gradlew.bat :backend:buildLambdaArtifact   # stages backend/build/lambda/ for CDK
-npm --prefix infra test                # CDK assertion tests (needs npm install in infra/)
+npm --prefix infra test                # CDK assertion tests (needs npm install in infra/; the asset-layout test also needs :backend:buildLambdaArtifact, which CI stages)
 .\gradlew.bat :app:connectedDebugAndroidTest # app JSON/HTTP contract + Compose UI tests (needs device/emulator)
 node scripts/smoke.mjs baseline --target local   # scripted smoke journey (see scripts/smoke/README.md)
 ```
