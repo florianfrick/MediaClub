@@ -24,15 +24,23 @@ push via an outbox worker.
   primary action. Preference filtering happens before the transaction; if the
   action conflicts/rolls back, no notifications or push work are created.
 - **Push outbox.** Outbox rows live at `PK=OUTBOX`,
-  `SK=PUSH#<createdAt>#<outboxId>` with notification id, recipient, club,
-  kind, actor, optional item/meeting, attempts, next attempt time, and last
-  error. No new table or GSI is added.
+  `SK=PUSH#<eligibleEpochMillisPadded>#<outboxId>` where the eligible time is
+  the next attempt time or creation time, with notification id, recipient,
+  club, kind, actor, optional item/meeting, attempts, next attempt time, last
+  error, and delivered device tokens. The key range lets the worker query only
+  due rows; advancing a retry moves the row to its new due key in one
+  transaction. No new table or GSI is added.
 - **Retry worker.** A new Lambda `mediaclub-push-outbox`
   (`com.flo.mediaclub.backend.PushOutboxHandler`) is invoked every minute by an
-  EventBridge rule. It loads pending outbox rows, sends FCM HTTP v1 messages to
-  each registered device token, deletes the outbox row on success (or when
+  EventBridge rule. It expands pending fan-out events, loads only due outbox
+  rows, sends FCM HTTP v1 messages to each not-yet-delivered registered device
+  token (bounded concurrency of 4), records delivered tokens to avoid resending
+  on partial multi-device failure, deletes the outbox row on success (or when
   there are no tokens / the club is gone), removes invalid tokens, and retries
-  transient failures with exponential backoff up to 5 attempts.
+  transient failures with exponential backoff up to 5 attempts. A row that
+  still fails on its fifth attempt is logged and deleted. Worker failures log
+  stack traces and are rethrown so Lambda error metrics and the CloudWatch
+  alarm see them.
 - **Device tokens.** Members register their FCM token via
   `POST /notifications/device-tokens` and remove it via
   `POST /notifications/device-tokens/remove`. Registration stores a per-user
@@ -56,16 +64,20 @@ push via an outbox worker.
   from `MediaClubMessagingService.onNewToken` for registration on the next
   launch, and shows foreground notification messages locally via
   `onMessageReceived`.
-- **Documented limit.** Fan-out writes two rows per recipient inside the action
-  transaction (DynamoDB transaction limit is 100 items). Very large clubs will
-  need a single-event outbox row with async fan-out; normal small clubs are
-  covered now. This is noted in `TODO.md`.
+- **Large-club fan-out.** Notification fan-out writes two rows per recipient
+  inline for up to 35 recipients (keeping the action transaction comfortably
+  below DynamoDB's 100-item limit). Any remaining recipients are represented by
+  one `NotificationFanoutRecord` row at `PK=NOTIFICATION_FANOUT` written
+  atomically with the action; the scheduled worker expands it into per-recipient
+  notification/outbox rows using deterministic ids so retries are idempotent.
+  Preference filtering still happens before the action transaction.
 
 ## Rules out
 
 - Best-effort notification emission: reporting an action as successful after
   losing a notification/outbox write, or creating notification/push rows for an
   action that rolled back.
+- Failing large-club actions on DynamoDB's 100-item transaction limit.
 - Sending push for kinds disabled in preferences, or pushing to a signed-out
   previous account on a shared device.
 - Adding DynamoDB Streams, a second table, or Firebase Admin SDK backend

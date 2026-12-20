@@ -2,6 +2,8 @@ package com.flo.mediaclub.backend
 
 import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.ItemShare
+import com.flo.mediaclub.domain.Membership
+import com.flo.mediaclub.domain.MembershipStatus
 import com.flo.mediaclub.domain.NotificationKind
 import com.flo.mediaclub.domain.NotificationPreferences
 import com.flo.mediaclub.domain.Participation
@@ -27,6 +29,7 @@ class PushNotificationsTest {
         val resultByToken: MutableMap<String, PushSendResult> = mutableMapOf(),
     ) : PushSender {
         val messages = mutableListOf<PushMessage>()
+        @Synchronized
         override fun send(message: PushMessage): PushSendResult {
             messages += message
             return resultByToken[message.token] ?: result
@@ -225,7 +228,7 @@ class PushNotificationsTest {
         val sender = FakeSender(PushSendResult.Retryable("temporary failure"))
         var nextAttempt = start
 
-        repeat(PushOutboxProcessor.MAX_ATTEMPTS) { index ->
+        repeat(PushOutboxProcessor.MAX_ATTEMPTS - 1) { index ->
             clock.now = nextAttempt
             PushOutboxProcessor(store, sender, clock).process()
             val row = store.loadPushOutbox().single()
@@ -235,14 +238,90 @@ class PushNotificationsTest {
                 ?: error("Missing nextAttemptAt after attempt ${index + 1}")
         }
 
+        val logs = mutableListOf<String>()
+        clock.now = nextAttempt
+        assertEquals(
+            1,
+            PushOutboxProcessor(store, sender, clock, logger = { logs += it }).process(),
+        )
         assertEquals(PushOutboxProcessor.MAX_ATTEMPTS, sender.messages.size)
-        clock.now = nextAttempt.plus(Duration.ofDays(407))
-        // Sam's tokenless outbox row was cleared on the first run; Maya's stays
-        // parked after its fifth retry but is never sent again.
-        assertEquals(0, PushOutboxProcessor(store, sender, clock).process())
-        assertEquals(PushOutboxProcessor.MAX_ATTEMPTS, sender.messages.size)
-        assertEquals(1, store.loadPushOutbox().size)
-        assertEquals(PushOutboxProcessor.MAX_ATTEMPTS, store.loadPushOutbox().single().attempts)
+        assertTrue(logs.single().contains("permanently"))
+        assertTrue(store.loadPushOutbox().isEmpty())
+    }
+
+    @Test
+    fun `outbox processor handles due rows concurrently`() {
+        val (store, clock, api) = setup()
+        store.registerDeviceToken("maya", "token-maya", "ANDROID", start)
+        assertEquals(200, completeAsAlex(api))
+        val sender = FakeSender()
+
+        assertEquals(
+            2,
+            PushOutboxProcessor(store, sender, clock, maxConcurrency = 4).process(),
+        )
+        assertEquals(1, sender.messages.size)
+        assertTrue(store.loadPushOutbox().isEmpty())
+    }
+
+    @Test
+    fun `partial multi-device failure does not resend delivered tokens`() {
+        val (store, clock, api) = setup()
+        store.registerDeviceToken("maya", "good-token", "ANDROID", start)
+        store.registerDeviceToken("maya", "bad-token", "ANDROID", start)
+        assertEquals(200, completeAsAlex(api))
+        val sender = FakeSender(
+            resultByToken = mutableMapOf("bad-token" to PushSendResult.Retryable("temporary")),
+        )
+
+        PushOutboxProcessor(store, sender, clock).process()
+
+        val failed = store.loadPushOutbox().single()
+        assertEquals("maya", failed.userId)
+        assertEquals(setOf("good-token"), failed.deliveredTokens)
+        assertEquals(setOf("good-token", "bad-token"), sender.messages.map { it.token }.toSet())
+
+        clock.now = start.plus(Duration.ofMinutes(2))
+        sender.resultByToken.clear()
+        sender.result = PushSendResult.Sent
+        PushOutboxProcessor(store, sender, clock).process()
+
+        assertTrue(store.loadPushOutbox().isEmpty())
+        assertEquals(1, sender.messages.count { it.token == "good-token" })
+        assertEquals(2, sender.messages.count { it.token == "bad-token" })
+    }
+
+    @Test
+    fun `large club fans out overflow notifications asynchronously`() {
+        val (store, clock, api) = setup()
+        for (i in 1..36) {
+            val id = "user-${i.toString().padStart(2, '0')}"
+            store.joinClub(
+                "book-club",
+                MemberRecord(
+                    id = id,
+                    name = "User $i",
+                    membership = Membership(status = MembershipStatus.ACTIVE, lastWriteAt = start),
+                ),
+                isNewMember = true,
+            )
+        }
+        store.registerDeviceToken("user-36", "token-overflow", "ANDROID", start)
+        assertEquals(200, completeAsAlex(api))
+
+        assertEquals(1, store.loadNotificationFanout().size)
+        assertEquals(3, store.loadNotificationFanout().single().recipientIds.size)
+        assertEquals(35, store.loadPushOutbox().size)
+        assertTrue(store.loadNotifications("user-36").isEmpty())
+        assertEquals(1, store.loadNotifications("maya").size)
+
+        val sender = FakeSender()
+        PushOutboxProcessor(store, sender, clock).process()
+
+        assertTrue(store.loadNotificationFanout().isEmpty())
+        assertEquals(1, store.loadNotifications("user-36").size)
+        assertEquals("token-overflow", sender.messages.single().token)
+        assertTrue(store.loadPushOutbox().isEmpty())
     }
 
     @Test

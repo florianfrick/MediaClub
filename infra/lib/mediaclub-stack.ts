@@ -4,6 +4,7 @@ import * as cdk from "aws-cdk-lib";
 import * as apigwv2 from "aws-cdk-lib/aws-apigatewayv2";
 import * as authorizers from "aws-cdk-lib/aws-apigatewayv2-authorizers";
 import * as integrations from "aws-cdk-lib/aws-apigatewayv2-integrations";
+import * as cloudwatch from "aws-cdk-lib/aws-cloudwatch";
 import * as cognito from "aws-cdk-lib/aws-cognito";
 import * as dynamodb from "aws-cdk-lib/aws-dynamodb";
 import * as events from "aws-cdk-lib/aws-events";
@@ -283,6 +284,13 @@ export class MediaClubStack extends cdk.Stack {
       schedule: events.Schedule.rate(cdk.Duration.minutes(1)),
     });
     pushSchedule.addTarget(new targets.LambdaFunction(this.pushFunction));
+    new cloudwatch.Alarm(this, "PushOutboxErrorsAlarm", {
+      alarmDescription: "Push outbox worker failures; inspect CloudWatch logs for stack traces.",
+      metric: this.pushFunction.metricErrors({ period: cdk.Duration.minutes(5) }),
+      threshold: 1,
+      evaluationPeriods: 1,
+      treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+    });
 
     // Construct id "UserPoolV2" (not "UserPool") is deliberate: it changes the
     // CloudFormation logical id so the alias-mode pool replaces the old

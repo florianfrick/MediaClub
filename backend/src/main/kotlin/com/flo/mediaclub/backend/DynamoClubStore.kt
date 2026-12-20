@@ -299,8 +299,7 @@ class DynamoClubStore(
     }
 
     override fun loadNotifications(userId: String): List<NotificationRecord> =
-        queryAll(userPk(userId))
-            .filter { it.sk().startsWith("NOTIFICATION#") }
+        queryAll(userPk(userId), skPrefix = "NOTIFICATION#")
             .mapNotNull(::parseNotification)
             .sortedWith(compareByDescending<NotificationRecord> { it.createdAt }.thenBy { it.id })
 
@@ -312,6 +311,25 @@ class DynamoClubStore(
                 .consistentRead(true)
                 .build(),
         ).item().orEmpty()
+        return parseNotificationPreferences(item)
+    }
+
+    override fun loadNotificationPreferencesFor(
+        userIds: Collection<String>,
+    ): Map<String, NotificationPreferences> {
+        val ids = userIds.distinct()
+        if (ids.isEmpty()) return emptyMap()
+        val items = batchGetAll(ids.map { key(userPk(it), "NOTIFICATION_PREFS") })
+        val loaded = items.mapNotNull { item ->
+            val userId = item.string("userId")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            userId to parseNotificationPreferences(item)
+        }.toMap()
+        return ids.associateWith { loaded[it] ?: NotificationPreferences() }
+    }
+
+    private fun parseNotificationPreferences(
+        item: Map<String, AttributeValue>,
+    ): NotificationPreferences {
         if (item.isEmpty()) return NotificationPreferences()
         val enabled = item["enabledKinds"]?.l().orEmpty()
             .mapNotNull { entry -> entry.s()?.let { runCatching { NotificationKind.valueOf(it) }.getOrNull() } }
@@ -2217,15 +2235,22 @@ class DynamoClubStore(
             ?: throw IllegalStateException("Malformed $row: invalid $name")
     }
 
-    private fun queryAll(pk: String): List<Map<String, AttributeValue>> {
+    private fun queryAll(pk: String, skPrefix: String? = null): List<Map<String, AttributeValue>> {
         val items = mutableListOf<Map<String, AttributeValue>>()
         var startKey: Map<String, AttributeValue>? = null
         do {
+            val values = mutableMapOf(":pk" to s(pk))
+            val keyCondition = if (skPrefix == null) {
+                "PK = :pk"
+            } else {
+                values[":prefix"] = s(skPrefix)
+                "PK = :pk AND begins_with(SK, :prefix)"
+            }
             val builder = QueryRequest.builder()
                 .tableName(tableName)
-                .keyConditionExpression("PK = :pk")
+                .keyConditionExpression(keyCondition)
                 .consistentRead(true)
-                .expressionAttributeValues(mapOf(":pk" to s(pk)))
+                .expressionAttributeValues(values)
             if (startKey != null) builder.exclusiveStartKey(startKey)
             val response = client.query(builder.build())
             items += response.items()
@@ -2293,11 +2318,19 @@ class DynamoClubStore(
                         .build(),
                 )
                 .build()
+        } + writes.fanout.map { event ->
+            TransactWriteItem.builder()
+                .put(
+                    Put.builder()
+                        .tableName(tableName)
+                        .item(notificationFanoutItem(event))
+                        .build(),
+                )
+                .build()
         }
 
     override fun loadDeviceTokens(userId: String): List<DeviceTokenRecord> =
-        queryAll(userPk(userId))
-            .filter { it.sk().startsWith("DEVICE#") }
+        queryAll(userPk(userId), skPrefix = "DEVICE#")
             .mapNotNull(::parseDeviceToken)
 
     override fun registerDeviceToken(userId: String, token: String, platform: String, now: Instant) {
@@ -2400,16 +2433,58 @@ class DynamoClubStore(
     }
 
     override fun loadPushOutbox(): List<PushOutboxRecord> =
-        queryAll("OUTBOX")
-            .filter { it.sk().startsWith("PUSH#") }
+        queryAll("OUTBOX", skPrefix = "PUSH#")
             .mapNotNull(::parsePushOutbox)
             .sortedWith(compareBy<PushOutboxRecord> { it.createdAt }.thenBy { it.id })
 
-    override fun savePushOutbox(record: PushOutboxRecord) {
-        client.putItem(
-            PutItemRequest.builder()
+    override fun loadDuePushOutbox(now: Instant): List<PushOutboxRecord> {
+        val items = mutableListOf<Map<String, AttributeValue>>()
+        var startKey: Map<String, AttributeValue>? = null
+        do {
+            val builder = QueryRequest.builder()
                 .tableName(tableName)
-                .item(pushOutboxItem(record))
+                .keyConditionExpression("PK = :pk AND SK BETWEEN :lower AND :upper")
+                .consistentRead(true)
+                .expressionAttributeValues(
+                    mapOf(
+                        ":pk" to s("OUTBOX"),
+                        ":lower" to s("PUSH#"),
+                        ":upper" to s(pushOutboxUpperBound(now)),
+                    ),
+                )
+            if (startKey != null) builder.exclusiveStartKey(startKey)
+            val response = client.query(builder.build())
+            items += response.items()
+            startKey = response.lastEvaluatedKey()?.takeIf { it.isNotEmpty() }
+        } while (startKey != null)
+        return items.mapNotNull(::parsePushOutbox)
+    }
+
+    override fun savePushOutbox(record: PushOutboxRecord, previous: PushOutboxRecord?) {
+        val previousSk = previous?.let(::pushOutboxSk)
+        val nextSk = pushOutboxSk(record)
+        if (previousSk == null || previousSk == nextSk) {
+            client.putItem(
+                PutItemRequest.builder()
+                    .tableName(tableName)
+                    .item(pushOutboxItem(record))
+                    .build(),
+            )
+            return
+        }
+        client.transactWriteItems(
+            TransactWriteItemsRequest.builder()
+                .transactItems(
+                    listOf(
+                        deleteItem("OUTBOX", previousSk),
+                        TransactWriteItem.builder().put(
+                            Put.builder()
+                                .tableName(tableName)
+                                .item(pushOutboxItem(record))
+                                .build(),
+                        ).build(),
+                    ),
+                )
                 .build(),
         )
     }
@@ -2419,6 +2494,65 @@ class DynamoClubStore(
             DeleteItemRequest.builder()
                 .tableName(tableName)
                 .key(key("OUTBOX", pushOutboxSk(record)))
+                .build(),
+        )
+    }
+
+    override fun loadNotificationFanout(): List<NotificationFanoutRecord> =
+        queryAll("NOTIFICATION_FANOUT", skPrefix = "FANOUT#")
+            .mapNotNull(::parseNotificationFanout)
+            .sortedWith(
+                compareBy<NotificationFanoutRecord> { it.createdAt }.thenBy { it.id },
+            )
+
+    override fun applyNotificationFanout(event: NotificationFanoutRecord) {
+        event.recipientIds.forEach { recipientId ->
+            val notificationId = "notification-${event.id}-$recipientId"
+            client.putItem(
+                PutItemRequest.builder()
+                    .tableName(tableName)
+                    .item(
+                        notificationItem(
+                            NotificationRecord(
+                                userId = recipientId,
+                                id = notificationId,
+                                clubId = event.clubId,
+                                kind = event.kind,
+                                actorId = event.actorId,
+                                bookId = event.bookId,
+                                meetingId = event.meetingId,
+                                createdAt = event.createdAt,
+                            ),
+                        ),
+                    )
+                    .build(),
+            )
+            val outboxId = "push-${event.id}-$recipientId"
+            client.putItem(
+                PutItemRequest.builder()
+                    .tableName(tableName)
+                    .item(
+                        pushOutboxItem(
+                            PushOutboxRecord(
+                                id = outboxId,
+                                notificationId = notificationId,
+                                userId = recipientId,
+                                clubId = event.clubId,
+                                kind = event.kind,
+                                actorId = event.actorId,
+                                bookId = event.bookId,
+                                meetingId = event.meetingId,
+                                createdAt = event.createdAt,
+                            ),
+                        ),
+                    )
+                    .build(),
+            )
+        }
+        client.deleteItem(
+            DeleteItemRequest.builder()
+                .tableName(tableName)
+                .key(key("NOTIFICATION_FANOUT", notificationFanoutSk(event)))
                 .build(),
         )
     }
@@ -2466,8 +2600,14 @@ class DynamoClubStore(
 
     private fun devicePk(token: String): String = "DEVICE#$token"
 
+    private fun pushOutboxEligibleKey(instant: Instant): String =
+        instant.toEpochMilli().toString().padStart(20, '0')
+
     private fun pushOutboxSk(record: PushOutboxRecord): String =
-        "PUSH#${record.createdAt}#${record.id}"
+        "PUSH#${pushOutboxEligibleKey(record.nextAttemptAt ?: record.createdAt)}#${record.id}"
+
+    private fun pushOutboxUpperBound(now: Instant): String =
+        "PUSH#${pushOutboxEligibleKey(now)}#\uFFFF"
 
     private fun pushOutboxItem(record: PushOutboxRecord): Map<String, AttributeValue> = buildMap {
         put("PK", s("OUTBOX"))
@@ -2485,6 +2625,12 @@ class DynamoClubStore(
         put("attempts", n(record.attempts.toString()))
         record.nextAttemptAt?.let { put("nextAttemptAt", s(it.toString())) }
         record.lastError?.let { put("lastError", s(it)) }
+        if (record.deliveredTokens.isNotEmpty()) {
+            put(
+                "deliveredTokens",
+                AttributeValue.builder().l(record.deliveredTokens.sorted().map { s(it) }).build(),
+            )
+        }
     }
 
     private fun parsePushOutbox(item: Map<String, AttributeValue>): PushOutboxRecord? {
@@ -2513,6 +2659,57 @@ class DynamoClubStore(
             attempts = item.int("attempts") ?: 0,
             nextAttemptAt = item.string("nextAttemptAt")?.let { runCatching { Instant.parse(it) }.getOrNull() },
             lastError = item.string("lastError")?.takeIf { it.isNotBlank() },
+            deliveredTokens = item["deliveredTokens"]?.l().orEmpty()
+                .mapNotNull { it.s()?.takeIf(String::isNotBlank) }
+                .toSet(),
+        )
+    }
+
+    private fun notificationFanoutSk(event: NotificationFanoutRecord): String =
+        "FANOUT#${event.createdAt}#${event.id}"
+
+    private fun notificationFanoutItem(event: NotificationFanoutRecord): Map<String, AttributeValue> =
+        buildMap {
+            put("PK", s("NOTIFICATION_FANOUT"))
+            put("SK", s(notificationFanoutSk(event)))
+            put("entity", s("NOTIFICATION_FANOUT"))
+            put("fanoutId", s(event.id))
+            put("clubId", s(event.clubId))
+            put("kind", s(event.kind.name))
+            put("actorId", s(event.actorId))
+            put(
+                "recipientIds",
+                AttributeValue.builder().l(event.recipientIds.map { s(it) }).build(),
+            )
+            event.bookId?.let { put("bookId", s(it)) }
+            event.meetingId?.let { put("meetingId", s(it)) }
+            put("createdAt", s(event.createdAt.toString()))
+        }
+
+    private fun parseNotificationFanout(
+        item: Map<String, AttributeValue>,
+    ): NotificationFanoutRecord? {
+        val id = item.string("fanoutId")?.takeIf { it.isNotBlank() }
+            ?: item.sk().substringAfterLast('#').takeIf { it.isNotBlank() }
+            ?: return null
+        val clubId = item.string("clubId")?.takeIf { it.isNotBlank() } ?: return null
+        val kind = item.string("kind")
+            ?.let { runCatching { NotificationKind.valueOf(it) }.getOrNull() }
+            ?: return null
+        val actorId = item.string("actorId")?.takeIf { it.isNotBlank() } ?: return null
+        val recipients = item["recipientIds"]?.l().orEmpty()
+            .mapNotNull { it.s()?.takeIf(String::isNotBlank) }
+        val createdAt = item.string("createdAt")?.let { runCatching { Instant.parse(it) }.getOrNull() }
+            ?: return null
+        return NotificationFanoutRecord(
+            id = id,
+            clubId = clubId,
+            kind = kind,
+            actorId = actorId,
+            recipientIds = recipients,
+            bookId = item.string("bookId")?.takeIf { it.isNotBlank() },
+            meetingId = item.string("meetingId")?.takeIf { it.isNotBlank() },
+            createdAt = createdAt,
         )
     }
 

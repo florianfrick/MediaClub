@@ -667,34 +667,54 @@ class ClubApi(
         val cleanMeetingId = meetingId?.takeIf { it.isNotBlank() }
         val notifications = mutableListOf<NotificationRecord>()
         val outbox = mutableListOf<PushOutboxRecord>()
-        records.members
+        val recipients = records.members
             .filter { it.membership.status == MembershipStatus.ACTIVE && it.id != actorId }
-            .forEach { member ->
-                if (!store.loadNotificationPreferences(member.id).allows(kind)) return@forEach
-                val notificationId = "notification-${UUID.randomUUID()}"
-                notifications += NotificationRecord(
-                    userId = member.id,
-                    id = notificationId,
+        val preferences = store.loadNotificationPreferencesFor(recipients.map { it.id })
+        val allowed = recipients.filter { member ->
+            (preferences[member.id] ?: NotificationPreferences()).allows(kind)
+        }
+        allowed.take(MAX_ATOMIC_NOTIFICATION_RECIPIENTS).forEach { member ->
+            val notificationId = "notification-${UUID.randomUUID()}"
+            notifications += NotificationRecord(
+                userId = member.id,
+                id = notificationId,
+                clubId = records.club.id,
+                kind = kind,
+                actorId = actorId,
+                bookId = cleanBookId,
+                meetingId = cleanMeetingId,
+                createdAt = now,
+            )
+            outbox += PushOutboxRecord(
+                id = "push-${UUID.randomUUID()}",
+                notificationId = notificationId,
+                userId = member.id,
+                clubId = records.club.id,
+                kind = kind,
+                actorId = actorId,
+                bookId = cleanBookId,
+                meetingId = cleanMeetingId,
+                createdAt = now,
+            )
+        }
+        val overflow = allowed.drop(MAX_ATOMIC_NOTIFICATION_RECIPIENTS)
+        val fanout = if (overflow.isEmpty()) {
+            emptyList()
+        } else {
+            listOf(
+                NotificationFanoutRecord(
+                    id = "fanout-${UUID.randomUUID()}",
                     clubId = records.club.id,
                     kind = kind,
                     actorId = actorId,
+                    recipientIds = overflow.map { it.id },
                     bookId = cleanBookId,
                     meetingId = cleanMeetingId,
                     createdAt = now,
-                )
-                outbox += PushOutboxRecord(
-                    id = "push-${UUID.randomUUID()}",
-                    notificationId = notificationId,
-                    userId = member.id,
-                    clubId = records.club.id,
-                    kind = kind,
-                    actorId = actorId,
-                    bookId = cleanBookId,
-                    meetingId = cleanMeetingId,
-                    createdAt = now,
-                )
-            }
-        return NotificationWrites(notifications = notifications, outbox = outbox)
+                ),
+            )
+        }
+        return NotificationWrites(notifications = notifications, outbox = outbox, fanout = fanout)
     }
 
     private sealed interface NameResult {
@@ -1154,6 +1174,7 @@ class ClubApi(
             val now = Instant.now(clock)
             val updated = Completion.clearProgress(existing?.participation ?: Participation())
             return writeParticipation(
+            records = records,
                 clubId = records.club.id,
                 bookId = bookId,
                 mediaId = book.mediaId,
@@ -1204,6 +1225,7 @@ class ClubApi(
         val updated = Completion.editProgress(existing?.participation ?: Participation(), progress)
 
         return writeParticipation(
+            records = records,
             clubId = records.club.id,
             bookId = bookId,
             mediaId = book.mediaId,
@@ -1229,6 +1251,7 @@ class ClubApi(
         val updated = Completion.markComplete(current, now)
 
         return writeParticipation(
+            records = records,
             clubId = records.club.id,
             bookId = bookId,
             mediaId = book.mediaId,
@@ -1276,6 +1299,7 @@ class ClubApi(
         val updated = if (rating == null) Ratings.clear(current) else Ratings.set(current, rating)
         val now = Instant.now(clock)
         return writeParticipation(
+            records = records,
             clubId = records.club.id,
             bookId = bookId,
             mediaId = book.mediaId,
@@ -1324,6 +1348,7 @@ class ClubApi(
         val updated = Likes.set(current, liked)
         val now = Instant.now(clock)
         return writeParticipation(
+            records = records,
             clubId = records.club.id,
             bookId = bookId,
             mediaId = book.mediaId,
@@ -1511,6 +1536,7 @@ class ClubApi(
         val updated = Questions.withAnswer(current, question.id, answer)
         val now = Instant.now(clock)
         return writeParticipation(
+            records = records,
             clubId = records.club.id,
             bookId = bookId,
             mediaId = book.mediaId,
@@ -1552,6 +1578,7 @@ class ClubApi(
         )
         val now = Instant.now(clock)
         return writeParticipation(
+            records = records,
             clubId = records.club.id,
             bookId = bookId,
             mediaId = book.mediaId,
@@ -1591,6 +1618,7 @@ class ClubApi(
         )
         val now = Instant.now(clock)
         return writeParticipation(
+            records = records,
             clubId = records.club.id,
             bookId = bookId,
             mediaId = book.mediaId,
@@ -2817,6 +2845,7 @@ class ClubApi(
     }
 
     private fun writeParticipation(
+        records: ClubRecords,
         clubId: String,
         bookId: String,
         mediaId: String,
@@ -2833,9 +2862,8 @@ class ClubApi(
         val writeAt = recordWriteAt ?: Instant.now(clock)
         // Fresh member data after a personal clear-all re-enables club reads.
         store.clearMemberDeleted(memberId, writeAt)
-        val currentRecords = loadClubOrThrow(clubId)
         val notificationExtras = if (notificationKind != null) {
-            notificationWrites(currentRecords, memberId, notificationKind, bookId = bookId)
+            notificationWrites(records, memberId, notificationKind, bookId = bookId)
         } else {
             NotificationWrites()
         }
@@ -3133,6 +3161,7 @@ class ClubApi(
 
     companion object {
         private const val MAX_INVITE_ATTEMPTS = 5
+        private const val MAX_ATOMIC_NOTIFICATION_RECIPIENTS = 35
         private val MEETING_RETENTION: Duration = Duration.ofDays(7)
         private val MAX_MEETING_RANGE: Duration = Duration.ofDays(366)
         private val MAX_MEETING_LOOKAHEAD: Duration = Duration.ofDays(3650)

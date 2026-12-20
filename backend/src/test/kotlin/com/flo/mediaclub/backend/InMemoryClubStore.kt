@@ -32,6 +32,7 @@ class InMemoryClubStore : ClubStore {
     private val membershipIndex = mutableMapOf<String, MutableMap<String, Membership>>()
     private val notifications = mutableMapOf<String, MutableMap<String, NotificationRecord>>()
     private val notificationPreferences = mutableMapOf<String, NotificationPreferences>()
+    private val notificationFanout = mutableMapOf<String, NotificationFanoutRecord>()
     private val deviceTokens = mutableMapOf<String, MutableMap<String, DeviceTokenRecord>>()
     private val deviceOwners = mutableMapOf<String, String>()
     private val pushOutbox = mutableMapOf<String, PushOutboxRecord>()
@@ -321,6 +322,12 @@ class InMemoryClubStore : ClubStore {
     override fun loadNotificationPreferences(userId: String): NotificationPreferences =
         synchronized(lock) { notificationPreferences[userId] ?: NotificationPreferences() }
 
+    override fun loadNotificationPreferencesFor(
+        userIds: Collection<String>,
+    ): Map<String, NotificationPreferences> = synchronized(lock) {
+        userIds.distinct().associateWith { notificationPreferences[it] ?: NotificationPreferences() }
+    }
+
     override fun saveNotificationPreferences(
         userId: String,
         preferences: NotificationPreferences,
@@ -361,7 +368,15 @@ class InMemoryClubStore : ClubStore {
         pushOutbox.values.sortedWith(compareBy<PushOutboxRecord> { it.createdAt }.thenBy { it.id })
     }
 
-    override fun savePushOutbox(record: PushOutboxRecord) {
+    override fun loadDuePushOutbox(now: Instant): List<PushOutboxRecord> = synchronized(lock) {
+        pushOutbox.values
+            .filter { (it.nextAttemptAt ?: it.createdAt) <= now }
+            .sortedWith(
+                compareBy<PushOutboxRecord> { it.nextAttemptAt ?: it.createdAt }.thenBy { it.id },
+            )
+    }
+
+    override fun savePushOutbox(record: PushOutboxRecord, previous: PushOutboxRecord?) {
         synchronized(lock) { pushOutbox[record.id] = record }
     }
 
@@ -369,9 +384,52 @@ class InMemoryClubStore : ClubStore {
         synchronized(lock) { pushOutbox.remove(record.id) }
     }
 
+    override fun loadNotificationFanout(): List<NotificationFanoutRecord> = synchronized(lock) {
+        notificationFanout.values.sortedWith(
+            compareBy<NotificationFanoutRecord> { it.createdAt }.thenBy { it.id },
+        )
+    }
+
+    override fun applyNotificationFanout(event: NotificationFanoutRecord) {
+        synchronized(lock) {
+            event.recipientIds.forEach { recipientId ->
+                val notificationId = "notification-${event.id}-$recipientId"
+                addNotificationRows(
+                    listOf(
+                        NotificationRecord(
+                            userId = recipientId,
+                            id = notificationId,
+                            clubId = event.clubId,
+                            kind = event.kind,
+                            actorId = event.actorId,
+                            bookId = event.bookId,
+                            meetingId = event.meetingId,
+                            createdAt = event.createdAt,
+                        ),
+                    ),
+                )
+                val outboxId = "push-${event.id}-$recipientId"
+                val outbox = PushOutboxRecord(
+                    id = outboxId,
+                    notificationId = notificationId,
+                    userId = recipientId,
+                    clubId = event.clubId,
+                    kind = event.kind,
+                    actorId = event.actorId,
+                    bookId = event.bookId,
+                    meetingId = event.meetingId,
+                    createdAt = event.createdAt,
+                )
+                pushOutbox[outboxId] = outbox
+            }
+            notificationFanout.remove(event.id)
+        }
+    }
+
     private fun applyNotificationWrites(writes: NotificationWrites) {
         addNotificationRows(writes.notifications)
         writes.outbox.forEach { pushOutbox[it.id] = it }
+        writes.fanout.forEach { notificationFanout[it.id] = it }
     }
 
     private fun addNotificationRows(rows: List<NotificationRecord>) {

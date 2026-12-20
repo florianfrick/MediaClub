@@ -485,6 +485,20 @@ describe("MediaClubStack", () => {
     expect(invokePermission).toBeDefined();
   });
 
+  test("push outbox worker errors have a CloudWatch alarm", () => {
+    const { template } = synthStack();
+    const [pushLogicalId] = pushHandlerEntry(template);
+    const alarms = template.findResources("AWS::CloudWatch::Alarm");
+    const alarm = Object.values(alarms).find((entry: any) =>
+      JSON.stringify(entry.Properties.Dimensions).includes(pushLogicalId),
+    ) as any;
+    expect(alarm).toBeDefined();
+    expect(alarm.Properties.Namespace).toBe("AWS/Lambda");
+    expect(alarm.Properties.MetricName).toBe("Errors");
+    expect(alarm.Properties.Threshold).toBe(1);
+    expect(JSON.stringify(alarm.Properties.Dimensions)).toContain("FunctionName");
+  });
+
   test("push outbox worker KMS decrypt targets default SSM key or explicit key ARN", () => {
     const defaultTemplate = synthStack().template;
     const [, defaultFn] = pushHandlerEntry(defaultTemplate);

@@ -134,12 +134,27 @@ data class PushOutboxRecord(
     val attempts: Int = 0,
     val nextAttemptAt: Instant? = null,
     val lastError: String? = null,
+    /** Device tokens already delivered for this outbox item; retries skip them. */
+    val deliveredTokens: Set<String> = emptySet(),
+)
+
+/** Single atomic event used to fan out notifications for very large clubs asynchronously. */
+data class NotificationFanoutRecord(
+    val id: String,
+    val clubId: String,
+    val kind: NotificationKind,
+    val actorId: String,
+    val recipientIds: List<String>,
+    val bookId: String? = null,
+    val meetingId: String? = null,
+    val createdAt: Instant,
 )
 
 /** Extra notification rows to write atomically with the primary action. */
 data class NotificationWrites(
     val notifications: List<NotificationRecord> = emptyList(),
     val outbox: List<PushOutboxRecord> = emptyList(),
+    val fanout: List<NotificationFanoutRecord> = emptyList(),
 )
 
 /** One membership edge, used to find every club that may read a member's data. */
@@ -408,6 +423,9 @@ interface ClubStore {
     /** Per-member notification kind preferences; missing rows use defaults. */
     fun loadNotificationPreferences(userId: String): NotificationPreferences
 
+    /** Batch-loads per-member notification preferences; missing rows use defaults. */
+    fun loadNotificationPreferencesFor(userIds: Collection<String>): Map<String, NotificationPreferences>
+
     /** Saves [preferences] for [userId]. */
     fun saveNotificationPreferences(userId: String, preferences: NotificationPreferences)
 
@@ -426,11 +444,20 @@ interface ClubStore {
     /** Pending push outbox rows. */
     fun loadPushOutbox(): List<PushOutboxRecord>
 
-    /** Updates an existing push outbox row (retry bookkeeping). */
-    fun savePushOutbox(record: PushOutboxRecord)
+    /** Push outbox rows eligible for delivery at or before [now]. */
+    fun loadDuePushOutbox(now: Instant): List<PushOutboxRecord>
+
+    /** Updates an existing push outbox row (retry bookkeeping), moving its due-time key if needed. */
+    fun savePushOutbox(record: PushOutboxRecord, previous: PushOutboxRecord? = null)
 
     /** Deletes a completed push outbox row. */
     fun deletePushOutbox(record: PushOutboxRecord)
+
+    /** Pending large-club notification fan-out events. */
+    fun loadNotificationFanout(): List<NotificationFanoutRecord>
+
+    /** Expands [event] into recipient notification/outbox rows and deletes the event. */
+    fun applyNotificationFanout(event: NotificationFanoutRecord)
 
     /** Marks the given notification rows read at [readAt]. */
     fun markNotificationsRead(notifications: List<NotificationRecord>, readAt: Instant)

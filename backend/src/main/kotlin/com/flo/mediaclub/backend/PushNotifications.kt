@@ -28,6 +28,9 @@ import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.util.Base64
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
 
 data class FirebaseServiceAccount(
     val projectId: String,
@@ -230,61 +233,114 @@ class PushOutboxProcessor(
     private val store: ClubStore,
     private val sender: PushSender,
     private val clock: Clock = Clock.systemUTC(),
+    private val logger: (String) -> Unit = {},
+    private val maxConcurrency: Int = 1,
 ) {
     fun process(): Int {
         val now = clock.instant()
-        var handled = 0
-        store.loadPushOutbox().forEach { row ->
-            if (row.attempts >= MAX_ATTEMPTS) return@forEach
-            val nextAttempt = row.nextAttemptAt
-            if (nextAttempt != null && nextAttempt.isAfter(now)) return@forEach
-            handled += 1
-            val club = store.loadClub(row.clubId)
-            if (club == null) {
-                store.deletePushOutbox(row)
-                return@forEach
+        store.loadNotificationFanout().forEach { event ->
+            store.applyNotificationFanout(event)
+        }
+        val dueRows = store.loadDuePushOutbox(now)
+        val clubCache = mutableMapOf<String, ClubRecords?>()
+        val tokenCache = mutableMapOf<String, List<DeviceTokenRecord>>()
+        if (maxConcurrency <= 1 || dueRows.size <= 1) {
+            return dueRows.sumOf { row -> processRow(row, now, clubCache, tokenCache) }
+        }
+        val executor = Executors.newFixedThreadPool(minOf(maxConcurrency, dueRows.size))
+        try {
+            val futures = dueRows.map { row ->
+                executor.submit(Callable { processRow(row, now, clubCache, tokenCache) })
             }
-            val tokens = store.loadDeviceTokens(row.userId)
-            if (tokens.isEmpty()) {
-                store.deletePushOutbox(row)
-                return@forEach
-            }
-            val text = pushMessage(club, row)
-            val data = buildMap {
-                put("kind", row.kind.name)
-                put("clubId", row.clubId)
-                put("notificationId", row.notificationId)
-                row.bookId?.let { put("bookId", it) }
-                row.meetingId?.let { put("meetingId", it) }
-            }
-            var retryError: String? = null
-            tokens.forEach { token ->
-                when (val result = sender.send(PushMessage(token.token, club.club.name, text, data))) {
-                    PushSendResult.Sent -> Unit
-                    PushSendResult.InvalidToken -> store.unregisterDeviceToken(row.userId, token.token)
-                    is PushSendResult.Retryable -> if (retryError == null) retryError = result.message
+            return futures.sumOf { future ->
+                try {
+                    future.get()
+                } catch (e: ExecutionException) {
+                    throw e.cause ?: e
                 }
             }
-            val error = retryError
-            if (error == null) {
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    private fun processRow(
+        row: PushOutboxRecord,
+        now: Instant,
+        clubCache: MutableMap<String, ClubRecords?>,
+        tokenCache: MutableMap<String, List<DeviceTokenRecord>>,
+    ): Int {
+        if (row.attempts >= MAX_ATTEMPTS) {
+            store.deletePushOutbox(row)
+            return 0
+        }
+        val club = synchronized(clubCache) {
+            if (clubCache.containsKey(row.clubId)) {
+                clubCache[row.clubId]
+            } else {
+                store.loadClub(row.clubId).also { clubCache[row.clubId] = it }
+            }
+        }
+        if (club == null) {
+            store.deletePushOutbox(row)
+            return 1
+        }
+        val tokens = synchronized(tokenCache) {
+            tokenCache[row.userId]
+                ?: store.loadDeviceTokens(row.userId).also { tokenCache[row.userId] = it }
+        }
+        if (tokens.isEmpty()) {
+            store.deletePushOutbox(row)
+            return 1
+        }
+        val text = pushMessage(club, row)
+        val data = buildMap {
+            put("kind", row.kind.name)
+            put("clubId", row.clubId)
+            put("notificationId", row.notificationId)
+            row.bookId?.let { put("bookId", it) }
+            row.meetingId?.let { put("meetingId", it) }
+        }
+        var retryError: String? = null
+        val delivered = row.deliveredTokens.toMutableSet()
+        var remainingTokens: List<DeviceTokenRecord> = tokens
+        tokens.forEach { token ->
+            if (token.token in row.deliveredTokens) return@forEach
+            when (val result = sender.send(PushMessage(token.token, club.club.name, text, data))) {
+                PushSendResult.Sent -> delivered += token.token
+                PushSendResult.InvalidToken -> {
+                    store.unregisterDeviceToken(row.userId, token.token)
+                    remainingTokens = remainingTokens.filterNot { it.token == token.token }
+                }
+                is PushSendResult.Retryable -> if (retryError == null) retryError = result.message
+            }
+        }
+        synchronized(tokenCache) { tokenCache[row.userId] = remainingTokens }
+        val error = retryError
+        if (error == null) {
+            store.deletePushOutbox(row)
+        } else {
+            val attempts = row.attempts + 1
+            if (attempts >= MAX_ATTEMPTS) {
+                logger(
+                    "Push outbox row ${row.id} for ${row.userId} failed permanently " +
+                        "after $attempts attempts: $error",
+                )
                 store.deletePushOutbox(row)
             } else {
-                val attempts = row.attempts + 1
                 val backoffMinutes = minOf(60L, 1L shl minOf(6, attempts - 1))
                 store.savePushOutbox(
                     row.copy(
                         attempts = attempts,
-                        nextAttemptAt = if (attempts >= MAX_ATTEMPTS) {
-                            now.plusSeconds(365L * 24 * 3600)
-                        } else {
-                            now.plusSeconds(backoffMinutes * 60)
-                        },
+                        nextAttemptAt = now.plusSeconds(backoffMinutes * 60),
                         lastError = error,
+                        deliveredTokens = delivered,
                     ),
+                    previous = row,
                 )
             }
         }
-        return handled
+        return 1
     }
 
     private fun pushMessage(records: ClubRecords, row: PushOutboxRecord): String {
@@ -359,9 +415,16 @@ class PushOutboxHandler : RequestHandler<Map<String, Any>, Unit> {
 
     override fun handleRequest(input: Map<String, Any>?, context: Context?) {
         try {
-            PushOutboxProcessor(store, sender, Clock.systemUTC()).process()
+            PushOutboxProcessor(
+                store,
+                sender,
+                Clock.systemUTC(),
+                logger = { message -> context?.logger?.log(message) },
+                maxConcurrency = 4,
+            ).process()
         } catch (e: Exception) {
-            context?.logger?.log("Push outbox processing failed: ${e.message}")
+            context?.logger?.log("Push outbox processing failed: ${e.stackTraceToString()}")
+            throw e
         }
     }
 }

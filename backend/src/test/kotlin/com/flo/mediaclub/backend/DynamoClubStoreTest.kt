@@ -177,14 +177,23 @@ class DynamoClubStoreTest {
         assertEquals(listOf(outbox), store.loadPushOutbox())
 
         store.savePushOutbox(
-            outbox.copy(attempts = 1, nextAttemptAt = start.plusSeconds(60), lastError = "oops"),
+            outbox.copy(
+                attempts = 1,
+                nextAttemptAt = start.plusSeconds(60),
+                lastError = "oops",
+                deliveredTokens = setOf("token-1"),
+            ),
+            previous = outbox,
         )
         val retried = store.loadPushOutbox().single()
         assertEquals(1, retried.attempts)
         assertEquals(start.plusSeconds(60), retried.nextAttemptAt)
         assertEquals("oops", retried.lastError)
+        assertEquals(setOf("token-1"), retried.deliveredTokens)
+        assertTrue(store.loadDuePushOutbox(start).isEmpty())
+        assertEquals(listOf(retried), store.loadDuePushOutbox(start.plusSeconds(60)))
 
-        store.deletePushOutbox(outbox)
+        store.deletePushOutbox(retried)
         assertTrue(store.loadPushOutbox().isEmpty())
     }
 
@@ -275,6 +284,48 @@ class DynamoClubStoreTest {
 
         assertEquals(updated, store.loadNotificationPreferences("alex"))
         assertEquals(NotificationPreferences(), store.loadNotificationPreferences("maya"))
+        assertEquals(
+            mapOf("alex" to updated, "maya" to NotificationPreferences()),
+            store.loadNotificationPreferencesFor(listOf("alex", "maya")),
+        )
+    }
+
+    @Test
+    fun `notification fanout events round trip and expand into recipient rows`() {
+        val fake = FakeDynamoClient()
+        val store = DynamoClubStore(fake.client, tableName)
+        val event = NotificationFanoutRecord(
+            id = "fanout-1",
+            clubId = "test",
+            kind = NotificationKind.COMPLETED,
+            actorId = "alex",
+            recipientIds = listOf("maya", "sam"),
+            bookId = "book-1",
+            createdAt = start,
+        )
+
+        val book = BookItemRecord(
+            id = "book-hardcover-1",
+            mediaId = "hardcover:1",
+            totalChapters = null,
+            activity = ItemActivity(start),
+            createdAt = start,
+        )
+        assertTrue(store.addBook("test", book, NotificationWrites(fanout = listOf(event))))
+        assertEquals(listOf(event), store.loadNotificationFanout())
+        store.applyNotificationFanout(event)
+
+        assertTrue(store.loadNotificationFanout().isEmpty())
+        assertEquals(
+            listOf("notification-fanout-1-maya"),
+            store.loadNotifications("maya").map { it.id },
+        )
+        assertEquals(
+            listOf("notification-fanout-1-sam"),
+            store.loadNotifications("sam").map { it.id },
+        )
+        val outbox = store.loadDuePushOutbox(start)
+        assertEquals(setOf("push-fanout-1-maya", "push-fanout-1-sam"), outbox.map { it.id }.toSet())
     }
 
     @Test
@@ -1881,9 +1932,24 @@ class DynamoClubStoreTest {
 
         private fun handleQuery(request: QueryRequest): QueryResponse {
             queries += request
-            val pk = request.expressionAttributeValues()[":pk"]?.s()
+            val values = request.expressionAttributeValues()
+            val pk = values[":pk"]?.s()
+            val keyCondition = request.keyConditionExpression()
             val matched = items.values
                 .filter { it["PK"]?.s() == pk }
+                .filter { item ->
+                    when {
+                        "BETWEEN" in keyCondition -> {
+                            val sk = item["SK"]?.s().orEmpty()
+                            sk >= values[":lower"]?.s().orEmpty() &&
+                                sk <= values[":upper"]?.s().orEmpty()
+                        }
+                        "begins_with(SK" in keyCondition -> {
+                            item["SK"]?.s()?.startsWith(values[":prefix"]?.s().orEmpty()) == true
+                        }
+                        else -> true
+                    }
+                }
                 .map { it.toMap() }
             return QueryResponse.builder()
                 .items(matched)
