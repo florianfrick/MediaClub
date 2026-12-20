@@ -14,6 +14,9 @@ data class BookMetadata(
     val releaseYear: Int? = null,
     val description: String? = null,
     val genres: List<String> = emptyList(),
+    /** Preferred physical-edition ISBNs, used only for server-side chapter lookup. */
+    val isbn13: String? = null,
+    val isbn10: String? = null,
 )
 
 /**
@@ -24,6 +27,25 @@ interface BookMetadataProvider {
     fun search(query: String): List<BookMetadata>
 
     fun fetchBook(providerId: String): BookMetadata?
+}
+
+/**
+ * Best-effort chapter metadata for a book (chapter count and optional 1-based
+ * start page per chapter). Missing data is represented by returning null; this
+ * lookup never blocks or fails adding a book.
+ */
+data class ChapterMetadata(
+    val totalChapters: Int? = null,
+    val chapterStartPages: List<Int> = emptyList(),
+)
+
+/** External chapter metadata boundary, injectable so API tests avoid network calls. */
+interface ChapterMetadataProvider {
+    fun fetch(isbn13: String?, isbn10: String?, totalPages: Int?): ChapterMetadata?
+}
+
+class UnavailableChapterMetadataProvider : ChapterMetadataProvider {
+    override fun fetch(isbn13: String?, isbn10: String?, totalPages: Int?): ChapterMetadata? = null
 }
 
 /** Upstream service is unreachable, rate-limited, timed out, or not configured (HTTP 503). */

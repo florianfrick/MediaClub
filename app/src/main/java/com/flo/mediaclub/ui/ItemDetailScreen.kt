@@ -73,6 +73,7 @@ import com.flo.mediaclub.domain.ProgressMethod
 import com.flo.mediaclub.domain.Question
 import com.flo.mediaclub.domain.Questions
 import com.flo.mediaclub.domain.Rating
+import com.flo.mediaclub.domain.convertedBookPagesAndChapters
 import com.flo.mediaclub.domain.convertedTo
 import java.time.LocalDate
 import java.time.ZoneId
@@ -1294,23 +1295,41 @@ internal fun ProgressDialog(
 ) {
     val existing = participation.progress as? Progress.Tracked
     val existingAudio = existing?.takeIf { it.method == ProgressMethod.AUDIO_POSITION }
+    val existingPages = existing?.takeIf { it.method == ProgressMethod.PAGES }
+    val existingChapters = existing?.takeIf { it.method == ProgressMethod.CHAPTERS }
     var method by remember { mutableStateOf(existing?.method ?: ProgressMethod.PAGES) }
-    var currentText by remember {
+    val initialPagesTotal = existingPages?.total ?: book.defaultTotal(ProgressMethod.PAGES)
+    val initialChaptersTotal = existingChapters?.total ?: book.defaultTotal(ProgressMethod.CHAPTERS)
+    val initialChaptersFromPages = existingPages?.convertedBookPagesAndChapters(
+        ProgressMethod.CHAPTERS,
+        initialPagesTotal,
+        initialChaptersTotal,
+        book.chapterStartPages,
+    )
+    val initialPagesFromChapters = existingChapters?.convertedBookPagesAndChapters(
+        ProgressMethod.PAGES,
+        initialPagesTotal,
+        initialChaptersTotal,
+        book.chapterStartPages,
+    )
+    var currentPagesText by remember {
         mutableStateOf(
-            if (existing != null && existing.method != ProgressMethod.AUDIO_POSITION) {
-                existing.current.toString()
-            } else {
-                "0"
-            },
+            (initialPagesFromChapters?.current ?: existingPages?.current ?: 0).toString(),
         )
     }
-    var totalText by remember {
+    var totalPagesText by remember {
         mutableStateOf(
-            if (existing != null && existing.method != ProgressMethod.AUDIO_POSITION) {
-                existing.total.toString()
-            } else {
-                book.defaultTotal(ProgressMethod.PAGES)?.toString().orEmpty()
-            },
+            (initialPagesFromChapters?.total ?: initialPagesTotal)?.toString().orEmpty(),
+        )
+    }
+    var currentChaptersText by remember {
+        mutableStateOf(
+            (initialChaptersFromPages?.current ?: existingChapters?.current ?: 0).toString(),
+        )
+    }
+    var totalChaptersText by remember {
+        mutableStateOf(
+            (initialChaptersFromPages?.total ?: initialChaptersTotal)?.toString().orEmpty(),
         )
     }
     val initialAudioCurrent = audioHoursMinutes(existingAudio?.current ?: 0)
@@ -1334,7 +1353,31 @@ internal fun ProgressDialog(
         totalMinutesText = totalMinutes.toString()
     }
 
-    fun parseTypedProgress(sourceMethod: ProgressMethod): Progress.Tracked? {
+    fun resetAudioFields() {
+        currentHoursText = "0"
+        currentMinutesText = "0"
+        val total = book.defaultTotal(ProgressMethod.AUDIO_POSITION)
+        if (total != null) {
+            val (hours, minutes) = audioHoursMinutes(total)
+            totalHoursText = hours.toString()
+            totalMinutesText = minutes.toString()
+        } else {
+            totalHoursText = ""
+            totalMinutesText = ""
+        }
+    }
+
+    fun parseProgress(sourceMethod: ProgressMethod): Progress.Tracked? {
+        val currentText = when (sourceMethod) {
+            ProgressMethod.PAGES -> currentPagesText
+            ProgressMethod.CHAPTERS -> currentChaptersText
+            else -> return null
+        }
+        val totalText = when (sourceMethod) {
+            ProgressMethod.PAGES -> totalPagesText
+            ProgressMethod.CHAPTERS -> totalChaptersText
+            else -> return null
+        }
         val current = currentText.toIntOrNull() ?: return null
         val total = totalText.toIntOrNull() ?: return null
         return runCatching { Progress.Tracked(sourceMethod, current, total) }.getOrNull()
@@ -1348,12 +1391,67 @@ internal fun ProgressDialog(
         }.getOrNull()
     }
 
+    fun syncChaptersFromPages() {
+        val pages = parseProgress(ProgressMethod.PAGES) ?: return
+        val chapterTotal = totalChaptersText.toIntOrNull() ?: book.defaultTotal(ProgressMethod.CHAPTERS)
+        val converted = pages.convertedBookPagesAndChapters(
+            ProgressMethod.CHAPTERS,
+            pages.total,
+            chapterTotal,
+            book.chapterStartPages,
+        ) ?: return
+        currentChaptersText = converted.current.toString()
+        totalChaptersText = converted.total.toString()
+    }
+
+    fun syncPagesFromChapters() {
+        val chapters = parseProgress(ProgressMethod.CHAPTERS) ?: return
+        val pageTotal = totalPagesText.toIntOrNull() ?: book.defaultTotal(ProgressMethod.PAGES)
+        val converted = chapters.convertedBookPagesAndChapters(
+            ProgressMethod.PAGES,
+            pageTotal,
+            chapters.total,
+            book.chapterStartPages,
+        ) ?: return
+        currentPagesText = converted.current.toString()
+        totalPagesText = converted.total.toString()
+    }
+
     fun selectMethod(target: ProgressMethod) {
         if (target == method) return
         error = null
         when {
-            method == ProgressMethod.PAGES && target == ProgressMethod.AUDIO_POSITION -> {
-                val converted = parseTypedProgress(ProgressMethod.PAGES)?.convertedTo(
+            target == ProgressMethod.PAGES || target == ProgressMethod.CHAPTERS -> {
+                if (method == ProgressMethod.AUDIO_POSITION) {
+                    val converted = parseAudioProgress()?.convertedTo(
+                        target,
+                        book.defaultTotal(target),
+                    )
+                    if (converted != null) {
+                        if (target == ProgressMethod.PAGES) {
+                            currentPagesText = converted.current.toString()
+                            totalPagesText = converted.total.toString()
+                            syncChaptersFromPages()
+                        } else {
+                            currentChaptersText = converted.current.toString()
+                            totalChaptersText = converted.total.toString()
+                            syncPagesFromChapters()
+                        }
+                    } else if (target == ProgressMethod.PAGES) {
+                        currentPagesText = "0"
+                        totalPagesText = book.defaultTotal(ProgressMethod.PAGES)?.toString().orEmpty()
+                    } else {
+                        currentChaptersText = "0"
+                        totalChaptersText = book.defaultTotal(ProgressMethod.CHAPTERS)
+                            ?.toString()
+                            .orEmpty()
+                    }
+                }
+                method = target
+            }
+            target == ProgressMethod.AUDIO_POSITION -> {
+                val source = parseProgress(method)
+                val converted = source?.convertedTo(
                     ProgressMethod.AUDIO_POSITION,
                     book.defaultTotal(ProgressMethod.AUDIO_POSITION),
                 )
@@ -1361,52 +1459,8 @@ internal fun ProgressDialog(
                 if (converted != null) {
                     setAudioFields(converted)
                 } else {
-                    currentHoursText = "0"
-                    currentMinutesText = "0"
-                    val total = book.defaultTotal(ProgressMethod.AUDIO_POSITION)
-                    if (total != null) {
-                        val (hours, minutes) = audioHoursMinutes(total)
-                        totalHoursText = hours.toString()
-                        totalMinutesText = minutes.toString()
-                    } else {
-                        totalHoursText = ""
-                        totalMinutesText = ""
-                    }
+                    resetAudioFields()
                 }
-            }
-            method == ProgressMethod.AUDIO_POSITION && target == ProgressMethod.PAGES -> {
-                val converted = parseAudioProgress()?.convertedTo(
-                    ProgressMethod.PAGES,
-                    book.defaultTotal(ProgressMethod.PAGES),
-                )
-                method = target
-                if (converted != null) {
-                    currentText = converted.current.toString()
-                    totalText = converted.total.toString()
-                } else {
-                    currentText = "0"
-                    totalText = book.defaultTotal(ProgressMethod.PAGES)?.toString().orEmpty()
-                }
-            }
-            target == ProgressMethod.AUDIO_POSITION -> {
-                method = target
-                currentHoursText = "0"
-                currentMinutesText = "0"
-                val total = book.defaultTotal(ProgressMethod.AUDIO_POSITION)
-                if (total != null) {
-                    val (hours, minutes) = audioHoursMinutes(total)
-                    totalHoursText = hours.toString()
-                    totalMinutesText = minutes.toString()
-                } else {
-                    totalHoursText = ""
-                    totalMinutesText = ""
-                }
-            }
-            else -> {
-                val cameFromAudio = method == ProgressMethod.AUDIO_POSITION
-                method = target
-                totalText = book.defaultTotal(target)?.toString().orEmpty()
-                if (cameFromAudio) currentText = "0"
             }
         }
     }
@@ -1415,7 +1469,10 @@ internal fun ProgressDialog(
         onDismissRequest = onDismiss,
         title = { Text("Update progress") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Text(
                     text = "Method",
                     style = MaterialTheme.typography.labelLarge,
@@ -1462,18 +1519,72 @@ internal fun ProgressDialog(
                         onMinutesChange = { totalMinutesText = it },
                     )
                 } else {
+                    Text(
+                        text = "Pages",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (method == ProgressMethod.PAGES) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
                     OutlinedTextField(
-                        value = currentText,
-                        onValueChange = { currentText = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("Current ${unitLabel(method)}") },
+                        value = currentPagesText,
+                        onValueChange = { input ->
+                            currentPagesText = input.filter { ch -> ch.isDigit() }
+                            method = ProgressMethod.PAGES
+                            error = null
+                            syncChaptersFromPages()
+                        },
+                        label = { Text("Current pages") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     OutlinedTextField(
-                        value = totalText,
-                        onValueChange = { totalText = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("Total ${unitLabel(method)}") },
+                        value = totalPagesText,
+                        onValueChange = { input ->
+                            totalPagesText = input.filter { ch -> ch.isDigit() }
+                            method = ProgressMethod.PAGES
+                            error = null
+                            syncChaptersFromPages()
+                        },
+                        label = { Text("Total pages") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        text = "Chapters",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (method == ProgressMethod.CHAPTERS) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                    OutlinedTextField(
+                        value = currentChaptersText,
+                        onValueChange = { input ->
+                            currentChaptersText = input.filter { ch -> ch.isDigit() }
+                            method = ProgressMethod.CHAPTERS
+                            error = null
+                            syncPagesFromChapters()
+                        },
+                        label = { Text("Current chapters") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = totalChaptersText,
+                        onValueChange = { input ->
+                            totalChaptersText = input.filter { ch -> ch.isDigit() }
+                            method = ProgressMethod.CHAPTERS
+                            error = null
+                            syncPagesFromChapters()
+                        },
+                        label = { Text("Total chapters") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.fillMaxWidth(),
@@ -1496,72 +1607,101 @@ internal fun ProgressDialog(
             }
         },
         confirmButton = {
-            TextButton(
-                onClick = {
-                    if (method == ProgressMethod.AUDIO_POSITION) {
-                        val currentSeconds = parseAudioFields(currentHoursText, currentMinutesText)
-                        val totalSeconds = parseAudioFields(totalHoursText, totalMinutesText)
-                        error = when {
-                            currentSeconds == null ->
-                                "Enter valid current hours and minutes (minutes 0-59)."
-                            totalSeconds == null ->
-                                "Enter valid total hours and minutes (minutes 0-59)."
-                            totalSeconds <= 0 -> "Total must be a positive duration."
-                            currentSeconds > totalSeconds -> "Current cannot exceed total."
-                            else -> null
-                        }
-                        if (error == null && currentSeconds != null && totalSeconds != null) {
-                            onSave(
-                                Progress.Tracked(
-                                    ProgressMethod.AUDIO_POSITION,
-                                    currentSeconds,
-                                    totalSeconds,
+            Column(horizontalAlignment = Alignment.End) {
+                if (onToggleSkip != null || onMarkComplete != null) {
+                    Row(
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (onToggleSkip != null) {
+                            TextButton(
+                                onClick = onToggleSkip,
+                                colors = ButtonDefaults.textButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.error,
                                 ),
-                            )
+                            ) {
+                                Text(
+                                    if (participation.skipped) {
+                                        "Undo intending to skip"
+                                    } else {
+                                        "Intending to skip"
+                                    },
+                                )
+                            }
                         }
-                    } else {
-                        val current = currentText.toIntOrNull()
-                        val total = totalText.toIntOrNull()
-                        error = when {
-                            current == null -> "Enter your current ${unitLabel(method)}."
-                            total == null || total <= 0 -> "Total must be a positive number."
-                            current > total -> "Current cannot exceed total."
-                            else -> null
-                        }
-                        if (error == null && current != null && total != null) {
-                            onSave(Progress.Tracked(method, current, total))
+                        if (onMarkComplete != null) {
+                            TextButton(
+                                onClick = onMarkComplete,
+                                colors = ButtonDefaults.textButtonColors(
+                                    contentColor = CompleteActionGreen,
+                                ),
+                            ) {
+                                Text("Complete")
+                            }
                         }
                     }
-                },
-            ) {
-                Text("Save")
+                }
+                Row(
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(onClick = onDismiss) {
+                        Text("Cancel")
+                    }
+                    TextButton(
+                        onClick = {
+                            if (method == ProgressMethod.AUDIO_POSITION) {
+                                val currentSeconds = parseAudioFields(currentHoursText, currentMinutesText)
+                                val totalSeconds = parseAudioFields(totalHoursText, totalMinutesText)
+                                error = when {
+                                    currentSeconds == null ->
+                                        "Enter valid current hours and minutes (minutes 0-59)."
+                                    totalSeconds == null ->
+                                        "Enter valid total hours and minutes (minutes 0-59)."
+                                    totalSeconds <= 0 -> "Total must be a positive duration."
+                                    currentSeconds > totalSeconds -> "Current cannot exceed total."
+                                    else -> null
+                                }
+                                if (error == null && currentSeconds != null && totalSeconds != null) {
+                                    onSave(
+                                        Progress.Tracked(
+                                            ProgressMethod.AUDIO_POSITION,
+                                            currentSeconds,
+                                            totalSeconds,
+                                        ),
+                                    )
+                                }
+                            } else {
+                                val currentText = if (method == ProgressMethod.PAGES) {
+                                    currentPagesText
+                                } else {
+                                    currentChaptersText
+                                }
+                                val totalText = if (method == ProgressMethod.PAGES) {
+                                    totalPagesText
+                                } else {
+                                    totalChaptersText
+                                }
+                                val current = currentText.toIntOrNull()
+                                val total = totalText.toIntOrNull()
+                                error = when {
+                                    current == null -> "Enter your current ${unitLabel(method)}."
+                                    total == null || total <= 0 -> "Total must be a positive number."
+                                    current > total -> "Current cannot exceed total."
+                                    else -> null
+                                }
+                                if (error == null && current != null && total != null) {
+                                    onSave(Progress.Tracked(method, current, total))
+                                }
+                            }
+                        },
+                    ) {
+                        Text("Save")
+                    }
+                }
             }
         },
-        dismissButton = {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (onToggleSkip != null) {
-                    TextButton(
-                        onClick = onToggleSkip,
-                        colors = ButtonDefaults.textButtonColors(
-                            contentColor = MaterialTheme.colorScheme.error,
-                        ),
-                    ) {
-                        Text(if (participation.skipped) "Undo intending to skip" else "Intending to skip")
-                    }
-                }
-                if (onMarkComplete != null) {
-                    TextButton(
-                        onClick = onMarkComplete,
-                        colors = ButtonDefaults.textButtonColors(contentColor = CompleteActionGreen),
-                    ) {
-                        Text("Complete")
-                    }
-                }
-                TextButton(onClick = onDismiss) {
-                    Text("Cancel")
-                }
-            }
-        },
+        dismissButton = null,
     )
 }
 

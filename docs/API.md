@@ -16,7 +16,9 @@ rules are in `docs/DESIGN.md`; non-obvious choices are recorded in
   `404`, `409`, `410`, `502`, or `503`. Unknown routes return `404`.
   `503` means the metadata provider (Hardcover for books, TMDB for movies/TV)
   is unavailable, rate-limited, or not configured; `502` means the provider
-  returned an invalid response or rejected its credentials.
+  returned an invalid response or rejected its credentials. Chapter metadata
+  for books is looked up best-effort from Open Library; lookup failures never
+  change a request's status and simply leave chapter metadata unset.
 - Every route requires an authenticated identity; a missing identity is `401`,
   except the read-only public invite preview `GET /public/invites/{code}`.
   - Deployed path: API Gateway JWT authorizer validates the Cognito access
@@ -93,6 +95,7 @@ LibraryResponse = {
       "authors": ["..."],
       "totalPages": 320,
       "totalChapters": 24,
+      "chapterStartPages": [1, 15, 31],
       "audioSeconds": 75600,
       "coverUrl": "https://...",
       "releaseYear": 1965,
@@ -147,6 +150,8 @@ PersonalLibraryResponse = {
       "title": "...",
       "authors": ["..."],
       "totalPages": 320 | null,
+      "totalChapters": 24 | null,
+      "chapterStartPages": [1, 15, 31],
       "audioSeconds": 75600 | null,
       "coverUrl": "https://..." | null,
       "releaseYear": 1965 | null,
@@ -335,13 +340,18 @@ items use TMDB metadata with `coverUrl` as the poster URL, `releaseYear`,
 `overview`, `genres`, and empty `authors`; TV items also carry
 `totalSeasons`, `totalEpisodes`, and per-season `seasonEpisodeCounts` when
 TMDB provides them. Books use Hardcover metadata including its `description`
-as `overview` and its `Genre` tags as `genres`. Legacy rows omit/miss `genres`
-and read as `[]`.
-`totalPages`, `totalChapters`, `audioSeconds`, `coverUrl`, `releaseYear`,
-`overview`, `genres`, `totalSeasons`, `totalEpisodes`, `seasonEpisodeCounts`,
-`progress`, and `rating` may be `null` or empty when unset. `authors` is a
-list of author names (empty only if the provider has none; empty for TMDB
-items).
+as `overview` and its `Genre` tags as `genres`. `totalChapters` and optional
+`chapterStartPages` (one 1-based start page per chapter, strictly increasing)
+come from a best-effort Open Library table-of-contents lookup on add; a
+member-supplied `totalChapters` override wins, and the page breakdown is
+returned only when its length matches the resolved chapter count. Legacy rows
+omit/miss `genres` and read as `[]`, and omit/miss chapter metadata as
+`null`/`[]`.
+`totalPages`, `totalChapters`, `chapterStartPages`, `audioSeconds`,
+`coverUrl`, `releaseYear`, `overview`, `genres`, `totalSeasons`,
+`totalEpisodes`, `seasonEpisodeCounts`, `progress`, and `rating` may be
+`null` or empty when unset. `authors` is a list of author names (empty only if
+the provider has none; empty for TMDB items).
 `progress` is `null` when untracked (displayed blank, not 0%). Methods are
 media-type specific: books use `PAGES`, `CHAPTERS`, or `AUDIO_POSITION`
 (`current` and `total` in seconds); movies use `WATCHED` with `current` 0 or 1
@@ -604,12 +614,20 @@ Query: `mediaType=MOVIE|TV` and `q=<title>` (URL-encoded).
 Body: `{ "hardcoverId": "44767458", "totalChapters": 24? }`
 
 - `hardcoverId` is required (trimmed, non-empty). `totalChapters`, when
-  present, must be positive; it is the only club-item metadata stored locally
-  because Hardcover has no chapter count.
+  present, must be positive and acts as an optional manual override; the
+  Android app no longer asks for it because the server fills chapter metadata
+  automatically (`docs/decisions/0044-book-chapter-metadata-and-progress.md`).
 - The server fetches the book from Hardcover; unknown id: `404`. Metadata comes
   from the provider and is stored once in the shared `MEDIA#hardcover:<id>` row;
   the club item uses deterministic id `book-hardcover-<hardcoverId>` and
   references `mediaId = hardcover:<id>` (`docs/decisions/0014-hardcover-book-metadata.md`).
+  It then performs a best-effort Open Library `jscmd=details` lookup using the
+  Hardcover default physical edition's ISBN (preferring ISBN-13) and stores
+  `totalChapters` plus optional `chapterStartPages` on the shared media row.
+  Lookup failures, missing ISBNs, or absent tables of contents leave chapter
+  metadata unset without failing the add. A manual `totalChapters` override is
+  stored on the club item and wins; start pages remain exposed only when their
+  count matches the resolved chapter total.
 - Any club member may add a book. A new item returns `201`; adding the same
   book to the same club again is idempotent and returns `200` with the updated
   library snapshot, without creating a duplicate row. Adding an item only adds

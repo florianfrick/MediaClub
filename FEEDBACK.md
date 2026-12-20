@@ -2,8 +2,6 @@
 
 Add hardcover API logo if necessary
 
-Chapter metadata?
-
 Meeting button spot is weird
 
 Is revoking or deleting data actually necessary or desirable
@@ -25,7 +23,5 @@ Slow to launch (cache my library)
 ## Personal test feedback (2026-12-20)
 
 Slow to load library on launch
-
-Find metadata for book chapters
 
 Need to brainstorm club archive layouts and what info it should show

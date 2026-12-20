@@ -48,6 +48,8 @@ data class ClubBook(
     val authors: List<String>,
     val totalPages: Int?,
     val totalChapters: Int?,
+    /** Optional 1-based page start per chapter, for pages/chapters translation. */
+    val chapterStartPages: List<Int> = emptyList(),
     val audioSeconds: Int? = null,
     val coverUrl: String? = null,
     val releaseYear: Int? = null,
@@ -93,6 +95,8 @@ data class PersonalItem(
     val title: String,
     val authors: List<String> = emptyList(),
     val totalPages: Int? = null,
+    val totalChapters: Int? = null,
+    val chapterStartPages: List<Int> = emptyList(),
     val audioSeconds: Int? = null,
     val coverUrl: String? = null,
     val releaseYear: Int? = null,

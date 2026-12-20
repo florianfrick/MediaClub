@@ -56,6 +56,7 @@ class ApiGatewayHandler internal constructor(
             Clock.systemUTC(),
             HardcoverClient(tokenProvider = token),
             TmdbClient(tokenProvider = tmdbToken),
+            OpenLibraryChapterClient(),
         )
     })
 

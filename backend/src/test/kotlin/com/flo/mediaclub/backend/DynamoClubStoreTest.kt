@@ -619,6 +619,73 @@ class DynamoClubStoreTest {
     }
 
     @Test
+    fun `loadClub resolves provider chapter metadata and keeps manual override over it`() {
+        val fake = FakeDynamoClient()
+        fake.putRaw(clubRow("test"))
+        fake.putRaw(bookRow("test", "book-hardcover-1", mediaId = "hardcover:1"))
+        fake.putRaw(
+            mediaRow("hardcover:1") + mapOf(
+                "totalChapters" to n(2),
+                "chapterStartPages" to AttributeValue.builder().l(listOf(n(1), n(50))).build(),
+            ),
+        )
+        fake.putRaw(
+            bookRow(
+                "test",
+                "book-hardcover-2",
+                mediaId = "hardcover:2",
+                totalChapters = 3,
+            ),
+        )
+        fake.putRaw(
+            mediaRow("hardcover:2", title = "Manual") + mapOf(
+                "totalChapters" to n(2),
+                "chapterStartPages" to AttributeValue.builder().l(listOf(n(1), n(50))).build(),
+            ),
+        )
+        val store = DynamoClubStore(fake.client, tableName)
+
+        val records = store.loadClub("test")!!
+
+        val auto = records.books.first { it.id == "book-hardcover-1" }
+        assertEquals(2, auto.totalChapters)
+        assertEquals(listOf(1, 50), auto.chapterStartPages)
+        val manual = records.books.first { it.id == "book-hardcover-2" }
+        assertEquals(3, manual.totalChapters)
+        assertTrue(manual.chapterStartPages.isEmpty())
+    }
+
+    @Test
+    fun `media rows persist chapter metadata and legacy rows default to none`() {
+        val fake = FakeDynamoClient()
+        fake.putRaw(clubRow("test"))
+        fake.putRaw(bookRow("test", "book-hardcover-1", mediaId = "hardcover:1"))
+        val store = DynamoClubStore(fake.client, tableName)
+        store.putMediaIfAbsent(
+            MediaRecord(
+                provider = MediaRecord.PROVIDER_HARDCOVER,
+                providerId = "1",
+                title = "Dune",
+                authors = listOf("Frank Herbert"),
+                totalPages = 412,
+                audioSeconds = null,
+                coverUrl = null,
+                releaseYear = 1965,
+                fetchedAt = start,
+                totalChapters = 2,
+                chapterStartPages = listOf(1, 50),
+            ),
+        )
+
+        val stored = store.loadClub("test")!!.books.single()
+        assertEquals(2, stored.totalChapters)
+        assertEquals(listOf(1, 50), stored.chapterStartPages)
+        val persisted = fake.items.values.single { it["PK"]?.s() == "MEDIA#hardcover:1" }
+        assertEquals(2, persisted["totalChapters"]?.n()?.toInt())
+        assertEquals(listOf("1", "50"), persisted["chapterStartPages"]?.l()?.map { it.n() })
+    }
+
+    @Test
     fun `loadClub retries unprocessed batch read keys instead of dropping books`() {
         val fake = FakeDynamoClient()
         fake.unprocessedFirstBatch = true

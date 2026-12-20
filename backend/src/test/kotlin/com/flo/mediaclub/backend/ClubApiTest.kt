@@ -32,7 +32,20 @@ class ClubApiTest {
     private lateinit var clock: FakeClock
     private lateinit var store: InMemoryClubStore
     private lateinit var metadata: FakeMetadataProvider
+    private lateinit var chapterMetadata: FakeChapterMetadataProvider
     private lateinit var api: ClubApi
+
+    private class FakeChapterMetadataProvider : ChapterMetadataProvider {
+        var result: ChapterMetadata? = null
+        var failure: RuntimeException? = null
+        val calls = mutableListOf<Triple<String?, String?, Int?>>()
+
+        override fun fetch(isbn13: String?, isbn10: String?, totalPages: Int?): ChapterMetadata? {
+            calls += Triple(isbn13, isbn10, totalPages)
+            failure?.let { throw it }
+            return result
+        }
+    }
 
     private class FakeMetadataProvider : BookMetadataProvider {
         var searchResults: List<BookMetadata> = emptyList()
@@ -69,6 +82,8 @@ class ClubApiTest {
                     audioSeconds = 3600,
                     coverUrl = "https://example.com/cover.jpg",
                     releaseYear = 2024,
+                    isbn13 = "9780000000101",
+                    isbn10 = "0000000101",
                 ),
                 "102" to BookMetadata(
                     providerId = "102",
@@ -77,7 +92,8 @@ class ClubApiTest {
                 ),
             )
         }
-        api = ClubApi(store, clock, metadata)
+        chapterMetadata = FakeChapterMetadataProvider()
+        api = ClubApi(store, clock, metadata, chapterMetadataProvider = chapterMetadata)
     }
 
     @Test
@@ -189,6 +205,72 @@ class ClubApiTest {
     }
 
     @Test
+    fun `adding a book fills chapter metadata automatically and manual totals override it`() {
+        chapterMetadata.result = ChapterMetadata(
+            totalChapters = 2,
+            chapterStartPages = listOf(1, 160),
+        )
+        val response = api.send(
+            ApiRequest(
+                method = "POST",
+                path = "/clubs/book-club/books",
+                headers = headers("alex"),
+                body = """{"hardcoverId":"101"}""",
+            ),
+        )
+
+        assertEquals(201, response.status)
+        val added = decodeLibrary(response).books.first { it.id == "book-hardcover-101" }
+        assertEquals(2, added.totalChapters)
+        assertEquals(listOf(1, 160), added.chapterStartPages)
+        assertEquals(
+            listOf(Triple("9780000000101", "0000000101", 320)),
+            chapterMetadata.calls,
+        )
+
+        val manualStore = InMemoryClubStore()
+        DevSeed.seed(manualStore, start)
+        val manualApi = ClubApi(
+            manualStore,
+            clock,
+            metadata,
+            chapterMetadataProvider = chapterMetadata,
+        )
+        val manualResponse = manualApi.send(
+            ApiRequest(
+                method = "POST",
+                path = "/clubs/book-club/books",
+                headers = headers("alex"),
+                body = """{"hardcoverId":"101","totalChapters":12}""",
+            ),
+        )
+        assertEquals(201, manualResponse.status)
+        val manualAdded = decodeLibrary(manualResponse)
+            .books
+            .first { it.id == "book-hardcover-101" }
+        assertEquals(12, manualAdded.totalChapters)
+        assertTrue(manualAdded.chapterStartPages.isEmpty())
+    }
+
+    @Test
+    fun `chapter metadata lookup failure does not block adding a book`() {
+        chapterMetadata.failure = IllegalStateException("Open Library down")
+        val response = api.send(
+            ApiRequest(
+                method = "POST",
+                path = "/clubs/book-club/books",
+                headers = headers("alex"),
+                body = """{"hardcoverId":"101"}""",
+            ),
+        )
+
+        assertEquals(201, response.status)
+        val added = decodeLibrary(response).books.first { it.id == "book-hardcover-101" }
+        assertNull(added.totalChapters)
+        assertTrue(added.chapterStartPages.isEmpty())
+    }
+
+    @Test
     fun `adding an existing book returns the snapshot without calling Hardcover`() {
         val first = api.send(
             ApiRequest(
@@ -201,6 +283,7 @@ class ClubApiTest {
         assertEquals(201, first.status)
         val callsAfterFirst = metadata.fetchCalls
         assertEquals(1, callsAfterFirst)
+        assertEquals(1, chapterMetadata.calls.size)
 
         metadata.failure = MetadataUnavailableException("Hardcover is down")
         val duplicateWhileUnavailable = api.send(

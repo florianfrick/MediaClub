@@ -127,6 +127,8 @@ class HttpPersonalLibraryRepository(
                 title = item.getString("title"),
                 authors = item.optJSONArray("authors").toStringList(),
                 totalPages = item.optNullableInt("totalPages"),
+                totalChapters = item.optNullableInt("totalChapters"),
+                chapterStartPages = item.optNullableIntList("chapterStartPages").orEmpty(),
                 audioSeconds = item.optNullableInt("audioSeconds"),
                 coverUrl = item.optNullableString("coverUrl"),
                 releaseYear = item.optNullableInt("releaseYear"),

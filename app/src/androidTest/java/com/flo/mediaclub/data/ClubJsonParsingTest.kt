@@ -39,6 +39,7 @@ class ClubJsonParsingTest {
         assertEquals(listOf("Frank Herbert"), dune.authors)
         assertEquals(320, dune.totalPages)
         assertEquals(12, dune.totalChapters)
+        assertEquals(listOf(1, 27, 54), dune.chapterStartPages)
         assertEquals(3600, dune.audioSeconds)
         assertEquals("https://example.com/dune.jpg", dune.coverUrl)
         assertEquals(1965, dune.releaseYear)

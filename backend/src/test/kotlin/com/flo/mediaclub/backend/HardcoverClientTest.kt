@@ -82,7 +82,7 @@ class HardcoverClientTest {
                 {"author":{"name":"Andy Weir"}},
                 {"author":{"name":"Andy Weir"}}
               ],
-              "default_physical_edition":{"pages":476},
+              "default_physical_edition":{"pages":476,"isbn_13":"9780593135204","isbn_10":"0593135202"},
               "default_audio_edition":{"audio_seconds":58253}
             }]}}
         """.trimIndent()
@@ -100,8 +100,12 @@ class HardcoverClientTest {
         assertEquals(2021, book.releaseYear)
         assertEquals("A lone astronaut wakes up with amnesia.", book.description)
         assertEquals(listOf("Science Fiction", "Adventure"), book.genres)
+        assertEquals("9780593135204", book.isbn13)
+        assertEquals("0593135202", book.isbn10)
         assertTrue(transport.body.orEmpty().contains("description"))
         assertTrue(transport.body.orEmpty().contains("cached_tags"))
+        assertTrue(transport.body.orEmpty().contains("isbn_13"))
+        assertTrue(transport.body.orEmpty().contains("isbn_10"))
     }
 
     @Test

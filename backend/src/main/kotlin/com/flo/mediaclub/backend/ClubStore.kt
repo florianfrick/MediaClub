@@ -43,6 +43,9 @@ data class MediaRecord(
     val fetchedAt: Instant,
     val mediaType: MediaType = MediaType.BOOK,
     val overview: String? = null,
+    /** Provider chapter metadata for books: count and optional 1-based starts. */
+    val totalChapters: Int? = null,
+    val chapterStartPages: List<Int> = emptyList(),
     /** TV metadata from TMDB: total seasons, total episodes, and episodes per season. */
     val totalSeasons: Int? = null,
     val totalEpisodes: Int? = null,
@@ -61,7 +64,7 @@ data class MediaRecord(
 data class BookItemRecord(
     val id: String,
     val mediaId: String,
-    /** Optional club-level chapter total; Hardcover does not provide a chapter count. */
+    /** Optional member-supplied chapter total override; auto metadata lives on [MediaRecord]. */
     val totalChapters: Int?,
     val activity: ItemActivity,
     val createdAt: Instant,
@@ -77,6 +80,8 @@ data class BookRecord(
     val authors: List<String>,
     val totalPages: Int? = null,
     val totalChapters: Int? = null,
+    /** Optional 1-based chapter start pages paired with [totalChapters]. */
+    val chapterStartPages: List<Int> = emptyList(),
     val audioSeconds: Int? = null,
     val coverUrl: String? = null,
     val releaseYear: Int? = null,

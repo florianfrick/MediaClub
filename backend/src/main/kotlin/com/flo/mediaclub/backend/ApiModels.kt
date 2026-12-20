@@ -89,6 +89,8 @@ data class BookDto(
     val authors: List<String>,
     val totalPages: Int? = null,
     val totalChapters: Int? = null,
+    /** Optional 1-based start page per chapter (books); empty when not provided. */
+    val chapterStartPages: List<Int> = emptyList(),
     val audioSeconds: Int? = null,
     val coverUrl: String? = null,
     val releaseYear: Int? = null,
@@ -170,6 +172,8 @@ data class PersonalItemDto(
     val title: String,
     val authors: List<String>,
     val totalPages: Int? = null,
+    val totalChapters: Int? = null,
+    val chapterStartPages: List<Int> = emptyList(),
     val audioSeconds: Int? = null,
     val coverUrl: String? = null,
     val releaseYear: Int? = null,

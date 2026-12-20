@@ -104,6 +104,7 @@ class ClubApi(
     private val clock: Clock = Clock.systemUTC(),
     private val metadataProvider: BookMetadataProvider = UnavailableBookMetadataProvider(),
     private val tmdbMetadataProvider: MovieTvMetadataProvider = UnavailableMovieTvMetadataProvider(),
+    private val chapterMetadataProvider: ChapterMetadataProvider = UnavailableChapterMetadataProvider(),
 ) {
     private val json = Json {
         encodeDefaults = true
@@ -262,6 +263,8 @@ class ClubApi(
                     title = record.media.title,
                     authors = record.media.authors,
                     totalPages = record.media.totalPages,
+                    totalChapters = record.media.totalChapters,
+                    chapterStartPages = record.media.chapterStartPages,
                     audioSeconds = record.media.audioSeconds,
                     coverUrl = record.media.coverUrl,
                     releaseYear = record.media.releaseYear,
@@ -1059,6 +1062,12 @@ class ClubApi(
             return error(502, e.message ?: "Book metadata provider returned an error")
         } ?: return error(404, "Book not found")
 
+        val chapterMetadata = try {
+            chapterMetadataProvider.fetch(metadata.isbn13, metadata.isbn10, metadata.totalPages)
+        } catch (e: Exception) {
+            // Chapter lookup is best-effort and must never fail adding a book.
+            null
+        }
         val now = Instant.now(clock)
         val storedMedia = store.putMediaIfAbsent(
             MediaRecord(
@@ -1072,6 +1081,8 @@ class ClubApi(
                 releaseYear = metadata.releaseYear,
                 fetchedAt = now,
                 overview = metadata.description,
+                totalChapters = chapterMetadata?.totalChapters,
+                chapterStartPages = chapterMetadata?.chapterStartPages.orEmpty(),
                 genres = metadata.genres,
             ),
         )
@@ -2979,6 +2990,7 @@ class ClubApi(
                     authors = book.authors,
                     totalPages = book.totalPages,
                     totalChapters = book.totalChapters,
+                    chapterStartPages = book.chapterStartPages,
                     audioSeconds = book.audioSeconds,
                     coverUrl = book.coverUrl,
                     releaseYear = book.releaseYear,

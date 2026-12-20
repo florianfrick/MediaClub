@@ -134,6 +134,8 @@ class HardcoverClient(
             releaseYear = releaseDate?.take(4)?.toIntOrNull(),
             description = book.stringOrNull("description")?.trim()?.takeIf { it.isNotEmpty() },
             genres = genres,
+            isbn13 = defaultPhysical?.stringOrNull("isbn_13")?.trim()?.takeIf { it.isNotEmpty() },
+            isbn10 = defaultPhysical?.stringOrNull("isbn_10")?.trim()?.takeIf { it.isNotEmpty() },
         )
     }
 
@@ -226,7 +228,7 @@ class HardcoverClient(
                 contributions(where: {contributor_role: {slug: {_eq: "author"}}}) {
                   author { name }
                 }
-                default_physical_edition { pages }
+                default_physical_edition { pages isbn_13 isbn_10 }
                 default_audio_edition { audio_seconds }
               }
             }

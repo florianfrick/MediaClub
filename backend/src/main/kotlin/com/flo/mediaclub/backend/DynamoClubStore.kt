@@ -114,13 +114,17 @@ class DynamoClubStore(
                 ?: throw IllegalStateException(
                     "Malformed BOOK row ${item.id}: missing media ${item.mediaId}",
                 )
+            val resolvedTotalChapters = item.totalChapters ?: media.totalChapters
             BookRecord(
                 id = item.id,
                 mediaId = item.mediaId,
                 title = media.title,
                 authors = media.authors,
                 totalPages = media.totalPages,
-                totalChapters = item.totalChapters,
+                totalChapters = resolvedTotalChapters,
+                chapterStartPages = media.chapterStartPages
+                    .takeIf { starts -> starts.isNotEmpty() && starts.size == resolvedTotalChapters }
+                    .orEmpty(),
                 audioSeconds = media.audioSeconds,
                 coverUrl = media.coverUrl,
                 releaseYear = media.releaseYear,
@@ -1312,6 +1316,8 @@ class DynamoClubStore(
                 fetchedAt = book.createdAt,
                 mediaType = book.mediaType,
                 overview = book.overview,
+                totalChapters = book.totalChapters,
+                chapterStartPages = book.chapterStartPages,
                 genres = book.genres,
                 totalSeasons = book.totalSeasons,
                 totalEpisodes = book.totalEpisodes,
@@ -2271,6 +2277,8 @@ class DynamoClubStore(
             fetchedAt = fetchedAt,
             mediaType = mediaType,
             overview = item.string("overview")?.takeIf { it.isNotEmpty() },
+            totalChapters = item.optionalInt(row, "totalChapters"),
+            chapterStartPages = item.optionalIntList(row, "chapterStartPages").orEmpty(),
             genres = item.optionalStringList(row, "genres"),
             totalSeasons = item.optionalInt(row, "totalSeasons"),
             totalEpisodes = item.optionalInt(row, "totalEpisodes"),
@@ -2978,6 +2986,13 @@ class DynamoClubStore(
             put("mediaType", s(media.mediaType.name))
         }
         media.overview?.let { put("overview", s(it)) }
+        media.totalChapters?.let { put("totalChapters", n(it.toString())) }
+        if (media.chapterStartPages.isNotEmpty()) {
+            put(
+                "chapterStartPages",
+                AttributeValue.builder().l(media.chapterStartPages.map { n(it.toString()) }).build(),
+            )
+        }
         if (media.genres.isNotEmpty()) {
             put("genres", AttributeValue.builder().l(media.genres.map { s(it) }).build())
         }

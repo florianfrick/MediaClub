@@ -1,6 +1,9 @@
 # Hardcover book metadata
 
 Supersedes [0004-manual-book-storage.md](0004-manual-book-storage.md).
+Chapter metadata is now filled automatically from Open Library
+([0044](0044-book-chapter-metadata-and-progress.md)); the optional
+`totalChapters` request field remains as a manual override.
 
 ## Decision
 

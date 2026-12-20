@@ -20,6 +20,7 @@ fun main() {
             Clock.systemUTC(),
             metadataProvider,
             tmdbProvider,
+            OpenLibraryChapterClient(),
         )
         val server = HttpServer.create(InetSocketAddress("0.0.0.0", config.port), 0)
         server.createContext("/") { exchange -> handleExchange(exchange, api) }

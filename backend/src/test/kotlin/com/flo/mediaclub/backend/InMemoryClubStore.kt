@@ -58,13 +58,17 @@ class InMemoryClubStore : ClubStore {
             .filter { it.archivedAt == null }
             .mapNotNull { item ->
                 val found = media[item.mediaId] ?: return@mapNotNull null
+                val resolvedTotalChapters = item.totalChapters ?: found.totalChapters
                 BookRecord(
                     id = item.id,
                     mediaId = item.mediaId,
                     title = found.title,
                     authors = found.authors,
                     totalPages = found.totalPages,
-                    totalChapters = item.totalChapters,
+                    totalChapters = resolvedTotalChapters,
+                    chapterStartPages = found.chapterStartPages
+                        .takeIf { starts -> starts.isNotEmpty() && starts.size == resolvedTotalChapters }
+                        .orEmpty(),
                     audioSeconds = found.audioSeconds,
                     coverUrl = found.coverUrl,
                     releaseYear = found.releaseYear,
@@ -674,6 +678,8 @@ class InMemoryClubStore : ClubStore {
                     fetchedAt = book.createdAt,
                     mediaType = book.mediaType,
                     overview = book.overview,
+                    totalChapters = book.totalChapters,
+                    chapterStartPages = book.chapterStartPages,
                     genres = book.genres,
                     totalSeasons = book.totalSeasons,
                     totalEpisodes = book.totalEpisodes,

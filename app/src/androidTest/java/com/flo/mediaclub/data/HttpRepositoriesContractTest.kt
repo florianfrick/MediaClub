@@ -546,6 +546,10 @@ class HttpRepositoriesContractTest {
             assertEquals("hardcover:101", item.mediaId)
             assertEquals("Dune", item.title)
             assertEquals(listOf("Frank Herbert"), item.authors)
+            assertEquals(320, item.totalPages)
+            assertEquals(12, item.totalChapters)
+            assertEquals(listOf(1, 27, 54), item.chapterStartPages)
+            assertEquals(listOf("Science Fiction"), item.genres)
             assertEquals(MediaType.BOOK, item.mediaType)
             assertEquals(Instant.parse("2026-03-02T12:00:00Z"), item.clubRevokedAt)
             assertEquals(

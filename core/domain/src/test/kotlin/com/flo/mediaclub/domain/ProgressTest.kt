@@ -2,6 +2,7 @@ package com.flo.mediaclub.domain
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -180,6 +181,185 @@ class ProgressTest {
         val pages = Progress.Tracked(ProgressMethod.PAGES, 100, 300)
         assertEquals(null, pages.convertedTo(ProgressMethod.AUDIO_POSITION, null))
         assertEquals(null, pages.convertedTo(ProgressMethod.AUDIO_POSITION, 0))
+    }
+
+    @Test
+    fun `book pages and chapters convert using chapter start pages`() {
+        val starts = listOf(1, 25, 60, 100)
+        Progress.Tracked(ProgressMethod.PAGES, 0, 120).convertedBookPagesAndChapters(
+            ProgressMethod.CHAPTERS,
+            pageTotal = 120,
+            chapterTotal = 4,
+            chapterStartPages = starts,
+        ).let { assertEquals(Progress.Tracked(ProgressMethod.CHAPTERS, 0, 4), it) }
+        Progress.Tracked(ProgressMethod.PAGES, 24, 120).convertedBookPagesAndChapters(
+            ProgressMethod.CHAPTERS,
+            pageTotal = 120,
+            chapterTotal = 4,
+            chapterStartPages = starts,
+        ).let { assertEquals(Progress.Tracked(ProgressMethod.CHAPTERS, 1, 4), it) }
+        Progress.Tracked(ProgressMethod.PAGES, 25, 120).convertedBookPagesAndChapters(
+            ProgressMethod.CHAPTERS,
+            pageTotal = 120,
+            chapterTotal = 4,
+            chapterStartPages = starts,
+        ).let { assertEquals(Progress.Tracked(ProgressMethod.CHAPTERS, 2, 4), it) }
+        Progress.Tracked(ProgressMethod.PAGES, 99, 120).convertedBookPagesAndChapters(
+            ProgressMethod.CHAPTERS,
+            pageTotal = 120,
+            chapterTotal = 4,
+            chapterStartPages = starts,
+        ).let { assertEquals(Progress.Tracked(ProgressMethod.CHAPTERS, 3, 4), it) }
+        Progress.Tracked(ProgressMethod.PAGES, 120, 120).convertedBookPagesAndChapters(
+            ProgressMethod.CHAPTERS,
+            pageTotal = 120,
+            chapterTotal = 4,
+            chapterStartPages = starts,
+        ).let { assertEquals(Progress.Tracked(ProgressMethod.CHAPTERS, 4, 4), it) }
+
+        assertEquals(
+            Progress.Tracked(ProgressMethod.PAGES, 0, 120),
+            Progress.Tracked(ProgressMethod.CHAPTERS, 0, 4).convertedBookPagesAndChapters(
+                ProgressMethod.PAGES,
+                pageTotal = 120,
+                chapterTotal = 4,
+                chapterStartPages = starts,
+            ),
+        )
+        assertEquals(
+            Progress.Tracked(ProgressMethod.PAGES, 1, 120),
+            Progress.Tracked(ProgressMethod.CHAPTERS, 1, 4).convertedBookPagesAndChapters(
+                ProgressMethod.PAGES,
+                pageTotal = 120,
+                chapterTotal = 4,
+                chapterStartPages = starts,
+            ),
+        )
+        assertEquals(
+            Progress.Tracked(ProgressMethod.PAGES, 25, 120),
+            Progress.Tracked(ProgressMethod.CHAPTERS, 2, 4).convertedBookPagesAndChapters(
+                ProgressMethod.PAGES,
+                pageTotal = 120,
+                chapterTotal = 4,
+                chapterStartPages = starts,
+            ),
+        )
+        assertEquals(
+            Progress.Tracked(ProgressMethod.PAGES, 120, 120),
+            Progress.Tracked(ProgressMethod.CHAPTERS, 4, 4).convertedBookPagesAndChapters(
+                ProgressMethod.PAGES,
+                pageTotal = 120,
+                chapterTotal = 4,
+                chapterStartPages = starts,
+            ),
+        )
+    }
+
+    @Test
+    fun `pages before the first chapter start map to zero chapters`() {
+        val starts = listOf(10, 50)
+        assertEquals(
+            Progress.Tracked(ProgressMethod.CHAPTERS, 0, 2),
+            Progress.Tracked(ProgressMethod.PAGES, 5, 100).convertedBookPagesAndChapters(
+                ProgressMethod.CHAPTERS,
+                pageTotal = 100,
+                chapterTotal = 2,
+                chapterStartPages = starts,
+            ),
+        )
+        assertEquals(
+            Progress.Tracked(ProgressMethod.CHAPTERS, 1, 2),
+            Progress.Tracked(ProgressMethod.PAGES, 10, 100).convertedBookPagesAndChapters(
+                ProgressMethod.CHAPTERS,
+                pageTotal = 100,
+                chapterTotal = 2,
+                chapterStartPages = starts,
+            ),
+        )
+        assertEquals(
+            Progress.Tracked(ProgressMethod.CHAPTERS, 2, 2),
+            Progress.Tracked(ProgressMethod.PAGES, 50, 100).convertedBookPagesAndChapters(
+                ProgressMethod.CHAPTERS,
+                pageTotal = 100,
+                chapterTotal = 2,
+                chapterStartPages = starts,
+            ),
+        )
+        assertEquals(
+            Progress.Tracked(ProgressMethod.PAGES, 0, 100),
+            Progress.Tracked(ProgressMethod.CHAPTERS, 0, 2).convertedBookPagesAndChapters(
+                ProgressMethod.PAGES,
+                pageTotal = 100,
+                chapterTotal = 2,
+                chapterStartPages = starts,
+            ),
+        )
+        assertEquals(
+            Progress.Tracked(ProgressMethod.PAGES, 10, 100),
+            Progress.Tracked(ProgressMethod.CHAPTERS, 1, 2).convertedBookPagesAndChapters(
+                ProgressMethod.PAGES,
+                pageTotal = 100,
+                chapterTotal = 2,
+                chapterStartPages = starts,
+            ),
+        )
+        assertEquals(
+            Progress.Tracked(ProgressMethod.PAGES, 100, 100),
+            Progress.Tracked(ProgressMethod.CHAPTERS, 2, 2).convertedBookPagesAndChapters(
+                ProgressMethod.PAGES,
+                pageTotal = 100,
+                chapterTotal = 2,
+                chapterStartPages = starts,
+            ),
+        )
+    }
+
+    @Test
+    fun `book pages and chapters conversion requires a valid matching breakdown`() {
+        val pages = Progress.Tracked(ProgressMethod.PAGES, 10, 100)
+        assertTrue(
+            pages.convertedBookPagesAndChapters(
+                ProgressMethod.CHAPTERS,
+                pageTotal = 100,
+                chapterTotal = 3,
+                chapterStartPages = listOf(1, 40, 70),
+            ) != null,
+        )
+        assertTrue(isValidChapterStartPages(100, 3, listOf(1, 40, 70)))
+        assertFalse(isValidChapterStartPages(100, 3, listOf(1, 40)))
+        assertFalse(isValidChapterStartPages(100, 3, listOf(1, 40, 40)))
+        assertFalse(isValidChapterStartPages(100, 3, listOf(1, 40, 101)))
+        assertFalse(isValidChapterStartPages(null, 3, listOf(1, 40, 70)))
+        listOf(
+            listOf(1, 40),
+            listOf(1, 40, 40),
+            listOf(1, 40, 101),
+        ).forEach { starts ->
+            assertNull(
+                pages.convertedBookPagesAndChapters(
+                    ProgressMethod.CHAPTERS,
+                    pageTotal = 100,
+                    chapterTotal = 3,
+                    chapterStartPages = starts,
+                ),
+            )
+        }
+        assertNull(
+            pages.convertedBookPagesAndChapters(
+                ProgressMethod.AUDIO_POSITION,
+                pageTotal = 100,
+                chapterTotal = 3,
+                chapterStartPages = listOf(1, 40, 70),
+            ),
+        )
+        assertNull(
+            Progress.Tracked(ProgressMethod.CHAPTERS, 5, 5).convertedBookPagesAndChapters(
+                ProgressMethod.PAGES,
+                pageTotal = 100,
+                chapterTotal = 3,
+                chapterStartPages = listOf(1, 40, 70),
+            ),
+        )
     }
 
     @Test
