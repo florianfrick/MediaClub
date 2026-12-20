@@ -16,6 +16,7 @@ import com.google.firebase.messaging.RemoteMessage
  * notification messages locally (background messages are shown by the system).
  */
 class MediaClubMessagingService : FirebaseMessagingService() {
+    @Suppress("OVERRIDE_DEPRECATION")
     override fun onNewToken(token: String) {
         if (token.isNotBlank()) {
             PushTokenStore.save(applicationContext, token)

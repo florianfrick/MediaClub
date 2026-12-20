@@ -2528,6 +2528,20 @@ class DynamoClubStore(
         )
     }
 
+    override fun recordFailedPush(record: FailedPushRecord) {
+        client.putItem(
+            PutItemRequest.builder()
+                .tableName(tableName)
+                .item(failedPushItem(record))
+                .build(),
+        )
+    }
+
+    override fun loadFailedPushes(): List<FailedPushRecord> =
+        queryAll("PUSH_FAILURE", skPrefix = "FAILED#")
+            .mapNotNull(::parseFailedPush)
+            .sortedWith(compareBy<FailedPushRecord> { it.failedAt }.thenBy { it.id })
+
     override fun loadNotificationFanout(): List<NotificationFanoutRecord> =
         queryAll("NOTIFICATION_FANOUT", skPrefix = "FANOUT#")
             .mapNotNull(::parseNotificationFanout)
@@ -2535,52 +2549,104 @@ class DynamoClubStore(
                 compareBy<NotificationFanoutRecord> { it.createdAt }.thenBy { it.id },
             )
 
+    override fun claimNotificationFanout(
+        event: NotificationFanoutRecord,
+        workerId: String,
+        now: Instant,
+        lease: Duration,
+    ): Boolean {
+        val eventKey = key("NOTIFICATION_FANOUT", notificationFanoutSk(event))
+        val values = mapOf(
+            ":owner" to s(workerId),
+            ":until" to n(now.plus(lease).toEpochMilli().toString()),
+        )
+        fun tryClaim(condition: String, extraValues: Map<String, AttributeValue>): Boolean =
+            try {
+                client.updateItem(
+                    UpdateItemRequest.builder()
+                        .tableName(tableName)
+                        .key(eventKey)
+                        .updateExpression("SET claimedBy = :owner, claimedUntilMs = :until")
+                        .conditionExpression(condition)
+                        .expressionAttributeValues(values + extraValues)
+                        .build(),
+                )
+                true
+            } catch (e: ConditionalCheckFailedException) {
+                false
+            }
+        if (
+            tryClaim(
+                "attribute_exists(PK) AND attribute_not_exists(claimedUntilMs)",
+                emptyMap(),
+            )
+        ) {
+            return true
+        }
+        return tryClaim(
+            "attribute_exists(PK) AND claimedUntilMs < :nowMs",
+            mapOf(":nowMs" to n(now.toEpochMilli().toString())),
+        )
+    }
+
     override fun applyNotificationFanout(event: NotificationFanoutRecord) {
-        val writes = mutableListOf<WriteRequest>()
-        event.recipientIds.forEach { recipientId ->
+        val rows = event.recipientIds.distinct().map { recipientId ->
             val notificationId = "notification-${event.id}-$recipientId"
-            writes += WriteRequest.builder()
-                .putRequest(
-                    PutRequest.builder()
-                        .item(
-                            notificationItem(
-                                NotificationRecord(
-                                    userId = recipientId,
-                                    id = notificationId,
-                                    clubId = event.clubId,
-                                    kind = event.kind,
-                                    actorId = event.actorId,
-                                    bookId = event.bookId,
-                                    meetingId = event.meetingId,
-                                    createdAt = event.createdAt,
-                                ),
-                            ),
-                        )
-                        .build(),
+            val notification = NotificationRecord(
+                userId = recipientId,
+                id = notificationId,
+                clubId = event.clubId,
+                kind = event.kind,
+                actorId = event.actorId,
+                bookId = event.bookId,
+                meetingId = event.meetingId,
+                createdAt = event.createdAt,
+            )
+            val outbox = PushOutboxRecord(
+                id = "push-${event.id}-$recipientId",
+                notificationId = notificationId,
+                userId = recipientId,
+                clubId = event.clubId,
+                kind = event.kind,
+                actorId = event.actorId,
+                bookId = event.bookId,
+                meetingId = event.meetingId,
+                createdAt = event.createdAt,
+            )
+            notification to outbox
+        }
+        val existingKeys = batchGetAll(
+            rows.flatMap { (notification, outbox) ->
+                listOf(
+                    key(userPk(notification.userId), notificationSk(notification)),
+                    key("OUTBOX", pushOutboxSk(outbox)),
                 )
-                .build()
-            val outboxId = "push-${event.id}-$recipientId"
-            writes += WriteRequest.builder()
-                .putRequest(
-                    PutRequest.builder()
-                        .item(
-                            pushOutboxItem(
-                                PushOutboxRecord(
-                                    id = outboxId,
-                                    notificationId = notificationId,
-                                    userId = recipientId,
-                                    clubId = event.clubId,
-                                    kind = event.kind,
-                                    actorId = event.actorId,
-                                    bookId = event.bookId,
-                                    meetingId = event.meetingId,
-                                    createdAt = event.createdAt,
-                                ),
-                            ),
-                        )
-                        .build(),
-                )
-                .build()
+            },
+        ).mapNotNull { item ->
+            val pk = item.string("PK")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val sk = item.sk().takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            pk to sk
+        }.toSet()
+        val writes = mutableListOf<WriteRequest>()
+        rows.forEach { (notification, outbox) ->
+            if ((userPk(notification.userId) to notificationSk(notification)) !in existingKeys) {
+                writes += WriteRequest.builder()
+                    .putRequest(
+                        PutRequest.builder()
+                            .item(notificationItem(notification))
+                            .build(),
+                    )
+                    .build()
+            }
+            if (("OUTBOX" to pushOutboxSk(outbox)) !in existingKeys) {
+                writes += WriteRequest.builder()
+                    .putRequest(
+                        PutRequest.builder()
+                            .item(pushOutboxItem(outbox))
+                            .build(),
+                    )
+                    .build()
+            }
         }
         batchPutAll(writes)
         client.deleteItem(
@@ -2696,6 +2762,55 @@ class DynamoClubStore(
             deliveredTokens = item["deliveredTokens"]?.l().orEmpty()
                 .mapNotNull { it.s()?.takeIf(String::isNotBlank) }
                 .toSet(),
+        )
+    }
+
+    private fun failedPushItem(record: FailedPushRecord): Map<String, AttributeValue> = buildMap {
+        put("PK", s("PUSH_FAILURE"))
+        put("SK", s("FAILED#${record.id}"))
+        put("entity", s("PUSH_FAILURE"))
+        put("outboxId", s(record.id))
+        put("notificationId", s(record.notificationId))
+        put("userId", s(record.userId))
+        put("clubId", s(record.clubId))
+        put("kind", s(record.kind.name))
+        put("actorId", s(record.actorId))
+        record.bookId?.let { put("bookId", s(it)) }
+        record.meetingId?.let { put("meetingId", s(it)) }
+        put("createdAt", s(record.createdAt.toString()))
+        put("attempts", n(record.attempts.toString()))
+        record.lastError?.let { put("lastError", s(it)) }
+        put("failedAt", s(record.failedAt.toString()))
+    }
+
+    private fun parseFailedPush(item: Map<String, AttributeValue>): FailedPushRecord? {
+        val id = item.string("outboxId")?.takeIf { it.isNotBlank() }
+            ?: item.sk().removePrefix("FAILED#").takeIf { it.isNotBlank() }
+            ?: return null
+        val notificationId = item.string("notificationId")?.takeIf { it.isNotBlank() } ?: return null
+        val userId = item.string("userId")?.takeIf { it.isNotBlank() } ?: return null
+        val clubId = item.string("clubId")?.takeIf { it.isNotBlank() } ?: return null
+        val kind = item.string("kind")
+            ?.let { runCatching { NotificationKind.valueOf(it) }.getOrNull() }
+            ?: return null
+        val actorId = item.string("actorId")?.takeIf { it.isNotBlank() } ?: return null
+        val createdAt = item.string("createdAt")?.let { runCatching { Instant.parse(it) }.getOrNull() }
+            ?: return null
+        val failedAt = item.string("failedAt")?.let { runCatching { Instant.parse(it) }.getOrNull() }
+            ?: return null
+        return FailedPushRecord(
+            id = id,
+            notificationId = notificationId,
+            userId = userId,
+            clubId = clubId,
+            kind = kind,
+            actorId = actorId,
+            bookId = item.string("bookId")?.takeIf { it.isNotBlank() },
+            meetingId = item.string("meetingId")?.takeIf { it.isNotBlank() },
+            createdAt = createdAt,
+            attempts = item.int("attempts") ?: 0,
+            lastError = item.string("lastError")?.takeIf { it.isNotBlank() },
+            failedAt = failedAt,
         )
     }
 

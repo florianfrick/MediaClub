@@ -333,6 +333,142 @@ class DynamoClubStoreTest {
     }
 
     @Test
+    fun `fanout expansion is idempotent and preserves existing row state`() {
+        val fake = FakeDynamoClient()
+        val store = DynamoClubStore(fake.client, tableName)
+        val event = NotificationFanoutRecord(
+            id = "fanout-retry",
+            clubId = "test",
+            kind = NotificationKind.MEETING_CANCELLED,
+            actorId = "alex",
+            recipientIds = listOf("maya", "sam"),
+            bookId = "book-1",
+            createdAt = start,
+        )
+        val mayaNotification = NotificationRecord(
+            userId = "maya",
+            id = "notification-fanout-retry-maya",
+            clubId = "test",
+            kind = NotificationKind.MEETING_CANCELLED,
+            actorId = "alex",
+            bookId = "book-1",
+            createdAt = start,
+        )
+        store.addNotifications(listOf(mayaNotification))
+        store.markNotificationsRead(
+            listOf(mayaNotification),
+            start.plusSeconds(30),
+        )
+        val mayaOutbox = PushOutboxRecord(
+            id = "push-fanout-retry-maya",
+            notificationId = mayaNotification.id,
+            userId = "maya",
+            clubId = "test",
+            kind = NotificationKind.MEETING_CANCELLED,
+            actorId = "alex",
+            bookId = "book-1",
+            createdAt = start,
+            lastError = "existing row",
+        )
+        store.savePushOutbox(mayaOutbox)
+
+        store.applyNotificationFanout(event)
+
+        assertEquals(
+            start.plusSeconds(30),
+            store.loadNotifications("maya").single().readAt,
+        )
+        assertEquals(mayaOutbox, store.loadPushOutbox().first { it.id == mayaOutbox.id })
+        assertEquals(1, store.loadNotifications("sam").size)
+        assertEquals(
+            "push-fanout-retry-sam",
+            store.loadPushOutbox().first { it.userId == "sam" }.id,
+        )
+        // Existing keys were skipped; only Sam's notification + outbox were written.
+        assertEquals(2, fake.batchWriteRequests.single().requestItems().values.single().size)
+    }
+
+    @Test
+    fun `fanout claim prevents concurrent expansion until the lease expires`() {
+        val fake = FakeDynamoClient()
+        val store = DynamoClubStore(fake.client, tableName)
+        val event = NotificationFanoutRecord(
+            id = "fanout-claim",
+            clubId = "test",
+            kind = NotificationKind.COMPLETED,
+            actorId = "alex",
+            recipientIds = listOf("maya"),
+            createdAt = start,
+        )
+        val book = BookItemRecord(
+            id = "book-hardcover-1",
+            mediaId = "hardcover:1",
+            totalChapters = null,
+            activity = ItemActivity(start),
+            createdAt = start,
+        )
+        assertTrue(store.addBook("test", book, NotificationWrites(fanout = listOf(event))))
+
+        assertTrue(
+            store.claimNotificationFanout(
+                event,
+                "worker-1",
+                start,
+                Duration.ofMinutes(2),
+            ),
+        )
+        assertFalse(
+            store.claimNotificationFanout(
+                event,
+                "worker-2",
+                start.plusSeconds(30),
+                Duration.ofMinutes(2),
+            ),
+        )
+        assertFalse(
+            store.claimNotificationFanout(
+                event,
+                "worker-1",
+                start.plusSeconds(120),
+                Duration.ofMinutes(2),
+            ),
+        )
+        assertTrue(
+            store.claimNotificationFanout(
+                event,
+                "worker-2",
+                start.plusSeconds(121),
+                Duration.ofMinutes(2),
+            ),
+        )
+    }
+
+    @Test
+    fun `failed push dead-letter rows round trip`() {
+        val fake = FakeDynamoClient()
+        val store = DynamoClubStore(fake.client, tableName)
+        val failed = FailedPushRecord(
+            id = "push-failed-1",
+            notificationId = "notification-1",
+            userId = "maya",
+            clubId = "test",
+            kind = NotificationKind.MEETING_SCHEDULED,
+            actorId = "alex",
+            meetingId = "meeting-1",
+            createdAt = start,
+            attempts = 5,
+            lastError = "temporary failure",
+            failedAt = start.plusSeconds(600),
+        )
+
+        store.recordFailedPush(failed)
+        store.recordFailedPush(failed.copy(lastError = "updated failure"))
+
+        assertEquals(listOf(failed.copy(lastError = "updated failure")), store.loadFailedPushes())
+        assertTrue(fake.items.containsKey("PUSH_FAILURE|FAILED#push-failed-1"))
+    }
+
+    @Test
     fun `fanout expansion batches writes and retries unprocessed items`() {
         val fake = FakeDynamoClient()
         fake.unprocessedFirstBatchWrite = true
@@ -1956,6 +2092,13 @@ class DynamoClubStoreTest {
                     part.startsWith("attribute_not_exists(") -> {
                         val attr = part.removePrefix("attribute_not_exists(").removeSuffix(")")
                         existing?.containsKey(attr) != true
+                    }
+                    part.contains(" < ") -> {
+                        val (rawName, placeholder) = part.split(" < ").map { it.trim() }
+                        val name = names?.get(rawName) ?: rawName
+                        val expected = values?.get(placeholder)?.n()?.toLongOrNull()
+                        val actual = existing?.get(name)?.n()?.toLongOrNull()
+                        actual != null && expected != null && actual < expected
                     }
                     part.contains(" = ") -> {
                         val (rawName, placeholder) = part.split(" = ").map { it.trim() }

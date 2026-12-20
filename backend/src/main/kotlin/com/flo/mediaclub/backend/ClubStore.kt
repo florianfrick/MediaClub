@@ -15,6 +15,7 @@ import com.flo.mediaclub.domain.Proposal
 import com.flo.mediaclub.domain.Question
 import com.flo.mediaclub.domain.Rsvp
 import com.flo.mediaclub.domain.Vote
+import java.time.Duration
 import java.time.Instant
 
 data class ClubRecord(
@@ -138,7 +139,7 @@ data class PushOutboxRecord(
     val deliveredTokens: Set<String> = emptySet(),
 )
 
-/** Single atomic event used to fan out notifications for very large clubs asynchronously. */
+/** A chunk of one atomic notification action, expanded asynchronously by the outbox worker. */
 data class NotificationFanoutRecord(
     val id: String,
     val clubId: String,
@@ -148,6 +149,22 @@ data class NotificationFanoutRecord(
     val bookId: String? = null,
     val meetingId: String? = null,
     val createdAt: Instant,
+)
+
+/** Dead-letter row recorded when a push outbox item exhausts all delivery attempts. */
+data class FailedPushRecord(
+    val id: String,
+    val notificationId: String,
+    val userId: String,
+    val clubId: String,
+    val kind: NotificationKind,
+    val actorId: String,
+    val bookId: String? = null,
+    val meetingId: String? = null,
+    val createdAt: Instant,
+    val attempts: Int,
+    val lastError: String?,
+    val failedAt: Instant,
 )
 
 /** Extra notification rows to write atomically with the primary action. */
@@ -453,8 +470,25 @@ interface ClubStore {
     /** Deletes a completed push outbox row. */
     fun deletePushOutbox(record: PushOutboxRecord)
 
+    /** Stores a dead-letter row for a push outbox item that exhausted all attempts. */
+    fun recordFailedPush(record: FailedPushRecord)
+
+    /** Permanently failed push rows, for inspection and tests. */
+    fun loadFailedPushes(): List<FailedPushRecord>
+
     /** Pending large-club notification fan-out events. */
     fun loadNotificationFanout(): List<NotificationFanoutRecord>
+
+    /**
+     * Claims [event] for [workerId] until `now + lease`; returns false when another
+     * unexpired worker already owns the event.
+     */
+    fun claimNotificationFanout(
+        event: NotificationFanoutRecord,
+        workerId: String,
+        now: Instant,
+        lease: Duration,
+    ): Boolean
 
     /** Expands [event] into recipient notification/outbox rows and deletes the event. */
     fun applyNotificationFanout(event: NotificationFanoutRecord)

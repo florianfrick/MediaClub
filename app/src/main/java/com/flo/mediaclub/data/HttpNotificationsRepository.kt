@@ -9,6 +9,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
@@ -80,14 +81,17 @@ class HttpNotificationsRepository(
             return
         }
         scope.launch {
-            try {
-                val body = JSONObject().put("token", clean).toString()
-                api.request("POST", "/notifications/device-tokens/remove", body)
-            } catch (e: Exception) {
-                // Best-effort on sign-out; sign-out must still complete.
-            } finally {
-                onDone()
+            val request = launch {
+                try {
+                    val body = JSONObject().put("token", clean).toString()
+                    api.request("POST", "/notifications/device-tokens/remove", body)
+                } catch (e: Exception) {
+                    // Best-effort on sign-out; sign-out must still complete.
+                }
             }
+            withTimeoutOrNull(UNREGISTER_TIMEOUT_MS) { request.join() }
+            request.cancel()
+            onDone()
         }
     }
 
@@ -131,9 +135,20 @@ class HttpNotificationsRepository(
     override fun markRead(notificationId: String) {
         if (notifications.firstOrNull { it.id == notificationId }?.read == true) return
         scope.launch {
-            runMutation {
-                val encoded = URLEncoder.encode(notificationId, "UTF-8")
-                api.request("PUT", "/notifications/$encoded/read")
+            val encoded = URLEncoder.encode(notificationId, "UTF-8")
+            try {
+                apply(parse(api.request("PUT", "/notifications/$encoded/read")))
+                errorMessage = null
+            } catch (e: ClubApiException) {
+                if (e.status == 404) {
+                    // A stale push may reference an already-removed row; refresh quietly.
+                    errorMessage = null
+                    refresh()
+                } else {
+                    errorMessage = e.message ?: "Could not update notifications."
+                }
+            } catch (e: Exception) {
+                errorMessage = e.message ?: "Could not update notifications."
             }
         }
     }
@@ -209,5 +224,9 @@ class HttpNotificationsRepository(
                 read = item.optBoolean("read", false),
             )
         }
+    }
+
+    private companion object {
+        const val UNREGISTER_TIMEOUT_MS = 2_000L
     }
 }

@@ -16,6 +16,7 @@ import com.flo.mediaclub.domain.NotificationPreferences
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Question
 import com.flo.mediaclub.domain.Rsvp
+import java.time.Duration
 import java.time.Instant
 
 /** In-memory [ClubStore] mirroring the DynamoDB version/transaction semantics for tests. */
@@ -33,9 +34,11 @@ class InMemoryClubStore : ClubStore {
     private val notifications = mutableMapOf<String, MutableMap<String, NotificationRecord>>()
     private val notificationPreferences = mutableMapOf<String, NotificationPreferences>()
     private val notificationFanout = mutableMapOf<String, NotificationFanoutRecord>()
+    private val fanoutClaims = mutableMapOf<String, Pair<String, Long>>()
     private val deviceTokens = mutableMapOf<String, MutableMap<String, DeviceTokenRecord>>()
     private val deviceOwners = mutableMapOf<String, String>()
     private val pushOutbox = mutableMapOf<String, PushOutboxRecord>()
+    private val failedPushes = mutableMapOf<String, FailedPushRecord>()
     private val meetings = mutableMapOf<String, MutableMap<String, MeetingRecord>>()
     private val rsvps = mutableMapOf<String, MutableMap<Pair<String, String>, Rsvp>>()
     private val series = mutableMapOf<String, MutableMap<String, SeriesRecord>>()
@@ -384,45 +387,73 @@ class InMemoryClubStore : ClubStore {
         synchronized(lock) { pushOutbox.remove(record.id) }
     }
 
+    override fun recordFailedPush(record: FailedPushRecord) {
+        synchronized(lock) { failedPushes[record.id] = record }
+    }
+
+    override fun loadFailedPushes(): List<FailedPushRecord> = synchronized(lock) {
+        failedPushes.values.sortedWith(compareBy<FailedPushRecord> { it.failedAt }.thenBy { it.id })
+    }
+
     override fun loadNotificationFanout(): List<NotificationFanoutRecord> = synchronized(lock) {
         notificationFanout.values.sortedWith(
             compareBy<NotificationFanoutRecord> { it.createdAt }.thenBy { it.id },
         )
     }
 
+    override fun claimNotificationFanout(
+        event: NotificationFanoutRecord,
+        workerId: String,
+        now: Instant,
+        lease: Duration,
+    ): Boolean = synchronized(lock) {
+        val nowMs = now.toEpochMilli()
+        val current = fanoutClaims[event.id]
+        if (current == null || current.second < nowMs) {
+            fanoutClaims[event.id] = workerId to now.plus(lease).toEpochMilli()
+            true
+        } else {
+            false
+        }
+    }
+
     override fun applyNotificationFanout(event: NotificationFanoutRecord) {
         synchronized(lock) {
-            event.recipientIds.forEach { recipientId ->
+            event.recipientIds.distinct().forEach { recipientId ->
                 val notificationId = "notification-${event.id}-$recipientId"
-                addNotificationRows(
-                    listOf(
-                        NotificationRecord(
-                            userId = recipientId,
-                            id = notificationId,
-                            clubId = event.clubId,
-                            kind = event.kind,
-                            actorId = event.actorId,
-                            bookId = event.bookId,
-                            meetingId = event.meetingId,
-                            createdAt = event.createdAt,
+                if (notifications[recipientId]?.containsKey(notificationId) != true) {
+                    addNotificationRows(
+                        listOf(
+                            NotificationRecord(
+                                userId = recipientId,
+                                id = notificationId,
+                                clubId = event.clubId,
+                                kind = event.kind,
+                                actorId = event.actorId,
+                                bookId = event.bookId,
+                                meetingId = event.meetingId,
+                                createdAt = event.createdAt,
+                            ),
                         ),
-                    ),
-                )
+                    )
+                }
                 val outboxId = "push-${event.id}-$recipientId"
-                val outbox = PushOutboxRecord(
-                    id = outboxId,
-                    notificationId = notificationId,
-                    userId = recipientId,
-                    clubId = event.clubId,
-                    kind = event.kind,
-                    actorId = event.actorId,
-                    bookId = event.bookId,
-                    meetingId = event.meetingId,
-                    createdAt = event.createdAt,
-                )
-                pushOutbox[outboxId] = outbox
+                if (outboxId !in pushOutbox) {
+                    pushOutbox[outboxId] = PushOutboxRecord(
+                        id = outboxId,
+                        notificationId = notificationId,
+                        userId = recipientId,
+                        clubId = event.clubId,
+                        kind = event.kind,
+                        actorId = event.actorId,
+                        bookId = event.bookId,
+                        meetingId = event.meetingId,
+                        createdAt = event.createdAt,
+                    )
+                }
             }
             notificationFanout.remove(event.id)
+            fanoutClaims.remove(event.id)
         }
     }
 

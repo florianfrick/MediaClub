@@ -84,4 +84,5 @@ new MediaClubStack(app, "MediaClubStack", {
   logoutUrl: contextOrEnv("logoutUrl", ["COGNITO_LOGOUT_URL"]),
   lambdaAssetPath: contextOrEnv("lambdaAssetPath", ["LAMBDA_ASSET_PATH"]),
   tableName: contextOrEnv("tableName", ["TABLE_NAME"]),
+  alertEmail: contextOrEnv("alertEmail", ["ALERT_EMAIL"]),
 });

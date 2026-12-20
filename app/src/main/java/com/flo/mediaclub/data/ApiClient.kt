@@ -12,6 +12,8 @@ internal class ClubApiException(
     message: String,
     /** True only when the local session can no longer supply a valid token. */
     val sessionExpired: Boolean = false,
+    /** HTTP status code for server responses, or null for local/transport failures. */
+    val status: Int? = null,
 ) : RuntimeException(message)
 
 private data class HttpResult(val status: Int, val text: String)
@@ -29,10 +31,13 @@ internal class ApiClient(
         val first = performRequest(method, path, body, forceRefresh = false)
         if (first.status in 200..299) return first.text
         if (first.status != 401 || auth == null) {
-            throw ClubApiException(errorMessage(first.text, first.status))
+            throw ClubApiException(
+                errorMessage(first.text, first.status),
+                status = first.status,
+            )
         }
         if (auth.devUserId != null) {
-            throw ClubApiException(errorMessage(first.text, 401))
+            throw ClubApiException(errorMessage(first.text, 401), status = 401)
         }
 
         // Bearer session rejected: force one token refresh and retry.
@@ -50,9 +55,16 @@ internal class ApiClient(
         if (retry.status in 200..299) return retry.text
         if (retry.status == 401) {
             auth.onUnauthorized()
-            throw ClubApiException("Session expired. Please sign in again.", sessionExpired = true)
+            throw ClubApiException(
+                "Session expired. Please sign in again.",
+                sessionExpired = true,
+                status = 401,
+            )
         }
-        throw ClubApiException(errorMessage(retry.text, retry.status))
+        throw ClubApiException(
+            errorMessage(retry.text, retry.status),
+            status = retry.status,
+        )
     }
 
     private suspend fun performRequest(

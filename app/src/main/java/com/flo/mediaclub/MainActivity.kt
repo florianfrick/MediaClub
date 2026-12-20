@@ -205,8 +205,12 @@ private fun CognitoGate(
 
     val state = authManager.uiState
     LaunchedEffect(state) {
-        if (state == AuthUiState.SignedOut && PushTokenStore.get(activity) != null) {
-            PushTokenStore.invalidate(activity)
+        if (state == AuthUiState.SignedOut) {
+            if (PushTokenStore.get(activity) != null) {
+                PushTokenStore.invalidate(activity)
+            } else {
+                PushTokenStore.retryPendingInvalidation(activity)
+            }
         }
     }
     when (state) {
@@ -247,7 +251,6 @@ private fun CognitoGate(
                     PushTokenStore.invalidate(activity)
                     if (pushToken != null) {
                         notificationsRepository.unregisterDeviceToken(pushToken) {
-                            PushTokenStore.invalidate(activity)
                             authManager.signOut(activity)
                         }
                     } else {
@@ -324,11 +327,8 @@ private fun PublicInviteGate(
     }
 }
 
-/**
- * Android 17+ blocks local-network traffic for apps targeting API 37 until the
- * runtime permission is granted. Debug builds request it before hitting the
- * local backend; release builds skip the gate.
- */
+/** Registers the current FCM token and forwards token rotations while signed in. */
+@Suppress("DEPRECATION")
 @Composable
 private fun PushRegistrationEffect(repository: NotificationsRepository) {
     val context = LocalContext.current
@@ -359,6 +359,11 @@ private fun PushRegistrationEffect(repository: NotificationsRepository) {
     }
 }
 
+/**
+ * Android 17+ blocks local-network traffic for apps targeting API 37 until the
+ * runtime permission is granted. Debug builds request it before hitting the
+ * local backend; release builds skip the gate.
+ */
 @Composable
 private fun LocalNetworkGate(content: @Composable () -> Unit) {
     val context = LocalContext.current

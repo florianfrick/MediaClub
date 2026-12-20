@@ -8,6 +8,10 @@ import com.flo.mediaclub.domain.NotificationKind
 import com.flo.mediaclub.domain.NotificationPreferences
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Rsvp
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -247,7 +251,26 @@ class PushNotificationsTest {
         )
         assertEquals(PushOutboxProcessor.MAX_ATTEMPTS, sender.messages.size)
         assertTrue(logs.single().contains("permanently"))
+        val emf = Json.parseToJsonElement(logs.single()).jsonObject
+        val metric = emf["_aws"]!!.jsonObject["CloudWatchMetrics"]!!.jsonArray[0].jsonObject
+        assertEquals("MediaClub/Push", metric["Namespace"]!!.jsonPrimitive.content)
+        assertEquals(
+            "PermanentFailures",
+            metric["Metrics"]!!.jsonArray[0].jsonObject["Name"]!!.jsonPrimitive.content,
+        )
+        assertEquals(
+            "Service",
+            metric["Dimensions"]!!.jsonArray[0].jsonArray[0].jsonPrimitive.content,
+        )
+        assertEquals("PushOutbox", emf["Service"]!!.jsonPrimitive.content)
+        assertEquals("1", emf["PermanentFailures"]!!.jsonPrimitive.content)
         assertTrue(store.loadPushOutbox().isEmpty())
+        val failed = store.loadFailedPushes().single()
+        assertEquals(PushOutboxProcessor.MAX_ATTEMPTS, failed.attempts)
+        assertEquals("temporary failure", failed.lastError)
+        assertEquals("maya", failed.userId)
+        assertEquals(nextAttempt, failed.failedAt)
+        assertTrue(store.loadNotifications("maya").isNotEmpty())
     }
 
     @Test
@@ -323,6 +346,77 @@ class PushNotificationsTest {
         assertEquals(1, store.loadNotifications("user-36").size)
         assertEquals("token-overflow", sender.messages.single().token)
         assertTrue(store.loadPushOutbox().isEmpty())
+    }
+
+    @Test
+    fun `large fanout overflow is split into bounded event chunks`() {
+        val (store, clock, api) = setup()
+        for (i in 1..540) {
+            val id = "user-${i.toString().padStart(3, '0')}"
+            store.joinClub(
+                "book-club",
+                MemberRecord(
+                    id = id,
+                    name = "User $i",
+                    membership = Membership(status = MembershipStatus.ACTIVE, lastWriteAt = start),
+                ),
+                isNewMember = true,
+            )
+        }
+        assertEquals(200, completeAsAlex(api))
+
+        val events = store.loadNotificationFanout()
+        assertEquals(listOf(500, 7), events.map { it.recipientIds.size }.sortedDescending())
+        assertEquals(507, events.sumOf { it.recipientIds.size })
+        assertEquals(35, store.loadPushOutbox().size)
+
+        PushOutboxProcessor(store, FakeSender(), clock).process()
+
+        assertTrue(store.loadNotificationFanout().isEmpty())
+        assertEquals(1, store.loadNotifications("user-540").size)
+        assertEquals(1, store.loadNotifications("user-034").size)
+        assertTrue(store.loadPushOutbox().isEmpty())
+    }
+
+    @Test
+    fun `fanout retry preserves read notifications and queued outbox state`() {
+        val (store, _, api) = setup()
+        for (i in 1..36) {
+            val id = "user-${i.toString().padStart(2, '0')}"
+            store.joinClub(
+                "book-club",
+                MemberRecord(
+                    id = id,
+                    name = "User $i",
+                    membership = Membership(status = MembershipStatus.ACTIVE, lastWriteAt = start),
+                ),
+                isNewMember = true,
+            )
+        }
+        assertEquals(200, completeAsAlex(api))
+        val event = store.loadNotificationFanout().single()
+        val recipientId = event.recipientIds.first()
+        store.applyNotificationFanout(event)
+        val notification = store.loadNotifications(recipientId).single()
+        val readAt = start.plusSeconds(30)
+        store.markNotificationsRead(listOf(notification), readAt)
+        val outbox = store.loadPushOutbox().first { it.userId == recipientId }
+        val updatedOutbox = outbox.copy(
+            attempts = 2,
+            nextAttemptAt = start.plusSeconds(120),
+            lastError = "temporary",
+            deliveredTokens = setOf("good-token"),
+        )
+        store.savePushOutbox(updatedOutbox)
+
+        // Simulate a worker retrying the same event after a partial failure.
+        store.applyNotificationFanout(event)
+
+        assertEquals(readAt, store.loadNotifications(recipientId).single().readAt)
+        assertEquals(
+            updatedOutbox,
+            store.loadPushOutbox().first { it.id == updatedOutbox.id },
+        )
     }
 
     @Test

@@ -41,9 +41,12 @@ push via an outbox worker.
   covers FCM `404`/`UNREGISTERED` and `400` responses whose message identifies
   an invalid registration token; other `400 INVALID_ARGUMENT` payload/config
   errors stay retryable. A row that still fails on its fifth attempt is logged
-  and deleted. Worker failures log
-  stack traces and are rethrown so Lambda error metrics and the CloudWatch
-  alarm see them.
+  with an embedded CloudWatch EMF `PermanentFailures` metric and recorded as a
+  `FailedPushRecord` dead-letter row at `PK=PUSH_FAILURE`, `SK=FAILED#<outboxId>`
+  before the outbox row is deleted. Worker failures log stack traces and are
+  rethrown so Lambda error metrics and the CloudWatch alarm see them; the stack
+  publishes both push-outbox alarms to an SNS topic (`mediaclub-alerts`, with
+  optional `alertEmail` subscription) and outputs its ARN.
 - **Device tokens.** Members register their FCM token via
   `POST /notifications/device-tokens` and remove it via
   `POST /notifications/device-tokens/remove`. Registration stores a per-user
@@ -73,17 +76,28 @@ push via an outbox worker.
   and shows foreground notification messages locally via `onMessageReceived`.
   Notification taps carry `clubId`/`bookId`/`meetingId`/`notificationId`/`kind`
   extras and open the matching club item detail, meetings screen, or club
-  library while marking the notification read.
+  library while marking the notification read; a stale push whose notification
+  row no longer exists is refreshed quietly instead of surfacing a 404 error.
+  Sign-out bounds the server unregister wait and persists a pending local FCM
+  token deletion flag, retried on later signed-out launches if local deletion
+  fails (for example offline). Legacy FCM token APIs remain in use while
+  Installation ID messaging is disabled, with deprecation diagnostics
+  suppressed locally until a server-side FID migration is planned.
 - **Large-club fan-out.** Notification fan-out writes two rows per recipient
   inline up to `min(35, remaining DynamoDB transaction capacity)` recipients, so
   series updates/cancellations with many stored occurrences or RSVPs fan out
   earlier instead of exceeding DynamoDB's 100-item transaction limit. Any
-  remaining recipients are represented by one `NotificationFanoutRecord` row at
-  `PK=NOTIFICATION_FANOUT` written atomically with the action; the scheduled
-  worker expands it into per-recipient notification/outbox rows using
-  deterministic ids and DynamoDB `BatchWriteItem` batches of 25 with
-  `UnprocessedItems` retries, so throttled batches are not dropped. Preference
-  filtering still happens before the action transaction.
+  remaining recipients are split into `NotificationFanoutRecord` chunk rows of
+  at most 500 recipient ids each at `PK=NOTIFICATION_FANOUT`, written atomically
+  with the action, keeping each row well under DynamoDB's 400 KB item limit and
+  letting completed chunks make progress independently. The scheduled worker
+  claims each chunk with a 2-minute lease before expanding it so overlapping
+  workers do not duplicate work; a crashed worker's claim expires and is
+  retried. Expansion skips deterministic notification/outbox keys that already
+  exist before writing, uses `BatchWriteItem` batches of 25 with
+  `UnprocessedItems` retries, preserves existing read state and outbox retry
+  bookkeeping on retry, and then deletes the chunk row. Preference filtering
+  still happens before the action transaction.
 
 ## Rules out
 

@@ -11,6 +11,7 @@ function synthStack(
     tmdbApiTokenKmsKeyArn?: string;
     firebaseServiceAccountParamName?: string;
     firebaseServiceAccountKmsKeyArn?: string;
+    alertEmail?: string;
   } = {},
 ): { stack: MediaClubStack; template: Template } {
   const app = new cdk.App();
@@ -33,6 +34,7 @@ function synthStack(
     tmdbApiTokenKmsKeyArn: options.tmdbApiTokenKmsKeyArn,
     firebaseServiceAccountParamName: options.firebaseServiceAccountParamName,
     firebaseServiceAccountKmsKeyArn: options.firebaseServiceAccountKmsKeyArn,
+    alertEmail: options.alertEmail,
   });
   return { stack, template: Template.fromStack(stack) };
 }
@@ -485,18 +487,48 @@ describe("MediaClubStack", () => {
     expect(invokePermission).toBeDefined();
   });
 
-  test("push outbox worker errors have a CloudWatch alarm", () => {
+  test("push outbox worker errors and permanent failures alert through SNS", () => {
     const { template } = synthStack();
     const [pushLogicalId] = pushHandlerEntry(template);
+    const topics = template.findResources("AWS::SNS::Topic");
+    const topicEntries = Object.entries(topics) as [string, any][];
+    expect(topicEntries).toHaveLength(1);
+    expect(topicEntries[0][1].Properties.TopicName).toBe("mediaclub-alerts");
+    const topicLogicalId = topicEntries[0][0];
+    expect(Object.keys(template.findResources("AWS::SNS::Subscription"))).toHaveLength(0);
+
     const alarms = template.findResources("AWS::CloudWatch::Alarm");
-    const alarm = Object.values(alarms).find((entry: any) =>
+    const names = Object.values(alarms) as any[];
+    const errorAlarm = names.find((entry: any) =>
       JSON.stringify(entry.Properties.Dimensions).includes(pushLogicalId),
-    ) as any;
-    expect(alarm).toBeDefined();
-    expect(alarm.Properties.Namespace).toBe("AWS/Lambda");
-    expect(alarm.Properties.MetricName).toBe("Errors");
-    expect(alarm.Properties.Threshold).toBe(1);
-    expect(JSON.stringify(alarm.Properties.Dimensions)).toContain("FunctionName");
+    );
+    expect(errorAlarm).toBeDefined();
+    expect(errorAlarm!.Properties.Namespace).toBe("AWS/Lambda");
+    expect(errorAlarm!.Properties.MetricName).toBe("Errors");
+    expect(errorAlarm!.Properties.Threshold).toBe(1);
+    expect(JSON.stringify(errorAlarm!.Properties.Dimensions)).toContain("FunctionName");
+    expect(errorAlarm!.Properties.AlarmActions).toContainEqual({ Ref: topicLogicalId });
+
+    const permanentAlarm = names.find(
+      (entry: any) => entry.Properties.Namespace === "MediaClub/Push",
+    );
+    expect(permanentAlarm).toBeDefined();
+    expect(permanentAlarm!.Properties.MetricName).toBe("PermanentFailures");
+    expect(permanentAlarm!.Properties.Statistic).toBe("Sum");
+    expect(JSON.stringify(permanentAlarm!.Properties.Dimensions)).toContain("PushOutbox");
+    expect(permanentAlarm!.Properties.Threshold).toBe(1);
+    expect(permanentAlarm!.Properties.AlarmActions).toContainEqual({ Ref: topicLogicalId });
+  });
+
+  test("configured alertEmail adds an SNS email subscription", () => {
+    const { template } = synthStack({ alertEmail: "ops@example.com" });
+    const topics = Object.keys(template.findResources("AWS::SNS::Topic"));
+    expect(topics).toHaveLength(1);
+    template.hasResourceProperties("AWS::SNS::Subscription", {
+      Protocol: "email",
+      Endpoint: "ops@example.com",
+      TopicArn: { Ref: topics[0] },
+    });
   });
 
   test("push outbox worker KMS decrypt targets default SSM key or explicit key ARN", () => {

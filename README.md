@@ -150,7 +150,9 @@ Firebase HTTP v1 using the Firebase service-account JSON in SSM SecureString
    ```
    Add `-c appleClientId=... -c appleTeamId=... -c appleKeyId=...` only to
    enable Apple. Optional keys: `region`, `callbackUrl`, `logoutUrl`,
-   `tableName`, SSM param name overrides, and Firebase overrides
+   `tableName`, `alertEmail` / `ALERT_EMAIL` (subscribes an email to the
+   push-outbox alarms; stack output `AlertsTopicArn` can also be subscribed
+   later), SSM param name overrides, and Firebase overrides
    (`firebaseServiceAccountParam` / `FIREBASE_SERVICE_ACCOUNT_PARAM`,
    `firebaseServiceAccountKmsKeyArn` / `FIREBASE_SERVICE_ACCOUNT_KMS_KEY_ARN`).
    The pool's sign-in aliases and required schema attributes are immutable, so
@@ -166,7 +168,7 @@ Firebase HTTP v1 using the Firebase service-account JSON in SSM SecureString
      -c googleClientId=<google-web-client-id> -c cognitoDomainPrefix=<prefix>
    ```
    Note stack outputs: `ApiBaseUrl`, `CognitoDomain`, `UserPoolId`,
-   `UserPoolClientId`, `TableName`, `Region`.
+   `UserPoolClientId`, `TableName`, `Region`, `AlertsTopicArn`.
 5. **Build cloud debug APK** (Cognito mode, HTTPS API):
    ```
    .\gradlew.bat :app:assembleDebug \

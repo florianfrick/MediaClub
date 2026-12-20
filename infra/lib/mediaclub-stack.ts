@@ -5,12 +5,15 @@ import * as apigwv2 from "aws-cdk-lib/aws-apigatewayv2";
 import * as authorizers from "aws-cdk-lib/aws-apigatewayv2-authorizers";
 import * as integrations from "aws-cdk-lib/aws-apigatewayv2-integrations";
 import * as cloudwatch from "aws-cdk-lib/aws-cloudwatch";
+import * as cloudwatchActions from "aws-cdk-lib/aws-cloudwatch-actions";
 import * as cognito from "aws-cdk-lib/aws-cognito";
 import * as dynamodb from "aws-cdk-lib/aws-dynamodb";
 import * as events from "aws-cdk-lib/aws-events";
 import * as targets from "aws-cdk-lib/aws-events-targets";
 import * as iam from "aws-cdk-lib/aws-iam";
 import * as lambda from "aws-cdk-lib/aws-lambda";
+import * as sns from "aws-cdk-lib/aws-sns";
+import * as subscriptions from "aws-cdk-lib/aws-sns-subscriptions";
 import * as ssm from "aws-cdk-lib/aws-ssm";
 import { Construct } from "constructs";
 
@@ -107,6 +110,8 @@ export interface MediaClubStackProps extends cdk.StackProps {
   /** Directory containing mediaclub-backend.zip built by `:backend:buildLambdaArtifact`. */
   readonly lambdaAssetPath?: string;
   readonly tableName?: string;
+  /** Optional email subscribed to the stack's operational alarms. */
+  readonly alertEmail?: string;
 }
 
 /**
@@ -284,13 +289,43 @@ export class MediaClubStack extends cdk.Stack {
       schedule: events.Schedule.rate(cdk.Duration.minutes(1)),
     });
     pushSchedule.addTarget(new targets.LambdaFunction(this.pushFunction));
-    new cloudwatch.Alarm(this, "PushOutboxErrorsAlarm", {
+    const alertsTopic = new sns.Topic(this, "AlertsTopic", {
+      topicName: "mediaclub-alerts",
+      displayName: "MediaClub alerts",
+    });
+    const alertEmail = props.alertEmail?.trim();
+    if (alertEmail) {
+      alertsTopic.addSubscription(new subscriptions.EmailSubscription(alertEmail));
+    }
+    const alarmAction = new cloudwatchActions.SnsAction(alertsTopic);
+    const errorsAlarm = new cloudwatch.Alarm(this, "PushOutboxErrorsAlarm", {
       alarmDescription: "Push outbox worker failures; inspect CloudWatch logs for stack traces.",
       metric: this.pushFunction.metricErrors({ period: cdk.Duration.minutes(5) }),
       threshold: 1,
       evaluationPeriods: 1,
       treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
     });
+    errorsAlarm.addAlarmAction(alarmAction);
+    const permanentFailuresAlarm = new cloudwatch.Alarm(
+      this,
+      "PushOutboxPermanentFailuresAlarm",
+      {
+        alarmDescription:
+          "Push notifications exhausted retries and were recorded in PUSH_FAILURE dead-letter rows.",
+        metric: new cloudwatch.Metric({
+          namespace: "MediaClub/Push",
+          metricName: "PermanentFailures",
+          dimensionsMap: { Service: "PushOutbox" },
+          statistic: cloudwatch.Stats.SUM,
+          period: cdk.Duration.minutes(5),
+        }),
+        threshold: 1,
+        evaluationPeriods: 1,
+        treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+      },
+    );
+    permanentFailuresAlarm.addAlarmAction(alarmAction);
+    new cdk.CfnOutput(this, "AlertsTopicArn", { value: alertsTopic.topicArn });
 
     // Construct id "UserPoolV2" (not "UserPool") is deliberate: it changes the
     // CloudFormation logical id so the alias-mode pool replaces the old

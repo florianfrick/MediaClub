@@ -5,6 +5,8 @@ import com.amazonaws.services.lambda.runtime.RequestHandler
 import com.flo.mediaclub.domain.NotificationKind
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -28,6 +30,7 @@ import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.util.Base64
+import java.util.UUID
 import java.util.concurrent.Callable
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
@@ -244,8 +247,11 @@ class PushOutboxProcessor(
 ) {
     fun process(): Int {
         val now = clock.instant()
+        val workerId = "push-worker-${UUID.randomUUID()}"
         store.loadNotificationFanout().forEach { event ->
-            store.applyNotificationFanout(event)
+            if (store.claimNotificationFanout(event, workerId, now, FANOUT_CLAIM_LEASE)) {
+                store.applyNotificationFanout(event)
+            }
         }
         val dueRows = store.loadDuePushOutbox(now)
         val clubCache = mutableMapOf<String, ClubRecords?>()
@@ -328,9 +334,24 @@ class PushOutboxProcessor(
         } else {
             val attempts = row.attempts + 1
             if (attempts >= MAX_ATTEMPTS) {
-                logger(
-                    "Push outbox row ${row.id} for ${row.userId} failed permanently " +
-                        "after $attempts attempts: $error",
+                val message = "Push outbox row ${row.id} for ${row.userId} failed permanently " +
+                    "after $attempts attempts: $error"
+                logger(permanentFailureLogLine(message, now))
+                store.recordFailedPush(
+                    FailedPushRecord(
+                        id = row.id,
+                        notificationId = row.notificationId,
+                        userId = row.userId,
+                        clubId = row.clubId,
+                        kind = row.kind,
+                        actorId = row.actorId,
+                        bookId = row.bookId,
+                        meetingId = row.meetingId,
+                        createdAt = row.createdAt,
+                        attempts = attempts,
+                        lastError = error,
+                        failedAt = now,
+                    ),
                 )
                 store.deletePushOutbox(row)
             } else {
@@ -348,6 +369,35 @@ class PushOutboxProcessor(
         }
         return 1
     }
+
+    private fun permanentFailureLogLine(message: String, failedAt: Instant): String =
+        buildJsonObject {
+            putJsonObject("_aws") {
+                put("Timestamp", failedAt.toEpochMilli())
+                putJsonArray("CloudWatchMetrics") {
+                    add(
+                        buildJsonObject {
+                            put("Namespace", "MediaClub/Push")
+                            putJsonArray("Dimensions") {
+                                add(buildJsonArray { add(JsonPrimitive("Service")) })
+                            }
+                            putJsonArray("Metrics") {
+                                add(
+                                    buildJsonObject {
+                                        put("Name", "PermanentFailures")
+                                        put("Unit", "Count")
+                                    },
+                                )
+                            }
+                        },
+                    )
+                }
+            }
+            put("Service", "PushOutbox")
+            put("PermanentFailures", 1)
+            put("level", "ERROR")
+            put("message", message)
+        }.toString()
 
     private fun pushMessage(records: ClubRecords, row: PushOutboxRecord): String {
         val actorName = records.members.firstOrNull { it.id == row.actorId }?.name ?: row.actorId
@@ -401,6 +451,7 @@ class PushOutboxProcessor(
 
     companion object {
         const val MAX_ATTEMPTS = 5
+        val FANOUT_CLAIM_LEASE: Duration = Duration.ofMinutes(2)
     }
 }
 
