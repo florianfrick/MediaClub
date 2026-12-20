@@ -64,6 +64,7 @@ class MediaApiTest {
                     overview = "A ticking-time-bomb insomniac.",
                     coverUrl = "https://image.tmdb.org/t/p/w500/fight.jpg",
                     releaseYear = 1999,
+                    genres = listOf("Drama", "Thriller"),
                 ),
                 (MediaType.TV to "1396") to MovieTvMetadata(
                     provider = "TMDB_TV",
@@ -73,6 +74,7 @@ class MediaApiTest {
                     overview = "Chemistry teacher.",
                     coverUrl = "https://image.tmdb.org/t/p/w500/bb.jpg",
                     releaseYear = 2008,
+                    genres = listOf("Drama", "Crime"),
                     totalSeasons = 5,
                     totalEpisodes = 62,
                     seasonEpisodeCounts = listOf(7, 13, 13, 13, 16),
@@ -141,6 +143,7 @@ class MediaApiTest {
         assertEquals("A ticking-time-bomb insomniac.", added.overview)
         assertEquals("https://image.tmdb.org/t/p/w500/fight.jpg", added.coverUrl)
         assertEquals(1999, added.releaseYear)
+        assertEquals(listOf("Drama", "Thriller"), added.genres)
         assertEquals(30, added.activity.windowDays)
         assertEquals(start.toString(), added.activity.lastActivityAt)
         assertTrue(added.participation.isEmpty())
@@ -165,6 +168,7 @@ class MediaApiTest {
         assertEquals("TV", show.mediaType)
         assertEquals("Chemistry teacher.", show.overview)
         assertEquals(2008, show.releaseYear)
+        assertEquals(listOf("Drama", "Crime"), show.genres)
         assertEquals(5, show.totalSeasons)
         assertEquals(62, show.totalEpisodes)
         assertEquals(listOf(7, 13, 13, 13, 16), show.seasonEpisodeCounts)

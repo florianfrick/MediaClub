@@ -247,6 +247,7 @@ class HttpClubRepository(
                         overview = item.optNullableString("overview"),
                         coverUrl = item.optNullableString("coverUrl"),
                         releaseYear = item.optNullableInt("releaseYear"),
+                        genres = item.optJSONArray("genres").toStringList(),
                     )
                 }
                 errorMessage = null

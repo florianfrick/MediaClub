@@ -1595,6 +1595,7 @@ class DynamoClubStoreTest {
                 "seasonEpisodeCounts" to AttributeValue.builder()
                     .l(counts.map { n(it) })
                     .build(),
+                "genres" to AttributeValue.builder().l(listOf(s("Drama"), s("Crime"))).build(),
             ),
         )
         fake.putRaw(memberRow("test", "alex"))
@@ -1626,6 +1627,7 @@ class DynamoClubStoreTest {
         assertEquals(5, show.totalSeasons)
         assertEquals(62, show.totalEpisodes)
         assertEquals(counts, show.seasonEpisodeCounts)
+        assertEquals(listOf("Drama", "Crime"), show.genres)
         assertEquals(progress, club.participations.single().participation.progress)
     }
 

@@ -131,6 +131,12 @@ class TmdbClient(
         } else {
             null
         }
+        val genres = item["genres"]?.jsonArrayOrNull()
+            ?.mapNotNull { genre ->
+                genre.jsonObjectOrNull()?.stringOrNull("name")?.trim()?.takeIf { it.isNotEmpty() }
+            }
+            ?.distinct()
+            .orEmpty()
         return MovieTvMetadata(
             provider = MediaTypes.provider(mediaType),
             providerId = id,
@@ -142,6 +148,7 @@ class TmdbClient(
             totalSeasons = totalSeasons,
             totalEpisodes = totalEpisodes,
             seasonEpisodeCounts = seasonEpisodeCounts,
+            genres = genres,
         )
     }
 

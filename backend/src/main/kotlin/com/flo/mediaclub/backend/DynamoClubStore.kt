@@ -128,6 +128,7 @@ class DynamoClubStore(
                 createdAt = item.createdAt,
                 mediaType = media.mediaType,
                 overview = media.overview,
+                genres = media.genres,
                 totalSeasons = media.totalSeasons,
                 totalEpisodes = media.totalEpisodes,
                 seasonEpisodeCounts = media.seasonEpisodeCounts,
@@ -1311,6 +1312,7 @@ class DynamoClubStore(
                 fetchedAt = book.createdAt,
                 mediaType = book.mediaType,
                 overview = book.overview,
+                genres = book.genres,
                 totalSeasons = book.totalSeasons,
                 totalEpisodes = book.totalEpisodes,
                 seasonEpisodeCounts = book.seasonEpisodeCounts,
@@ -2269,10 +2271,23 @@ class DynamoClubStore(
             fetchedAt = fetchedAt,
             mediaType = mediaType,
             overview = item.string("overview")?.takeIf { it.isNotEmpty() },
+            genres = item.optionalStringList(row, "genres"),
             totalSeasons = item.optionalInt(row, "totalSeasons"),
             totalEpisodes = item.optionalInt(row, "totalEpisodes"),
             seasonEpisodeCounts = item.optionalIntList(row, "seasonEpisodeCounts"),
         )
+    }
+
+    private fun Map<String, AttributeValue>.optionalStringList(
+        row: String,
+        name: String,
+    ): List<String> {
+        val value = this[name] ?: return emptyList()
+        val values = value.l() ?: throw IllegalStateException("Malformed $row: invalid $name")
+        return values.map { entry ->
+            entry.s()?.takeIf { it.isNotEmpty() }
+                ?: throw IllegalStateException("Malformed $row: invalid $name")
+        }
     }
 
     private fun Map<String, AttributeValue>.optionalIntList(
@@ -2963,6 +2978,9 @@ class DynamoClubStore(
             put("mediaType", s(media.mediaType.name))
         }
         media.overview?.let { put("overview", s(it)) }
+        if (media.genres.isNotEmpty()) {
+            put("genres", AttributeValue.builder().l(media.genres.map { s(it) }).build())
+        }
         media.totalSeasons?.let { put("totalSeasons", n(it.toString())) }
         media.totalEpisodes?.let { put("totalEpisodes", n(it.toString())) }
         media.seasonEpisodeCounts?.let { counts ->

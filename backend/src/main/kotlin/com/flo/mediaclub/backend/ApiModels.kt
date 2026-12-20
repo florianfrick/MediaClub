@@ -94,8 +94,10 @@ data class BookDto(
     val releaseYear: Int? = null,
     /** BOOK, MOVIE, or TV. */
     val mediaType: String = "BOOK",
-    /** Short TMDB overview for movies and TV shows; null for books. */
+    /** Description/overview from the metadata provider (TMDB overview or Hardcover description). */
     val overview: String? = null,
+    /** Genre labels from the metadata provider; legacy rows may be empty. */
+    val genres: List<String> = emptyList(),
     /** TMDB TV metadata: total seasons/episodes and episodes per season (season 1 first). */
     val totalSeasons: Int? = null,
     val totalEpisodes: Int? = null,
@@ -173,6 +175,7 @@ data class PersonalItemDto(
     val releaseYear: Int? = null,
     val mediaType: String = "BOOK",
     val overview: String? = null,
+    val genres: List<String> = emptyList(),
     val totalSeasons: Int? = null,
     val totalEpisodes: Int? = null,
     val seasonEpisodeCounts: List<Int>? = null,

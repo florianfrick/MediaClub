@@ -115,6 +115,13 @@ class HardcoverClient(
         val defaultAudio = book["default_audio_edition"]?.jsonObjectOrNull()
         val image = book["image"]?.jsonObjectOrNull()
         val releaseDate = book.stringOrNull("release_date")
+        val genres = book["cached_tags"]?.jsonObjectOrNull()
+            ?.get("Genre")?.jsonArrayOrNull()
+            ?.mapNotNull { tag ->
+                tag.jsonObjectOrNull()?.stringOrNull("tag")?.trim()?.takeIf { it.isNotEmpty() }
+            }
+            ?.distinct()
+            .orEmpty()
 
         return BookMetadata(
             provider = MediaRecord.PROVIDER_HARDCOVER,
@@ -125,6 +132,8 @@ class HardcoverClient(
             audioSeconds = defaultAudio?.intOrNull("audio_seconds") ?: book.intOrNull("audio_seconds"),
             coverUrl = image?.stringOrNull("url")?.trim()?.takeIf { it.isNotEmpty() },
             releaseYear = releaseDate?.take(4)?.toIntOrNull(),
+            description = book.stringOrNull("description")?.trim()?.takeIf { it.isNotEmpty() },
+            genres = genres,
         )
     }
 
@@ -136,6 +145,12 @@ class HardcoverClient(
             ?.distinct()
             .orEmpty()
         val image = document["image"]?.jsonObjectOrNull()
+        val genres = document["genres"]?.jsonArrayOrNull()
+            ?.mapNotNull { genre ->
+                genre.jsonPrimitiveOrNull()?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+            }
+            ?.distinct()
+            .orEmpty()
         return BookMetadata(
             provider = MediaRecord.PROVIDER_HARDCOVER,
             providerId = id,
@@ -145,6 +160,8 @@ class HardcoverClient(
             audioSeconds = document.intOrNull("audio_seconds"),
             coverUrl = image?.stringOrNull("url")?.trim()?.takeIf { it.isNotEmpty() },
             releaseYear = document.intOrNull("release_year"),
+            description = document.stringOrNull("description")?.trim()?.takeIf { it.isNotEmpty() },
+            genres = genres,
         )
     }
 
@@ -200,6 +217,8 @@ class HardcoverClient(
               books(where: {id: {_eq: ${'$'}id}}, limit: 1) {
                 id
                 title
+                description
+                cached_tags
                 pages
                 audio_seconds
                 release_date

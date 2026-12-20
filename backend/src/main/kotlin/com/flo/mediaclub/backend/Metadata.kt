@@ -12,6 +12,8 @@ data class BookMetadata(
     val audioSeconds: Int? = null,
     val coverUrl: String? = null,
     val releaseYear: Int? = null,
+    val description: String? = null,
+    val genres: List<String> = emptyList(),
 )
 
 /**
@@ -52,6 +54,7 @@ data class MovieTvMetadata(
     val totalSeasons: Int? = null,
     val totalEpisodes: Int? = null,
     val seasonEpisodeCounts: List<Int>? = null,
+    val genres: List<String> = emptyList(),
 )
 
 /**

@@ -28,6 +28,8 @@ class HardcoverClientTest {
             {"hits":[{"document":{
               "id":"44767458",
               "title":"Dune",
+              "description":"A desert planet and a young heir.",
+              "genres":["Science Fiction","Adventure"],
               "author_names":["Frank Herbert","Frank Herbert"],
               "image":{"url":"https://example.com/dune.jpg"},
               "release_year":1965,
@@ -57,6 +59,8 @@ class HardcoverClientTest {
         assertEquals(75600, hit.audioSeconds)
         assertEquals("https://example.com/dune.jpg", hit.coverUrl)
         assertEquals(1965, hit.releaseYear)
+        assertEquals("A desert planet and a young heir.", hit.description)
+        assertEquals(listOf("Science Fiction", "Adventure"), hit.genres)
         assertEquals("Bearer secret-token", transport.headers["Authorization"])
         assertEquals(HardcoverClient.DEFAULT_ENDPOINT, transport.url)
         assertTrue(transport.body.orEmpty().contains("Dune"))
@@ -68,6 +72,8 @@ class HardcoverClientTest {
             {"data":{"books":[{
               "id":30183,
               "title":"Project Hail Mary",
+              "description":"A lone astronaut wakes up with amnesia.",
+              "cached_tags":{"Genre":[{"tag":"Science Fiction"},{"tag":"Science Fiction"},{"tag":"Adventure"}]},
               "pages":null,
               "audio_seconds":null,
               "release_date":"2021-05-04",
@@ -92,6 +98,10 @@ class HardcoverClientTest {
         assertEquals(58253, book.audioSeconds)
         assertEquals("https://example.com/cover.jpg", book.coverUrl)
         assertEquals(2021, book.releaseYear)
+        assertEquals("A lone astronaut wakes up with amnesia.", book.description)
+        assertEquals(listOf("Science Fiction", "Adventure"), book.genres)
+        assertTrue(transport.body.orEmpty().contains("description"))
+        assertTrue(transport.body.orEmpty().contains("cached_tags"))
     }
 
     @Test

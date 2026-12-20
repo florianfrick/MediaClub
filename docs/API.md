@@ -98,6 +98,7 @@ LibraryResponse = {
       "releaseYear": 1965,
       "mediaType": "BOOK" | "MOVIE" | "TV",
       "overview": "..." | null,
+      "genres": ["..."],
       "totalSeasons": 5 | null,
       "totalEpisodes": 62 | null,
       "seasonEpisodeCounts": [7, 13, 13, 13, 16] | null,
@@ -151,6 +152,7 @@ PersonalLibraryResponse = {
       "releaseYear": 1965 | null,
       "mediaType": "BOOK" | "MOVIE" | "TV",
       "overview": "..." | null,
+      "genres": ["..."],
       "totalSeasons": 5 | null,
       "totalEpisodes": 62 | null,
       "seasonEpisodeCounts": [7, 13, 13, 13, 16] | null,
@@ -330,11 +332,14 @@ meeting (past and canceled meetings are excluded).
 canonical shared-catalogue id: `hardcover:<id>`, `tmdb_movie:<id>`, or
 `tmdb_tv:<id>`) and `mediaType` (`BOOK` default, `MOVIE`, or `TV`); movie/TV
 items use TMDB metadata with `coverUrl` as the poster URL, `releaseYear`,
-`overview`, and empty `authors`; TV items also carry `totalSeasons`,
-`totalEpisodes`, and per-season `seasonEpisodeCounts` when TMDB provides them.
+`overview`, `genres`, and empty `authors`; TV items also carry
+`totalSeasons`, `totalEpisodes`, and per-season `seasonEpisodeCounts` when
+TMDB provides them. Books use Hardcover metadata including its `description`
+as `overview` and its `Genre` tags as `genres`. Legacy rows omit/miss `genres`
+and read as `[]`.
 `totalPages`, `totalChapters`, `audioSeconds`, `coverUrl`, `releaseYear`,
-`overview`, `totalSeasons`, `totalEpisodes`, `seasonEpisodeCounts`, `progress`,
-and `rating` may be `null` when unset. `authors` is a
+`overview`, `genres`, `totalSeasons`, `totalEpisodes`, `seasonEpisodeCounts`,
+`progress`, and `rating` may be `null` or empty when unset. `authors` is a
 list of author names (empty only if the provider has none; empty for TMDB
 items).
 `progress` is `null` when untracked (displayed blank, not 0%). Methods are

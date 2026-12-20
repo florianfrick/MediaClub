@@ -113,6 +113,7 @@ class ClubJsonParsingTest {
                   "releaseYear":2008,
                   "mediaType":"TV",
                   "overview":"Chemistry teacher.",
+                  "genres":["Drama","Crime"],
                   "totalSeasons":5,
                   "totalEpisodes":62,
                   "seasonEpisodeCounts":[7,13,13,13,16],
@@ -145,6 +146,7 @@ class ClubJsonParsingTest {
             }""",
         )
         val show = snapshot.books.single()
+        assertEquals(listOf("Drama", "Crime"), show.genres)
         assertEquals(5, show.totalSeasons)
         assertEquals(62, show.totalEpisodes)
         assertEquals(listOf(7, 13, 13, 13, 16), show.seasonEpisodeCounts)

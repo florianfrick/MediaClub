@@ -87,7 +87,8 @@ class TmdbClientTest {
             MetadataHttpResponse(
                 200,
                 """{"id":550,"title":"Fight Club","overview":"First rule.",
-                   "poster_path":"/poster.jpg","release_date":"1999-10-15"}""",
+                   "poster_path":"/poster.jpg","release_date":"1999-10-15",
+                   "genres":[{"id":18,"name":"Drama"},{"id":53,"name":"Thriller"}]}""",
             )
         }
         val client = TmdbClient(tokenProvider = { "token" }, transport = detailsTransport)
@@ -96,6 +97,7 @@ class TmdbClientTest {
         assertEquals("Fight Club", movie.title)
         assertEquals("https://image.tmdb.org/t/p/w500/poster.jpg", movie.coverUrl)
         assertEquals(1999, movie.releaseYear)
+        assertEquals(listOf("Drama", "Thriller"), movie.genres)
         assertTrue(detailsTransport.url.orEmpty().endsWith("/movie/550?language=en-US"))
 
         val notFound = FakeTransport { MetadataHttpResponse(404, """{"status_code":34}""") }
@@ -115,6 +117,7 @@ class TmdbClientTest {
                 200,
                 """{"id":1396,"name":"Breaking Bad","overview":"Chemistry teacher.",
                    "poster_path":"/bb.jpg","first_air_date":"2008-01-20",
+                   "genres":[{"id":18,"name":"Drama"},{"id":80,"name":"Crime"}],
                    "number_of_seasons":5,"number_of_episodes":62,
                    "seasons":[
                      {"season_number":0,"episode_count":11},
@@ -133,6 +136,7 @@ class TmdbClientTest {
         assertEquals(5, show.totalSeasons)
         assertEquals(62, show.totalEpisodes)
         assertEquals(listOf(7, 13, 13, 13, 16), show.seasonEpisodeCounts)
+        assertEquals(listOf("Drama", "Crime"), show.genres)
         assertEquals(MediaTypesProvider.TV, show.provider)
         assertTrue(transport.url.orEmpty().endsWith("/tv/1396?language=en-US"))
     }

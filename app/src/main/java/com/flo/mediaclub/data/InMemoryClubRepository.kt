@@ -227,6 +227,7 @@ class InMemoryClubRepository(
             activity = ItemActivity(lastActivityAt = Instant.now()),
             mediaType = mediaType,
             overview = candidate.overview,
+            genres = candidate.genres,
             totalSeasons = candidate.totalSeasons,
             totalEpisodes = candidate.totalEpisodes,
             seasonEpisodeCounts = candidate.seasonEpisodeCounts,
@@ -1441,6 +1442,7 @@ class InMemoryClubRepository(
                 title = "Fight Club",
                 overview = "A ticking-time-bomb insomniac and a slippery soap salesman.",
                 releaseYear = 1999,
+                genres = listOf("Drama"),
             ),
             MediaCandidate(
                 tmdbId = "1396",
@@ -1448,6 +1450,7 @@ class InMemoryClubRepository(
                 title = "Breaking Bad",
                 overview = "A chemistry teacher turned methamphetamine manufacturer.",
                 releaseYear = 2008,
+                genres = listOf("Drama", "Crime"),
                 totalSeasons = 5,
                 totalEpisodes = 62,
                 seasonEpisodeCounts = listOf(7, 13, 13, 13, 16),

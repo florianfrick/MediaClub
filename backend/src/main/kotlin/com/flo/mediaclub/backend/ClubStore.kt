@@ -47,6 +47,8 @@ data class MediaRecord(
     val totalSeasons: Int? = null,
     val totalEpisodes: Int? = null,
     val seasonEpisodeCounts: List<Int>? = null,
+    /** Genre labels from the metadata provider (Hardcover tags or TMDB genres). */
+    val genres: List<String> = emptyList(),
 ) {
     val mediaId: String get() = "${provider.lowercase()}:$providerId"
 
@@ -85,6 +87,7 @@ data class BookRecord(
     val totalSeasons: Int? = null,
     val totalEpisodes: Int? = null,
     val seasonEpisodeCounts: List<Int>? = null,
+    val genres: List<String> = emptyList(),
 )
 
 data class ParticipationRecord(

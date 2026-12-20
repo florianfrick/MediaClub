@@ -267,6 +267,7 @@ class ClubApi(
                     releaseYear = record.media.releaseYear,
                     mediaType = record.media.mediaType.name,
                     overview = record.media.overview,
+                    genres = record.media.genres,
                     totalSeasons = record.media.totalSeasons,
                     totalEpisodes = record.media.totalEpisodes,
                     seasonEpisodeCounts = record.media.seasonEpisodeCounts,
@@ -1070,6 +1071,8 @@ class ClubApi(
                 coverUrl = metadata.coverUrl,
                 releaseYear = metadata.releaseYear,
                 fetchedAt = now,
+                overview = metadata.description,
+                genres = metadata.genres,
             ),
         )
         val newBookId = "book-hardcover-${storedMedia.providerId}"
@@ -1135,6 +1138,7 @@ class ClubApi(
             fetchedAt = now,
             mediaType = metadata.mediaType,
             overview = metadata.overview,
+            genres = metadata.genres,
             totalSeasons = metadata.totalSeasons,
             totalEpisodes = metadata.totalEpisodes,
             seasonEpisodeCounts = metadata.seasonEpisodeCounts,
@@ -2980,6 +2984,7 @@ class ClubApi(
                     releaseYear = book.releaseYear,
                     mediaType = book.mediaType.name,
                     overview = book.overview,
+                    genres = book.genres,
                     totalSeasons = book.totalSeasons,
                     totalEpisodes = book.totalEpisodes,
                     seasonEpisodeCounts = book.seasonEpisodeCounts,

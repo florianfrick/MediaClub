@@ -321,17 +321,26 @@ fun ItemDetailScreen(
                 },
             )
 
-            if (book.mediaType != MediaType.BOOK) {
-                book.overview?.takeIf { it.isNotBlank() }?.let { overview ->
-                    Text(
-                        text = "Overview",
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    Text(
-                        text = overview,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
+            book.overview?.takeIf { it.isNotBlank() }?.let { overview ->
+                Text(
+                    text = "Description",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Text(
+                    text = overview,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+
+            if (book.genres.isNotEmpty()) {
+                Text(
+                    text = "Genres",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Text(
+                    text = book.genres.joinToString(" · "),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
             }
 
             HorizontalDivider()

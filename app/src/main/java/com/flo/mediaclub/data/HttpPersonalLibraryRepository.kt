@@ -134,6 +134,7 @@ class HttpPersonalLibraryRepository(
                     MediaType.valueOf(item.optString("mediaType", "BOOK"))
                 }.getOrDefault(MediaType.BOOK),
                 overview = item.optNullableString("overview"),
+                genres = item.optJSONArray("genres").toStringList(),
                 totalSeasons = item.optNullableInt("totalSeasons"),
                 totalEpisodes = item.optNullableInt("totalEpisodes"),
                 seasonEpisodeCounts = item.optNullableIntList("seasonEpisodeCounts"),
