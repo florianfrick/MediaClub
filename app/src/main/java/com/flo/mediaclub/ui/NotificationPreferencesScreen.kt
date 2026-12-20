@@ -1,5 +1,6 @@
 package com.flo.mediaclub.ui
 
+import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,13 +23,23 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.flo.mediaclub.NotificationPermission
 import com.flo.mediaclub.R
 import com.flo.mediaclub.data.NotificationsRepository
 import com.flo.mediaclub.domain.NotificationKind
@@ -41,6 +52,20 @@ fun NotificationPreferencesScreen(
 ) {
     LaunchedEffect(Unit) {
         repository.refreshPreferences()
+    }
+    val context = LocalContext.current
+    var deviceNotificationsAllowed by remember(context) {
+        mutableStateOf(NotificationPermission.isGranted(context))
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                deviceNotificationsAllowed = NotificationPermission.isGranted(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     val sections = listOf(
         "Media activity" to listOf(
@@ -99,6 +124,42 @@ fun NotificationPreferencesScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    item(key = "device-notification-permission") {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = "Device notifications",
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            Text(
+                                text = if (deviceNotificationsAllowed) {
+                                    "Push notifications are allowed on this device. You can change this in Android settings."
+                                } else {
+                                    "Push notifications are blocked in Android settings. Club notifications still appear in your inbox, but device alerts stay off until you allow them."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (deviceNotificationsAllowed) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    MaterialTheme.colorScheme.error
+                                },
+                            )
+                            TextButton(onClick = { NotificationPermission.openSettings(context) }) {
+                                Text(
+                                    if (deviceNotificationsAllowed) {
+                                        "Manage in Android settings"
+                                    } else {
+                                        "Allow in Android settings"
+                                    },
+                                )
+                            }
+                        }
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                    }
                 }
                 repository.preferencesError?.let { message ->
                     item {

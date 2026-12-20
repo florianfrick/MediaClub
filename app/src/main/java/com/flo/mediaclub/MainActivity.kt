@@ -24,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -71,12 +72,14 @@ import com.flo.mediaclub.ui.theme.MediaClubTheme
 class MainActivity : ComponentActivity() {
     private var authManager: AuthManager? = null
     private var pendingInviteCode by mutableStateOf<String?>(null)
+    private var pendingNotificationTarget by mutableStateOf<NotificationTarget?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         createNotificationsChannel()
         pendingInviteCode = inviteCodeFromIntent(intent)
+        pendingNotificationTarget = NotificationTarget.fromIntent(intent)
         // Debug builds default to the local dev stub; release is always Cognito.
         // Gate on DEBUG as well so a release build can never use the dev header.
         val useDevAuth = BuildConfig.DEBUG && BuildConfig.AUTH_MODE == "dev"
@@ -119,6 +122,8 @@ class MainActivity : ComponentActivity() {
                             },
                             pendingInviteCode = pendingInviteCode,
                             onInviteCodeConsumed = { pendingInviteCode = null },
+                            pendingNotificationTarget = pendingNotificationTarget,
+                            onNotificationConsumed = { clearPendingNotification() },
                         )
                     } else {
                         authManager?.let { manager ->
@@ -127,6 +132,8 @@ class MainActivity : ComponentActivity() {
                                 activity = this@MainActivity,
                                 pendingInviteCode = pendingInviteCode,
                                 onInviteCodeConsumed = { pendingInviteCode = null },
+                                pendingNotificationTarget = pendingNotificationTarget,
+                                onNotificationConsumed = { clearPendingNotification() },
                             )
                         }
                     }
@@ -139,6 +146,12 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         pendingInviteCode = inviteCodeFromIntent(intent)
+        pendingNotificationTarget = NotificationTarget.fromIntent(intent)
+    }
+
+    private fun clearPendingNotification() {
+        pendingNotificationTarget = null
+        NotificationTarget.clearExtras(intent)
     }
 
     private fun inviteCodeFromIntent(intent: Intent?): String? {
@@ -173,6 +186,8 @@ private fun CognitoGate(
     activity: MainActivity,
     pendingInviteCode: String?,
     onInviteCodeConsumed: () -> Unit,
+    pendingNotificationTarget: NotificationTarget? = null,
+    onNotificationConsumed: () -> Unit = {},
 ) {
     val launcher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -241,6 +256,8 @@ private fun CognitoGate(
                 },
                 pendingInviteCode = pendingInviteCode,
                 onInviteCodeConsumed = onInviteCodeConsumed,
+                pendingNotificationTarget = pendingNotificationTarget,
+                onNotificationConsumed = onNotificationConsumed,
             )
         }
         AuthUiState.NeedsUsername -> UsernameScreen(
@@ -318,14 +335,15 @@ private fun PushRegistrationEffect(repository: NotificationsRepository) {
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { }
+    val handler = remember(repository) { { token: String -> repository.registerDeviceToken(token) } }
+    DisposableEffect(repository) {
+        PushRegistrationBridge.attach(handler)
+        onDispose { PushRegistrationBridge.detach(handler) }
+    }
     LaunchedEffect(Unit) {
-        if (Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS,
-            ) != PackageManager.PERMISSION_GRANTED
-        ) {
-            permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        if (NotificationPermission.shouldPromptOnSignIn(context)) {
+            NotificationPermission.markPrompted(context)
+            runCatching { permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
         }
     }
     LaunchedEffect(repository) {
@@ -413,6 +431,8 @@ fun MediaClub(
     onSignOut: (() -> Unit)? = null,
     pendingInviteCode: String? = null,
     onInviteCodeConsumed: (() -> Unit)? = null,
+    pendingNotificationTarget: NotificationTarget? = null,
+    onNotificationConsumed: (() -> Unit)? = null,
 ) {
     var openedClubId by rememberSaveable { mutableStateOf("") }
     var selectedBookId by rememberSaveable { mutableStateOf("") }
@@ -480,6 +500,26 @@ fun MediaClub(
             }
             onInviteCodeConsumed?.invoke()
         }
+    }
+
+    LaunchedEffect(pendingNotificationTarget) {
+        val target = pendingNotificationTarget ?: return@LaunchedEffect
+        departedClubId = ""
+        showingClubList = false
+        showingSettings = false
+        showingNotifications = false
+        showingNotificationPreferences = false
+        showingPersonalLibrary = false
+        openedClubId = target.clubId
+        showingMeetings = target.opensMeetings
+        selectedBookId = if (target.opensMeetings) "" else target.bookId.orEmpty()
+        val notificationId = target.notificationId
+        if (notificationId != null) {
+            notificationsRepository?.markRead(notificationId)
+        } else {
+            notificationsRepository?.refresh()
+        }
+        onNotificationConsumed?.invoke()
     }
 
     BackHandler(enabled = showingPersonalLibrary) {

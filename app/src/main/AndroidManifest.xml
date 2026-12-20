@@ -49,6 +49,9 @@
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"
             android:value="mediaclub" />
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@drawable/ic_stat_notification" />
 
         <!-- AppAuth redirect receiver for the OAuth2 PKCE callback deep link. -->
         <activity

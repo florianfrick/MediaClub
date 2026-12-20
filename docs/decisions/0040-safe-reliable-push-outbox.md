@@ -59,11 +59,18 @@ push via an outbox worker.
   `notificationId`, optional `bookId`/`meetingId`).
 - **Android client.** Adds the Google Services Gradle plugin and
   `firebase-messaging` via version catalog. The app creates the `mediaclub`
-  notification channel, requests Android 13+ notification permission on
-  sign-in, registers the FCM token on launch/sign-in, caches token changes
-  from `MediaClubMessagingService.onNewToken` for registration on the next
-  launch, and shows foreground notification messages locally via
-  `onMessageReceived`.
+  notification channel, uses a dedicated white status-bar icon (also set as
+  `default_notification_icon` for background FCM notifications), and prompts
+  for Android 13+ notification permission once per install; after a denial the
+  notification preferences screen shows the system permission status and opens
+  Android notification settings instead of prompting repeatedly. It registers
+  the FCM token on launch/sign-in, hands rotated tokens from
+  `MediaClubMessagingService.onNewToken` to the active signed-in UI immediately
+  via a process bridge (falling back to cached registration on next launch),
+  and shows foreground notification messages locally via `onMessageReceived`.
+  Notification taps carry `clubId`/`bookId`/`meetingId`/`notificationId`/`kind`
+  extras and open the matching club item detail, meetings screen, or club
+  library while marking the notification read.
 - **Large-club fan-out.** Notification fan-out writes two rows per recipient
   inline for up to 35 recipients (keeping the action transaction comfortably
   below DynamoDB's 100-item limit). Any remaining recipients are represented by

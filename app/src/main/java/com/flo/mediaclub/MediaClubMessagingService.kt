@@ -2,6 +2,7 @@ package com.flo.mediaclub
 
 import android.Manifest
 import android.app.PendingIntent
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
@@ -16,7 +17,10 @@ import com.google.firebase.messaging.RemoteMessage
  */
 class MediaClubMessagingService : FirebaseMessagingService() {
     override fun onNewToken(token: String) {
-        if (token.isNotBlank()) PushTokenStore.save(applicationContext, token)
+        if (token.isNotBlank()) {
+            PushTokenStore.save(applicationContext, token)
+            PushRegistrationBridge.notifyTokenChanged(token)
+        }
     }
 
     override fun onMessageReceived(message: RemoteMessage) {
@@ -30,25 +34,26 @@ class MediaClubMessagingService : FirebaseMessagingService() {
         ) {
             return
         }
-        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
-        val pendingIntent = launchIntent?.let {
-            PendingIntent.getActivity(
-                this,
-                0,
-                it,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
+        val id = message.messageId?.hashCode() ?: System.currentTimeMillis().toInt()
+        val launchIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            NotificationTarget.applyExtras(this, message.data)
         }
+        val pendingIntent = PendingIntent.getActivity(
+            this,
+            id,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
         val title = notification.title?.takeIf { it.isNotBlank() } ?: "MediaClub"
         val builder = NotificationCompat.Builder(this, "mediaclub")
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(R.drawable.ic_stat_notification)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-        if (pendingIntent != null) builder.setContentIntent(pendingIntent)
-        val id = message.messageId?.hashCode() ?: System.currentTimeMillis().toInt()
+            .setContentIntent(pendingIntent)
         NotificationManagerCompat.from(this).notify(id, builder.build())
     }
 }

@@ -129,7 +129,7 @@ class HttpNotificationsRepository(
     }
 
     override fun markRead(notificationId: String) {
-        if (notifications.firstOrNull { it.id == notificationId }?.read != false) return
+        if (notifications.firstOrNull { it.id == notificationId }?.read == true) return
         scope.launch {
             runMutation {
                 val encoded = URLEncoder.encode(notificationId, "UTF-8")
