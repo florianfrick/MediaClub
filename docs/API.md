@@ -36,6 +36,8 @@ rules are in `docs/DESIGN.md`; non-obvious choices are recorded in
 | PUT | `/notifications/{notificationId}/read` | 200 | Updated `NotificationsResponse` |
 | POST | `/notifications/read-all` | 200 | Updated `NotificationsResponse` |
 | POST | `/notifications/read-item` | 200 | Updated `NotificationsResponse` (body `{"clubId","bookId"}`) |
+| POST | `/notifications/device-tokens` | 200 | `{"registered":true}` (body `{"token","platform":"ANDROID"}`) |
+| POST | `/notifications/device-tokens/remove` | 200 | `{"registered":false}` (body `{"token"}`) |
 | PUT | `/clubs/{clubId}/privacy` | 200 | `Club` |
 | GET | `/public/invites/{code}` | 200 | `PublicClubResponse` (no auth, PUBLIC clubs only) |
 | POST | `/clubs/join` | 200/201 | `Club` (201 new member, 200 reactivated or already active) |
@@ -271,6 +273,8 @@ NotificationsResponse = {
 NotificationPreferences = {
   "enabledKinds": ["COMPLETED", "SKIPPED", "MEETING_SCHEDULED", ...]
 }
+
+DeviceTokenRegistration = { "registered": true | false }
 ```
 
 `rsvps` only contains members who responded; a missing key means no response
@@ -392,8 +396,10 @@ or skip undone, meeting/series scheduled/changed/cancelled, or member joined.
 Private hiding creates no notification and a member is never notified about
 their own action. Names, titles, and meeting times are resolved from current
 data; notifications for archived items or missing clubs are omitted.
-Notification writes are best-effort after the primary action commits; reliable
-delivery/outbox handling is a follow-up. `docs/decisions/0038-in-app-notifications.md`.
+Notification rows are written atomically with the primary action, and each
+recipient also gets a transactional push outbox row processed by a scheduled
+worker with retries/backoff (see `docs/decisions/0040-safe-reliable-push-outbox.md`).
+`docs/decisions/0038-in-app-notifications.md`.
 
 ### GET /notifications/preferences
 
@@ -412,9 +418,23 @@ Body: `{ "enabledKinds": [NotificationKind, ...] }` (required; complete set).
   `PK=USER#<userId>, SK=NOTIFICATION_PREFS`; no new AWS resources are added.
 - Preferences filter notifications at creation time for that recipient.
   Existing inbox notifications are unchanged when a kind is disabled.
-- Future push delivery uses the same emission path, so disabled kinds will not
-  queue push notifications either.
+- Push delivery uses the same emission path, so disabled kinds do not queue
+  push outbox rows either.
   See `docs/decisions/0039-notification-preferences.md`.
+
+### POST /notifications/device-tokens
+
+Body: `{ "token": "<FCM token>", "platform": "ANDROID" }` (platform optional,
+defaults to `ANDROID`; only `ANDROID` is accepted now). Token is trimmed, must
+be non-blank and at most 2048 characters (`400` otherwise). Registers the token
+for the caller; a token previously owned by another member moves to the caller
+on a shared device. Returns `200` `DeviceTokenRegistration`.
+
+### POST /notifications/device-tokens/remove
+
+Body: `{ "token": "<FCM token>" }`. Removes the token from the caller and, if
+owned by the caller, its global owner row. Idempotent; returns `200`
+`DeviceTokenRegistration` with `registered: false`.
 
 ### PUT /notifications/{notificationId}/read
 

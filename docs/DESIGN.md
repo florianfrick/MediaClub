@@ -70,14 +70,12 @@
 ### Milestones
 - Start with an Android, books-only vertical slice using pages and chapters; add iOS, remaining progress methods, movies, and shows afterward.
 
-### Notifications (future)
-- Invite received/accepted.
-- Meeting scheduled, changed, cancelled, and upcoming reminders.
-- "Your turn to pick" reminder.
-- New media or activity in a club.
-- Completion, rating, and custom-question prompts.
-- Weekly digest.
-- Notification channels and preferences are TBD.
+### Notifications
+- **Emission and delivery:** In-app notification rows and push outbox rows are written atomically in the same transaction as the primary club action; preference filtering happens before the transaction. A rolled-back action creates no notifications or push work, and a notification/outbox write failure fails the action. Fan-out is currently bounded by DynamoDB's 100-item transaction limit (roughly 45 recipients per club), so larger clubs need a single-event outbox/async fan-out design.
+- **Preferences:** Per-member notification preferences filter which kinds create both inbox rows and push work at creation time; existing inbox rows are unchanged when a kind is disabled. Defaults are completion, intending to skip, and all meeting notifications.
+- **Push delivery:** Firebase Cloud Messaging HTTP v1 via a scheduled outbox worker with retries/backoff, invalid-token cleanup, and a per-kind preference filter.
+- **Implemented kinds:** Item added/activity (progress, completion, rating, answers, likes, skipping), member joined, and meeting/series scheduled, changed, or cancelled.
+- **Future:** invite received via targeted invites, upcoming meeting reminders, "your turn to pick" reminder, completion/rating/custom-question prompts, weekly digest, and channel-specific notification preferences.
 
 ## Future
 - Public invite requests, limited to one email request per day.

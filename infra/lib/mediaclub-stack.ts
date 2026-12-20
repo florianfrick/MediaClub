@@ -6,6 +6,8 @@ import * as authorizers from "aws-cdk-lib/aws-apigatewayv2-authorizers";
 import * as integrations from "aws-cdk-lib/aws-apigatewayv2-integrations";
 import * as cognito from "aws-cdk-lib/aws-cognito";
 import * as dynamodb from "aws-cdk-lib/aws-dynamodb";
+import * as events from "aws-cdk-lib/aws-events";
+import * as targets from "aws-cdk-lib/aws-events-targets";
 import * as iam from "aws-cdk-lib/aws-iam";
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import * as ssm from "aws-cdk-lib/aws-ssm";
@@ -16,6 +18,8 @@ export const DEFAULT_GOOGLE_CLIENT_SECRET_PARAM = "/mediaclub/google/client-secr
 export const DEFAULT_APPLE_PRIVATE_KEY_PARAM = "/mediaclub/apple/private-key";
 export const DEFAULT_HARDCOVER_API_TOKEN_PARAM = "/mediaclub/hardcover-api-token";
 export const DEFAULT_TMDB_API_TOKEN_PARAM = "/mediaclub/tmdb-api-token";
+export const DEFAULT_FIREBASE_SERVICE_ACCOUNT_PARAM =
+  "/mediaclub/firebase/service-account";
 export const DEFAULT_COGNITO_DOMAIN_PREFIX = "mediaclub-auth";
 export const LAMBDA_HANDLER = "com.flo.mediaclub.backend.ApiGatewayHandler";
 
@@ -31,12 +35,14 @@ function assertLambdaAssetLayout(assetPath: string): void {
         "Run `:backend:buildLambdaArtifact` before synth/deploy.",
     );
   }
-  const handlerClass = `${LAMBDA_HANDLER.replace(/\./g, "/")}.class`;
-  if (!fs.existsSync(path.join(assetPath, handlerClass))) {
-    throw new Error(
-      `Lambda asset at ${assetPath} is missing ${handlerClass} at its root. ` +
-        "Run `:backend:buildLambdaArtifact` to stage unpacked classes; do not nest a zip.",
-    );
+  for (const handler of [LAMBDA_HANDLER, "com.flo.mediaclub.backend.PushOutboxHandler"]) {
+    const handlerClass = `${handler.replace(/\./g, "/")}.class`;
+    if (!fs.existsSync(path.join(assetPath, handlerClass))) {
+      throw new Error(
+        `Lambda asset at ${assetPath} is missing ${handlerClass} at its root. ` +
+          "Run `:backend:buildLambdaArtifact` to stage unpacked classes; do not nest a zip.",
+      );
+    }
   }
   const libDir = path.join(assetPath, "lib");
   const libJars = fs.existsSync(libDir)
@@ -90,6 +96,10 @@ export interface MediaClubStackProps extends cdk.StackProps {
   readonly tmdbApiTokenParamName?: string;
   /** KMS key ARN protecting the TMDB token SecureString; defaults like Hardcover. */
   readonly tmdbApiTokenKmsKeyArn?: string;
+  /** SSM SecureString parameter name for the Firebase service-account JSON. */
+  readonly firebaseServiceAccountParamName?: string;
+  /** KMS key ARN protecting the Firebase service-account SecureString. */
+  readonly firebaseServiceAccountKmsKeyArn?: string;
   readonly cognitoDomainPrefix?: string;
   readonly callbackUrl?: string;
   readonly logoutUrl?: string;
@@ -108,6 +118,7 @@ export interface MediaClubStackProps extends cdk.StackProps {
 export class MediaClubStack extends cdk.Stack {
   public readonly table: dynamodb.Table;
   public readonly apiFunction: lambda.Function;
+  public readonly pushFunction: lambda.Function;
   public readonly httpApi: apigwv2.HttpApi;
   public readonly userPool: cognito.UserPool;
   public readonly userPoolClient: cognito.UserPoolClient;
@@ -142,6 +153,11 @@ export class MediaClubStack extends cdk.Stack {
     const tmdbTokenKmsKeyArn =
       props.tmdbApiTokenKmsKeyArn ??
       this.formatArn({ service: "kms", resource: "key", resourceName: "*" });
+    const firebaseServiceAccountParam =
+      props.firebaseServiceAccountParamName ?? DEFAULT_FIREBASE_SERVICE_ACCOUNT_PARAM;
+    const firebaseServiceAccountKmsKeyArn =
+      props.firebaseServiceAccountKmsKeyArn ??
+      this.formatArn({ service: "kms", resource: "key", resourceName: "*" });
     const domainPrefix = props.cognitoDomainPrefix ?? DEFAULT_COGNITO_DOMAIN_PREFIX;
     const lambdaAssetPath =
       props.lambdaAssetPath ?? path.join(__dirname, "..", "..", "backend", "build", "lambda");
@@ -168,6 +184,12 @@ export class MediaClubStack extends cdk.Stack {
       this,
       "TmdbApiTokenParam",
       { parameterName: tmdbTokenParam, version: 1 },
+    );
+    // Firebase service-account JSON is only referenced by SSM parameter name.
+    const firebaseParam = ssm.StringParameter.fromSecureStringParameterAttributes(
+      this,
+      "FirebaseServiceAccountParam",
+      { parameterName: firebaseServiceAccountParam, version: 1 },
     );
 
     this.apiFunction = new lambda.Function(this, "ApiHandler", {
@@ -224,6 +246,43 @@ export class MediaClubStack extends cdk.Stack {
         },
       }),
     );
+
+    // Scheduled outbox worker: sends push notifications and retries failures.
+    this.pushFunction = new lambda.Function(this, "PushOutboxHandler", {
+      functionName: "mediaclub-push-outbox",
+      runtime: lambda.Runtime.JAVA_21,
+      handler: "com.flo.mediaclub.backend.PushOutboxHandler",
+      code: lambda.Code.fromAsset(lambdaAssetPath),
+      memorySize: 256,
+      timeout: cdk.Duration.seconds(30),
+      environment: {
+        TABLE_NAME: this.table.tableName,
+        MEDIACLUB_REGION: this.region,
+        FIREBASE_SERVICE_ACCOUNT_PARAMETER: firebaseServiceAccountParam,
+      },
+    });
+    this.table.grantReadWriteData(this.pushFunction);
+    firebaseParam.grantRead(this.pushFunction);
+    this.pushFunction.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ["kms:Decrypt"],
+        resources: [firebaseServiceAccountKmsKeyArn],
+        conditions: {
+          StringEquals: { "kms:ViaService": `ssm.${this.region}.amazonaws.com` },
+          ...(props.firebaseServiceAccountKmsKeyArn
+            ? {}
+            : {
+                "ForAnyValue:StringEquals": {
+                  "kms:ResourceAliases": "alias/aws/ssm",
+                },
+              }),
+        },
+      }),
+    );
+    const pushSchedule = new events.Rule(this, "PushOutboxSchedule", {
+      schedule: events.Schedule.rate(cdk.Duration.minutes(1)),
+    });
+    pushSchedule.addTarget(new targets.LambdaFunction(this.pushFunction));
 
     // Construct id "UserPoolV2" (not "UserPool") is deliberate: it changes the
     // CloudFormation logical id so the alias-mode pool replaces the old
@@ -461,6 +520,16 @@ export class MediaClubStack extends cdk.Stack {
         method: apigwv2.HttpMethod.POST,
         path: "/notifications/read-item",
         id: "MarkItemNotificationsRead",
+      },
+      {
+        method: apigwv2.HttpMethod.POST,
+        path: "/notifications/device-tokens",
+        id: "RegisterDeviceToken",
+      },
+      {
+        method: apigwv2.HttpMethod.POST,
+        path: "/notifications/device-tokens/remove",
+        id: "UnregisterDeviceToken",
       },
       {
         method: apigwv2.HttpMethod.PUT,

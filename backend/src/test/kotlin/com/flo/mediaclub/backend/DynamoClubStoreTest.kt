@@ -148,6 +148,46 @@ class DynamoClubStoreTest {
     }
 
     @Test
+    fun `device tokens move owners and push outbox round trips`() {
+        val fake = FakeDynamoClient()
+        val store = DynamoClubStore(fake.client, tableName)
+
+        store.registerDeviceToken("alex", "token-1", "ANDROID", start)
+        assertEquals(listOf("token-1"), store.loadDeviceTokens("alex").map { it.token })
+
+        store.registerDeviceToken("maya", "token-1", "ANDROID", start.plusSeconds(1))
+        assertTrue(store.loadDeviceTokens("alex").isEmpty())
+        assertEquals("maya", store.loadDeviceTokens("maya").single().userId)
+
+        store.unregisterDeviceToken("maya", "token-1")
+        assertTrue(store.loadDeviceTokens("maya").isEmpty())
+
+        val outbox = PushOutboxRecord(
+            id = "outbox-1",
+            notificationId = "notification-1",
+            userId = "maya",
+            clubId = "test",
+            kind = NotificationKind.COMPLETED,
+            actorId = "alex",
+            bookId = "book-1",
+            createdAt = start,
+        )
+        store.savePushOutbox(outbox)
+        assertEquals(listOf(outbox), store.loadPushOutbox())
+
+        store.savePushOutbox(
+            outbox.copy(attempts = 1, nextAttemptAt = start.plusSeconds(60), lastError = "oops"),
+        )
+        val retried = store.loadPushOutbox().single()
+        assertEquals(1, retried.attempts)
+        assertEquals(start.plusSeconds(60), retried.nextAttemptAt)
+        assertEquals("oops", retried.lastError)
+
+        store.deletePushOutbox(outbox)
+        assertTrue(store.loadPushOutbox().isEmpty())
+    }
+
+    @Test
     fun `notification preferences default and round trip per user`() {
         val fake = FakeDynamoClient()
         val store = DynamoClubStore(fake.client, tableName)

@@ -88,6 +88,10 @@ and account-specific values are deliberately not committed:
   `adb`, and (for the local loop) Docker. `local.properties` with `sdk.dir` is
   machine-local.
 - **Infra deps:** run `npm install` in `infra/` (`node_modules/` is ignored).
+- **Firebase push config:** `app/google-services.json` is committed and required
+  by the Android Google Services plugin for debug/release builds. FCM push
+  delivery uses the Firebase service-account JSON stored in the account-specific
+  SSM `SecureString` `/mediaclub/firebase/service-account`; it is not committed.
 - **Cloud deploy/verify:** AWS credentials for the target account/region, the
   non-secret Google OAuth web client id (`-c googleClientId=...`), and the
   Cognito domain prefix (`flo-mediaclub`). SSM secrets already live in the
@@ -117,15 +121,20 @@ email/password sign-in and username/email aliases
 (`0012-username-and-email-signin.md`), and public PKCE Android client
 (`com.flo.mediaclub://callback`). IdP secrets live in SSM `SecureString` and
 are configured by a deploy-time custom resource
-(`0008-deploy-time-idp-secrets.md`).
+(`0008-deploy-time-idp-secrets.md`). A scheduled Java 21 Lambda
+`mediaclub-push-outbox` (EventBridge every minute) delivers FCM push via
+Firebase HTTP v1 using the Firebase service-account JSON in SSM SecureString
+(decision `0040`).
 
 ### Prerequisites (once)
 
 - SSM `SecureString` params: `/mediaclub/google/client-secret`,
   `/mediaclub/apple/private-key` (only when deploying Apple),
   `/mediaclub/hardcover-api-token` (read with decryption by the Lambda for
-  Hardcover metadata), and `/mediaclub/tmdb-api-token` (read with decryption by
-  the Lambda for TMDB movie/TV metadata).
+  Hardcover metadata), `/mediaclub/tmdb-api-token` (read with decryption by
+  the Lambda for TMDB movie/TV metadata), and
+  `/mediaclub/firebase/service-account` (Firebase service-account JSON for
+  FCM HTTP v1 push, read with decryption by the outbox Lambda).
 - Google OAuth web client redirect `com.flo.mediaclub://callback` registered.
 - `npm install` in `infra/`; CDK bootstrapped once per account/region.
 
@@ -141,7 +150,9 @@ are configured by a deploy-time custom resource
    ```
    Add `-c appleClientId=... -c appleTeamId=... -c appleKeyId=...` only to
    enable Apple. Optional keys: `region`, `callbackUrl`, `logoutUrl`,
-   `tableName`, SSM param name overrides.
+   `tableName`, SSM param name overrides, and Firebase overrides
+   (`firebaseServiceAccountParam` / `FIREBASE_SERVICE_ACCOUNT_PARAM`,
+   `firebaseServiceAccountKmsKeyArn` / `FIREBASE_SERVICE_ACCOUNT_KMS_KEY_ARN`).
    The pool's sign-in aliases and required schema attributes are immutable, so
    changing them replaces the user pool. Its RETAIN policy keeps the old pool
    and old domain prefix, so deploy the replacement with a **new**
@@ -268,8 +279,11 @@ activity list, and a notification inbox; event kinds are split for
 preferences and push delivery (decision 0038). Per-member notification
 preferences are configurable per event kind from the Notifications screen,
 defaulting to completion, intending to skip, and all meeting notifications,
-and filter future notifications only (decision 0039). Not yet implemented:
-goal-date-specific meeting UI, push/email delivery, reminders/digest, and
-targeted invite-received notifications.
+and filter future notifications only (decision 0039). Notification rows and
+push outbox rows are written atomically with the action; a scheduled outbox
+worker delivers FCM push through Firebase HTTP v1 (service account in SSM
+SecureString), retrying transient failures and removing invalid tokens
+(decision 0040). Not yet implemented: goal-date-specific meeting UI, upcoming
+reminders/digest, and targeted invite-received notifications.
 
 Read [AGENTS.md](AGENTS.md) before touching code.

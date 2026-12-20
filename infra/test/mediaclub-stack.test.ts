@@ -9,6 +9,8 @@ function synthStack(
     apple?: boolean;
     hardcoverApiTokenKmsKeyArn?: string;
     tmdbApiTokenKmsKeyArn?: string;
+    firebaseServiceAccountParamName?: string;
+    firebaseServiceAccountKmsKeyArn?: string;
   } = {},
 ): { stack: MediaClubStack; template: Template } {
   const app = new cdk.App();
@@ -29,6 +31,8 @@ function synthStack(
     tableName: "MediaClub",
     hardcoverApiTokenKmsKeyArn: options.hardcoverApiTokenKmsKeyArn,
     tmdbApiTokenKmsKeyArn: options.tmdbApiTokenKmsKeyArn,
+    firebaseServiceAccountParamName: options.firebaseServiceAccountParamName,
+    firebaseServiceAccountKmsKeyArn: options.firebaseServiceAccountKmsKeyArn,
   });
   return { stack, template: Template.fromStack(stack) };
 }
@@ -40,6 +44,16 @@ function apiHandlerFunction(template: Template): any {
   );
   if (!entry) throw new Error("API Lambda function not found in template");
   return entry[1].Properties;
+}
+
+function pushHandlerEntry(template: Template): [string, any] {
+  const functions = template.findResources("AWS::Lambda::Function");
+  const entry = Object.entries(functions).find(
+    ([, fn]: [string, any]) =>
+      fn.Properties.Handler === "com.flo.mediaclub.backend.PushOutboxHandler",
+  ) as [string, any] | undefined;
+  if (!entry) throw new Error("Push outbox Lambda function not found in template");
+  return entry;
 }
 
 function roleLogicalIdOf(fn: any): string {
@@ -193,7 +207,7 @@ describe("MediaClubStack", () => {
     expect(JSON.stringify(kms.Condition)).not.toContain("kms:ResourceAliases");
   });
 
-  test("HTTP API has forty-two JWT-authorized routes, one public route, and a 2.0 Lambda integration", () => {
+  test("HTTP API has forty-four JWT-authorized routes, one public route, and a 2.0 Lambda integration", () => {
     const { template } = synthStack();
     template.hasResourceProperties("AWS::ApiGatewayV2::Api", {
       ProtocolType: "HTTP",
@@ -227,6 +241,8 @@ describe("MediaClubStack", () => {
         "PUT /notifications/{notificationId}/read",
         "POST /notifications/read-all",
         "POST /notifications/read-item",
+        "POST /notifications/device-tokens",
+        "POST /notifications/device-tokens/remove",
         "PUT /clubs/{clubId}/privacy",
         "GET /public/invites/{code}",
         "POST /clubs/join",
@@ -274,7 +290,7 @@ describe("MediaClubStack", () => {
         expect(props.AuthorizerId).toBeDefined();
       }
     }
-    template.resourceCountIs("AWS::ApiGatewayV2::Route", 43);
+    template.resourceCountIs("AWS::ApiGatewayV2::Route", 45);
   });
 
   test("Cognito user pool is Essentials with managed login and deploy-time IdP custom resources", () => {
@@ -362,7 +378,7 @@ describe("MediaClubStack", () => {
   test("IdP custom resources share one inline Node Lambda with a scoped IAM role", () => {
     const { template } = synthStack();
     const functions = template.findResources("AWS::Lambda::Function");
-    expect(Object.keys(functions)).toHaveLength(2);
+    expect(Object.keys(functions)).toHaveLength(3);
     const idpFnEntry = Object.entries(functions).find(
       ([, f]: [string, any]) => f.Properties.FunctionName === "mediaclub-idp-config",
     ) as [string, any];
@@ -418,6 +434,109 @@ describe("MediaClubStack", () => {
     expect(cognitoStatement.Resource).not.toBe("*");
     const poolLogicalId = Object.keys(template.findResources("AWS::Cognito::UserPool"))[0];
     expect(cognitoStatement.Resource).toEqual({ "Fn::GetAtt": [poolLogicalId, "Arn"] });
+  });
+
+  test("push outbox worker is scheduled and reads the Firebase secret from SSM", () => {
+    const { template } = synthStack();
+    const [pushLogicalId, fn] = pushHandlerEntry(template);
+    expect(fn.Properties.FunctionName).toBe("mediaclub-push-outbox");
+    expect(fn.Properties.Handler).toBe("com.flo.mediaclub.backend.PushOutboxHandler");
+    expect(fn.Properties.Runtime).toBe("java21");
+    expect(fn.Properties.Environment.Variables.TABLE_NAME).toBeDefined();
+    expect(fn.Properties.Environment.Variables.MEDIACLUB_REGION).toBe("us-east-1");
+    expect(fn.Properties.Environment.Variables.FIREBASE_SERVICE_ACCOUNT_PARAMETER).toBe(
+      "/mediaclub/firebase/service-account",
+    );
+    expect(fn.Properties.Environment.Variables).not.toHaveProperty("DYNAMODB_ENDPOINT");
+    const statements = attachedPolicyStatements(template, roleLogicalIdOf(fn.Properties));
+    expect(
+      statements.some(
+        (statement: any) =>
+          JSON.stringify(statement.Action).includes("ssm:GetParameter") &&
+          JSON.stringify(statement).includes("/mediaclub/firebase/service-account"),
+      ),
+    ).toBe(true);
+    for (const action of [
+      "dynamodb:GetItem",
+      "dynamodb:Query",
+      "dynamodb:PutItem",
+      "dynamodb:DeleteItem",
+    ]) {
+      expect(
+        statements.some(
+          (statement: any) => JSON.stringify(statement.Action).includes(action),
+        ),
+      ).toBe(true);
+    }
+
+    const rules = template.findResources("AWS::Events::Rule");
+    const scheduled = Object.entries(rules).find(([, rule]: [string, any]) =>
+      JSON.stringify(rule.Properties.ScheduleExpression).includes("rate(1 minute)"),
+    ) as [string, any] | undefined;
+    expect(scheduled).toBeDefined();
+    expect(JSON.stringify(scheduled![1].Properties.Targets)).toContain(pushLogicalId);
+
+    const permissions = template.findResources("AWS::Lambda::Permission");
+    const invokePermission = Object.values(permissions).find(
+      (permission: any) =>
+        JSON.stringify(permission.Properties.FunctionName).includes(pushLogicalId) &&
+        permission.Properties.Principal === "events.amazonaws.com",
+    );
+    expect(invokePermission).toBeDefined();
+  });
+
+  test("push outbox worker KMS decrypt targets default SSM key or explicit key ARN", () => {
+    const defaultTemplate = synthStack().template;
+    const [, defaultFn] = pushHandlerEntry(defaultTemplate);
+    const defaultStatements = attachedPolicyStatements(
+      defaultTemplate,
+      roleLogicalIdOf(defaultFn.Properties),
+    );
+    const defaultKms = defaultStatements.find((statement: any) =>
+      JSON.stringify(statement.Action).includes("kms:Decrypt"),
+    );
+    expect(defaultKms).toBeDefined();
+    expect(defaultKms.Effect).toBe("Allow");
+    expect(defaultKms.Resource).not.toBe("*");
+    expect(JSON.stringify(defaultKms.Resource)).toContain(":key/*");
+    expect(JSON.stringify(defaultKms.Resource)).not.toContain(":alias/");
+    expect(JSON.stringify(defaultKms.Condition)).toContain("kms:ViaService");
+    expect(JSON.stringify(defaultKms.Condition)).toContain("ssm.us-east-1.amazonaws.com");
+    expect(JSON.stringify(defaultKms.Condition)).toContain("kms:ResourceAliases");
+    expect(JSON.stringify(defaultKms.Condition)).toContain("alias/aws/ssm");
+
+    const keyArn =
+      "arn:aws:kms:us-east-1:123456789012:key/ffffffff-12ab-34cd-56ef-1234567890ab";
+    const { template } = synthStack({ firebaseServiceAccountKmsKeyArn: keyArn });
+    const [, fn] = pushHandlerEntry(template);
+    const statements = attachedPolicyStatements(template, roleLogicalIdOf(fn.Properties));
+    const kms = statements.find((statement: any) =>
+      JSON.stringify(statement.Action).includes("kms:Decrypt"),
+    );
+    expect(kms).toBeDefined();
+    expect(kms.Effect).toBe("Allow");
+    expect(kms.Resource).toBe(keyArn);
+    expect(JSON.stringify(kms.Condition)).toContain("kms:ViaService");
+    expect(JSON.stringify(kms.Condition)).not.toContain("kms:ResourceAliases");
+  });
+
+  test("push outbox worker uses a configured Firebase SSM parameter name", () => {
+    const paramName = "/mediaclub/test/firebase-service-account";
+    const { template } = synthStack({ firebaseServiceAccountParamName: paramName });
+    const [, fn] = pushHandlerEntry(template);
+    expect(fn.Properties.Environment.Variables.FIREBASE_SERVICE_ACCOUNT_PARAMETER).toBe(paramName);
+    const statements = attachedPolicyStatements(template, roleLogicalIdOf(fn.Properties));
+    const ssm = statements.find(
+      (statement: any) =>
+        JSON.stringify(statement.Action).includes("ssm:GetParameter") &&
+        JSON.stringify(statement).includes(paramName),
+    );
+    expect(ssm).toBeDefined();
+    expect(JSON.stringify(ssm)).not.toContain("/mediaclub/firebase/service-account");
+
+    const templateJson = JSON.stringify(template.toJSON());
+    expect(templateJson).not.toContain("resolve:ssm-secure");
+    expect(templateJson).not.toContain("{{resolve:");
   });
 
   test("Google-only deployment omits Apple IdP and scopes SSM access to the Google secret", () => {
@@ -523,6 +642,9 @@ describe("MediaClubStack", () => {
   test("Lambda asset is staged unpacked, not a zip-of-zip", () => {
     const assetPath = path.join(__dirname, "..", "..", "backend", "build", "lambda");
     expect(fs.existsSync(path.join(assetPath, "com", "flo", "mediaclub", "backend", "ApiGatewayHandler.class"))).toBe(
+      true,
+    );
+    expect(fs.existsSync(path.join(assetPath, "com", "flo", "mediaclub", "backend", "PushOutboxHandler.class"))).toBe(
       true,
     );
     expect(fs.readdirSync(assetPath).filter((entry) => entry.toLowerCase().endsWith(".zip"))).toEqual([]);

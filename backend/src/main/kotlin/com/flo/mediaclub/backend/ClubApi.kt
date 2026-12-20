@@ -133,6 +133,8 @@ class ClubApi(
             is Route.MarkNotificationRead -> markNotificationRead(route.notificationId, userId)
             is Route.MarkAllNotificationsRead -> markAllNotificationsRead(userId)
             is Route.MarkItemNotificationsRead -> markItemNotificationsRead(request, userId)
+            is Route.RegisterDeviceToken -> registerDeviceToken(request, userId)
+            is Route.UnregisterDeviceToken -> unregisterDeviceToken(request, userId)
             is Route.GetPersonalLibrary -> personalLibrary(userId)
             is Route.RevokePersonalItem -> revokePersonalItem(request, route.mediaId, userId)
             is Route.SharePersonalItem -> sharePersonalItem(route.mediaId, userId)
@@ -588,6 +590,34 @@ class ClubApi(
         return ok(encodeNotifications(userId))
     }
 
+    private fun registerDeviceToken(request: ApiRequest, userId: String): ApiResponse {
+        val payload = decodeDeviceTokenRequest(request) ?: return error(400, "Invalid device token payload")
+        val token = payload.token?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return error(400, "token is required")
+        if (token.length > 2048) return error(400, "token is too long")
+        val platform = payload.platform?.trim()?.uppercase()?.takeIf { it.isNotEmpty() } ?: "ANDROID"
+        if (platform != "ANDROID") return error(400, "platform must be ANDROID")
+        store.registerDeviceToken(userId, token, platform, Instant.now(clock))
+        return ok(json.encodeToString(DeviceTokenResponse.serializer(), DeviceTokenResponse(registered = true)))
+    }
+
+    private fun unregisterDeviceToken(request: ApiRequest, userId: String): ApiResponse {
+        val payload = decodeDeviceTokenRequest(request) ?: return error(400, "Invalid device token payload")
+        val token = payload.token?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return error(400, "token is required")
+        store.unregisterDeviceToken(userId, token)
+        return ok(json.encodeToString(DeviceTokenResponse.serializer(), DeviceTokenResponse(registered = false)))
+    }
+
+    private fun decodeDeviceTokenRequest(request: ApiRequest): DeviceTokenRequest? {
+        val body = request.body?.takeIf { it.isNotBlank() } ?: return null
+        return try {
+            json.decodeFromString(DeviceTokenRequest.serializer(), body)
+        } catch (e: SerializationException) {
+            null
+        }
+    }
+
     private fun encodeNotifications(userId: String): String =
         json.encodeToString(NotificationsResponse.serializer(), notificationsResponse(userId))
 
@@ -625,43 +655,46 @@ class ClubApi(
         )
     }
 
-    private fun emitNotification(
-        clubId: String,
+    private fun notificationWrites(
+        records: ClubRecords,
         actorId: String,
         kind: NotificationKind,
         bookId: String? = null,
         meetingId: String? = null,
-    ) {
-        // Notification writes happen after the primary action commits. Keep
-        // them best-effort so a notification failure never turns a successful
-        // action into a client-visible error or retry.
-        try {
-            val records = store.loadClub(clubId) ?: return
-            val now = Instant.now(clock)
-            val recipients = records.members.filter {
-                it.membership.status == MembershipStatus.ACTIVE && it.id != actorId
+    ): NotificationWrites {
+        val now = Instant.now(clock)
+        val cleanBookId = bookId?.takeIf { it.isNotBlank() }
+        val cleanMeetingId = meetingId?.takeIf { it.isNotBlank() }
+        val notifications = mutableListOf<NotificationRecord>()
+        val outbox = mutableListOf<PushOutboxRecord>()
+        records.members
+            .filter { it.membership.status == MembershipStatus.ACTIVE && it.id != actorId }
+            .forEach { member ->
+                if (!store.loadNotificationPreferences(member.id).allows(kind)) return@forEach
+                val notificationId = "notification-${UUID.randomUUID()}"
+                notifications += NotificationRecord(
+                    userId = member.id,
+                    id = notificationId,
+                    clubId = records.club.id,
+                    kind = kind,
+                    actorId = actorId,
+                    bookId = cleanBookId,
+                    meetingId = cleanMeetingId,
+                    createdAt = now,
+                )
+                outbox += PushOutboxRecord(
+                    id = "push-${UUID.randomUUID()}",
+                    notificationId = notificationId,
+                    userId = member.id,
+                    clubId = records.club.id,
+                    kind = kind,
+                    actorId = actorId,
+                    bookId = cleanBookId,
+                    meetingId = cleanMeetingId,
+                    createdAt = now,
+                )
             }
-            if (recipients.isEmpty()) return
-            store.addNotifications(
-                recipients.mapNotNull { member ->
-                    if (!store.loadNotificationPreferences(member.id).allows(kind)) {
-                        return@mapNotNull null
-                    }
-                    NotificationRecord(
-                        userId = member.id,
-                        id = "notification-${UUID.randomUUID()}",
-                        clubId = clubId,
-                        kind = kind,
-                        actorId = actorId,
-                        bookId = bookId?.takeIf { it.isNotBlank() },
-                        meetingId = meetingId?.takeIf { it.isNotBlank() },
-                        createdAt = now,
-                    )
-                },
-            )
-        } catch (e: Exception) {
-            // Delivery reliability/outbox handling is tracked in TODO.md.
-        }
+        return NotificationWrites(notifications = notifications, outbox = outbox)
     }
 
     private sealed interface NameResult {
@@ -783,12 +816,17 @@ class ClubApi(
             name = memberName,
             membership = MembershipRules.join(existing?.membership, now),
         )
+        val writes = notificationWrites(records, userId, NotificationKind.MEMBER_JOINED)
         try {
-            store.joinClub(invite.clubId, member, isNewMember = existing == null)
+            store.joinClub(
+                invite.clubId,
+                member,
+                isNewMember = existing == null,
+                notificationWrites = writes,
+            )
         } catch (e: MembershipConflictException) {
             return error(409, "Membership changed concurrently; retry")
         }
-        emitNotification(invite.clubId, userId, NotificationKind.MEMBER_JOINED)
         val status = if (existing == null) 201 else 200
         return ok(json.encodeToString(ClubDto.serializer(), records.club.toDto()), status = status)
     }
@@ -1001,6 +1039,7 @@ class ClubApi(
             ),
         )
         val newBookId = "book-hardcover-${storedMedia.providerId}"
+        val writes = notificationWrites(records, userId, NotificationKind.ITEM_ADDED, bookId = newBookId)
         val created = store.addBook(
             records.club.id,
             BookItemRecord(
@@ -1010,8 +1049,8 @@ class ClubApi(
                 activity = ItemActivity(lastActivityAt = now),
                 createdAt = now,
             ),
+            notificationWrites = writes,
         )
-        if (created) emitNotification(records.club.id, userId, NotificationKind.ITEM_ADDED, bookId = newBookId)
         return ok(
             encodeSnapshot(loadClubOrThrow(records.club.id), userId),
             status = if (created) 201 else 200,
@@ -1071,6 +1110,7 @@ class ClubApi(
         } else {
             stored
         }
+        val writes = notificationWrites(records, userId, NotificationKind.ITEM_ADDED, bookId = itemId)
         val created = store.addBook(
             records.club.id,
             BookItemRecord(
@@ -1080,8 +1120,8 @@ class ClubApi(
                 activity = ItemActivity(lastActivityAt = now),
                 createdAt = now,
             ),
+            notificationWrites = writes,
         )
-        if (created) emitNotification(records.club.id, userId, NotificationKind.ITEM_ADDED, bookId = itemId)
         return ok(
             encodeSnapshot(loadClubOrThrow(records.club.id), userId),
             status = if (created) 201 else 200,
@@ -1598,18 +1638,25 @@ class ClubApi(
                 ?: return error(404, "Book not found")
             Meetings.activityOnCreate(bookId, book.activity, now)
         }
-        try {
-            store.createMeeting(records.club.id, meeting, linkedActivity, userId, now)
-        } catch (e: MeetingConflictException) {
-            return error(409, "Meeting could not be created; retry")
-        }
-        emitNotification(
-            records.club.id,
+        val writes = notificationWrites(
+            records,
             userId,
             NotificationKind.MEETING_SCHEDULED,
             bookId = meeting.bookId,
             meetingId = meeting.id,
         )
+        try {
+            store.createMeeting(
+                records.club.id,
+                meeting,
+                linkedActivity,
+                userId,
+                now,
+                notificationWrites = writes,
+            )
+        } catch (e: MeetingConflictException) {
+            return error(409, "Meeting could not be created; retry")
+        }
         return ok(encodeMeetings(loadClubOrThrow(records.club.id), userId), status = 201)
     }
 
@@ -1645,14 +1692,21 @@ class ClubApi(
             if (updated.bookId != null && records.books.none { it.id == updated.bookId }) {
                 return error(404, "Book not found")
             }
+            val writes = notificationWrites(
+                records,
+                userId,
+                NotificationKind.MEETING_CHANGED,
+                bookId = updated.bookId,
+                meetingId = updated.id,
+            )
             return try {
-                store.createMeeting(records.club.id, updated, linkedBookActivity = null, userId, now)
-                emitNotification(
+                store.createMeeting(
                     records.club.id,
+                    updated,
+                    linkedBookActivity = null,
                     userId,
-                    NotificationKind.MEETING_CHANGED,
-                    bookId = updated.bookId,
-                    meetingId = updated.id,
+                    now,
+                    notificationWrites = writes,
                 )
                 ok(encodeMeetings(loadClubOrThrow(records.club.id), userId))
             } catch (e: MeetingConflictException) {
@@ -1699,14 +1753,21 @@ class ClubApi(
                 ?: return error(404, "Meeting not found")
             val template = Recurrence.materialize(occurrence, series, now)
             val canceled = Meetings.cancel(template, now)
+            val writes = notificationWrites(
+                records,
+                userId,
+                NotificationKind.MEETING_CANCELLED,
+                bookId = canceled.bookId,
+                meetingId = canceled.id,
+            )
             return try {
-                store.createMeeting(records.club.id, canceled, linkedBookActivity = null, userId, now)
-                emitNotification(
+                store.createMeeting(
                     records.club.id,
+                    canceled,
+                    linkedBookActivity = null,
                     userId,
-                    NotificationKind.MEETING_CANCELLED,
-                    bookId = canceled.bookId,
-                    meetingId = canceled.id,
+                    now,
+                    notificationWrites = writes,
                 )
                 ok(encodeMeetings(loadClubOrThrow(records.club.id), userId))
             } catch (e: MeetingConflictException) {
@@ -1777,6 +1838,13 @@ class ClubApi(
         now: Instant,
         notificationKind: NotificationKind,
     ): ApiResponse = try {
+        val writes = notificationWrites(
+            records,
+            userId,
+            notificationKind,
+            bookId = updated.bookId,
+            meetingId = meetingId,
+        )
         store.updateMeeting(
             clubId = records.club.id,
             meetingId = meetingId,
@@ -1784,13 +1852,7 @@ class ClubApi(
             meeting = updated,
             memberId = userId,
             now = now,
-        )
-        emitNotification(
-            records.club.id,
-            userId,
-            notificationKind,
-            bookId = updated.bookId,
-            meetingId = meetingId,
+            notificationWrites = writes,
         )
         ok(encodeMeetings(loadClubOrThrow(records.club.id), userId))
     } catch (e: MeetingConflictException) {
@@ -1878,9 +1940,9 @@ class ClubApi(
             return error(400, e.message ?: "Invalid series")
         }
         validateRotation(records, series.rotation)?.let { return error(400, it) }
+        val writes = notificationWrites(records, userId, NotificationKind.MEETING_SCHEDULED)
         return try {
-            store.createSeries(records.club.id, series, userId, now)
-            emitNotification(records.club.id, userId, NotificationKind.MEETING_SCHEDULED)
+            store.createSeries(records.club.id, series, userId, now, notificationWrites = writes)
             ok(encodeMeetings(loadClubOrThrow(records.club.id), userId), status = 201)
         } catch (e: MeetingConflictException) {
             error(409, "Series could not be created; retry")
@@ -1968,9 +2030,18 @@ class ClubApi(
             val existing = records.meetings.firstOrNull { it.meeting.id == updated.id }
             MeetingWrite(updated, existing?.version ?: 0)
         }
+        val notificationExtras = notificationWrites(records, userId, NotificationKind.MEETING_CHANGED)
         return try {
-            store.updateSeries(records.club.id, seriesId, record.version, edit.series, writes, userId, now)
-            emitNotification(records.club.id, userId, NotificationKind.MEETING_CHANGED)
+            store.updateSeries(
+                records.club.id,
+                seriesId,
+                record.version,
+                edit.series,
+                writes,
+                userId,
+                now,
+                notificationWrites = notificationExtras,
+            )
             ok(encodeMeetings(loadClubOrThrow(records.club.id), userId))
         } catch (e: MeetingConflictException) {
             error(409, "Series changed concurrently; reload and retry")
@@ -1993,6 +2064,7 @@ class ClubApi(
         val rsvpKeys = records.rsvps
             .filter { it.meetingId in futureIdSet }
             .map { it.meetingId to it.memberId }
+        val notificationExtras = notificationWrites(records, userId, NotificationKind.MEETING_CANCELLED)
         return try {
             store.deleteSeries(
                 records.club.id,
@@ -2002,8 +2074,8 @@ class ClubApi(
                 rsvpKeys,
                 userId,
                 now,
+                notificationWrites = notificationExtras,
             )
-            emitNotification(records.club.id, userId, NotificationKind.MEETING_CANCELLED)
             ok(encodeMeetings(loadClubOrThrow(records.club.id), userId))
         } catch (e: MeetingConflictException) {
             error(409, "Series changed concurrently; reload and retry")
@@ -2761,6 +2833,12 @@ class ClubApi(
         val writeAt = recordWriteAt ?: Instant.now(clock)
         // Fresh member data after a personal clear-all re-enables club reads.
         store.clearMemberDeleted(memberId, writeAt)
+        val currentRecords = loadClubOrThrow(clubId)
+        val notificationExtras = if (notificationKind != null) {
+            notificationWrites(currentRecords, memberId, notificationKind, bookId = bookId)
+        } else {
+            NotificationWrites()
+        }
         store.updateParticipation(
             clubId = clubId,
             bookId = bookId,
@@ -2772,10 +2850,8 @@ class ClubApi(
             activity = activity,
             newCompletionDate = newCompletionDate,
             recordWriteAt = writeAt,
+            notificationWrites = notificationExtras,
         )
-        if (notificationKind != null) {
-            emitNotification(clubId, memberId, notificationKind, bookId = bookId)
-        }
         ok(encodeSnapshot(loadClubOrThrow(clubId), userId))
     } catch (e: VersionConflictException) {
         error(409, "Participation changed concurrently; reload and retry")
@@ -2919,6 +2995,8 @@ class ClubApi(
         data class MarkNotificationRead(val notificationId: String) : Route
         data object MarkAllNotificationsRead : Route
         data object MarkItemNotificationsRead : Route
+        data object RegisterDeviceToken : Route
+        data object UnregisterDeviceToken : Route
         data object GetPersonalLibrary : Route
         data class RevokePersonalItem(val mediaId: String) : Route
         data class SharePersonalItem(val mediaId: String) : Route
@@ -2977,6 +3055,11 @@ class ClubApi(
                     segments[1] == "read-all" -> MarkAllNotificationsRead
                 method == "POST" && segments.size == 2 && segments[0] == "notifications" &&
                     segments[1] == "read-item" -> MarkItemNotificationsRead
+                method == "POST" && segments.size == 2 && segments[0] == "notifications" &&
+                    segments[1] == "device-tokens" -> RegisterDeviceToken
+                method == "POST" && segments.size == 3 && segments[0] == "notifications" &&
+                    segments[1] == "device-tokens" && segments[2] == "remove" ->
+                    UnregisterDeviceToken
                 method == "GET" && segments.size == 2 && segments[0] == "me" && segments[1] == "library" ->
                     GetPersonalLibrary
                 method == "POST" && segments.size == 4 && segments[0] == "me" && segments[1] == "items" &&

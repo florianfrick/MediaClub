@@ -1,0 +1,29 @@
+package com.flo.mediaclub
+
+import android.content.Context
+
+/** Local cache of the current FCM token so sign-out can unregister it. */
+object PushTokenStore {
+    private const val PREFS = "mediaclub_push"
+    private const val KEY_TOKEN = "fcm_token"
+
+    fun get(context: Context): String? =
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_TOKEN, null)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+
+    fun save(context: Context, token: String) {
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_TOKEN, token)
+            .apply()
+    }
+
+    fun clear(context: Context) {
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_TOKEN)
+            .apply()
+    }
+}

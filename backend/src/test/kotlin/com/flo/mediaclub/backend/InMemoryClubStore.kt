@@ -32,6 +32,9 @@ class InMemoryClubStore : ClubStore {
     private val membershipIndex = mutableMapOf<String, MutableMap<String, Membership>>()
     private val notifications = mutableMapOf<String, MutableMap<String, NotificationRecord>>()
     private val notificationPreferences = mutableMapOf<String, NotificationPreferences>()
+    private val deviceTokens = mutableMapOf<String, MutableMap<String, DeviceTokenRecord>>()
+    private val deviceOwners = mutableMapOf<String, String>()
+    private val pushOutbox = mutableMapOf<String, PushOutboxRecord>()
     private val meetings = mutableMapOf<String, MutableMap<String, MeetingRecord>>()
     private val rsvps = mutableMapOf<String, MutableMap<Pair<String, String>, Rsvp>>()
     private val series = mutableMapOf<String, MutableMap<String, SeriesRecord>>()
@@ -162,12 +165,17 @@ class InMemoryClubStore : ClubStore {
         }
     }
 
-    override fun addBook(clubId: String, book: BookItemRecord): Boolean = synchronized(lock) {
+    override fun addBook(
+        clubId: String,
+        book: BookItemRecord,
+        notificationWrites: NotificationWrites,
+    ): Boolean = synchronized(lock) {
         val clubBooks = bookItems.getOrPut(clubId) { mutableMapOf() }
         if (book.id in clubBooks) {
             false
         } else {
             clubBooks[book.id] = book
+            applyNotificationWrites(notificationWrites)
             true
         }
     }
@@ -190,7 +198,12 @@ class InMemoryClubStore : ClubStore {
 
     override fun findInvite(code: String): Invite? = synchronized(lock) { invites[code] }
 
-    override fun joinClub(clubId: String, member: MemberRecord, isNewMember: Boolean) {
+    override fun joinClub(
+        clubId: String,
+        member: MemberRecord,
+        isNewMember: Boolean,
+        notificationWrites: NotificationWrites,
+    ) {
         synchronized(lock) {
             if (clubId !in clubs) throw MembershipConflictException("Club $clubId not found")
             val clubMembers = members.getOrPut(clubId) { mutableMapOf() }
@@ -203,6 +216,7 @@ class InMemoryClubStore : ClubStore {
             }
             clubMembers[member.id] = member
             membershipIndex.getOrPut(member.id) { mutableMapOf() }[clubId] = member.membership
+            applyNotificationWrites(notificationWrites)
         }
     }
 
@@ -246,6 +260,7 @@ class InMemoryClubStore : ClubStore {
         activity: ItemActivity?,
         newCompletionDate: Instant?,
         recordWriteAt: Instant?,
+        notificationWrites: NotificationWrites,
     ) {
         synchronized(lock) {
             val clubBooks = bookItems[clubId] ?: error("Club $clubId not found")
@@ -276,6 +291,7 @@ class InMemoryClubStore : ClubStore {
             if (activity != null) {
                 clubBooks[bookId] = book.copy(activity = activity)
             }
+            applyNotificationWrites(notificationWrites)
         }
     }
 
@@ -314,10 +330,54 @@ class InMemoryClubStore : ClubStore {
 
     override fun addNotifications(notifications: List<NotificationRecord>) {
         synchronized(lock) {
-            notifications.forEach { notification ->
-                this.notifications.getOrPut(notification.userId) { mutableMapOf() }[notification.id] =
-                    notification
+            addNotificationRows(notifications)
+        }
+    }
+
+    override fun loadDeviceTokens(userId: String): List<DeviceTokenRecord> = synchronized(lock) {
+        deviceTokens[userId].orEmpty().values.sortedBy { it.token }
+    }
+
+    override fun registerDeviceToken(userId: String, token: String, platform: String, now: Instant) {
+        synchronized(lock) {
+            val previousOwner = deviceOwners[token]
+            if (previousOwner != null && previousOwner != userId) {
+                deviceTokens[previousOwner]?.remove(token)
             }
+            deviceTokens.getOrPut(userId) { mutableMapOf() }[token] =
+                DeviceTokenRecord(userId = userId, token = token, platform = platform, updatedAt = now)
+            deviceOwners[token] = userId
+        }
+    }
+
+    override fun unregisterDeviceToken(userId: String, token: String) {
+        synchronized(lock) {
+            deviceTokens[userId]?.remove(token)
+            if (deviceOwners[token] == userId) deviceOwners.remove(token)
+        }
+    }
+
+    override fun loadPushOutbox(): List<PushOutboxRecord> = synchronized(lock) {
+        pushOutbox.values.sortedWith(compareBy<PushOutboxRecord> { it.createdAt }.thenBy { it.id })
+    }
+
+    override fun savePushOutbox(record: PushOutboxRecord) {
+        synchronized(lock) { pushOutbox[record.id] = record }
+    }
+
+    override fun deletePushOutbox(record: PushOutboxRecord) {
+        synchronized(lock) { pushOutbox.remove(record.id) }
+    }
+
+    private fun applyNotificationWrites(writes: NotificationWrites) {
+        addNotificationRows(writes.notifications)
+        writes.outbox.forEach { pushOutbox[it.id] = it }
+    }
+
+    private fun addNotificationRows(rows: List<NotificationRecord>) {
+        rows.forEach { notification ->
+            this.notifications.getOrPut(notification.userId) { mutableMapOf() }[notification.id] =
+                notification
         }
     }
 
@@ -559,6 +619,7 @@ class InMemoryClubStore : ClubStore {
         linkedBookActivity: ItemActivity?,
         memberId: String,
         now: Instant,
+        notificationWrites: NotificationWrites,
     ) {
         synchronized(lock) {
             if (clubId !in clubs) throw MeetingConflictException("Club $clubId not found")
@@ -577,6 +638,7 @@ class InMemoryClubStore : ClubStore {
             }
             recordMemberWrite(clubId, memberId, now)
             clubMeetings[meeting.id] = MeetingRecord(meeting = meeting, version = 1)
+            applyNotificationWrites(notificationWrites)
         }
     }
 
@@ -587,6 +649,7 @@ class InMemoryClubStore : ClubStore {
         meeting: Meeting,
         memberId: String,
         now: Instant,
+        notificationWrites: NotificationWrites,
     ) {
         synchronized(lock) {
             val clubMeetings = meetings[clubId]
@@ -600,6 +663,7 @@ class InMemoryClubStore : ClubStore {
             }
             recordMemberWrite(clubId, memberId, now)
             clubMeetings[meetingId] = MeetingRecord(meeting = meeting, version = expectedVersion + 1)
+            applyNotificationWrites(notificationWrites)
         }
     }
 
@@ -632,6 +696,7 @@ class InMemoryClubStore : ClubStore {
         series: MeetingSeries,
         memberId: String,
         now: Instant,
+        notificationWrites: NotificationWrites,
     ) {
         synchronized(lock) {
             if (clubId !in clubs) throw MeetingConflictException("Club $clubId not found")
@@ -641,6 +706,7 @@ class InMemoryClubStore : ClubStore {
             }
             recordMemberWrite(clubId, memberId, now)
             clubSeries[series.id] = SeriesRecord(series = series, version = 1)
+            applyNotificationWrites(notificationWrites)
         }
     }
 
@@ -652,6 +718,7 @@ class InMemoryClubStore : ClubStore {
         meetingWrites: List<MeetingWrite>,
         memberId: String,
         now: Instant,
+        notificationWrites: NotificationWrites,
     ) {
         synchronized(lock) {
             val clubSeries = this.series[clubId]
@@ -684,6 +751,7 @@ class InMemoryClubStore : ClubStore {
                     version = write.expectedVersion + 1,
                 )
             }
+            applyNotificationWrites(notificationWrites)
         }
     }
 
@@ -695,6 +763,7 @@ class InMemoryClubStore : ClubStore {
         rsvpKeys: List<Pair<String, String>>,
         memberId: String,
         now: Instant,
+        notificationWrites: NotificationWrites,
     ) {
         synchronized(lock) {
             val clubSeries = series[clubId]
@@ -712,6 +781,7 @@ class InMemoryClubStore : ClubStore {
             meetingIds.forEach { clubMeetings?.remove(it) }
             val clubRsvps = rsvps[clubId]
             rsvpKeys.forEach { clubRsvps?.remove(it) }
+            applyNotificationWrites(notificationWrites)
         }
     }
 

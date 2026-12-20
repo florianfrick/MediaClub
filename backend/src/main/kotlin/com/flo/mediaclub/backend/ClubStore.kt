@@ -112,6 +112,36 @@ data class NotificationRecord(
     val readAt: Instant? = null,
 )
 
+/** One registered push device token for a member. */
+data class DeviceTokenRecord(
+    val userId: String,
+    val token: String,
+    val platform: String,
+    val updatedAt: Instant,
+)
+
+/** Durable push delivery work item written atomically with its action. */
+data class PushOutboxRecord(
+    val id: String,
+    val notificationId: String,
+    val userId: String,
+    val clubId: String,
+    val kind: NotificationKind,
+    val actorId: String,
+    val bookId: String? = null,
+    val meetingId: String? = null,
+    val createdAt: Instant,
+    val attempts: Int = 0,
+    val nextAttemptAt: Instant? = null,
+    val lastError: String? = null,
+)
+
+/** Extra notification rows to write atomically with the primary action. */
+data class NotificationWrites(
+    val notifications: List<NotificationRecord> = emptyList(),
+    val outbox: List<PushOutboxRecord> = emptyList(),
+)
+
 /** One membership edge, used to find every club that may read a member's data. */
 data class MembershipRecord(
     val clubId: String,
@@ -299,8 +329,13 @@ interface ClubStore {
     /**
      * Idempotently inserts the club item at its deterministic id. Returns true
      * when this call created the row and false when the club already had it.
+     * [notificationWrites] are written atomically only when the row is created.
      */
-    fun addBook(clubId: String, book: BookItemRecord): Boolean
+    fun addBook(
+        clubId: String,
+        book: BookItemRecord,
+        notificationWrites: NotificationWrites = NotificationWrites(),
+    ): Boolean
 
     /**
      * Atomically writes [invite] with a conditional put (throwing
@@ -320,7 +355,12 @@ interface ClubStore {
      * any revocation flags on [member.membership]) and the index row is
      * updated. Throws [MembershipConflictException] on a concurrent race.
      */
-    fun joinClub(clubId: String, member: MemberRecord, isNewMember: Boolean)
+    fun joinClub(
+        clubId: String,
+        member: MemberRecord,
+        isNewMember: Boolean,
+        notificationWrites: NotificationWrites = NotificationWrites(),
+    )
 
     /**
      * Atomically marks the member's membership `LEFT` with [now] as its last
@@ -356,6 +396,7 @@ interface ClubStore {
         activity: ItemActivity?,
         newCompletionDate: Instant?,
         recordWriteAt: Instant? = null,
+        notificationWrites: NotificationWrites = NotificationWrites(),
     )
 
     /** All member-owned item rows for [userId], including revoked-from-club rows. */
@@ -370,8 +411,26 @@ interface ClubStore {
     /** Saves [preferences] for [userId]. */
     fun saveNotificationPreferences(userId: String, preferences: NotificationPreferences)
 
-    /** Writes new per-recipient notification rows. */
+    /** Writes new per-recipient notification rows (tests/migrations only). */
     fun addNotifications(notifications: List<NotificationRecord>)
+
+    /** Registered push tokens for [userId]. */
+    fun loadDeviceTokens(userId: String): List<DeviceTokenRecord>
+
+    /** Registers [token] for [userId]; a token previously owned by another user moves to [userId]. */
+    fun registerDeviceToken(userId: String, token: String, platform: String, now: Instant)
+
+    /** Removes [token] from [userId]'s devices (and the global owner row when owned by [userId]). */
+    fun unregisterDeviceToken(userId: String, token: String)
+
+    /** Pending push outbox rows. */
+    fun loadPushOutbox(): List<PushOutboxRecord>
+
+    /** Updates an existing push outbox row (retry bookkeeping). */
+    fun savePushOutbox(record: PushOutboxRecord)
+
+    /** Deletes a completed push outbox row. */
+    fun deletePushOutbox(record: PushOutboxRecord)
 
     /** Marks the given notification rows read at [readAt]. */
     fun markNotificationsRead(notifications: List<NotificationRecord>, readAt: Instant)
@@ -431,6 +490,7 @@ interface ClubStore {
         linkedBookActivity: ItemActivity?,
         memberId: String,
         now: Instant,
+        notificationWrites: NotificationWrites = NotificationWrites(),
     )
 
     /**
@@ -445,6 +505,7 @@ interface ClubStore {
         meeting: Meeting,
         memberId: String,
         now: Instant,
+        notificationWrites: NotificationWrites = NotificationWrites(),
     )
 
     /**
@@ -548,6 +609,7 @@ interface ClubStore {
         series: MeetingSeries,
         memberId: String,
         now: Instant,
+        notificationWrites: NotificationWrites = NotificationWrites(),
     )
 
     /**
@@ -564,6 +626,7 @@ interface ClubStore {
         meetingWrites: List<MeetingWrite>,
         memberId: String,
         now: Instant,
+        notificationWrites: NotificationWrites = NotificationWrites(),
     )
 
     /**
@@ -579,6 +642,7 @@ interface ClubStore {
         rsvpKeys: List<Pair<String, String>>,
         memberId: String,
         now: Instant,
+        notificationWrites: NotificationWrites = NotificationWrites(),
     )
 
     /**

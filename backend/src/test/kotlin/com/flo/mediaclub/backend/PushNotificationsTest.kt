@@ -1,0 +1,360 @@
+package com.flo.mediaclub.backend
+
+import com.flo.mediaclub.domain.ItemActivity
+import com.flo.mediaclub.domain.ItemShare
+import com.flo.mediaclub.domain.NotificationKind
+import com.flo.mediaclub.domain.NotificationPreferences
+import com.flo.mediaclub.domain.Participation
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
+
+class PushNotificationsTest {
+    private class FakeClock(var now: Instant) : Clock() {
+        override fun getZone(): ZoneId = ZoneOffset.UTC
+        override fun withZone(zone: ZoneId): Clock = this
+        override fun instant(): Instant = now
+    }
+
+    private class FakeSender(
+        var result: PushSendResult = PushSendResult.Sent,
+        val resultByToken: MutableMap<String, PushSendResult> = mutableMapOf(),
+    ) : PushSender {
+        val messages = mutableListOf<PushMessage>()
+        override fun send(message: PushMessage): PushSendResult {
+            messages += message
+            return resultByToken[message.token] ?: result
+        }
+    }
+
+    private val start = Instant.parse("2026-03-01T18:00:00Z")
+
+    private fun setup(): Triple<InMemoryClubStore, FakeClock, ClubApi> {
+        val store = InMemoryClubStore()
+        DevSeed.seed(store, start)
+        val clock = FakeClock(start)
+        return Triple(store, clock, ClubApi(store, clock))
+    }
+
+    private fun completeAsAlex(api: ClubApi): Int = api.handle(
+        ApiRequest(
+            method = "POST",
+            path = "/clubs/book-club/books/book-1/complete",
+            authenticatedUserId = "alex",
+        ),
+    ).status
+
+    @Test
+    fun `action and outbox rows are written atomically and delivered once`() {
+        val (store, clock, api) = setup()
+        store.registerDeviceToken("maya", "token-maya", "ANDROID", start)
+
+        assertEquals(200, completeAsAlex(api))
+
+        val pending = store.loadPushOutbox()
+        assertEquals(2, pending.size) // maya (has device) and sam (no device)
+        assertTrue(pending.any { it.userId == "maya" && it.kind == NotificationKind.COMPLETED })
+        val sender = FakeSender()
+        val handled = PushOutboxProcessor(store, sender, clock).process()
+
+        assertEquals(2, handled)
+        assertEquals(1, sender.messages.size)
+        val message = sender.messages.single()
+        assertEquals("token-maya", message.token)
+        assertEquals("Book Club", message.title)
+        assertTrue(message.body.contains("Alex completed"))
+        assertEquals("COMPLETED", message.data["kind"])
+        assertTrue(store.loadPushOutbox().isEmpty())
+        assertEquals(1, store.loadNotifications("maya").size)
+        assertTrue(store.loadNotifications("alex").isEmpty())
+    }
+
+    @Test
+    fun `retryable push failures back off and retry until sent`() {
+        val (store, clock, api) = setup()
+        store.registerDeviceToken("maya", "token-maya", "ANDROID", start)
+        assertEquals(200, completeAsAlex(api))
+        val sender = FakeSender(PushSendResult.Retryable("temporary failure"))
+
+        PushOutboxProcessor(store, sender, clock).process()
+
+        val failed = store.loadPushOutbox().single()
+        assertEquals("maya", failed.userId)
+        assertEquals(1, failed.attempts)
+        assertEquals(start.plus(Duration.ofMinutes(1)), failed.nextAttemptAt)
+        assertEquals("temporary failure", failed.lastError)
+        assertEquals(1, sender.messages.size)
+
+        clock.now = start.plusSeconds(30)
+        assertEquals(0, PushOutboxProcessor(store, sender, clock).process())
+        assertEquals(1, sender.messages.size)
+
+        clock.now = start.plus(Duration.ofMinutes(2))
+        sender.result = PushSendResult.Sent
+        assertEquals(1, PushOutboxProcessor(store, sender, clock).process())
+        assertEquals(2, sender.messages.size)
+        assertTrue(store.loadPushOutbox().isEmpty())
+    }
+
+    @Test
+    fun `invalid tokens are removed and the outbox row is completed`() {
+        val (store, clock, api) = setup()
+        store.registerDeviceToken("maya", "stale-token", "ANDROID", start)
+        assertEquals(200, completeAsAlex(api))
+        val sender = FakeSender(PushSendResult.InvalidToken)
+
+        PushOutboxProcessor(store, sender, clock).process()
+
+        assertEquals(1, sender.messages.size)
+        assertTrue(store.loadDeviceTokens("maya").isEmpty())
+        assertTrue(store.loadPushOutbox().isEmpty())
+        assertNotNull(store.loadNotifications("maya").firstOrNull())
+
+        // Re-registering after invalidation works.
+        store.registerDeviceToken("maya", "fresh-token", "ANDROID", start)
+        assertEquals("fresh-token", store.loadDeviceTokens("maya").single().token)
+    }
+
+    @Test
+    fun `missing device tokens or deleted clubs clear pending push rows`() {
+        val (store, clock, api) = setup()
+        assertEquals(200, completeAsAlex(api))
+        val sender = FakeSender()
+        PushOutboxProcessor(store, sender, clock).process()
+        assertTrue(sender.messages.isEmpty())
+        assertTrue(store.loadPushOutbox().isEmpty())
+    }
+
+    @Test
+    fun `disabled preferences create neither inbox rows nor push outbox rows`() {
+        val (store, clock, api) = setup()
+        store.saveNotificationPreferences("maya", NotificationPreferences(emptySet()))
+        store.saveNotificationPreferences("sam", NotificationPreferences(emptySet()))
+        store.registerDeviceToken("maya", "token-maya", "ANDROID", start)
+        val sender = FakeSender()
+
+        assertEquals(200, completeAsAlex(api))
+
+        assertTrue(store.loadNotifications("maya").isEmpty())
+        assertTrue(store.loadNotifications("sam").isEmpty())
+        assertTrue(store.loadPushOutbox().isEmpty())
+        assertEquals(0, PushOutboxProcessor(store, sender, clock).process())
+        assertTrue(sender.messages.isEmpty())
+    }
+
+    @Test
+    fun `meeting push includes meeting and item data`() {
+        val (store, clock, api) = setup()
+        store.registerDeviceToken("maya", "token-maya", "ANDROID", start)
+        val created = api.handle(
+            ApiRequest(
+                method = "POST",
+                path = "/clubs/book-club/meetings",
+                body = """{"startsAt":"2026-04-01T18:00:00Z","bookId":"book-1"}""",
+                authenticatedUserId = "alex",
+            ),
+        )
+        assertEquals(201, created.status)
+        val meetingId = store.loadPushOutbox()
+            .first { it.userId == "maya" && it.kind == NotificationKind.MEETING_SCHEDULED }
+            .meetingId
+        assertNotNull(meetingId)
+
+        val sender = FakeSender()
+        assertEquals(2, PushOutboxProcessor(store, sender, clock).process())
+
+        val message = sender.messages.single()
+        assertEquals("Book Club", message.title)
+        assertTrue(message.body.contains("scheduled a meeting"))
+        assertEquals("MEETING_SCHEDULED", message.data["kind"])
+        assertEquals("book-club", message.data["clubId"])
+        assertEquals("book-1", message.data["bookId"])
+        assertEquals(meetingId, message.data["meetingId"])
+        assertNotNull(message.data["notificationId"])
+        assertTrue(store.loadPushOutbox().isEmpty())
+    }
+
+    @Test
+    fun `deleted club clears pending push rows without sending`() {
+        val (store, clock, api) = setup()
+        store.registerDeviceToken("maya", "token-maya", "ANDROID", start)
+        assertEquals(200, completeAsAlex(api))
+        val sender = FakeSender()
+        val missingClubs = object : ClubStore by store {
+            override fun loadClub(clubId: String): ClubRecords? = null
+        }
+
+        assertEquals(2, PushOutboxProcessor(missingClubs, sender, clock).process())
+
+        assertTrue(sender.messages.isEmpty())
+        assertTrue(store.loadPushOutbox().isEmpty())
+    }
+
+    @Test
+    fun `invalid token is removed while valid token still receives push`() {
+        val (store, clock, api) = setup()
+        store.registerDeviceToken("maya", "stale-token", "ANDROID", start)
+        store.registerDeviceToken("maya", "good-token", "ANDROID", start)
+        assertEquals(200, completeAsAlex(api))
+        val sender = FakeSender(
+            resultByToken = mutableMapOf("stale-token" to PushSendResult.InvalidToken),
+        )
+
+        assertEquals(2, PushOutboxProcessor(store, sender, clock).process())
+
+        assertEquals(
+            setOf("stale-token", "good-token"),
+            sender.messages.map { it.token }.toSet(),
+        )
+        assertEquals(listOf("good-token"), store.loadDeviceTokens("maya").map { it.token })
+        assertTrue(store.loadPushOutbox().isEmpty())
+        assertNotNull(store.loadNotifications("maya").firstOrNull())
+    }
+
+    @Test
+    fun `retryable failures back off until max attempts and then stop`() {
+        val (store, clock, api) = setup()
+        store.registerDeviceToken("maya", "token-maya", "ANDROID", start)
+        assertEquals(200, completeAsAlex(api))
+        val sender = FakeSender(PushSendResult.Retryable("temporary failure"))
+        var nextAttempt = start
+
+        repeat(PushOutboxProcessor.MAX_ATTEMPTS) { index ->
+            clock.now = nextAttempt
+            PushOutboxProcessor(store, sender, clock).process()
+            val row = store.loadPushOutbox().single()
+            assertEquals(index + 1, row.attempts)
+            assertEquals("temporary failure", row.lastError)
+            nextAttempt = row.nextAttemptAt
+                ?: error("Missing nextAttemptAt after attempt ${index + 1}")
+        }
+
+        assertEquals(PushOutboxProcessor.MAX_ATTEMPTS, sender.messages.size)
+        clock.now = nextAttempt.plus(Duration.ofDays(407))
+        // Sam's tokenless outbox row was cleared on the first run; Maya's stays
+        // parked after its fifth retry but is never sent again.
+        assertEquals(0, PushOutboxProcessor(store, sender, clock).process())
+        assertEquals(PushOutboxProcessor.MAX_ATTEMPTS, sender.messages.size)
+        assertEquals(1, store.loadPushOutbox().size)
+        assertEquals(PushOutboxProcessor.MAX_ATTEMPTS, store.loadPushOutbox().single().attempts)
+    }
+
+    @Test
+    fun `conflicting participation write leaves no notification or push rows`() {
+        val (store, clock, _) = setup()
+        store.registerDeviceToken("maya", "token-maya", "ANDROID", start)
+        val racing = object : ClubStore by store {
+            override fun updateParticipation(
+                clubId: String,
+                bookId: String,
+                mediaId: String,
+                memberId: String,
+                expectedVersion: Int,
+                participation: Participation,
+                share: ItemShare,
+                activity: ItemActivity?,
+                newCompletionDate: Instant?,
+                recordWriteAt: Instant?,
+                notificationWrites: NotificationWrites,
+            ) {
+                val current = store.loadClub(clubId)!!
+                    .participations.first { it.bookId == bookId && it.memberId == memberId }
+                // Simulate another writer bumping the version before our write.
+                store.updateParticipation(
+                    clubId = clubId,
+                    bookId = bookId,
+                    mediaId = mediaId,
+                    memberId = memberId,
+                    expectedVersion = current.version,
+                    participation = current.participation,
+                    share = current.share,
+                    activity = activity,
+                    newCompletionDate = null,
+                    recordWriteAt = recordWriteAt,
+                )
+                store.updateParticipation(
+                    clubId = clubId,
+                    bookId = bookId,
+                    mediaId = mediaId,
+                    memberId = memberId,
+                    expectedVersion = expectedVersion,
+                    participation = participation,
+                    share = share,
+                    activity = activity,
+                    newCompletionDate = newCompletionDate,
+                    recordWriteAt = recordWriteAt,
+                    notificationWrites = notificationWrites,
+                )
+            }
+        }
+        val racingApi = ClubApi(racing, clock)
+
+        assertEquals(409, completeAsAlex(racingApi))
+        assertTrue(store.loadNotifications("maya").isEmpty())
+        assertTrue(store.loadNotifications("sam").isEmpty())
+        assertTrue(store.loadPushOutbox().isEmpty())
+    }
+
+    @Test
+    fun `device token registration moves ownership to the newest member`() {
+        val (store, _, api) = setup()
+        fun register(userId: String, token: String) = api.handle(
+            ApiRequest(
+                method = "POST",
+                path = "/notifications/device-tokens",
+                body = """{"token":"$token","platform":"ANDROID"}""",
+                authenticatedUserId = userId,
+            ),
+        )
+
+        assertEquals(200, register("alex", "shared-token").status)
+        assertEquals(200, register("maya", "shared-token").status)
+
+        assertTrue(store.loadDeviceTokens("alex").isEmpty())
+        assertEquals(listOf("shared-token"), store.loadDeviceTokens("maya").map { it.token })
+    }
+
+    @Test
+    fun `firebase service account json parses required fields`() {
+        val parsed = SsmFirebaseCredentials.parseServiceAccount(
+            """
+            {
+              "type": "service_account",
+              "project_id": "mediaclub-test",
+              "client_email": "firebase@mediaclub-test.iam.gserviceaccount.com",
+              "private_key": "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n",
+              "token_uri": "https://oauth2.googleapis.com/token"
+            }
+            """.trimIndent(),
+        )
+        assertEquals("mediaclub-test", parsed.projectId)
+        assertEquals("firebase@mediaclub-test.iam.gserviceaccount.com", parsed.clientEmail)
+        assertEquals("https://oauth2.googleapis.com/token", parsed.tokenUri)
+    }
+
+    @Test
+    fun `firebase service account json defaults token uri and rejects missing fields`() {
+        val parsed = SsmFirebaseCredentials.parseServiceAccount(
+            """
+            {
+              "project_id": "mediaclub-test",
+              "client_email": "firebase@mediaclub-test.iam.gserviceaccount.com",
+              "private_key": "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n"
+            }
+            """.trimIndent(),
+        )
+        assertEquals("https://oauth2.googleapis.com/token", parsed.tokenUri)
+
+        val error = runCatching {
+            SsmFirebaseCredentials.parseServiceAccount("""{"project_id":"mediaclub-test"}""")
+        }.exceptionOrNull()
+        assertTrue(error is IllegalStateException)
+        assertTrue(error?.message.orEmpty().contains("client_email"))
+    }
+}

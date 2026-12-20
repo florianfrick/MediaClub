@@ -1299,6 +1299,7 @@ class ClubApiTest {
                 activity: ItemActivity?,
                 newCompletionDate: Instant?,
                 recordWriteAt: Instant?,
+                notificationWrites: NotificationWrites,
             ) {
                 val current = store.loadClub(clubId)!!
                     .participations.first { it.bookId == bookId && it.memberId == memberId }
@@ -1326,6 +1327,7 @@ class ClubApiTest {
                     activity = activity,
                     newCompletionDate = newCompletionDate,
                     recordWriteAt = recordWriteAt,
+                    notificationWrites = notificationWrites,
                 )
             }
         }
@@ -2177,6 +2179,52 @@ class ClubApiTest {
         )
         assertEquals(0, allRead.unreadCount)
         assertEquals(400, api.send(ApiRequest("POST", "/notifications/read-item", headers("newbie"), "{}")).status)
+    }
+
+    @Test
+    fun `device token endpoints register and remove tokens`() {
+        val registered = api.send(
+            ApiRequest(
+                "POST",
+                "/notifications/device-tokens",
+                headers("alex"),
+                """{"token":"  token-a  ","platform":"ANDROID"}""",
+            ),
+        )
+        assertEquals(200, registered.status)
+        assertEquals(
+            listOf("token-a"),
+            store.loadDeviceTokens("alex").map { it.token },
+        )
+
+        assertEquals(
+            400,
+            api.send(
+                ApiRequest("POST", "/notifications/device-tokens", headers("alex"), """{"token":""}"""),
+            ).status,
+        )
+        assertEquals(
+            400,
+            api.send(
+                ApiRequest(
+                    "POST",
+                    "/notifications/device-tokens",
+                    headers("alex"),
+                    """{"token":"token-a","platform":"IOS"}""",
+                ),
+            ).status,
+        )
+
+        val removed = api.send(
+            ApiRequest(
+                "POST",
+                "/notifications/device-tokens/remove",
+                headers("alex"),
+                """{"token":"token-a"}""",
+            ),
+        )
+        assertEquals(200, removed.status)
+        assertTrue(store.loadDeviceTokens("alex").isEmpty())
     }
 
     @Test

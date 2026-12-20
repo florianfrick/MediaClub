@@ -73,6 +73,12 @@ new MediaClubStack(app, "MediaClubStack", {
   ]),
   tmdbApiTokenParamName: contextOrEnv("tmdbApiTokenParam", ["TMDB_API_TOKEN_PARAM"]),
   tmdbApiTokenKmsKeyArn: contextOrEnv("tmdbApiTokenKmsKeyArn", ["TMDB_API_TOKEN_KMS_KEY_ARN"]),
+  firebaseServiceAccountParamName: contextOrEnv("firebaseServiceAccountParam", [
+    "FIREBASE_SERVICE_ACCOUNT_PARAM",
+  ]),
+  firebaseServiceAccountKmsKeyArn: contextOrEnv("firebaseServiceAccountKmsKeyArn", [
+    "FIREBASE_SERVICE_ACCOUNT_KMS_KEY_ARN",
+  ]),
   cognitoDomainPrefix: contextOrEnv("cognitoDomainPrefix", ["COGNITO_DOMAIN_PREFIX"]),
   callbackUrl: contextOrEnv("callbackUrl", ["COGNITO_CALLBACK_URL"]),
   logoutUrl: contextOrEnv("logoutUrl", ["COGNITO_LOGOUT_URL"]),

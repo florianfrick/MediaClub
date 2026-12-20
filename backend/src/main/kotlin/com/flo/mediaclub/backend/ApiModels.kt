@@ -393,6 +393,17 @@ data class UpdateNotificationPreferencesRequest(
 )
 
 @Serializable
+data class DeviceTokenRequest(
+    val token: String? = null,
+    val platform: String? = "ANDROID",
+)
+
+@Serializable
+data class DeviceTokenResponse(
+    val registered: Boolean,
+)
+
+@Serializable
 data class ErrorResponse(
     val error: String,
 )

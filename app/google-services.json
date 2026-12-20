@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "823766524194",
+    "project_id": "mediaclub-ab16b",
+    "storage_bucket": "mediaclub-ab16b.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:823766524194:android:b010fbf109099d775e857b",
+        "android_client_info": {
+          "package_name": "com.flo.mediaclub"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBtd5dYfQzUa2zW24dPj2IqbJLPVwo9DrQ"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

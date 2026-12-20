@@ -952,17 +952,44 @@ class DynamoClubStore(
         )
     }
 
-    override fun addBook(clubId: String, book: BookItemRecord): Boolean {
+    override fun addBook(
+        clubId: String,
+        book: BookItemRecord,
+        notificationWrites: NotificationWrites,
+    ): Boolean {
+        val clubPk = pk(clubId)
+        val extra = notificationWriteItems(notificationWrites)
+        if (extra.isEmpty()) {
+            return try {
+                client.putItem(
+                    PutItemRequest.builder()
+                        .tableName(tableName)
+                        .item(bookItem(clubPk, book))
+                        .conditionExpression("attribute_not_exists(PK)")
+                        .build(),
+                )
+                true
+            } catch (e: ConditionalCheckFailedException) {
+                false
+            }
+        }
+        val writes = listOf(
+            TransactWriteItem.builder()
+                .put(
+                    Put.builder()
+                        .tableName(tableName)
+                        .item(bookItem(clubPk, book))
+                        .conditionExpression("attribute_not_exists(PK)")
+                        .build(),
+                )
+                .build(),
+        ) + extra
         return try {
-            client.putItem(
-                PutItemRequest.builder()
-                    .tableName(tableName)
-                    .item(bookItem(pk(clubId), book))
-                    .conditionExpression("attribute_not_exists(PK)")
-                    .build(),
+            client.transactWriteItems(
+                TransactWriteItemsRequest.builder().transactItems(writes).build(),
             )
             true
-        } catch (e: ConditionalCheckFailedException) {
+        } catch (e: TransactionCanceledException) {
             false
         }
     }
@@ -1026,7 +1053,12 @@ class DynamoClubStore(
         )
     }
 
-    override fun joinClub(clubId: String, member: MemberRecord, isNewMember: Boolean) {
+    override fun joinClub(
+        clubId: String,
+        member: MemberRecord,
+        isNewMember: Boolean,
+        notificationWrites: NotificationWrites,
+    ) {
         val clubPk = pk(clubId)
         val memberPut = Put.builder()
             .tableName(tableName)
@@ -1049,7 +1081,7 @@ class DynamoClubStore(
                         listOf(
                             TransactWriteItem.builder().put(memberPut).build(),
                             TransactWriteItem.builder().put(indexPut).build(),
-                        ),
+                        ) + notificationWriteItems(notificationWrites),
                     )
                     .build(),
             )
@@ -1090,6 +1122,7 @@ class DynamoClubStore(
         activity: ItemActivity?,
         newCompletionDate: Instant?,
         recordWriteAt: Instant?,
+        notificationWrites: NotificationWrites,
     ) {
         val clubPk = pk(clubId)
         val userPartition = userPk(memberId)
@@ -1156,6 +1189,7 @@ class DynamoClubStore(
         if (recordWriteAt != null) {
             writes += memberLastWriteItem(clubPk, memberId, recordWriteAt)
         }
+        writes += notificationWriteItems(notificationWrites)
 
         try {
             client.transactWriteItems(
@@ -1725,6 +1759,7 @@ class DynamoClubStore(
         linkedBookActivity: ItemActivity?,
         memberId: String,
         now: Instant,
+        notificationWrites: NotificationWrites,
     ) {
         val clubPk = pk(clubId)
         val writes = mutableListOf(
@@ -1756,6 +1791,7 @@ class DynamoClubStore(
                 .build()
             writes += TransactWriteItem.builder().update(bookUpdate).build()
         }
+        writes += notificationWriteItems(notificationWrites)
         try {
             client.transactWriteItems(
                 TransactWriteItemsRequest.builder().transactItems(writes).build(),
@@ -1772,6 +1808,7 @@ class DynamoClubStore(
         meeting: Meeting,
         memberId: String,
         now: Instant,
+        notificationWrites: NotificationWrites,
     ) {
         val clubPk = pk(clubId)
         val meetingPut = Put.builder()
@@ -1790,7 +1827,7 @@ class DynamoClubStore(
                         listOf(
                             TransactWriteItem.builder().put(meetingPut).build(),
                             memberLastWriteItem(clubPk, memberId, now),
-                        ),
+                        ) + notificationWriteItems(notificationWrites),
                     )
                     .build(),
             )
@@ -1853,6 +1890,7 @@ class DynamoClubStore(
         series: MeetingSeries,
         memberId: String,
         now: Instant,
+        notificationWrites: NotificationWrites,
     ) {
         val clubPk = pk(clubId)
         val seriesPut = Put.builder()
@@ -1867,7 +1905,7 @@ class DynamoClubStore(
                         listOf(
                             TransactWriteItem.builder().put(seriesPut).build(),
                             memberLastWriteItem(clubPk, memberId, now),
-                        ),
+                        ) + notificationWriteItems(notificationWrites),
                     )
                     .build(),
             )
@@ -1884,6 +1922,7 @@ class DynamoClubStore(
         meetingWrites: List<MeetingWrite>,
         memberId: String,
         now: Instant,
+        notificationWrites: NotificationWrites,
     ) {
         val clubPk = pk(clubId)
         val writes = mutableListOf(
@@ -1893,6 +1932,7 @@ class DynamoClubStore(
         )
         meetingWrites.forEach { writes += meetingWriteItem(clubPk, it) }
         writes += memberLastWriteItem(clubPk, memberId, now)
+        writes += notificationWriteItems(notificationWrites)
         try {
             client.transactWriteItems(
                 TransactWriteItemsRequest.builder().transactItems(writes).build(),
@@ -1910,6 +1950,7 @@ class DynamoClubStore(
         rsvpKeys: List<Pair<String, String>>,
         memberId: String,
         now: Instant,
+        notificationWrites: NotificationWrites,
     ) {
         val clubPk = pk(clubId)
         val seriesDelete = Delete.builder()
@@ -1925,6 +1966,7 @@ class DynamoClubStore(
             writes += deleteItem(clubPk, "RSVP#$meetingId#$memberIdKey")
         }
         writes += memberLastWriteItem(clubPk, memberId, now)
+        writes += notificationWriteItems(notificationWrites)
         try {
             client.transactWriteItems(
                 TransactWriteItemsRequest.builder().transactItems(writes).build(),
@@ -2221,6 +2263,204 @@ class DynamoClubStore(
 
     private fun parsePrivacy(raw: String?): ClubPrivacy =
         raw?.let { runCatching { ClubPrivacy.valueOf(it) }.getOrNull() } ?: ClubPrivacy.PRIVATE
+
+    private fun notificationWriteItems(writes: NotificationWrites): List<TransactWriteItem> =
+        writes.notifications.map { notification ->
+            TransactWriteItem.builder()
+                .put(
+                    Put.builder()
+                        .tableName(tableName)
+                        .item(notificationItem(notification))
+                        .build(),
+                )
+                .build()
+        } + writes.outbox.map { record ->
+            TransactWriteItem.builder()
+                .put(
+                    Put.builder()
+                        .tableName(tableName)
+                        .item(pushOutboxItem(record))
+                        .build(),
+                )
+                .build()
+        }
+
+    override fun loadDeviceTokens(userId: String): List<DeviceTokenRecord> =
+        queryAll(userPk(userId))
+            .filter { it.sk().startsWith("DEVICE#") }
+            .mapNotNull(::parseDeviceToken)
+
+    override fun registerDeviceToken(userId: String, token: String, platform: String, now: Instant) {
+        val existingOwner = client.getItem(
+            GetItemRequest.builder()
+                .tableName(tableName)
+                .key(key(devicePk(token), "META"))
+                .consistentRead(true)
+                .build(),
+        ).item().orEmpty().string("userId")
+        val writes = mutableListOf(
+            TransactWriteItem.builder().put(
+                Put.builder()
+                    .tableName(tableName)
+                    .item(deviceTokenItem(userId, token, platform, now))
+                    .build(),
+            ).build(),
+            TransactWriteItem.builder().put(
+                Put.builder()
+                    .tableName(tableName)
+                    .item(deviceMetaItem(token, userId, platform, now))
+                    .build(),
+            ).build(),
+        )
+        if (existingOwner != null && existingOwner != userId) {
+            writes += deleteItem(userPk(existingOwner), "DEVICE#$token")
+        }
+        try {
+            client.transactWriteItems(
+                TransactWriteItemsRequest.builder().transactItems(writes).build(),
+            )
+        } catch (e: TransactionCanceledException) {
+            throw IllegalStateException("Device token registration conflicted", e)
+        }
+    }
+
+    override fun unregisterDeviceToken(userId: String, token: String) {
+        val owner = client.getItem(
+            GetItemRequest.builder()
+                .tableName(tableName)
+                .key(key(devicePk(token), "META"))
+                .consistentRead(true)
+                .build(),
+        ).item().orEmpty().string("userId")
+        val writes = mutableListOf(deleteItem(userPk(userId), "DEVICE#$token"))
+        if (owner == null || owner == userId) {
+            writes += deleteItem(devicePk(token), "META")
+        }
+        try {
+            client.transactWriteItems(
+                TransactWriteItemsRequest.builder().transactItems(writes).build(),
+            )
+        } catch (e: TransactionCanceledException) {
+            // Already removed or concurrently moved; unregister is idempotent.
+        }
+    }
+
+    override fun loadPushOutbox(): List<PushOutboxRecord> =
+        queryAll("OUTBOX")
+            .filter { it.sk().startsWith("PUSH#") }
+            .mapNotNull(::parsePushOutbox)
+            .sortedWith(compareBy<PushOutboxRecord> { it.createdAt }.thenBy { it.id })
+
+    override fun savePushOutbox(record: PushOutboxRecord) {
+        client.putItem(
+            PutItemRequest.builder()
+                .tableName(tableName)
+                .item(pushOutboxItem(record))
+                .build(),
+        )
+    }
+
+    override fun deletePushOutbox(record: PushOutboxRecord) {
+        client.deleteItem(
+            DeleteItemRequest.builder()
+                .tableName(tableName)
+                .key(key("OUTBOX", pushOutboxSk(record)))
+                .build(),
+        )
+    }
+
+    private fun parseDeviceToken(item: Map<String, AttributeValue>): DeviceTokenRecord? {
+        val token = item.string("token")?.takeIf { it.isNotBlank() }
+            ?: item.sk().removePrefix("DEVICE#").takeIf { it.isNotBlank() }
+            ?: return null
+        val userId = item.string("userId")?.takeIf { it.isNotBlank() } ?: return null
+        val platform = item.string("platform")?.takeIf { it.isNotBlank() } ?: "ANDROID"
+        val updatedAt = item.string("updatedAt")?.let { runCatching { Instant.parse(it) }.getOrNull() }
+            ?: Instant.EPOCH
+        return DeviceTokenRecord(userId = userId, token = token, platform = platform, updatedAt = updatedAt)
+    }
+
+    private fun deviceTokenItem(
+        userId: String,
+        token: String,
+        platform: String,
+        now: Instant,
+    ): Map<String, AttributeValue> = mapOf(
+        "PK" to s(userPk(userId)),
+        "SK" to s("DEVICE#$token"),
+        "entity" to s("DEVICE_TOKEN"),
+        "userId" to s(userId),
+        "token" to s(token),
+        "platform" to s(platform),
+        "updatedAt" to s(now.toString()),
+    )
+
+    private fun deviceMetaItem(
+        token: String,
+        userId: String,
+        platform: String,
+        now: Instant,
+    ): Map<String, AttributeValue> = mapOf(
+        "PK" to s(devicePk(token)),
+        "SK" to s("META"),
+        "entity" to s("DEVICE"),
+        "token" to s(token),
+        "userId" to s(userId),
+        "platform" to s(platform),
+        "updatedAt" to s(now.toString()),
+    )
+
+    private fun devicePk(token: String): String = "DEVICE#$token"
+
+    private fun pushOutboxSk(record: PushOutboxRecord): String =
+        "PUSH#${record.createdAt}#${record.id}"
+
+    private fun pushOutboxItem(record: PushOutboxRecord): Map<String, AttributeValue> = buildMap {
+        put("PK", s("OUTBOX"))
+        put("SK", s(pushOutboxSk(record)))
+        put("entity", s("PUSH_OUTBOX"))
+        put("outboxId", s(record.id))
+        put("notificationId", s(record.notificationId))
+        put("userId", s(record.userId))
+        put("clubId", s(record.clubId))
+        put("kind", s(record.kind.name))
+        put("actorId", s(record.actorId))
+        record.bookId?.let { put("bookId", s(it)) }
+        record.meetingId?.let { put("meetingId", s(it)) }
+        put("createdAt", s(record.createdAt.toString()))
+        put("attempts", n(record.attempts.toString()))
+        record.nextAttemptAt?.let { put("nextAttemptAt", s(it.toString())) }
+        record.lastError?.let { put("lastError", s(it)) }
+    }
+
+    private fun parsePushOutbox(item: Map<String, AttributeValue>): PushOutboxRecord? {
+        val id = item.string("outboxId")?.takeIf { it.isNotBlank() }
+            ?: item.sk().substringAfterLast('#').takeIf { it.isNotBlank() }
+            ?: return null
+        val notificationId = item.string("notificationId")?.takeIf { it.isNotBlank() } ?: return null
+        val userId = item.string("userId")?.takeIf { it.isNotBlank() } ?: return null
+        val clubId = item.string("clubId")?.takeIf { it.isNotBlank() } ?: return null
+        val kind = item.string("kind")
+            ?.let { runCatching { NotificationKind.valueOf(it) }.getOrNull() }
+            ?: return null
+        val actorId = item.string("actorId")?.takeIf { it.isNotBlank() } ?: return null
+        val createdAt = item.string("createdAt")?.let { runCatching { Instant.parse(it) }.getOrNull() }
+            ?: return null
+        return PushOutboxRecord(
+            id = id,
+            notificationId = notificationId,
+            userId = userId,
+            clubId = clubId,
+            kind = kind,
+            actorId = actorId,
+            bookId = item.string("bookId")?.takeIf { it.isNotBlank() },
+            meetingId = item.string("meetingId")?.takeIf { it.isNotBlank() },
+            createdAt = createdAt,
+            attempts = item.int("attempts") ?: 0,
+            nextAttemptAt = item.string("nextAttemptAt")?.let { runCatching { Instant.parse(it) }.getOrNull() },
+            lastError = item.string("lastError")?.takeIf { it.isNotBlank() },
+        )
+    }
 
     private fun notificationSk(notification: NotificationRecord): String =
         "NOTIFICATION#${notification.createdAt}#${notification.id}"

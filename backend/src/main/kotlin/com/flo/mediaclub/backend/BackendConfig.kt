@@ -14,11 +14,14 @@ data class BackendConfig(
     val hardcoverTokenParameter: String? = null,
     /** SSM parameter name for the TMDB Read Access Token in deployed mode. */
     val tmdbTokenParameter: String? = null,
+    /** SSM SecureString parameter name for the Firebase service-account JSON. */
+    val firebaseServiceAccountParameter: String? = null,
 ) {
     companion object {
         const val DEFAULT_ENDPOINT = "http://localhost:8000"
         const val DEFAULT_HARDCOVER_TOKEN_PARAMETER = "/mediaclub/hardcover-api-token"
         const val DEFAULT_TMDB_TOKEN_PARAMETER = "/mediaclub/tmdb-api-token"
+        const val DEFAULT_FIREBASE_SERVICE_ACCOUNT_PARAMETER = "/mediaclub/firebase/service-account"
 
         /**
          * Local server and dev seeder default to DynamoDB Local. The deployed
@@ -50,6 +53,12 @@ data class BackendConfig(
             } else {
                 env["TMDB_API_TOKEN_PARAMETER"]?.takeIf { it.isNotBlank() }
                     ?: DEFAULT_TMDB_TOKEN_PARAMETER
+            },
+            firebaseServiceAccountParameter = if (localDefaults) {
+                null
+            } else {
+                env["FIREBASE_SERVICE_ACCOUNT_PARAMETER"]?.takeIf { it.isNotBlank() }
+                    ?: DEFAULT_FIREBASE_SERVICE_ACCOUNT_PARAMETER
             },
         )
     }

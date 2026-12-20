@@ -30,9 +30,9 @@ slice from TODO's notification list.
   malformed payloads are `400`. Both routes require authentication and return
   the updated preferences.
 - **Filtering.** Preferences filter at notification creation time for that
-  recipient. Existing inbox rows are untouched. The same emission path is
-  intended for future push delivery, so disabled kinds will also not queue push
-  notifications later.
+  recipient, before the action transaction. Existing inbox rows are untouched.
+  The same emission path also creates push outbox rows (decision `0040`), so
+  disabled kinds create neither inbox rows nor push outbox rows.
 - **App UI.** Notification preferences are reachable from the Notifications
   screen, using switches per kind and an explanation that changes apply to
   future notifications. The screen shows load/save errors and keeps the
@@ -44,4 +44,5 @@ slice from TODO's notification list.
 - Retroactively hiding or deleting existing notifications when a kind is
   disabled.
 - Per-club preferences; preferences are per member across all clubs.
-- Weekly digests, reminders, or push delivery itself.
+- Weekly digests, reminders, or push delivery itself in this slice (push
+  delivery was later added in `0040`).

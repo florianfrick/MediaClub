@@ -621,6 +621,7 @@ class MeetingApiTest {
                 meeting: Meeting,
                 memberId: String,
                 now: Instant,
+                notificationWrites: NotificationWrites,
             ) {
                 val current = store.loadClub(clubId)!!.meetings.first { it.meeting.id == meetingId }
                 store.updateMeeting(
@@ -631,7 +632,15 @@ class MeetingApiTest {
                     memberId,
                     now,
                 )
-                store.updateMeeting(clubId, meetingId, expectedVersion, meeting, memberId, now)
+                store.updateMeeting(
+                    clubId,
+                    meetingId,
+                    expectedVersion,
+                    meeting,
+                    memberId,
+                    now,
+                    notificationWrites,
+                )
             }
         }
         val racingApi = ClubApi(racing, clock)

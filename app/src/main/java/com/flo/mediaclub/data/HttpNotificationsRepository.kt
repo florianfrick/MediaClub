@@ -58,6 +58,39 @@ class HttpNotificationsRepository(
         }
     }
 
+    override fun registerDeviceToken(token: String) {
+        val clean = token.trim().takeIf { it.isNotEmpty() } ?: return
+        scope.launch {
+            try {
+                val body = JSONObject()
+                    .put("token", clean)
+                    .put("platform", "ANDROID")
+                    .toString()
+                api.request("POST", "/notifications/device-tokens", body)
+            } catch (e: Exception) {
+                // Token registration retries on the next app launch.
+            }
+        }
+    }
+
+    override fun unregisterDeviceToken(token: String, onDone: () -> Unit) {
+        val clean = token.trim().takeIf { it.isNotEmpty() }
+        if (clean == null) {
+            onDone()
+            return
+        }
+        scope.launch {
+            try {
+                val body = JSONObject().put("token", clean).toString()
+                api.request("POST", "/notifications/device-tokens/remove", body)
+            } catch (e: Exception) {
+                // Best-effort on sign-out; sign-out must still complete.
+            } finally {
+                onDone()
+            }
+        }
+    }
+
     override fun setNotificationKindEnabled(kind: NotificationKind, enabled: Boolean) {
         if (isSavingPreferences) return
         val next = preferences.enabledKinds.toMutableSet().apply {

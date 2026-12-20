@@ -1,6 +1,8 @@
 package com.flo.mediaclub
 
 import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
@@ -34,6 +36,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.google.firebase.messaging.FirebaseMessaging
 import com.flo.mediaclub.auth.AuthConfig
 import com.flo.mediaclub.auth.AuthManager
 import com.flo.mediaclub.auth.AuthUiState
@@ -72,6 +75,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        createNotificationsChannel()
         pendingInviteCode = inviteCodeFromIntent(intent)
         // Debug builds default to the local dev stub; release is always Cognito.
         // Gate on DEBUG as well so a release build can never use the dev header.
@@ -143,6 +147,19 @@ class MainActivity : ComponentActivity() {
         return data.getQueryParameter("code")?.trim()?.takeIf { it.isNotEmpty() }
     }
 
+    private fun createNotificationsChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        val channel = NotificationChannel(
+            "mediaclub",
+            "Club notifications",
+            NotificationManager.IMPORTANCE_DEFAULT,
+        ).apply {
+            description = "Club activity and meeting notifications"
+        }
+        manager.createNotificationChannel(channel)
+    }
+
     override fun onDestroy() {
         authManager?.dispose()
         authManager = null
@@ -202,7 +219,17 @@ private fun CognitoGate(
                         auth = authManager,
                     )
                 },
-                onSignOut = { authManager.signOut(activity) },
+                onSignOut = {
+                    val pushToken = PushTokenStore.get(activity)
+                    if (pushToken != null) {
+                        notificationsRepository.unregisterDeviceToken(pushToken) {
+                            PushTokenStore.clear(activity)
+                            authManager.signOut(activity)
+                        }
+                    } else {
+                        authManager.signOut(activity)
+                    }
+                },
                 pendingInviteCode = pendingInviteCode,
                 onInviteCodeConsumed = onInviteCodeConsumed,
             )
@@ -276,6 +303,35 @@ private fun PublicInviteGate(
  * runtime permission is granted. Debug builds request it before hitting the
  * local backend; release builds skip the gate.
  */
+@Composable
+private fun PushRegistrationEffect(repository: NotificationsRepository) {
+    val context = LocalContext.current
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { }
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+    LaunchedEffect(repository) {
+        PushTokenStore.get(context)?.let { repository.registerDeviceToken(it) }
+        runCatching { FirebaseMessaging.getInstance().token }
+            .getOrNull()
+            ?.addOnSuccessListener { token ->
+                if (token.isNotBlank()) {
+                    PushTokenStore.save(context, token)
+                    repository.registerDeviceToken(token)
+                }
+            }
+    }
+}
+
 @Composable
 private fun LocalNetworkGate(content: @Composable () -> Unit) {
     val context = LocalContext.current
@@ -389,6 +445,9 @@ fun MediaClub(
 
     LaunchedEffect(activeClubId) {
         if (activeClubId.isNotEmpty()) notificationsRepository?.refresh()
+    }
+    if (notificationsRepository != null) {
+        PushRegistrationEffect(notificationsRepository)
     }
 
     LaunchedEffect(pendingInviteCode) {

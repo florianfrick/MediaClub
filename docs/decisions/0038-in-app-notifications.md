@@ -1,7 +1,7 @@
 # 0038 — In-app notifications and activity
 
 Date: 2026-12-19
-Status: accepted (owner request)
+Status: accepted (owner request); emission rule superseded by 0040 (atomic with the primary action)
 
 ## Context
 
@@ -30,17 +30,17 @@ so event kinds must already distinguish each action.
   `MEETING_CHANGED`, `MEETING_CANCELLED`, and `MEMBER_JOINED`. Private hiding
   never creates a notification. A member's own action never notifies that
   member.
-- **Best-effort emission.** Notification rows are written after the primary
-  action commits and failures are ignored so a committed action never appears
-  to fail or retries because of notification storage. Recipient fan-out is not
-  transactional with the action; a transactional outbox or stream-backed
-  delivery is a follow-up for reliable push delivery.
+- **Emission (superseded by 0040).** This slice originally wrote notification
+  rows best-effort after the primary action committed and ignored failures.
+  Decision `0040` and the Notifications section of `docs/DESIGN.md` replace
+  that rule: notification rows and push outbox rows are written atomically in
+  the same DynamoDB transaction as the primary action, so a rollback creates
+  no notification/push work and a write failure fails the action.
 - **Meetings and push readiness.** Meeting create/change/cancel and recurring
-  series create/change/delete emit meeting notifications now, with `meetingId`
-  for stored/occurrence meetings and optional linked `bookId`. Because
-  emission is centralized, future push delivery can subscribe to the same
-  notification creation path; no push/device-token/email implementation is in
-  this slice.
+  series create/change/delete emit meeting notifications, with `meetingId`
+  for stored/occurrence meetings and optional linked `bookId`. Push delivery
+  later added in `0040` uses this same centralized emission path; no
+  push/device-token/email implementation was added in this slice.
 - **Read state.** `GET /notifications` returns the caller's notifications
   (newest first), enriched with current club name, member names, item titles,
   and meeting times; notifications for archived items or deleted clubs are
