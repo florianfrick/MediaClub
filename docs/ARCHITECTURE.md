@@ -263,6 +263,20 @@ history preserves the historical “why” for superseded choices.
 
 ## Client/UI conventions worth preserving
 
+- **Visual system (Editorial Carbon · Brick):** `MediaClubTheme` uses fixed
+  brand palettes instead of Material dynamic color or template purple: warm
+  Editorial paper light and neutral carbon dark chosen by system dark theme.
+  Brick red leads (`#9E3B2C` light / `#E87A67` dark), sage green supports
+  (`#3F5F53` light / `#8DC2AA` dark), and clay/ochre is the tertiary accent;
+  headings are serif with sans body/label text and compact editorial shapes
+  (3/5/9/14/20 dp). Prefer flat surface cards with a 1 dp `outlineVariant`
+  border and no elevation, and inline progress without an inner progress
+  container. Status/navigation bar icon appearance follows the active theme.
+  Shared production primitives live in `ui/components/`. The debug-only Style
+  Lab stays in the debug source set (excluded from release) for visual
+  experiments; interaction changes prototyped there (top-bar/inline actions,
+  collapsible descriptions) are not part of the visual system until documented
+  in `DESIGN.md`/`ARCHITECTURE.md`.
 - **Compose/Material3, package `com.flo.mediaclub`; test logic in JVM JUnit.**
   The app uses a shared repository boundary with in-memory fakes for tests.
 - **Library cards:** Current member's large progress text shows own progress

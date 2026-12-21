@@ -1,0 +1,237 @@
+package com.flo.mediaclub.ui.components
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.flo.mediaclub.R
+import com.flo.mediaclub.ui.theme.LocalMediaClubDarkTheme
+
+/** Flat Editorial Carbon surface card with a 1 dp outline and no elevation. */
+@Composable
+fun MediaClubCard(
+    modifier: Modifier = Modifier,
+    contentPadding: Dp = 14.dp,
+    verticalArrangement: Arrangement.Vertical = Arrangement.spacedBy(8.dp),
+    onClick: (() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        color = scheme.surface,
+        contentColor = scheme.onSurface,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+        border = BorderStroke(1.dp, scheme.outlineVariant),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+                .padding(contentPadding),
+            verticalArrangement = verticalArrangement,
+            content = content,
+        )
+    }
+}
+
+/** Editorial filter pill: brick primary when selected, outlined neutral when not. */
+@Composable
+fun MediaClubFilterPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(50)
+    Box(
+        modifier = modifier
+            .defaultMinSize(minHeight = 48.dp)
+            .clip(shape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .alpha(if (enabled) 1f else 0.38f),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .clip(shape)
+                .background(if (selected) scheme.primary else scheme.surfaceContainerHigh)
+                .border(
+                    width = 1.dp,
+                    color = if (selected) scheme.primary else scheme.outlineVariant,
+                    shape = shape,
+                )
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** Heart toggle used on library cards and item detail. */
+@Composable
+fun MediaClubHeartButton(
+    liked: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    likedContentDescription: String = "Liked",
+    notLikedContentDescription: String = "Not liked",
+) {
+    val scheme = MaterialTheme.colorScheme
+    val darkTheme = LocalMediaClubDarkTheme.current
+    val shape = CircleShape
+    val background = when {
+        liked && darkTheme -> scheme.primary
+        liked -> scheme.primaryContainer
+        else -> scheme.surfaceContainerHigh
+    }
+    val borderColor = when {
+        liked && darkTheme -> scheme.primary
+        liked -> scheme.primary.copy(alpha = 0.5f)
+        else -> scheme.outlineVariant
+    }
+    val iconTint = when {
+        liked && darkTheme -> scheme.onPrimary
+        liked -> scheme.primary
+        else -> scheme.onSurfaceVariant
+    }
+    Box(
+        modifier = modifier
+            .size(48.dp)
+            .clip(shape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .alpha(if (enabled) 1f else 0.38f),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(shape)
+                .background(background)
+                .border(1.dp, borderColor, shape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = ImageVector.vectorResource(
+                    if (liked) R.drawable.favorite else R.drawable.favorite_border,
+                ),
+                contentDescription = if (liked) {
+                    likedContentDescription
+                } else {
+                    notLikedContentDescription
+                },
+                tint = iconTint,
+                modifier = Modifier.size(19.dp),
+            )
+        }
+    }
+}
+
+/** Compact rating badge; becomes clickable when an edit handler is supplied. */
+@Composable
+fun MediaClubRatingBadge(
+    text: String,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    enabled: Boolean = true,
+    muted: Boolean = false,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(50)
+    val interaction = if (onClick != null) {
+        Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+    } else {
+        Modifier
+    }
+    Box(
+        modifier = modifier
+            .then(interaction)
+            .alpha(if (enabled) 1f else 0.38f)
+            .clip(shape)
+            .background(scheme.surfaceContainerHigh)
+            .border(1.dp, scheme.outlineVariant, shape)
+            .padding(horizontal = 11.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelLarge,
+            color = if (muted) {
+                scheme.onSurfaceVariant.copy(alpha = 0.6f)
+            } else {
+                scheme.onSurface
+            },
+            maxLines = 1,
+        )
+    }
+}
+
+/** Thin rounded progress track in the brand primary colour. */
+@Composable
+fun MediaClubProgressBar(
+    progress: Float,
+    modifier: Modifier = Modifier,
+    height: Dp = 6.dp,
+    color: Color = MaterialTheme.colorScheme.primary,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val clamped = progress.coerceIn(0f, 1f)
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height)
+            .clip(RoundedCornerShape(50))
+            .background(scheme.surfaceContainerHighest)
+            .semantics { progressBarRangeInfo = ProgressBarRangeInfo(clamped, 0f..1f) },
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(clamped)
+                .fillMaxHeight()
+                .background(color),
+        )
+    }
+}
