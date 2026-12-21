@@ -19,6 +19,7 @@ beforeAll(() => {
   fs.mkdirSync(classesDir, { recursive: true });
   fs.writeFileSync(path.join(classesDir, "ApiGatewayHandler.class"), "");
   fs.writeFileSync(path.join(classesDir, "PushOutboxHandler.class"), "");
+  fs.writeFileSync(path.join(classesDir, "ScheduledNotificationHandler.class"), "");
   const libDir = path.join(fixtureLambdaAssetPath, "lib");
   fs.mkdirSync(libDir, { recursive: true });
   fs.writeFileSync(path.join(libDir, "fixture.jar"), "");
@@ -84,6 +85,16 @@ function pushHandlerEntry(template: Template): [string, any] {
       fn.Properties.Handler === "com.flo.mediaclub.backend.PushOutboxHandler",
   ) as [string, any] | undefined;
   if (!entry) throw new Error("Push outbox Lambda function not found in template");
+  return entry;
+}
+
+function sweepHandlerEntry(template: Template): [string, any] {
+  const functions = template.findResources("AWS::Lambda::Function");
+  const entry = Object.entries(functions).find(
+    ([, fn]: [string, any]) =>
+      fn.Properties.Handler === "com.flo.mediaclub.backend.ScheduledNotificationHandler",
+  ) as [string, any] | undefined;
+  if (!entry) throw new Error("Scheduled notification Lambda function not found in template");
   return entry;
 }
 
@@ -442,7 +453,7 @@ describe("MediaClubStack", () => {
   test("IdP custom resources share one inline Node Lambda with a scoped IAM role", () => {
     const { template } = synthStack();
     const functions = template.findResources("AWS::Lambda::Function");
-    expect(Object.keys(functions)).toHaveLength(3);
+    expect(Object.keys(functions)).toHaveLength(4);
     const idpFnEntry = Object.entries(functions).find(
       ([, f]: [string, any]) => f.Properties.FunctionName === "mediaclub-idp-config",
     ) as [string, any];
@@ -544,6 +555,48 @@ describe("MediaClubStack", () => {
     const invokePermission = Object.values(permissions).find(
       (permission: any) =>
         JSON.stringify(permission.Properties.FunctionName).includes(pushLogicalId) &&
+        permission.Properties.Principal === "events.amazonaws.com",
+    );
+    expect(invokePermission).toBeDefined();
+  });
+
+  test("scheduled notification sweep runs on its own 15-minute schedule", () => {
+    const { template } = synthStack();
+    const [sweepLogicalId, fn] = sweepHandlerEntry(template);
+    expect(fn.Properties.FunctionName).toBe("mediaclub-scheduled-notifications");
+    expect(fn.Properties.Handler).toBe("com.flo.mediaclub.backend.ScheduledNotificationHandler");
+    expect(fn.Properties.Runtime).toBe("java21");
+    expect(fn.Properties.Environment.Variables.TABLE_NAME).toBeDefined();
+    expect(fn.Properties.Environment.Variables.MEDIACLUB_REGION).toBe("us-east-1");
+    expect(fn.Properties.Environment.Variables).not.toHaveProperty(
+      "FIREBASE_SERVICE_ACCOUNT_PARAMETER",
+    );
+
+    const statements = attachedPolicyStatements(template, roleLogicalIdOf(fn.Properties));
+    for (const action of ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem"]) {
+      expect(
+        statements.some(
+          (statement: any) => JSON.stringify(statement.Action).includes(action),
+        ),
+      ).toBe(true);
+    }
+    expect(
+      statements.some((statement: any) =>
+        JSON.stringify(statement.Action).includes("ssm:GetParameter"),
+      ),
+    ).toBe(false);
+
+    const rules = template.findResources("AWS::Events::Rule");
+    const scheduled = Object.entries(rules).find(([, rule]: [string, any]) =>
+      JSON.stringify(rule.Properties.ScheduleExpression).includes("rate(15 minutes)"),
+    ) as [string, any] | undefined;
+    expect(scheduled).toBeDefined();
+    expect(JSON.stringify(scheduled![1].Properties.Targets)).toContain(sweepLogicalId);
+
+    const permissions = template.findResources("AWS::Lambda::Permission");
+    const invokePermission = Object.values(permissions).find(
+      (permission: any) =>
+        JSON.stringify(permission.Properties.FunctionName).includes(sweepLogicalId) &&
         permission.Properties.Principal === "events.amazonaws.com",
     );
     expect(invokePermission).toBeDefined();
@@ -755,6 +808,9 @@ describe("MediaClubStack", () => {
     expect(fs.existsSync(path.join(assetPath, "com", "flo", "mediaclub", "backend", "PushOutboxHandler.class"))).toBe(
       true,
     );
+    expect(
+      fs.existsSync(path.join(assetPath, "com", "flo", "mediaclub", "backend", "ScheduledNotificationHandler.class")),
+    ).toBe(true);
     expect(fs.readdirSync(assetPath).filter((entry) => entry.toLowerCase().endsWith(".zip"))).toEqual([]);
     const libDir = path.join(assetPath, "lib");
     expect(fs.readdirSync(libDir).some((entry) => entry.endsWith(".jar"))).toBe(true);

@@ -388,7 +388,7 @@ interface ClubStore {
     /** All shared media rows in the catalogue (used by offline maintenance tools). */
     fun loadAllMedia(): List<MediaRecord>
 
-    /** Every existing club meta row (used by the scheduled notification sweep). */
+    /** Every existing club, read through the club registry (no table scan). */
     fun loadAllClubs(): List<ClubRecord>
 
     /**

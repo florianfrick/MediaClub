@@ -136,8 +136,9 @@ email/password sign-in and username/email aliases
 are configured by a deploy-time custom resource
 (`0008-deploy-time-idp-secrets.md`). A scheduled Java 21 Lambda
 `mediaclub-push-outbox` (EventBridge every minute) delivers FCM push via
-Firebase HTTP v1 using the Firebase service-account JSON in SSM SecureString
-(see `docs/ARCHITECTURE.md`).
+Firebase HTTP v1 using the Firebase service-account JSON in SSM SecureString,
+and `mediaclub-scheduled-notifications` (EventBridge every 15 minutes) runs the
+reminder/picker/follow-up sweep (see `docs/ARCHITECTURE.md`).
 
 ### Prerequisites (once)
 
@@ -167,7 +168,7 @@ Firebase HTTP v1 using the Firebase service-account JSON in SSM SecureString
    `googleClientSecretVersion` / `GOOGLE_CLIENT_SECRET_VERSION` and
    `applePrivateKeyVersion` / `APPLE_PRIVATE_KEY_VERSION` (SSM SecureString
    versions for IdP secret rotation, default `1`), `tableName`,
-   `alertEmail` / `ALERT_EMAIL` (subscribes an email to the push-outbox alarms;
+   `alertEmail` / `ALERT_EMAIL` (subscribes an email to the scheduled-worker alarms;
    stack output `AlertsTopicArn` can also be subscribed later), SSM param name
    overrides, and Firebase overrides
    (`firebaseServiceAccountParam` / `FIREBASE_SERVICE_ACCOUNT_PARAM`,

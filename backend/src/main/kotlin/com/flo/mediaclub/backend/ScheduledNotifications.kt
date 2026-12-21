@@ -1,5 +1,7 @@
 package com.flo.mediaclub.backend
 
+import com.amazonaws.services.lambda.runtime.Context
+import com.amazonaws.services.lambda.runtime.RequestHandler
 import com.flo.mediaclub.domain.COMPLETION_FOLLOW_UP_DELAY
 import com.flo.mediaclub.domain.ItemSharing
 import com.flo.mediaclub.domain.MEETING_REMINDER_LEAD
@@ -16,7 +18,7 @@ import java.time.Instant
 import java.util.UUID
 
 /**
- * Scheduled notification sweep run by the minute worker before push delivery.
+ * Scheduled notification sweep, run by its own Lambda on a 15-minute schedule.
  *
  * - `MEETING_REMINDER`: active members without an RSVP for occurrences starting
  *   within the next 24 hours (including projected recurring occurrences).
@@ -234,5 +236,22 @@ class ScheduledNotificationsProcessor(
             createdAt = now,
         )
         return store.createScheduledNotification(notification, outbox)
+    }
+}
+
+/** Scheduled (every 15 minutes) Lambda entry point for the notification sweep. */
+class ScheduledNotificationHandler : RequestHandler<Map<String, Any>, Unit> {
+    private val config = BackendConfig.fromEnv(localDefaults = false)
+    private val store by lazy {
+        DynamoClubStore(DynamoSetup.createClient(config), config.tableName)
+    }
+
+    override fun handleRequest(input: Map<String, Any>?, context: Context?) {
+        try {
+            ScheduledNotificationsProcessor(store, Clock.systemUTC()).process()
+        } catch (e: Exception) {
+            context?.logger?.log("Scheduled notification sweep failed: ${e.stackTraceToString()}")
+            throw e
+        }
     }
 }

@@ -492,7 +492,7 @@ class PushOutboxProcessor(
     }
 }
 
-/** Scheduled Lambda entry point for push outbox delivery. */
+/** Scheduled (every minute) Lambda entry point for outbox fan-out and delivery. */
 class PushOutboxHandler : RequestHandler<Map<String, Any>, Unit> {
     private val config = BackendConfig.fromEnv(localDefaults = false)
     private val store by lazy {
@@ -509,12 +509,10 @@ class PushOutboxHandler : RequestHandler<Map<String, Any>, Unit> {
 
     override fun handleRequest(input: Map<String, Any>?, context: Context?) {
         try {
-            val clock = Clock.systemUTC()
-            ScheduledNotificationsProcessor(store, clock).process()
             PushOutboxProcessor(
                 store,
                 sender,
-                clock,
+                Clock.systemUTC(),
                 logger = { message -> context?.logger?.log(message) },
                 maxConcurrency = 4,
             ).process()

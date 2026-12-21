@@ -81,6 +81,9 @@ import java.time.ZoneId
  *   - `COMPLETION#<mediaId>#<instant>` — one member-owned row per finished read
  * - Under `PK = INVITE#<code>`:
  *   - `META` — invite code, clubId, createdBy, createdAt, expiresAt
+ * - Under `PK = CLUB_INDEX`:
+ *   - `CLUB#<clubId>` — club registry row written with the club META row so the
+ *     scheduled sweep can list every club with one query instead of a table scan
  *
  * Legacy per-club `PARTICIPATION#` / `COMPLETION#` rows are ignored; the app is
  * in development and they are disposable (see docs/ARCHITECTURE.md).
@@ -942,6 +945,11 @@ class DynamoClubStore(
             .item(membershipIndexItem(creator.id, club.id, creator.membership))
             .conditionExpression("attribute_not_exists(PK)")
             .build()
+        val clubIndexPut = Put.builder()
+            .tableName(tableName)
+            .item(clubIndexItem(club.id))
+            .conditionExpression("attribute_not_exists(PK)")
+            .build()
 
         try {
             client.transactWriteItems(
@@ -951,6 +959,7 @@ class DynamoClubStore(
                             TransactWriteItem.builder().put(clubPut).build(),
                             TransactWriteItem.builder().put(memberPut).build(),
                             TransactWriteItem.builder().put(indexPut).build(),
+                            TransactWriteItem.builder().put(clubIndexPut).build(),
                         ),
                     )
                     .build(),
@@ -1024,29 +1033,18 @@ class DynamoClubStore(
     }
 
     override fun loadAllClubs(): List<ClubRecord> {
-        val items = mutableListOf<Map<String, AttributeValue>>()
-        var startKey: Map<String, AttributeValue>? = null
-        do {
-            val builder = ScanRequest.builder()
-                .tableName(tableName)
-                .filterExpression("SK = :meta AND begins_with(PK, :clubPrefix)")
-                .expressionAttributeValues(
-                    mapOf(
-                        ":meta" to s("META"),
-                        ":clubPrefix" to s("CLUB#"),
-                    ),
-                )
-            if (startKey != null) builder.exclusiveStartKey(startKey)
-            val response = client.scan(builder.build())
-            items += response.items()
-            startKey = response.lastEvaluatedKey()?.takeIf { it.isNotEmpty() }
-        } while (startKey != null)
-        return items.mapNotNull { item ->
-            val pk = item.string("PK")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            val id = item.string("clubId")?.takeIf { it.isNotBlank() } ?: pk.removePrefix("CLUB#")
-            if (id.isBlank()) return@mapNotNull null
-            parseClubRecord(id, item)
-        }.distinctBy { it.id }.sortedWith(compareBy({ it.name }, { it.id }))
+        val clubIds = queryAll(CLUB_INDEX_PK)
+            .mapNotNull { item -> item.string("clubId") }
+            .distinct()
+        if (clubIds.isEmpty()) return emptyList()
+        val clubs = mutableListOf<ClubRecord>()
+        batchGetAll(clubIds.map { key(pk(it), "META") }).forEach { item ->
+            val id = item.string("clubId")
+                ?: item.getValue("PK")?.s()?.removePrefix("CLUB#")
+                ?: return@forEach
+            clubs += parseClubRecord(id, item)
+        }
+        return clubs.distinctBy { it.id }.sortedWith(compareBy({ it.name }, { it.id }))
     }
 
     override fun putMediaIfAbsent(media: MediaRecord): MediaRecord {
@@ -2147,6 +2145,7 @@ class DynamoClubStore(
                 // The club META row is the atomic gate; cleanupDeletedClub
                 // removes the remaining club-owned rows and invites after commit.
                 addDelete("META")
+                addClubIndexDelete()
             } else {
                 if (requiredOwnerId != null || forbiddenOwnerIds.isNotEmpty()) {
                     val parts = mutableListOf("attribute_exists(PK)", "entity = :clubMeta")
@@ -2259,6 +2258,12 @@ class DynamoClubStore(
 
         private fun addDelete(sk: String) {
             deletes[txKey(clubPk, sk)] = key(clubPk, sk)
+        }
+
+        /** Removes the club's registry row so deleted clubs stop being swept. */
+        private fun addClubIndexDelete() {
+            val indexSk = clubIndexSk(clubId)
+            deletes[txKey(CLUB_INDEX_PK, indexSk)] = key(CLUB_INDEX_PK, indexSk)
         }
 
         private fun txKey(pk: String, sk: String): String = "$pk|$sk"
@@ -2969,6 +2974,13 @@ class DynamoClubStore(
         membership.clubDataHiddenAt?.let { put("clubDataHiddenAt", s(it.toString())) }
         membership.memberDeletedAt?.let { put("memberDeletedAt", s(it.toString())) }
     }
+
+    private fun clubIndexItem(clubId: String): Map<String, AttributeValue> = mapOf(
+        "PK" to s(CLUB_INDEX_PK),
+        "SK" to s(clubIndexSk(clubId)),
+        "entity" to s("CLUB_INDEX"),
+        "clubId" to s(clubId),
+    )
 
     private fun parsePrivacy(raw: String?): ClubPrivacy =
         raw?.let { runCatching { ClubPrivacy.valueOf(it) }.getOrNull() } ?: ClubPrivacy.PRIVATE
@@ -3867,6 +3879,8 @@ class DynamoClubStore(
 
     private fun pk(clubId: String): String = "CLUB#$clubId"
 
+    private fun clubIndexSk(clubId: String): String = "CLUB#$clubId"
+
     private fun mediaPk(mediaId: String): String = "MEDIA#$mediaId"
 
     private fun userPk(userId: String): String = "USER#$userId"
@@ -3891,6 +3905,7 @@ class DynamoClubStore(
     private fun Map<String, AttributeValue>.bool(name: String): Boolean? = this[name]?.bool()
 
     private companion object {
+        const val CLUB_INDEX_PK = "CLUB_INDEX"
         const val MAX_BATCH_GET_ATTEMPTS = 5
         const val MAX_BATCH_GET_KEYS = 100
         const val MAX_BATCH_WRITE_ATTEMPTS = 5

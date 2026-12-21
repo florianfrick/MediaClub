@@ -160,8 +160,11 @@ class DynamoClubStoreTest {
         val fake = FakeDynamoClient()
         fake.putRaw(clubRow("test"))
         fake.putRaw(clubRow("other"))
+        fake.putRaw(clubIndexRow("test"))
+        fake.putRaw(clubIndexRow("other"))
         val store = DynamoClubStore(fake.client, tableName)
         assertEquals(listOf("other", "test"), store.loadAllClubs().map { it.id })
+        assertTrue(fake.scans.isEmpty())
 
         val notification = NotificationRecord(
             userId = "alex",
@@ -1320,6 +1323,9 @@ class DynamoClubStoreTest {
     fun `updateProposals applies kick and revoke effects and delete club keeps member-owned rows`() {
         val fake = FakeDynamoClient()
         fake.putRaw(clubRow("test"))
+        fake.putRaw(clubIndexRow("test"))
+        fake.putRaw(clubRow("other"))
+        fake.putRaw(clubIndexRow("other"))
         fake.putRaw(memberRow("test", "alex"))
         fake.putRaw(memberRow("test", "maya"))
         fake.putRaw(memberRow("test", "sam"))
@@ -1478,6 +1484,9 @@ class DynamoClubStoreTest {
         )
 
         assertTrue(fake.transactRequests.last().transactItems().size <= 100)
+        assertFalse(fake.items.containsKey("CLUB_INDEX|CLUB#test"))
+        assertTrue(fake.items.containsKey("CLUB_INDEX|CLUB#other"))
+        assertEquals(listOf("other"), store.loadAllClubs().map { it.id })
         assertFalse(fake.items.keys.any { it.startsWith("CLUB#test|MEETING#bulk-") })
         assertFalse(fake.items.containsKey("CLUB#test|META"))
         assertFalse(fake.items.containsKey("CLUB#test|BOOK#book-1"))
@@ -2529,6 +2538,13 @@ class DynamoClubStoreTest {
         "ownerId" to s("alex"),
     )
 
+    private fun clubIndexRow(clubId: String): Map<String, AttributeValue> = mapOf(
+        "PK" to s("CLUB_INDEX"),
+        "SK" to s("CLUB#$clubId"),
+        "entity" to s("CLUB_INDEX"),
+        "clubId" to s(clubId),
+    )
+
     private fun bookRow(
         clubId: String,
         bookId: String,
@@ -2585,6 +2601,7 @@ class DynamoClubStoreTest {
     private class FakeDynamoClient {
         val items = linkedMapOf<String, MutableMap<String, AttributeValue>>()
         val queries = mutableListOf<QueryRequest>()
+        val scans = mutableListOf<ScanRequest>()
         val batchRequests = mutableListOf<BatchGetItemRequest>()
         val batchWriteRequests = mutableListOf<BatchWriteItemRequest>()
         val getRequests = mutableListOf<GetItemRequest>()
@@ -2896,6 +2913,7 @@ class DynamoClubStoreTest {
         }
 
         private fun handleScan(request: ScanRequest): ScanResponse {
+            scans += request
             val values = request.expressionAttributeValues().orEmpty()
             val filter = request.filterExpression().orEmpty()
             val matched = items.values

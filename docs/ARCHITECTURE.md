@@ -37,6 +37,9 @@ history preserves the historical “why” for superseded choices.
     `PK = PUSH_FAILURE`, `SK = FAILED#<outboxId>`.
   - `PK = NOTIFICATION_FANOUT`, `SK = FANOUT#<id>`;
     `PK = DEVICE#<token>`, `SK = META` (device-token owner).
+  - `PK = CLUB_INDEX`, `SK = CLUB#<clubId>`: club registry row written and
+    deleted with the club `META` row in the same transaction, so the scheduled
+    sweep lists clubs with one query instead of a table scan.
 - **Club deletion:** `DELETE_CLUB` deletes the club `META` row atomically as the
   route gate, then best-effort removes other club-owned rows, join requests,
   proposals, and invites. It retains `MEMBER#` and `RSVP#` rows, member-owned
@@ -118,8 +121,9 @@ history preserves the historical “why” for superseded choices.
   under `lib/` (including `:core:domain`) using a plain Gradle `Sync` task. CDK
   points at the directory and asserts the layout (no nested zip, required handler
   classes, jars under `lib/`). Do not add fat-jar/Shadow plugins or nest a zip.
-  Handlers: `com.flo.mediaclub.backend.ApiGatewayHandler` and
-  `com.flo.mediaclub.backend.PushOutboxHandler` on Java 21.
+  Handlers: `com.flo.mediaclub.backend.ApiGatewayHandler`,
+  `com.flo.mediaclub.backend.PushOutboxHandler`, and
+  `com.flo.mediaclub.backend.ScheduledNotificationHandler` on Java 21.
 - **Runtime config:** `TABLE_NAME` and `MEDIACLUB_REGION` are Lambda env vars.
   `DYNAMODB_ENDPOINT` is absent in deployed Lambda and ignored by
   `BackendConfig.fromEnv(localDefaults = false)`; only local runs override the
@@ -207,12 +211,15 @@ history preserves the historical “why” for superseded choices.
   `NOTIFICATION#SCHEDULED#<dedupeKey>` sort key; projected series occurrence
   times resolve from the deterministic occurrence id without materializing a
   meeting row.
-- **Scheduled sweep:** before delivering push rows, the minute worker scans club
-  meta rows and runs the scheduled notification processor: 24-hour meeting
+- **Scheduled sweep:** `mediaclub-scheduled-notifications` runs every 15
+  minutes (60-second timeout) and reads the club list from `PK = CLUB_INDEX`
+  instead of scanning the table, then loads each club partition and runs the
+  scheduled notification processor: 24-hour meeting
   reminders for active members without an RSVP, 24-hour picker notifications for
   the assigned picker of recurring occurrences, and 24-hour post-completion
   follow-ups for opted-in active members with missing rating or unanswered
-  applicable questions. Each notification and its push outbox row are written
+  applicable questions. Reminder timing is therefore accurate to the 15-minute
+  tick. Each notification and its push outbox row are written
   atomically under the dedupe key, so repeated or overlapping sweeps cannot
   duplicate them.
 - **Atomic emission and fan-out:** notification rows and push outbox rows are
@@ -227,7 +234,9 @@ history preserves the historical “why” for superseded choices.
   are retried. If the primary action rolls back, no notification/push work
   exists.
 - **Outbox delivery:** `mediaclub-push-outbox` runs every minute (60-second
-  timeout), loads due rows from the key range, sends FCM HTTP v1 using a
+  timeout), expands fan-out chunks and loads due rows from the key range
+  (no sweep work, keeping transactional push latency at one minute), sends
+  FCM HTTP v1 using a
   service-account OAuth2 JWT from SSM (no Firebase Admin SDK dependency), and
   tracks `deliveredTokens` across multiple devices to avoid re-sending after
   partial failure. Bounded concurrency 4. Retry transient failures with

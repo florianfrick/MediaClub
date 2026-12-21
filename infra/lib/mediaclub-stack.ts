@@ -39,7 +39,11 @@ function assertLambdaAssetLayout(assetPath: string): void {
         "Run `:backend:buildLambdaArtifact` before synth/deploy.",
     );
   }
-  for (const handler of [LAMBDA_HANDLER, "com.flo.mediaclub.backend.PushOutboxHandler"]) {
+  for (const handler of [
+    LAMBDA_HANDLER,
+    "com.flo.mediaclub.backend.PushOutboxHandler",
+    "com.flo.mediaclub.backend.ScheduledNotificationHandler",
+  ]) {
     const handlerClass = `${handler.replace(/\./g, "/")}.class`;
     if (!fs.existsSync(path.join(assetPath, handlerClass))) {
       throw new Error(
@@ -125,6 +129,7 @@ export class MediaClubStack extends cdk.Stack {
   public readonly table: dynamodb.Table;
   public readonly apiFunction: lambda.Function;
   public readonly pushFunction: lambda.Function;
+  public readonly sweepFunction: lambda.Function;
   public readonly httpApi: apigwv2.HttpApi;
   public readonly userPool: cognito.UserPool;
   public readonly userPoolClient: cognito.UserPoolClient;
@@ -325,6 +330,37 @@ export class MediaClubStack extends cdk.Stack {
       },
     );
     permanentFailuresAlarm.addAlarmAction(alarmAction);
+
+    // Scheduled notification sweep: reminders, picker turns, and follow-ups.
+    // Runs on its own 15-minute schedule so the minute outbox worker stays
+    // dedicated to push delivery latency and the sweep never scans the table.
+    this.sweepFunction = new lambda.Function(this, "ScheduledNotificationHandler", {
+      functionName: "mediaclub-scheduled-notifications",
+      runtime: lambda.Runtime.JAVA_21,
+      handler: "com.flo.mediaclub.backend.ScheduledNotificationHandler",
+      code: lambda.Code.fromAsset(lambdaAssetPath),
+      memorySize: 256,
+      timeout: cdk.Duration.seconds(60),
+      environment: {
+        TABLE_NAME: this.table.tableName,
+        MEDIACLUB_REGION: this.region,
+      },
+    });
+    this.table.grantReadWriteData(this.sweepFunction);
+    const sweepSchedule = new events.Rule(this, "ScheduledNotificationSchedule", {
+      schedule: events.Schedule.rate(cdk.Duration.minutes(15)),
+    });
+    sweepSchedule.addTarget(new targets.LambdaFunction(this.sweepFunction));
+    const sweepErrorsAlarm = new cloudwatch.Alarm(this, "ScheduledNotificationErrorsAlarm", {
+      alarmDescription:
+        "Scheduled notification sweep failures; inspect CloudWatch logs for stack traces.",
+      metric: this.sweepFunction.metricErrors({ period: cdk.Duration.minutes(15) }),
+      threshold: 1,
+      evaluationPeriods: 1,
+      treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+    });
+    sweepErrorsAlarm.addAlarmAction(alarmAction);
+
     new cdk.CfnOutput(this, "AlertsTopicArn", { value: alertsTopic.topicArn });
 
     // Construct id "UserPoolV2" (not "UserPool") is deliberate: it changes the

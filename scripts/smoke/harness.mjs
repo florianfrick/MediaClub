@@ -312,7 +312,10 @@ export class SmokeHarness {
         }
       };
 
-      for (const clubId of this.clubs) addQuery(`CLUB#${clubId}`);
+      for (const clubId of this.clubs) {
+        addQuery(`CLUB#${clubId}`);
+        addKey("CLUB_INDEX", `CLUB#${clubId}`);
+      }
       for (const sub of this.usedSubs) addQuery(`USER#${sub}`);
       for (const code of this.invites) addQuery(`INVITE#${code}`);
       for (const token of this.deviceTokens) addQuery(`DEVICE#${token}`);
