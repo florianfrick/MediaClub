@@ -65,6 +65,19 @@ interface ClubRepository {
 
     fun markComplete(bookId: String, onResult: (Result<Unit>) -> Unit = {})
 
+    /** Marks an incomplete item completed before joining (no completion date appended). */
+    fun markCompletedBeforeJoining(bookId: String, onResult: (Result<Unit>) -> Unit = {})
+
+    /** Removes one completion date from the caller's history for [bookId]. */
+    fun removeCompletion(
+        bookId: String,
+        completedAt: Instant,
+        onResult: (Result<Unit>) -> Unit = {},
+    )
+
+    /** Directly archives an untouched item with no club-readable member data. */
+    fun deleteUntouchedItem(bookId: String, onResult: (Result<Unit>) -> Unit)
+
     /**
      * Sets the caller's like on any media type. Liking an incomplete item
      * auto-completes it first, mirroring the movie card's auto-complete flow.

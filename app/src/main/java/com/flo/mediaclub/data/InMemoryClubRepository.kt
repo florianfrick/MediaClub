@@ -7,6 +7,7 @@ import com.flo.mediaclub.domain.ActivityWindow
 import com.flo.mediaclub.domain.ClubPrivacy
 import com.flo.mediaclub.domain.Completion
 import com.flo.mediaclub.domain.ItemActivity
+import com.flo.mediaclub.domain.ItemSharing
 import com.flo.mediaclub.domain.ItemVisibility
 import com.flo.mediaclub.domain.Likes
 import com.flo.mediaclub.domain.MediaType
@@ -276,6 +277,76 @@ class InMemoryClubRepository(
                 }
             }
         }
+        onResult(Result.success(Unit))
+    }
+
+    override fun markCompletedBeforeJoining(
+        bookId: String,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        val book = books.firstOrNull { it.id == bookId }
+        if (book == null) {
+            onResult(Result.failure(IllegalArgumentException("Book not found")))
+            return
+        }
+        val current = book.participationOf(currentMemberId)
+        if (current.completed) {
+            onResult(Result.failure(IllegalStateException("Item is already completed")))
+            return
+        }
+        val now = Instant.now()
+        val completed = Completion.markCompletedBeforeJoining(current)
+        books = books.map { item ->
+            if (item.id != bookId) {
+                item
+            } else {
+                item.copy(
+                    participation = item.participation + (currentMemberId to completed),
+                    activity = item.activity.refreshed(now),
+                )
+            }
+        }
+        onResult(Result.success(Unit))
+    }
+
+    override fun removeCompletion(
+        bookId: String,
+        completedAt: Instant,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        val book = books.firstOrNull { it.id == bookId }
+        if (book == null) {
+            onResult(Result.failure(IllegalArgumentException("Book not found")))
+            return
+        }
+        val current = book.participationOf(currentMemberId)
+        if (completedAt !in current.completionDates) {
+            onResult(Result.failure(IllegalArgumentException("Completion date not found")))
+            return
+        }
+        val updated = Completion.removeCompletion(current, completedAt)
+        books = books.map { item ->
+            if (item.id != bookId) {
+                item
+            } else {
+                item.copy(participation = item.participation + (currentMemberId to updated))
+            }
+        }
+        onResult(Result.success(Unit))
+    }
+
+    override fun deleteUntouchedItem(bookId: String, onResult: (Result<Unit>) -> Unit) {
+        val book = books.firstOrNull { it.id == bookId }
+        if (book == null) {
+            onResult(Result.failure(IllegalArgumentException("Book not found")))
+            return
+        }
+        if (book.participation.values.any { ItemSharing.hasSharedData(it) }) {
+            onResult(Result.failure(IllegalStateException("Item has member data; use a deletion proposal")))
+            return
+        }
+        books = books.filterNot { it.id == bookId }
+        storedMeetings = storedMeetings.filterNot { it.bookId == bookId }
         onResult(Result.success(Unit))
     }
 

@@ -202,16 +202,141 @@ class VotingApiTest {
         val leave = api.send(ApiRequest("POST", "/clubs/book-club/leave", headers("maya")))
         assertEquals(200, leave.status)
 
-        val after = decodeProposals(api.send(ApiRequest("GET", "/clubs/book-club/proposals", headers("alex"))))
-            .proposals.single()
+        val proposalsAfterLeave = decodeProposals(
+            api.send(ApiRequest("GET", "/clubs/book-club/proposals", headers("alex"))),
+        )
+        val after = proposalsAfterLeave.proposals.single()
         assertEquals("APPROVED", after.outcome)
         assertEquals(listOf("alex"), after.eligibleVoterIds)
         assertEquals(mapOf("alex" to "YES"), after.votes)
+        assertEquals("LEFT", proposalsAfterLeave.members.first { it.id == "maya" }.status)
+        val libraryAfterLeave = decodeLibrary(
+            api.send(ApiRequest("GET", "/clubs/book-club/library", headers("alex"))),
+        )
+        assertEquals("LEFT", libraryAfterLeave.members.first { it.id == "maya" }.status)
+        val meetingsAfterLeave = decodeMeetings(
+            api.send(ApiRequest("GET", "/clubs/book-club/meetings", headers("alex"))),
+        )
+        assertEquals("LEFT", meetingsAfterLeave.members.first { it.id == "maya" }.status)
 
         val records = store.loadClub("book-club")!!
         assertTrue(records.books.none { it.id == "book-1" })
         assertTrue(records.meetings.none { it.meeting.id == linked.id })
         assertEquals(clock.now, records.members.first { it.id == "maya" }.membership.lastWriteAt)
+    }
+
+    @Test
+    fun `untouched items can be deleted directly while shared items still need a proposal`() {
+        val records = store.loadClub("book-club")!!
+        store.seedClub(
+            club = records.club,
+            members = records.members,
+            books = records.books + listOf(
+                BookRecord(
+                    id = "book-untouched",
+                    mediaId = "hardcover:seed-untouched",
+                    title = "Untouched",
+                    authors = listOf("Someone"),
+                    totalPages = 100,
+                    totalChapters = 10,
+                    releaseYear = 2000,
+                    activity = ItemActivity(lastActivityAt = start.minus(Duration.ofDays(1))),
+                    createdAt = start,
+                ),
+                BookRecord(
+                    id = "book-revoked-only",
+                    mediaId = "hardcover:seed-revoked-only",
+                    title = "Revoked Only",
+                    authors = listOf("Someone"),
+                    totalPages = 100,
+                    totalChapters = 10,
+                    releaseYear = 2000,
+                    activity = ItemActivity(lastActivityAt = start.minus(Duration.ofDays(1))),
+                    createdAt = start,
+                ),
+            ),
+            participations = records.participations + listOf(
+                ParticipationRecord(
+                    bookId = "book-untouched",
+                    memberId = "alex",
+                    participation = Participation(hidden = true),
+                    version = 1,
+                ),
+                ParticipationRecord(
+                    bookId = "book-revoked-only",
+                    memberId = "maya",
+                    participation = Participation(completed = true, hasCompletedBefore = true),
+                    version = 1,
+                    share = com.flo.mediaclub.domain.ItemShare(clubHiddenAt = start),
+                ),
+            ),
+            meetings = records.meetings,
+            rsvps = records.rsvps,
+            series = records.series,
+            proposals = records.proposals,
+            questions = records.questions,
+        )
+        val linked = createMeeting(
+            "alex",
+            """{"startsAt":"2026-04-05T18:00:00Z","bookId":"book-untouched"}""",
+        ).meetings.first { it.bookId == "book-untouched" }
+        val unlinked = createMeeting(
+            "alex",
+            """{"startsAt":"2026-04-06T18:00:00Z"}""",
+        ).meetings.first { it.startsAt == "2026-04-06T18:00:00Z" }
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/book-club/meetings/${linked.id}/rsvp",
+                    headers("alex"),
+                    """{"response":"YES"}""",
+                ),
+            ).status,
+        )
+        assertEquals(403, api.send(
+            ApiRequest("DELETE", "/clubs/book-club/books/book-1", headers("zoe")),
+        ).status)
+        assertEquals(404, api.send(
+            ApiRequest("DELETE", "/clubs/book-club/books/missing", headers("alex")),
+        ).status)
+        assertEquals(409, api.send(
+            ApiRequest("DELETE", "/clubs/book-club/books/book-1", headers("alex")),
+        ).status)
+
+        clock.now = start.plus(Duration.ofHours(2))
+        val response = api.send(
+            ApiRequest("DELETE", "/clubs/book-club/books/book-untouched", headers("alex")),
+        )
+        assertEquals(200, response.status)
+        val library = decodeLibrary(response)
+        assertFalse(library.books.any { it.id == "book-untouched" })
+        assertTrue(library.books.any { it.id == "book-1" })
+        val updated = store.loadClub("book-club")!!
+        assertTrue(updated.books.none { it.id == "book-untouched" })
+        assertTrue(updated.meetings.none { it.meeting.id == linked.id })
+        assertTrue(updated.meetings.any { it.meeting.id == unlinked.id })
+        assertTrue(updated.rsvps.none { it.meetingId == linked.id })
+        assertEquals(clock.now, updated.members.first { it.id == "alex" }.membership.lastWriteAt)
+        assertEquals(404, api.send(
+            ApiRequest("DELETE", "/clubs/book-club/books/book-untouched", headers("alex")),
+        ).status)
+
+        val revokedOnly = api.send(
+            ApiRequest("DELETE", "/clubs/book-club/books/book-revoked-only", headers("alex")),
+        )
+        assertEquals(200, revokedOnly.status)
+        assertFalse(decodeLibrary(revokedOnly).books.any { it.id == "book-revoked-only" })
+
+        // A former member's club-readable data still blocks direct deletion.
+        assertEquals(200, api.send(ApiRequest("POST", "/clubs/book-club/leave", headers("sam"))).status)
+        assertEquals(409, api.send(
+            ApiRequest("DELETE", "/clubs/book-club/books/book-3", headers("alex")),
+        ).status)
+        assertEquals(403, api.send(
+            ApiRequest("DELETE", "/clubs/book-club/books/book-3", headers("sam")),
+        ).status)
     }
 
     @Test
@@ -268,12 +393,14 @@ class VotingApiTest {
         assertEquals(200, vote("alex", kick.id, """"YES"""").status)
         val approvedResponse = vote("sam", kick.id, """"YES"""")
         assertEquals(200, approvedResponse.status)
-        val approved = decodeProposals(approvedResponse).proposals.first { it.id == kick.id }
+        val approvedSnapshot = decodeProposals(approvedResponse)
+        val approved = approvedSnapshot.proposals.first { it.id == kick.id }
         assertEquals("APPROVED", approved.outcome)
 
         val records = store.loadClub("book-club")!!
         val maya = records.members.first { it.id == "maya" }
         assertEquals("KICKED", maya.membership.status.name)
+        assertEquals("KICKED", approvedSnapshot.members.first { it.id == "maya" }.status)
         assertEquals(clock.now, maya.membership.lastWriteAt)
         assertNull(maya.membership.clubDataHiddenAt)
         assertTrue(records.participations.any { it.memberId == "maya" })

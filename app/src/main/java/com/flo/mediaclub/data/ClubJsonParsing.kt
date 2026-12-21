@@ -71,7 +71,11 @@ internal fun parseLibrarySnapshot(text: String): LibrarySnapshot {
     val membersJson = root.getJSONArray("members")
     val parsedMembers = (0 until membersJson.length()).map { index ->
         val item = membersJson.getJSONObject(index)
-        Member(item.getString("id"), item.getString("name"))
+        Member(
+            item.getString("id"),
+            item.getString("name"),
+            item.optString("status", "ACTIVE"),
+        )
     }
     val booksJson = root.getJSONArray("books")
     val parsedBooks = (0 until booksJson.length()).map { index ->
@@ -178,7 +182,11 @@ internal fun parseMeetingsSnapshot(text: String): MeetingsSnapshot {
     val membersJson = root.getJSONArray("members")
     val parsedMembers = (0 until membersJson.length()).map { index ->
         val item = membersJson.getJSONObject(index)
-        Member(item.getString("id"), item.getString("name"))
+        Member(
+            item.getString("id"),
+            item.getString("name"),
+            item.optString("status", "ACTIVE"),
+        )
     }
     val meetingsJson = root.getJSONArray("meetings")
     val parsedMeetings = (0 until meetingsJson.length()).map { index ->
@@ -233,7 +241,11 @@ internal fun parseProposalsSnapshot(text: String): ProposalsSnapshot {
     val membersJson = root.getJSONArray("members")
     val parsedMembers = (0 until membersJson.length()).map { index ->
         val item = membersJson.getJSONObject(index)
-        Member(item.getString("id"), item.getString("name"))
+        Member(
+            item.getString("id"),
+            item.getString("name"),
+            item.optString("status", "ACTIVE"),
+        )
     }
     val proposalsJson = root.optJSONArray("proposals") ?: JSONArray()
     val parsedProposals = (0 until proposalsJson.length()).mapNotNull { index ->

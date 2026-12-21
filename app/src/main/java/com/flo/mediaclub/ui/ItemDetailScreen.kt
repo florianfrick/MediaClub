@@ -75,6 +75,7 @@ import com.flo.mediaclub.domain.Questions
 import com.flo.mediaclub.domain.Rating
 import com.flo.mediaclub.domain.convertedBookPagesAndChapters
 import com.flo.mediaclub.domain.convertedTo
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 
@@ -167,6 +168,11 @@ fun ItemDetailScreen(
                     )
                 },
                 onMarkComplete = onMarkComplete,
+                onMarkCompletedBeforeJoining = if (currentParticipation.completed) {
+                    null
+                } else {
+                    { repository.markCompletedBeforeJoining(book.id) }
+                },
                 onToggleHidden = {
                     repository.setHidden(book.id, !currentParticipation.hidden)
                 },
@@ -433,6 +439,9 @@ fun ItemDetailScreen(
                 questions = applicableQuestions,
                 onClearRating = { repository.setItemRating(book.id, null) },
                 onClearProgress = { repository.updateProgress(book.id, Progress.Untracked) },
+                onRemoveCompletion = { completedAt ->
+                    repository.removeCompletion(book.id, completedAt)
+                },
             )
             if (personalLibrary != null &&
                 book.mediaId.isNotBlank() &&
@@ -1099,6 +1108,7 @@ private fun SelectedMemberDetails(
     questions: List<Question>,
     onClearRating: () -> Unit,
     onClearProgress: () -> Unit,
+    onRemoveCompletion: (Instant) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
@@ -1237,6 +1247,28 @@ private fun SelectedMemberDetails(
             if (participation.completed && participation.rating != null) {
                 TextButton(onClick = onClearRating) {
                     Text("Clear rating")
+                }
+            }
+            if (participation.completionDates.isNotEmpty()) {
+                Text(
+                    text = "Completion history",
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                participation.completionDates.forEach { completedAt ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = formatMeetingDateTime(completedAt),
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = { onRemoveCompletion(completedAt) }) {
+                            Text("Remove")
+                        }
+                    }
                 }
             }
             if (participation.hidden) {

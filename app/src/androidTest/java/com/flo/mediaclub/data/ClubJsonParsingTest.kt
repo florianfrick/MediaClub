@@ -30,6 +30,7 @@ class ClubJsonParsingTest {
         assertEquals("Smoke Club", snapshot.club.name)
         assertEquals("PUBLIC", snapshot.club.privacy)
         assertEquals(listOf("alex", "maya"), snapshot.members.map { it.id })
+        assertTrue(snapshot.members.all { it.status == "ACTIVE" && !it.isFormer })
         assertEquals("alex", snapshot.currentMemberId)
         assertEquals(listOf("book-hardcover-101", "movie-tmdb-550"), snapshot.books.map { it.id })
 
@@ -180,6 +181,7 @@ class ClubJsonParsingTest {
         val snapshot = parseMeetingsSnapshot(ApiContractFixtures.MEETINGS_JSON)
 
         assertEquals(listOf("alex", "maya"), snapshot.members.map { it.id })
+        assertTrue(snapshot.members.all { it.status == "ACTIVE" && !it.isFormer })
         assertEquals("alex", snapshot.currentMemberId)
         assertEquals(2, snapshot.meetings.size)
 
@@ -248,6 +250,26 @@ class ClubJsonParsingTest {
         assertEquals("series-1", publicClub.series.single().id)
         assertEquals("proposal-1", publicClub.proposals.single().id)
         assertEquals(ProposalKind.DELETE_CLUB, publicClub.proposals.single().kind)
+    }
+
+    @Test
+    fun library_snapshot_reads_member_status_and_defaults_missing_to_active() {
+        val snapshot = parseLibrarySnapshot(
+            """{
+              "club":{"id":"club-1","name":"Club","privacy":"PRIVATE"},
+              "members":[
+                {"id":"alex","name":"Alex"},
+                {"id":"maya","name":"Maya","status":"LEFT"},
+                {"id":"sam","name":"Sam","status":"KICKED"}
+              ],
+              "currentMemberId":"alex",
+              "books":[]
+            }""",
+        )
+
+        assertFalse(snapshot.members.first { it.id == "alex" }.isFormer)
+        assertTrue(snapshot.members.first { it.id == "maya" }.isFormer)
+        assertTrue(snapshot.members.first { it.id == "sam" }.isFormer)
     }
 
     @Test

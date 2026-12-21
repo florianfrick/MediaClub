@@ -19,7 +19,11 @@ import java.time.LocalTime
 data class Member(
     val id: String,
     val name: String,
-)
+    /** Membership status: ACTIVE, LEFT, or KICKED. */
+    val status: String = "ACTIVE",
+) {
+    val isFormer: Boolean get() = status != "ACTIVE"
+}
 
 /** A club the current user belongs to, as returned by `GET /clubs` and `POST /clubs`. */
 data class Club(

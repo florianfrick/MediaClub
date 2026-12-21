@@ -605,6 +605,21 @@ export class MediaClubStack extends cdk.Stack {
         id: "CompleteBook",
       },
       {
+        method: apigwv2.HttpMethod.POST,
+        path: "/clubs/{clubId}/books/{bookId}/complete-before-joining",
+        id: "CompleteBookBeforeJoining",
+      },
+      {
+        method: apigwv2.HttpMethod.DELETE,
+        path: "/clubs/{clubId}/books/{bookId}/completions",
+        id: "RemoveCompletion",
+      },
+      {
+        method: apigwv2.HttpMethod.DELETE,
+        path: "/clubs/{clubId}/books/{bookId}",
+        id: "DeleteUntouchedItem",
+      },
+      {
         method: apigwv2.HttpMethod.PUT,
         path: "/clubs/{clubId}/books/{bookId}/rating",
         id: "UpdateRating",

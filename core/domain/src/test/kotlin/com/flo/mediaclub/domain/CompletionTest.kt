@@ -67,6 +67,34 @@ class CompletionTest {
     }
 
     @Test
+    fun `marking completed before joining fills progress without inventing a date`() {
+        val complete = Completion.markCompletedBeforeJoining(halfway)
+
+        assertEquals(Progress.Tracked(ProgressMethod.PAGES, 400, 400), complete.progress)
+        assertTrue(complete.completed)
+        assertTrue(complete.hasCompletedBefore)
+        assertTrue(complete.completionDates.isEmpty())
+    }
+
+    @Test
+    fun `marking completed before joining keeps existing rating answers and history`() {
+        val complete = Completion.markCompletedBeforeJoining(
+            Participation(
+                rating = Rating.of(7.0),
+                answers = mapOf("q1" to "yes"),
+                completionDates = listOf(firstRead),
+            ),
+        )
+
+        assertEquals(Progress.Untracked, complete.progress)
+        assertTrue(complete.completed)
+        assertTrue(complete.hasCompletedBefore)
+        assertEquals(Rating.of(7.0), complete.rating)
+        assertEquals(mapOf("q1" to "yes"), complete.answers)
+        assertEquals(listOf(firstRead), complete.completionDates)
+    }
+
+    @Test
     fun `marking complete appends the read date`() {
         val complete = Completion.markComplete(halfway, thirdRead)
 

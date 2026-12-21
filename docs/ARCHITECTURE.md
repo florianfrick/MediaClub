@@ -157,8 +157,10 @@ history preserves the historical “why” for superseded choices.
 - **One copy:** progress/totals/method, completion state, `hasCompletedBefore`,
   rating, liked, hidden/skipped, answers, and per-item share flags live in
   `USER#<userId>/ITEM#<mediaId>`, never copied into clubs. Completion dates are
-  separate `COMPLETION#` rows. RSVPs are one per member and club-scoped meeting
-  in the club partition (member-only writes, club-readable).
+  separate `COMPLETION#` rows; "completed before joining" sets the completion
+  flags without appending a date, and removing a completion date deletes its
+  row. RSVPs are one per member and club-scoped meeting in the club partition
+  (member-only writes, club-readable).
 - **Access flags:** whole-member `clubDataHiddenAt` (club-vote revocation) and
   `memberDeletedAt` (personal clear-all) live on memberships; per-item
   `clubDeletedAt` / `personalDeletedAt` live on the member item row.
@@ -239,8 +241,9 @@ history preserves the historical “why” for superseded choices.
   are denser with one-line member summaries and no “Hidden from Ongoing” label;
   archive has Books/Movies/TV sections, media-type/member filters, title/author
   search, recent-activity/title sort. Own card member rows omit the current
-  member and empty members; item-detail member rows use progress-filled
-  backgrounds with the current member first and no “(you)”.
+  member and empty members; Ongoing also omits former (`LEFT`/`KICKED`)
+  members while Club Archive retains them. Item-detail member rows use
+  progress-filled backgrounds with the current member first and no “(you)”.
 - **Movie unwatch exception:** the movie card/detail watch controls clear stored
   rating and liked while still completed, then set `WATCHED 0/1`; the repository
   remembers the last rating in session state and shows it as a muted placeholder
@@ -250,8 +253,10 @@ history preserves the historical “why” for superseded choices.
   and Answers controls are at the top and always visible; heart/rating
   auto-complete incomplete items; incomplete `Answers` opens the completion
   dialog, completed opens the Answers dialog. Edit FAB offers update progress,
-  add meeting, mark complete when incomplete, hide/mark as ongoing, and
-  skip/undo skip (books/shows). The completion dialog also supports optional
+  add meeting, mark complete and "Completed before joining" when incomplete,
+  hide/mark as ongoing, and skip/undo skip (books/shows). The current member's
+  detail section lists completion history with a remove action per date. The
+  completion dialog also supports optional
   one-word-review/custom answers; the built-in default question is always first;
   missing-answer dots appear on completed items with unanswered applicable
   questions. Add book is a full-screen search flow with a `SearchBar` and optional
@@ -268,7 +273,9 @@ history preserves the historical “why” for superseded choices.
   option responds optimistically. Deleting a regular meeting is labelled
   “Delete regular meeting” (previously “Stop regular meeting”).
 - **Settings/navigation:** club settings top bar has error-colored Leave club
-  action (moved from library); Invite lives in settings; proposal wording remains
+  action (moved from library); Invite lives in settings; deleting an item
+  directly archives untouched items with no club-readable member data instead
+  of creating an empty proposal; proposal wording remains
   “Proposals” in current UI; custom club-wide/media-type/item questions can be
   added/edited/deleted via proposals; notifications screen and preferences are
   reachable from library; personal library and club notifications UI follow the

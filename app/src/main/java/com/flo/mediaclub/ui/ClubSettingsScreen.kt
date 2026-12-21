@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import com.flo.mediaclub.R
 import com.flo.mediaclub.data.ClubBook
 import com.flo.mediaclub.data.ClubProposal
+import com.flo.mediaclub.domain.ItemSharing
 import com.flo.mediaclub.data.ClubRepository
 import com.flo.mediaclub.data.InviteInfo
 import com.flo.mediaclub.domain.MediaType
@@ -436,14 +437,24 @@ fun ClubSettingsScreen(
             onDismiss = { pickerKind = null },
             onSelect = { id ->
                 pickerKind = null
-                runAction { done ->
-                    when (kind) {
-                        ProposalKind.DELETE_ITEM ->
-                            repository.createProposal(kind, bookId = id, onResult = done)
-                        ProposalKind.DELETE_QUESTION ->
-                            repository.createProposal(kind, questionId = id, onResult = done)
-                        else ->
-                            repository.createProposal(kind, targetId = id, onResult = done)
+                val untouchedBook = kind == ProposalKind.DELETE_ITEM &&
+                    repository.books.firstOrNull { it.id == id }?.let { book ->
+                        book.participation.values.none { ItemSharing.hasSharedData(it) }
+                    } == true
+                if (untouchedBook) {
+                    runAction { done ->
+                        repository.deleteUntouchedItem(id, onResult = done)
+                    }
+                } else {
+                    runAction { done ->
+                        when (kind) {
+                            ProposalKind.DELETE_ITEM ->
+                                repository.createProposal(kind, bookId = id, onResult = done)
+                            ProposalKind.DELETE_QUESTION ->
+                                repository.createProposal(kind, questionId = id, onResult = done)
+                            else ->
+                                repository.createProposal(kind, targetId = id, onResult = done)
+                        }
                     }
                 }
             },

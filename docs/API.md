@@ -59,6 +59,9 @@ rules are in `docs/DESIGN.md`; technical and deployment invariants are in
 | POST | `/clubs/{clubId}/media` | 201/200 | Updated `LibraryResponse` (201 new item, 200 already present) |
 | PUT | `/clubs/{clubId}/books/{bookId}/progress` | 200 | Updated `LibraryResponse` |
 | POST | `/clubs/{clubId}/books/{bookId}/complete` | 200 | Updated `LibraryResponse` |
+| POST | `/clubs/{clubId}/books/{bookId}/complete-before-joining` | 200 | Updated `LibraryResponse` |
+| DELETE | `/clubs/{clubId}/books/{bookId}/completions` | 200 | Updated `LibraryResponse` (body `{"completedAt":"<instant>"}`) |
+| DELETE | `/clubs/{clubId}/books/{bookId}` | 200 | Updated `LibraryResponse` (direct delete for untouched items) |
 | PUT | `/clubs/{clubId}/books/{bookId}/rating` | 200 | Updated `LibraryResponse` |
 | PUT | `/clubs/{clubId}/books/{bookId}/liked` | 200 | Updated `LibraryResponse` |
 | PUT | `/clubs/{clubId}/books/{bookId}/hidden` | 200 | Updated `LibraryResponse` |
@@ -89,9 +92,15 @@ rules are in `docs/DESIGN.md`; technical and deployment invariants are in
 ```json
 Club = { "id": "club-<uuid>", "name": "...", "privacy": "PRIVATE" }
 
+Member = {
+  "id": "<userId>",
+  "name": "...",
+  "status": "ACTIVE" | "LEFT" | "KICKED"
+}
+
 LibraryResponse = {
   "club": Club,
-  "members": [ { "id": "<userId>", "name": "..." } ],
+  "members": [Member],
   "currentMemberId": "<userId>",
   "books": [
     {
@@ -507,7 +516,8 @@ invite link, intended for the app's pre-sign-in public club view.
 - `code` is normalized like `POST /clubs/join`: malformed `400`, unknown `404`,
   expired `410`, private club `403` without club data.
 - Returns `PublicClubResponse`: the same club-readable library snapshot
-  (`club`, `members`, `books`, `questions`), plus `meetings`, `series`, and
+  (`club`, `members` including each member's membership `status`, `books`,
+  `questions`), plus `meetings`, `series`, and
   `proposals`. There is no `currentMemberId`; `hidden` is `null` for every
   participation, and member data the club cannot read due to revocation is
   excluded. Raw progress, completion dates, ratings, likes, skipped flags,
@@ -696,6 +706,40 @@ No body. Marks the caller's participation complete for any media type (fills
 tracked progress to 100% and appends a completion date; untracked progress
 stays untracked and displays 100%). Records the caller's `lastWriteAt`. `409`
 if already completed; `404` unknown club/book; `409` concurrent change.
+
+### POST /clubs/{clubId}/books/{bookId}/complete-before-joining
+
+No body. Marks the caller's participation complete when they finished the item
+before joining, for any media type: fills tracked progress to 100%, sets
+`completed` and `hasCompletedBefore`, and does not invent or append a completion
+date. Refreshes the item activity window to 7 days, records the caller's
+`lastWriteAt`, and emits the normal completion notification. `409` if already
+completed; `404` unknown club/book; `409` concurrent change; `403` non-member or
+former member.
+
+### DELETE /clubs/{clubId}/books/{bookId}/completions
+
+Body: `{ "completedAt": "<ISO-8601 UTC instant>" }` (required; unknown keys or
+malformed timestamps are `400`). Deletes that completion-date row from the
+caller's own history. Removing the most recent read also clears the current
+`completed` flag; removing an older date leaves it set. `hasCompletedBefore`,
+progress, rating, like, and answers are unchanged. Does not refresh the item
+activity window; records the caller's `lastWriteAt`. `404` unknown club/book or
+when the caller has no completion on that instant; `409` concurrent change;
+`403` non-member or former member.
+
+### DELETE /clubs/{clubId}/books/{bookId}
+
+No body. Directly archives an item only when it has no member club-readable
+data: no participation passing `ItemSharing.sharesWithClub` (tracked progress,
+completion state/history, rating, liked, answers, or skipped for a membership
+and share the club can read; private hide-only rows do not count). Any `ACTIVE`
+member may call it; it records the caller's `lastWriteAt` and removes stored
+linked meetings and RSVPs in the same transaction, leaving member-owned rows
+and shared catalogue rows intact. Returns `200` with the updated
+`LibraryResponse`. `409` when member data exists (use a `DELETE_ITEM`
+proposal), when the item is already archived, or on a concurrent change; `404`
+unknown club/book; `403` non-member or former member.
 
 ### PUT /clubs/{clubId}/books/{bookId}/rating
 
@@ -1008,7 +1052,9 @@ Body: `{ "kind": "<kind>", "bookId": "<bookId>"?, "targetId": "<userId>"?, "ques
   members, counting the creator as active. The target is never eligible for a
   kick; for a data revocation an active non-kicked target is eligible (their
   own yes is required) while an inactive or former target is not. The eligible
-  set is fixed at creation and never grows; empty sets stay pending.
+  set is fixed at creation and never grows; empty sets stay pending except that
+  an untouched item with no member club-readable data can be directly removed
+  with `DELETE /clubs/{clubId}/books/{bookId}` by any active member.
 - Requires an `ACTIVE` membership (`403` otherwise) and records the caller's
   `lastWriteAt`. Returns `201` `ProposalsResponse`.
 

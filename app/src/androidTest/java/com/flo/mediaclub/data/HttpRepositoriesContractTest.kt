@@ -37,6 +37,12 @@ class HttpRepositoriesContractTest {
             "POST" to "/clubs/club-1/media" -> TestResponse(201, ApiContractFixtures.LIBRARY_JSON)
             "POST" to "/clubs/club-1/books/book-hardcover-101/complete" ->
                 TestResponse(200, ApiContractFixtures.LIBRARY_JSON)
+            "POST" to "/clubs/club-1/books/book-hardcover-101/complete-before-joining" ->
+                TestResponse(200, ApiContractFixtures.LIBRARY_JSON)
+            "DELETE" to "/clubs/club-1/books/book-hardcover-101/completions" ->
+                TestResponse(200, ApiContractFixtures.LIBRARY_JSON)
+            "DELETE" to "/clubs/club-1/books/book-hardcover-101" ->
+                TestResponse(200, ApiContractFixtures.LIBRARY_JSON)
             "POST" to "/clubs/club-1/questions" -> TestResponse(201, ApiContractFixtures.LIBRARY_JSON)
             "PUT" to "/clubs/club-1/questions/q-club" -> TestResponse(200, ApiContractFixtures.LIBRARY_JSON)
             "POST" to "/clubs/club-1/invites" -> TestResponse(201, ApiContractFixtures.INVITE_JSON)
@@ -162,6 +168,39 @@ class HttpRepositoriesContractTest {
             repository.markComplete("book-hardcover-101")
             waitForRequest(server) {
                 it.method == "POST" && it.path == "/clubs/club-1/books/book-hardcover-101/complete"
+            }.let { assertTrue(it.body.isEmpty()) }
+
+            assertTrue(
+                awaitCallback { callback ->
+                    repository.markCompletedBeforeJoining("book-hardcover-101", callback)
+                }.isSuccess,
+            )
+            waitForRequest(server) {
+                it.method == "POST" &&
+                    it.path == "/clubs/club-1/books/book-hardcover-101/complete-before-joining"
+            }.let { assertTrue(it.body.isEmpty()) }
+
+            val removedCompletionAt = Instant.parse("2026-02-20T12:00:00Z")
+            assertTrue(
+                awaitCallback { callback ->
+                    repository.removeCompletion("book-hardcover-101", removedCompletionAt, callback)
+                }.isSuccess,
+            )
+            assertEquals(
+                removedCompletionAt.toString(),
+                waitForRequest(server) {
+                    it.method == "DELETE" &&
+                        it.path == "/clubs/club-1/books/book-hardcover-101/completions"
+                }.bodyJson().getString("completedAt"),
+            )
+
+            assertTrue(
+                awaitCallback { callback ->
+                    repository.deleteUntouchedItem("book-hardcover-101", callback)
+                }.isSuccess,
+            )
+            waitForRequest(server) {
+                it.method == "DELETE" && it.path == "/clubs/club-1/books/book-hardcover-101"
             }.let { assertTrue(it.body.isEmpty()) }
 
             repository.setRating("book-hardcover-101", Rating.of(8.5))

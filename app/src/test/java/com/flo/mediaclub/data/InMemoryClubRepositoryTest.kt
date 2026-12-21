@@ -84,6 +84,77 @@ class InMemoryClubRepositoryTest {
     }
 
     @Test
+    fun `completed before joining fills progress without adding completion history`() {
+        val repository = InMemoryClubRepository.seeded(Instant.now())
+        val before = repository.books.first { it.id == "book-1" }
+
+        var failure: Throwable? = null
+        repository.markCompletedBeforeJoining("book-1") { failure = it.exceptionOrNull() }
+        assertNull(failure)
+        val after = repository.books.first { it.id == "book-1" }
+        val mine = after.participationOf(repository.currentMemberId)
+        assertTrue(mine.completed)
+        assertTrue(mine.hasCompletedBefore)
+        assertEquals(Progress.Tracked(ProgressMethod.PAGES, 304, 304), mine.progress)
+        assertTrue(mine.completionDates.isEmpty())
+        assertEquals(ActivityWindow.AFTER_ACTIVITY, after.activity.window)
+        assertTrue(after.activity.lastActivityAt > before.activity.lastActivityAt)
+
+        var alreadyCompleted: Throwable? = null
+        repository.markCompletedBeforeJoining("book-2") {
+            alreadyCompleted = it.exceptionOrNull()
+        }
+        assertTrue(alreadyCompleted is IllegalStateException)
+    }
+
+    @Test
+    fun `removing a completion date updates completion state without refreshing activity`() {
+        val repository = InMemoryClubRepository.seeded(Instant.now())
+        val before = repository.books.first { it.id == "book-2" }
+        val dates = before.participationOf(repository.currentMemberId).completionDates
+        assertEquals(1, dates.size)
+
+        var failure: Throwable? = null
+        repository.removeCompletion("book-2", dates.single()) { failure = it.exceptionOrNull() }
+        assertNull(failure)
+        val after = repository.books.first { it.id == "book-2" }
+        val mine = after.participationOf(repository.currentMemberId)
+        assertFalse(mine.completed)
+        assertTrue(mine.hasCompletedBefore)
+        assertTrue(mine.completionDates.isEmpty())
+        assertEquals(Progress.Tracked(ProgressMethod.PAGES, 272, 272), mine.progress)
+        assertEquals(before.activity, after.activity)
+
+        var missing: Throwable? = null
+        repository.removeCompletion("book-2", dates.single()) { missing = it.exceptionOrNull() }
+        assertTrue(missing is IllegalArgumentException)
+    }
+
+    @Test
+    fun `untouched item with only a private hide can be deleted directly with linked meetings`() {
+        val now = Instant.now()
+        val repository = InMemoryClubRepository.seeded(now)
+        repository.addMedia(MediaType.MOVIE, "550") { assertTrue(it.isSuccess) }
+        repository.setHidden("movie-tmdb-550", true)
+        repository.createMeeting(now.plus(Duration.ofDays(1)), "movie-tmdb-550") {
+            assertTrue(it.isSuccess)
+        }
+        val linkedId = repository.meetings.first { it.bookId == "movie-tmdb-550" }.id
+
+        var failure: Throwable? = null
+        repository.deleteUntouchedItem("movie-tmdb-550") { failure = it.exceptionOrNull() }
+        assertNull(failure)
+        assertFalse(repository.books.any { it.id == "movie-tmdb-550" })
+        assertFalse(repository.meetings.any { it.id == linkedId })
+        assertTrue(repository.meetings.any { it.id == "meeting-2" })
+
+        var shared: Throwable? = null
+        repository.deleteUntouchedItem("book-1") { shared = it.exceptionOrNull() }
+        assertTrue(shared is IllegalStateException)
+        assertTrue(repository.books.any { it.id == "book-1" })
+    }
+
+    @Test
     fun `rating a completed book updates it and refreshes activity`() {
         val repository = InMemoryClubRepository.seeded(Instant.now())
         val before = repository.books.first { it.id == "book-2" }

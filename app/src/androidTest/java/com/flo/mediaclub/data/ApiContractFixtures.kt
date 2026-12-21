@@ -22,7 +22,7 @@ internal object ApiContractFixtures {
 
     const val LIBRARY_JSON = """{
       "club":{"id":"club-1","name":"Smoke Club","privacy":"PUBLIC"},
-      "members":[{"id":"alex","name":"Alex"},{"id":"maya","name":"Maya"}],
+      "members":[{"id":"alex","name":"Alex","status":"ACTIVE"},{"id":"maya","name":"Maya","status":"ACTIVE"}],
       "currentMemberId":"alex",
       "books":[
         {

@@ -340,6 +340,9 @@ class QuestionConflictException(message: String, cause: Throwable? = null) : Run
 /** Raised when a member-data write loses an optimistic-concurrency race. */
 class MemberDataConflictException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
 
+/** Raised when a direct untouched-item archive loses an item or membership race. */
+class ItemConflictException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
+
 /**
  * Storage boundary shared by the API handler and the dev seeder. Both the
  * DynamoDB implementation and the test in-memory implementation enforce the
@@ -440,7 +443,8 @@ interface ClubStore {
      * null so they do not count as activity. When [recordWriteAt] is non-null
      * the caller's club membership lastWriteAt is recorded atomically too, and
      * the whole-member `memberDeletedAt` flag is cleared on all of the caller's
-     * memberships in the same transaction.
+     * memberships in the same transaction. When [deletedCompletionDate] is
+     * non-null, that completion-date row is deleted in the same transaction.
      */
     fun updateParticipation(
         clubId: String,
@@ -454,6 +458,7 @@ interface ClubStore {
         newCompletionDate: Instant?,
         recordWriteAt: Instant? = null,
         notificationWrites: NotificationWrites = NotificationWrites(),
+        deletedCompletionDate: Instant? = null,
     )
 
     /** All member-owned item rows for [userId], including revoked-from-club rows. */
@@ -753,5 +758,18 @@ interface ClubStore {
         meetingIds: List<String>,
         rsvpKeys: List<Pair<String, String>>,
         seriesUpdates: List<SeriesUpdate>,
+    )
+
+    /**
+     * Archives an untouched club item directly, hard-deletes its linked stored
+     * meetings and RSVPs from [effect], and records [now] as [memberId]'s
+     * membership last write in one transaction. Throws [ItemConflictException]
+     * when the item is already archived or the member is not active.
+     */
+    fun deleteUntouchedItem(
+        clubId: String,
+        effect: DeleteItemEffect,
+        memberId: String,
+        now: Instant,
     )
 }

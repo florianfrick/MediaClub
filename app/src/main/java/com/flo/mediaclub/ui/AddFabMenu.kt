@@ -118,6 +118,7 @@ internal fun EditFabMenu(
     onUpdateProgress: () -> Unit,
     onAddMeeting: () -> Unit,
     onMarkComplete: (() -> Unit)?,
+    onMarkCompletedBeforeJoining: (() -> Unit)? = null,
     onToggleHidden: (() -> Unit)?,
     hidden: Boolean,
     onToggleSkipped: (() -> Unit)?,
@@ -162,6 +163,16 @@ internal fun EditFabMenu(
                         onClick = {
                             onExpandedChange(false)
                             onMarkComplete()
+                        },
+                    )
+                }
+                if (onMarkCompletedBeforeJoining != null) {
+                    EditFabAction(
+                        iconRes = R.drawable.check,
+                        label = "Completed before joining",
+                        onClick = {
+                            onExpandedChange(false)
+                            onMarkCompletedBeforeJoining()
                         },
                     )
                 }

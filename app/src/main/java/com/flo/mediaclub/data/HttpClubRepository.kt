@@ -303,6 +303,74 @@ class HttpClubRepository(
         }
     }
 
+    override fun markCompletedBeforeJoining(
+        bookId: String,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        scope.launch {
+            try {
+                applySnapshot(
+                    parseLibrarySnapshot(
+                        api.request(
+                            "POST",
+                            "/clubs/$clubId/books/$bookId/complete-before-joining",
+                        ),
+                    ),
+                )
+                errorMessage = null
+                onResult(Result.success(Unit))
+            } catch (e: Exception) {
+                errorMessage = e.message ?: "Could not mark the item completed."
+                onResult(Result.failure(e))
+            }
+        }
+    }
+
+    override fun removeCompletion(
+        bookId: String,
+        completedAt: Instant,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        scope.launch {
+            try {
+                val body = JSONObject()
+                    .put("completedAt", completedAt.toString())
+                    .toString()
+                applySnapshot(
+                    parseLibrarySnapshot(
+                        api.request(
+                            "DELETE",
+                            "/clubs/$clubId/books/$bookId/completions",
+                            body,
+                        ),
+                    ),
+                )
+                errorMessage = null
+                onResult(Result.success(Unit))
+            } catch (e: Exception) {
+                errorMessage = e.message ?: "Could not remove the completion date."
+                onResult(Result.failure(e))
+            }
+        }
+    }
+
+    override fun deleteUntouchedItem(bookId: String, onResult: (Result<Unit>) -> Unit) {
+        scope.launch {
+            try {
+                applySnapshot(
+                    parseLibrarySnapshot(
+                        api.request("DELETE", "/clubs/$clubId/books/$bookId"),
+                    ),
+                )
+                errorMessage = null
+                onResult(Result.success(Unit))
+            } catch (e: Exception) {
+                errorMessage = e.message ?: "Could not delete the item."
+                onResult(Result.failure(e))
+            }
+        }
+    }
+
     override fun setClubPrivacy(privacy: String, onResult: (Result<Unit>) -> Unit) {
         scope.launch {
             try {

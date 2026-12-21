@@ -30,6 +30,8 @@ data class UpdateClubPrivacyRequest(
 data class MemberDto(
     val id: String,
     val name: String,
+    /** Membership status: ACTIVE, LEFT, or KICKED. */
+    val status: String = "ACTIVE",
 )
 
 @Serializable

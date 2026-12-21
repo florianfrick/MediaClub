@@ -762,6 +762,148 @@ class ClubApiTest {
     }
 
     @Test
+    fun `marking complete before joining sets flags without appending a completion date`() {
+        clock.now = start.plus(Duration.ofDays(5))
+        val path = "/clubs/book-club/books/book-1/complete-before-joining"
+        val response = api.send(ApiRequest("POST", path, headers("alex")))
+
+        assertEquals(200, response.status)
+        val book = decodeLibrary(response).books.first { it.id == "book-1" }
+        assertEquals(clock.now.toString(), book.activity.lastActivityAt)
+        assertEquals(7, book.activity.windowDays)
+        val alex = book.participation.getValue("alex")
+        assertEquals(ProgressDto("PAGES", 304, 304), alex.progress)
+        assertTrue(alex.completed)
+        assertTrue(alex.hasCompletedBefore)
+        assertTrue(alex.completionDates.isEmpty())
+        val record = store.loadClub("book-club")!!.participations.first {
+            it.bookId == "book-1" && it.memberId == "alex"
+        }
+        assertTrue(record.participation.completionDates.isEmpty())
+        assertEquals(clock.now, store.loadClub("book-club")!!.members.first { it.id == "alex" }.membership.lastWriteAt)
+
+        assertEquals(409, api.send(ApiRequest("POST", path, headers("alex"))).status)
+        assertEquals(
+            404,
+            api.send(
+                ApiRequest("POST", "/clubs/book-club/books/nope/complete-before-joining", headers("alex")),
+            ).status,
+        )
+        assertEquals(
+            200,
+            api.send(ApiRequest("POST", "/clubs/book-club/leave", headers("maya"))).status,
+        )
+        assertEquals(403, api.send(ApiRequest("POST", path, headers("maya"))).status)
+    }
+
+    @Test
+    fun `removing a completion date deletes its row and clears only the latest completion`() {
+        val firstRead = start.plus(Duration.ofDays(1))
+        clock.now = firstRead
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest("POST", "/clubs/book-club/books/book-1/complete", headers("alex")),
+            ).status,
+        )
+        val secondRead = start.plus(Duration.ofDays(2))
+        clock.now = secondRead
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/book-club/books/book-1/progress",
+                    headers("alex"),
+                    """{"method":"PAGES","current":100,"total":304}""",
+                ),
+            ).status,
+        )
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest("POST", "/clubs/book-club/books/book-1/complete", headers("alex")),
+            ).status,
+        )
+        val path = "/clubs/book-club/books/book-1/completions"
+
+        val removedOlder = api.send(
+            ApiRequest(
+                "DELETE",
+                path,
+                headers("alex"),
+                """{"completedAt":"$firstRead"}""",
+            ),
+        )
+        assertEquals(200, removedOlder.status)
+        val afterOlder = decodeLibrary(removedOlder).books.first { it.id == "book-1" }
+            .participation.getValue("alex")
+        assertEquals(listOf(secondRead.toString()), afterOlder.completionDates)
+        assertTrue(afterOlder.completed)
+        assertTrue(afterOlder.hasCompletedBefore)
+        assertEquals(
+            listOf(secondRead),
+            store.loadClub("book-club")!!.participations.first {
+                it.bookId == "book-1" && it.memberId == "alex"
+            }.participation.completionDates,
+        )
+
+        assertEquals(400, api.send(ApiRequest("DELETE", path, headers("alex"))).status)
+        assertEquals(400, api.send(ApiRequest("DELETE", path, headers("alex"), "{}")).status)
+        assertEquals(
+            400,
+            api.send(ApiRequest("DELETE", path, headers("alex"), """{"completedAt":123}""")).status,
+        )
+        assertEquals(
+            400,
+            api.send(
+                ApiRequest("DELETE", path, headers("alex"), """{"completedAt":"$firstRead","extra":true}"""),
+            ).status,
+        )
+        assertEquals(
+            400,
+            api.send(ApiRequest("DELETE", path, headers("alex"), """{"completedAt":"yesterday"}""")).status,
+        )
+        assertEquals(
+            404,
+            api.send(ApiRequest("DELETE", path, headers("alex"), """{"completedAt":"$firstRead"}""")).status,
+        )
+        assertEquals(
+            404,
+            api.send(
+                ApiRequest(
+                    "DELETE",
+                    "/clubs/book-club/books/nope/completions",
+                    headers("alex"),
+                    """{"completedAt":"$secondRead"}""",
+                ),
+            ).status,
+        )
+
+        val removedLatest = api.send(
+            ApiRequest(
+                "DELETE",
+                path,
+                headers("alex"),
+                """{"completedAt":"$secondRead"}""",
+            ),
+        )
+        assertEquals(200, removedLatest.status)
+        val afterLatest = decodeLibrary(removedLatest).books.first { it.id == "book-1" }
+            .participation.getValue("alex")
+        assertTrue(afterLatest.completionDates.isEmpty())
+        assertFalse(afterLatest.completed)
+        assertTrue(afterLatest.hasCompletedBefore)
+        assertEquals(ProgressDto("PAGES", 304, 304), afterLatest.progress)
+        assertEquals(
+            emptyList<Instant>(),
+            store.loadClub("book-club")!!.participations.first {
+                it.bookId == "book-1" && it.memberId == "alex"
+            }.participation.completionDates,
+        )
+    }
+
+    @Test
     fun `rating a completed book stores the rating and refreshes the activity window`() {
         clock.now = start.plus(Duration.ofDays(20))
         val rated = api.send(
@@ -1485,6 +1627,7 @@ class ClubApiTest {
                 newCompletionDate: Instant?,
                 recordWriteAt: Instant?,
                 notificationWrites: NotificationWrites,
+                deletedCompletionDate: Instant?,
             ) {
                 val current = store.loadClub(clubId)!!
                     .participations.first { it.bookId == bookId && it.memberId == memberId }
@@ -1513,6 +1656,7 @@ class ClubApiTest {
                     newCompletionDate = newCompletionDate,
                     recordWriteAt = recordWriteAt,
                     notificationWrites = notificationWrites,
+                    deletedCompletionDate = deletedCompletionDate,
                 )
             }
         }

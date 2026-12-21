@@ -1121,9 +1121,11 @@ private fun ItemCard(
 
             // The viewer's own progress is already shown at the top of the card,
             // and members with nothing to show (no progress, rating, like, or
-            // skip) are omitted to keep the card compact.
+            // skip) are omitted to keep the card compact. Ongoing also omits
+            // former (LEFT/KICKED) members; the Club Archive retains them.
             val shownMembers = members.filter { member ->
                 if (member.id == currentMemberId) return@filter false
+                if (!dense && member.isFormer) return@filter false
                 val participation = book.participationOf(member.id)
                 OngoingView.showsIntendingToSkip(participation) ||
                     participation.displayPercent != null ||

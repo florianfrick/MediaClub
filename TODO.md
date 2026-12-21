@@ -15,12 +15,12 @@ flowchart TB
         A5["Meetings<br/>one-off · date-only · linked item · RSVP yes/no · month calendar · weekly/monthly series with start date + picker rotation"]
         A6["Member-owned data<br/>one row per user + canonical item · clubs read via membership permission edge · personal library · self-revoke/share · clear/delete · retained after leaving/rejoining"]
         A7["Notifications<br/>inbox/activity indicators · preferences & defaults · one answers-updated notification per item · transactional outbox · FCM worker · large-club fan-out · dead-letter rows · alarms"]
-        A8["Platform<br/>CDK (DynamoDB, Lambda, HTTP API v2, Cognito, SSM) · 45 JWT routes + 1 public route · local dev loop · CI · JVM/CDK/Compose tests · cloud deploy + smoke verification · finalized DESIGN/API/ARCHITECTURE docs"]
+        A8["Platform<br/>CDK (DynamoDB, Lambda, HTTP API v2, Cognito, SSM) · 48 JWT routes + 1 public route · local dev loop · CI · JVM/CDK/Compose tests · cloud deploy + smoke verification · finalized DESIGN/API/ARCHITECTURE docs"]
     end
 
     subgraph TODO["Still to do — ordered by dependency"]
         direction LR
-        T2["1 · Notification & product follow-ups<br/>reminders · your turn to pick · prompts · targeted invites · FID migration · design follow-ups"]
+        T2["1 · Notification & product follow-ups<br/>reminders · your turn to pick · prompts · targeted invites · FID migration"]
         T3["2 · Release readiness<br/>Play signing · production config · Apple sign-in enablement"]
         T4["3 · iOS client<br/>Swift app (placeholder only)"]
         T5["Future backlog<br/>public invite requests · personal tracking · Sheets backfill · question backfill · Wrapped-style analysis · optional goal-date UI"]
@@ -53,14 +53,14 @@ flowchart TB
 - **Meetings:** one-off and date-only meetings, linked item/target date, strict yes/no RSVP, month calendar + selected-day agenda, weekly/monthly recurring series with start date, logical occurrence projection, picker rotation, edit/delete series.
 - **Member-owned data:** one member-owned row per user + canonical item, outside any club; clubs read it through the membership permission edge and never hold a copy; personal library across clubs, self-revoke from clubs, deliberate re-share, personal delete, clear-all, and retained data after leaving/rejoining; cloud-verified.
 - **Notifications:** in-app notification rows and activity indicators, inbox/read state, per-kind preferences and defaults, meeting/item/member event kinds (including one `ANSWERS_UPDATED` notification per item for changed answers via the batch answers route), transactional notification/outbox writes, scheduled FCM push worker with retries/backoff/dead-letter rows, large-club chunked fan-out with claim leases, and SNS-wired alarms.
-- **Platform:** AWS CDK stack (DynamoDB, Lambda, HTTP API v2, Cognito, SSM SecureString secrets), 45 JWT-authorized routes plus one public invite-preview route, local backend + DynamoDB Local dev loop, in-memory fakes, JUnit/Jest/Compose tests, GitHub Actions CI, cloud deploy + emulator smoke verification, and finalized `DESIGN.md` / `API.md` / `ARCHITECTURE.md` docs.
+- **Platform:** AWS CDK stack (DynamoDB, Lambda, HTTP API v2, Cognito, SSM SecureString secrets), 48 JWT-authorized routes plus one public invite-preview route, local backend + DynamoDB Local dev loop, in-memory fakes, JUnit/Jest/Compose tests, GitHub Actions CI, cloud deploy + emulator smoke verification, and finalized `DESIGN.md` / `API.md` / `ARCHITECTURE.md` docs.
 
 ## Still to do (functional)
 
 Core media rules, public clubs, and notifications foundations are in place. Recommended next focus: release readiness, notification follow-ups, and the offline-caching/UI tracks.
 
 - [ ] **Notification follow-ups:** upcoming meeting reminders, "your turn to pick", completion/rating/question activity prompts, invite received via targeted invites, and migrating the Android FCM token flow to Firebase Installation ID registration when backend FID targeting is supported. (Weekly digest was dropped in the Dec. 20 design finalization.)
-- [ ] **Design follow-ups:** delete-completion-date undo control/route; explicit "completed before joining" action; hide former (`LEFT`/`KICKED`) participants in Ongoing; direct delete for untouched items with no eligible voters instead of a stuck proposal. (Persistent unhide already ships via the hidden item’s “Mark as ongoing” action.)
+- [x] **Design follow-ups:** delete-completion-date undo control/route; explicit "completed before joining" action; hide former (`LEFT`/`KICKED`) participants in Ongoing; direct delete for untouched items with no eligible voters instead of a stuck proposal. (Persistent unhide already ships via the hidden item’s “Mark as ongoing” action.)
 - [ ] **Release readiness:** Play Store signing/upload, production config/`verifyReleaseConfig`, Apple sign-in enablement (optional IdP currently omitted).
 - [ ] **iOS client:** Swift app; rules currently live in Kotlin `core/domain` and would be reimplemented or moved to Kotlin Multiplatform first.
 - [ ] **Future backlog:** public invite requests (one email/day), personal tracking outside clubs, Google Sheets club backfill, backfill answers for club-wide questions, "Spotify Wrapped"-style club/individual analysis, optional goal-date-specific meeting UI, and AI swarm concurrency tests.

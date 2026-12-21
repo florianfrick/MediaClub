@@ -2192,6 +2192,116 @@ class DynamoClubStoreTest {
         }
     }
 
+    @Test
+    fun `completion date deletion and direct untouched item deletion update rows transactionally`() {
+        val fake = FakeDynamoClient()
+        fake.putRaw(clubRow("test"))
+        fake.putRaw(memberRow("test", "alex"))
+        fake.putRaw(bookRow("test", "book-1", mediaId = "hardcover:1"))
+        fake.putRaw(bookRow("test", "book-2", mediaId = "hardcover:2"))
+        fake.putRaw(
+            mapOf(
+                "PK" to s("CLUB#test"),
+                "SK" to s("MEETING#m1"),
+                "entity" to s("MEETING"),
+                "meetingId" to s("m1"),
+                "bookId" to s("book-2"),
+                "startsAt" to s(start.toString()),
+                "status" to s("ACTIVE"),
+                "hasTime" to AttributeValue.builder().bool(true).build(),
+                "createdAt" to s(start.toString()),
+                "updatedAt" to s(start.toString()),
+                "version" to n(1),
+            ),
+        )
+        fake.putRaw(
+            mapOf(
+                "PK" to s("CLUB#test"),
+                "SK" to s("RSVP#m1#alex"),
+                "entity" to s("RSVP"),
+                "meetingId" to s("m1"),
+                "memberId" to s("alex"),
+                "response" to s("YES"),
+            ),
+        )
+        val store = DynamoClubStore(fake.client, tableName)
+        val firstRead = start.plusSeconds(60)
+        val secondRead = start.plusSeconds(120)
+
+        store.updateParticipation(
+            clubId = "test",
+            bookId = "book-1",
+            mediaId = "hardcover:1",
+            memberId = "alex",
+            expectedVersion = 0,
+            participation = Participation(
+                progress = Progress.Tracked(ProgressMethod.PAGES, 100, 100),
+                completed = true,
+                hasCompletedBefore = true,
+                completionDates = listOf(firstRead, secondRead),
+            ),
+            share = ItemShare(),
+            activity = ItemActivity(secondRead, Duration.ofDays(7)),
+            newCompletionDate = firstRead,
+            recordWriteAt = firstRead,
+        )
+        store.updateParticipation(
+            clubId = "test",
+            bookId = "book-1",
+            mediaId = "hardcover:1",
+            memberId = "alex",
+            expectedVersion = 1,
+            participation = Participation(
+                progress = Progress.Tracked(ProgressMethod.PAGES, 100, 100),
+                completed = true,
+                hasCompletedBefore = true,
+                completionDates = listOf(firstRead, secondRead),
+            ),
+            share = ItemShare(),
+            activity = ItemActivity(secondRead, Duration.ofDays(7)),
+            newCompletionDate = secondRead,
+            recordWriteAt = secondRead,
+        )
+        store.updateParticipation(
+            clubId = "test",
+            bookId = "book-1",
+            mediaId = "hardcover:1",
+            memberId = "alex",
+            expectedVersion = 2,
+            participation = Participation(
+                progress = Progress.Tracked(ProgressMethod.PAGES, 100, 100),
+                completed = true,
+                hasCompletedBefore = true,
+                completionDates = listOf(secondRead),
+            ),
+            share = ItemShare(),
+            activity = null,
+            newCompletionDate = null,
+            recordWriteAt = secondRead,
+            deletedCompletionDate = firstRead,
+        )
+        assertFalse(fake.items.containsKey("USER#alex|COMPLETION#hardcover:1#$firstRead"))
+        assertTrue(fake.items.containsKey("USER#alex|COMPLETION#hardcover:1#$secondRead"))
+
+        val archivedAt = start.plusSeconds(180)
+        store.deleteUntouchedItem(
+            clubId = "test",
+            effect = DeleteItemEffect(
+                bookId = "book-2",
+                archivedAt = archivedAt,
+                archiveBook = true,
+                meetingIds = listOf("m1"),
+                rsvpKeys = listOf("m1" to "alex"),
+            ),
+            memberId = "alex",
+            now = archivedAt,
+        )
+        assertEquals(archivedAt.toString(), fake.items["CLUB#test|BOOK#book-2"]!!["archivedAt"]?.s())
+        assertFalse(fake.items.containsKey("CLUB#test|MEETING#m1"))
+        assertFalse(fake.items.containsKey("CLUB#test|RSVP#m1#alex"))
+        assertEquals(archivedAt.toString(), fake.items["CLUB#test|MEMBER#alex"]!!["lastWriteAt"]?.s())
+    }
+
     private fun memberRow(clubId: String, memberId: String): Map<String, AttributeValue> = mapOf(
         "PK" to s("CLUB#$clubId"),
         "SK" to s("MEMBER#$memberId"),

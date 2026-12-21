@@ -456,6 +456,7 @@ class PushNotificationsTest {
                 newCompletionDate: Instant?,
                 recordWriteAt: Instant?,
                 notificationWrites: NotificationWrites,
+                deletedCompletionDate: Instant?,
             ) {
                 val current = store.loadClub(clubId)!!
                     .participations.first { it.bookId == bookId && it.memberId == memberId }
@@ -484,6 +485,7 @@ class PushNotificationsTest {
                     newCompletionDate = newCompletionDate,
                     recordWriteAt = recordWriteAt,
                     notificationWrites = notificationWrites,
+                    deletedCompletionDate = deletedCompletionDate,
                 )
             }
         }

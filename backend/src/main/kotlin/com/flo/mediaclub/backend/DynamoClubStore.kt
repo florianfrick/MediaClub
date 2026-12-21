@@ -1209,6 +1209,7 @@ class DynamoClubStore(
         newCompletionDate: Instant?,
         recordWriteAt: Instant?,
         notificationWrites: NotificationWrites,
+        deletedCompletionDate: Instant?,
     ) {
         val clubPk = pk(clubId)
         val userPartition = userPk(memberId)
@@ -1271,6 +1272,13 @@ class DynamoClubStore(
                 .conditionExpression("attribute_not_exists(PK)")
                 .build()
             writes += TransactWriteItem.builder().put(completionPut).build()
+        }
+        if (deletedCompletionDate != null) {
+            writes += deleteItem(
+                userPartition,
+                "COMPLETION#$mediaId#$deletedCompletionDate",
+                condition = "attribute_exists(PK)",
+            )
         }
         if (recordWriteAt != null) {
             val flaggedClubIds = queryAll(userPk(memberId))
@@ -2091,6 +2099,40 @@ class DynamoClubStore(
             )
         } catch (e: TransactionCanceledException) {
             throw MeetingConflictException("Series creation conflicted", e)
+        }
+    }
+
+    override fun deleteUntouchedItem(
+        clubId: String,
+        effect: DeleteItemEffect,
+        memberId: String,
+        now: Instant,
+    ) {
+        val clubPk = pk(clubId)
+        val writes = mutableListOf<TransactWriteItem>()
+        if (effect.archiveBook) {
+            val archiveUpdate = Update.builder()
+                .tableName(tableName)
+                .key(key(clubPk, "BOOK#${effect.bookId}"))
+                .updateExpression("SET archivedAt = :archivedAt")
+                .conditionExpression("attribute_exists(PK) AND attribute_not_exists(archivedAt)")
+                .expressionAttributeValues(mapOf(":archivedAt" to s(effect.archivedAt.toString())))
+                .build()
+            writes += TransactWriteItem.builder().update(archiveUpdate).build()
+        }
+        effect.meetingIds.forEach { meetingId ->
+            writes += deleteItem(clubPk, "MEETING#$meetingId")
+        }
+        effect.rsvpKeys.forEach { (meetingId, rsvpMemberId) ->
+            writes += deleteItem(clubPk, "RSVP#$meetingId#$rsvpMemberId")
+        }
+        writes += memberLastWriteItem(clubPk, memberId, now)
+        try {
+            client.transactWriteItems(
+                TransactWriteItemsRequest.builder().transactItems(writes).build(),
+            )
+        } catch (e: TransactionCanceledException) {
+            throw ItemConflictException("Item or membership changed concurrently", e)
         }
     }
 

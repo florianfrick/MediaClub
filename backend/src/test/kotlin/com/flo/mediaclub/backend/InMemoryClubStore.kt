@@ -292,6 +292,7 @@ class InMemoryClubStore : ClubStore {
         newCompletionDate: Instant?,
         recordWriteAt: Instant?,
         notificationWrites: NotificationWrites,
+        deletedCompletionDate: Instant?,
     ) {
         synchronized(lock) {
             val clubBooks = bookItems[clubId] ?: error("Club $clubId not found")
@@ -319,6 +320,9 @@ class InMemoryClubStore : ClubStore {
             )
             if (newCompletionDate != null) {
                 completionDates.getOrPut(key) { mutableListOf() }.add(newCompletionDate)
+            }
+            if (deletedCompletionDate != null) {
+                completionDates[key]?.remove(deletedCompletionDate)
             }
             if (activity != null) {
                 clubBooks[bookId] = book.copy(activity = activity)
@@ -844,6 +848,31 @@ class InMemoryClubStore : ClubStore {
             } else {
                 clubRsvps[key] = response
             }
+        }
+    }
+
+    override fun deleteUntouchedItem(
+        clubId: String,
+        effect: DeleteItemEffect,
+        memberId: String,
+        now: Instant,
+    ) {
+        synchronized(lock) {
+            if (effect.archiveBook) {
+                val clubBooks = bookItems[clubId]
+                    ?: throw ItemConflictException("Club $clubId not found")
+                val book = clubBooks[effect.bookId]
+                    ?: throw ItemConflictException("Book ${effect.bookId} not found")
+                if (book.archivedAt != null) {
+                    throw ItemConflictException("Book ${effect.bookId} is already archived")
+                }
+            }
+            try {
+                recordMemberWrite(clubId, memberId, now)
+            } catch (e: MeetingConflictException) {
+                throw ItemConflictException(e.message ?: "Member is not active", e)
+            }
+            applyArchive(ClubArchive(clubId, effect))
         }
     }
 

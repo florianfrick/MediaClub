@@ -61,6 +61,18 @@ object Completion {
     )
 
     /**
+     * Marks an item complete when the member finished it before joining. No
+     * completion date is invented: progress fills to the member's total, the
+     * current completion is set, and `hasCompletedBefore` stays on.
+     */
+    fun markCompletedBeforeJoining(participation: Participation): Participation =
+        participation.copy(
+            progress = participation.progress.finished(),
+            completed = true,
+            hasCompletedBefore = true,
+        )
+
+    /**
      * Applies new progress. Dropping below the end of a completed item starts a
      * new read: completion clears, the rating and answers stay, and the read
      * history keeps its dates.

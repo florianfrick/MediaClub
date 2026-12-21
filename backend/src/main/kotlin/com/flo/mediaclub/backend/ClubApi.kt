@@ -158,6 +158,15 @@ class ClubApi(
             is Route.Complete -> withActiveMember(route.clubId, userId) { records ->
                 complete(records, route.bookId, userId)
             }
+            is Route.CompleteBeforeJoining -> withActiveMember(route.clubId, userId) { records ->
+                completeBeforeJoining(records, route.bookId, userId)
+            }
+            is Route.RemoveCompletion -> withActiveMember(route.clubId, userId) { records ->
+                removeCompletion(request, records, route.bookId, userId)
+            }
+            is Route.DeleteUntouchedItem -> withActiveMember(route.clubId, userId) { records ->
+                deleteUntouchedItem(records, route.bookId, userId)
+            }
             is Route.UpdateRating -> withActiveMember(route.clubId, userId) { records ->
                 updateRating(request, records, route.bookId, userId)
             }
@@ -1366,6 +1375,108 @@ class ClubApi(
             recordWriteAt = now,
             notificationKind = NotificationKind.COMPLETED,
         )
+    }
+
+    private fun completeBeforeJoining(
+        records: ClubRecords,
+        bookId: String,
+        userId: String,
+    ): ApiResponse {
+        val book = records.books.firstOrNull { it.id == bookId } ?: return error(404, "Book not found")
+        val existing = records.participationRecord(bookId, userId)
+        val current = existing?.participation ?: Participation()
+        if (current.completed) return error(409, "Item is already completed")
+        val now = Instant.now(clock)
+        val updated = Completion.markCompletedBeforeJoining(current)
+        return writeParticipation(
+            records = records,
+            clubId = records.club.id,
+            bookId = bookId,
+            mediaId = book.mediaId,
+            memberId = userId,
+            expectedVersion = existing?.version ?: 0,
+            share = existing?.share ?: ItemShare(),
+            participation = updated,
+            activity = book.activity.refreshed(now),
+            newCompletionDate = null,
+            userId = userId,
+            recordWriteAt = now,
+            notificationKind = NotificationKind.COMPLETED,
+        )
+    }
+
+    private fun removeCompletion(
+        request: ApiRequest,
+        records: ClubRecords,
+        bookId: String,
+        userId: String,
+    ): ApiResponse {
+        val body = request.body?.takeIf { it.isNotBlank() } ?: return error(400, "Request body is required")
+        val element = try {
+            json.parseToJsonElement(body)
+        } catch (e: SerializationException) {
+            return error(400, "Invalid completion payload")
+        }
+        val obj = element as? JsonObject ?: return error(400, "Invalid completion payload")
+        if (obj.keys != setOf("completedAt")) return error(400, "Invalid completion payload")
+        val raw = (obj["completedAt"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            ?: return error(400, "completedAt is required")
+        val completedAt = try {
+            Instant.parse(raw)
+        } catch (e: DateTimeParseException) {
+            return error(400, "completedAt must be an ISO-8601 UTC timestamp")
+        }
+        val book = records.books.firstOrNull { it.id == bookId } ?: return error(404, "Book not found")
+        val existing = records.participationRecord(bookId, userId)
+        val current = existing?.participation ?: Participation()
+        if (completedAt !in current.completionDates) {
+            return error(404, "Completion date not found")
+        }
+        val updated = Completion.removeCompletion(current, completedAt)
+        val now = Instant.now(clock)
+        return writeParticipation(
+            records = records,
+            clubId = records.club.id,
+            bookId = bookId,
+            mediaId = book.mediaId,
+            memberId = userId,
+            expectedVersion = existing?.version ?: 0,
+            share = existing?.share ?: ItemShare(),
+            participation = updated,
+            activity = null,
+            newCompletionDate = null,
+            userId = userId,
+            recordWriteAt = now,
+            deletedCompletionDate = completedAt,
+        )
+    }
+
+    private fun deleteUntouchedItem(
+        records: ClubRecords,
+        bookId: String,
+        userId: String,
+    ): ApiResponse {
+        records.books.firstOrNull { it.id == bookId } ?: return error(404, "Book not found")
+        val memberships = records.members.associate { it.id to it.membership }
+        val hasSharedData = records.participations.any { record ->
+            record.bookId == bookId &&
+                ItemSharing.sharesWithClub(
+                    memberships[record.memberId] ?: Membership(),
+                    record.share,
+                    record.participation,
+                )
+        }
+        if (hasSharedData) {
+            return error(409, "Item has member data; use a deletion proposal")
+        }
+        val now = Instant.now(clock)
+        val effect = deleteItemEffect(records, bookId, now)
+        return try {
+            store.deleteUntouchedItem(records.club.id, effect, userId, now)
+            ok(encodeSnapshot(loadClubOrThrow(records.club.id), userId))
+        } catch (e: ItemConflictException) {
+            error(409, "Item changed concurrently; reload and retry")
+        }
     }
 
     private fun updateRating(
@@ -2862,7 +2973,7 @@ class ClubApi(
     private fun proposalsResponse(records: ClubRecords, userId: String?): ProposalsResponse =
         ProposalsResponse(
             club = records.club.toDto(),
-            members = records.members.map { MemberDto(it.id, it.name) },
+            members = records.members.map { MemberDto(it.id, it.name, it.membership.status.name) },
             currentMemberId = userId.orEmpty(),
             proposals = records.proposals.map { record ->
                 val proposal = record.proposal
@@ -3016,7 +3127,7 @@ class ClubApi(
         }
         return MeetingsResponse(
             club = records.club.toDto(),
-            members = records.members.map { MemberDto(it.id, it.name) },
+            members = records.members.map { MemberDto(it.id, it.name, it.membership.status.name) },
             currentMemberId = userId.orEmpty(),
             meetings = meetings
                 .sortedWith(compareBy({ it.first }, { it.second.id }))
@@ -3052,6 +3163,7 @@ class ClubApi(
         userId: String,
         recordWriteAt: Instant? = null,
         notificationKind: NotificationKind? = null,
+        deletedCompletionDate: Instant? = null,
     ): ApiResponse = try {
         val writeAt = recordWriteAt ?: Instant.now(clock)
         val notificationExtras = if (notificationKind != null) {
@@ -3071,6 +3183,7 @@ class ClubApi(
             newCompletionDate = newCompletionDate,
             recordWriteAt = writeAt,
             notificationWrites = notificationExtras,
+            deletedCompletionDate = deletedCompletionDate,
         )
         ok(encodeSnapshot(loadClubOrThrow(clubId), userId))
     } catch (e: VersionConflictException) {
@@ -3090,7 +3203,7 @@ class ClubApi(
         val clubQuestions = listOf(Questions.defaultQuestion) + records.questions
         return LibraryResponse(
             club = records.club.toDto(),
-            members = records.members.map { MemberDto(it.id, it.name) },
+            members = records.members.map { MemberDto(it.id, it.name, it.membership.status.name) },
             currentMemberId = userId.orEmpty(),
             books = records.books.map { book ->
                 val allowedQuestionIds = Questions.applicable(
@@ -3241,6 +3354,9 @@ class ClubApi(
         data class AddMedia(val clubId: String) : Route
         data class UpdateProgress(val clubId: String, val bookId: String) : Route
         data class Complete(val clubId: String, val bookId: String) : Route
+        data class CompleteBeforeJoining(val clubId: String, val bookId: String) : Route
+        data class RemoveCompletion(val clubId: String, val bookId: String) : Route
+        data class DeleteUntouchedItem(val clubId: String, val bookId: String) : Route
         data class UpdateRating(val clubId: String, val bookId: String) : Route
         data class SetLiked(val clubId: String, val bookId: String) : Route
         data class SetAnswer(
@@ -3325,6 +3441,14 @@ class ClubApi(
                     segments[4] == "progress" -> UpdateProgress(segments[1], segments[3])
                 method == "POST" && segments.size == 5 && segments[0] == "clubs" && segments[2] == "books" &&
                     segments[4] == "complete" -> Complete(segments[1], segments[3])
+                method == "POST" && segments.size == 5 && segments[0] == "clubs" && segments[2] == "books" &&
+                    segments[4] == "complete-before-joining" ->
+                    CompleteBeforeJoining(segments[1], segments[3])
+                method == "DELETE" && segments.size == 5 && segments[0] == "clubs" &&
+                    segments[2] == "books" && segments[4] == "completions" ->
+                    RemoveCompletion(segments[1], segments[3])
+                method == "DELETE" && segments.size == 4 && segments[0] == "clubs" &&
+                    segments[2] == "books" -> DeleteUntouchedItem(segments[1], segments[3])
                 method == "PUT" && segments.size == 5 && segments[0] == "clubs" && segments[2] == "books" &&
                     segments[4] == "rating" -> UpdateRating(segments[1], segments[3])
                 method == "PUT" && segments.size == 5 && segments[0] == "clubs" && segments[2] == "books" &&
