@@ -259,57 +259,48 @@ copy code/link and share.
 
 ## Status
 
-Books-only slice works end to end locally and on the deployed stack: sign in
-(Google federation, direct email/password signup/sign-in, and a chosen
-username that works as a sign-in alias for email/password accounts), create/pick
-clubs, create reusable invites, join by code or deep link, leave/rejoin without
-duplicate rows, member display names (username preferred), search Hardcover and
-add books with fetched cover/author/page/audio metadata and an optional chapter
-count (idempotent per club), track progress by pages, chapters, or audio
-position (entered in hours and minutes, stored in seconds), mark complete, rate completed books
-(0.0–10.0), hide items from your own Ongoing view, mark books and shows as
-"Intending to skip" (undoable), switch between the computed Ongoing view and
-the full Club Archive with filters for media type and member, title/author
-search, and recent-activity or title sorting, and view meetings on a month
-calendar (navigate months, select a day, see recurring occurrences projected
-logically without stored rows) where you can schedule/edit/cancel one-off
-meetings with an optional linked book and
-strictly yes/no RSVP (a linked meeting refreshes the book's activity window),
-configure weekly recurring meeting series with picker rotation (set/change
-order, exclude members, RSVP no advances the rotation and defers members,
-reschedule future occurrences on series edits), prune stored meetings
-older than a 7-day grace period, and vote on club proposals from club
-settings (delete a book, delete a question, kick a member, revoke a member's
-data, delete the club; unanimous yes, change/withdraw a vote, cancel as a
-blocking voter, see outcomes and who cancelled), and manage custom questions
-in club settings (club-wide, media-type-specific, or item-specific questions,
-edit prompts, built-in "Give a one word review" default first) with optional,
-editable, clearable answers on completed items (shown with ratings, editable from item detail,
-saved in the completion dialog, and flagged with a dot when a completed book
-has unanswered questions; answers refresh the book's activity window). Movies
-and TV shows can be searched on TMDB and added to a club with media type,
-poster, release year, and overview, and appear in the library and detail view
-with the required TMDB attribution (decision 0027). Members can track movie
-watched/unwatched progress and show season/episode progress, see normalized
-percentages on library cards and item detail rows, inspect raw values per
-member, and adjust or clear their own progress (decision 0028). Movies and TV
-shows share the item detail/card flow with books for completion, ratings,
-optional questions/answers, and the binary heart/like flag (decision 0029),
-which also applies retroactively to books. Clubs can be private (the default)
-or public: a public club is viewable read-only before sign-in from an invite
-link, with the same library/meetings/proposals data as members, while joining
-still requires an invite (decision 0037). Members receive in-app notifications
-for club-visible item activity, meeting scheduled/changed/cancelled, and
-member joins, with library-card unread activity indicators, a per-item recent
-activity list, and a notification inbox; event kinds are split for
-preferences and push delivery (decision 0038). Per-member notification
-preferences are configurable per event kind from the Notifications screen,
-defaulting to completion, intending to skip, and all meeting notifications,
-and filter future notifications only (decision 0039). Notification rows and
-push outbox rows are written atomically with the action; a scheduled outbox
-worker delivers FCM push through Firebase HTTP v1 (service account in SSM
-SecureString), retrying transient failures and removing invalid tokens
-(decision 0040). Not yet implemented: goal-date-specific meeting UI, upcoming
-reminders/digest, and targeted invite-received notifications.
+The Android app and deployed stack cover the core club lifecycle end to end:
+Cognito Managed Login (Google federation, direct email/password, username/email
+aliases, secure token storage, sign-out), club create/pick/leave/rejoin,
+reusable invites and `com.flo.mediaclub://join?code=...` deep links, `PRIVATE`
+clubs and read-only pre-auth previews for `PUBLIC` clubs, and member-owned data
+stored once per user + canonical item outside any club (one-copy progress,
+completion history, rating, like, hidden/skip, answers; personal library with
+self-revoke, re-share, personal delete, clear-all, and retention across
+leaving/rejoining).
+
+Library support covers books, movies, and TV shows: Hardcover book search/add
+with descriptions and genres plus best-effort Open Library chapter metadata,
+TMDB movie/TV search/add with attribution, overviews, genres, and TV season
+metadata; progress by pages/chapters (combined, translatable), audio position
+(seconds stored, hours/minutes shown), movie watched/unwatched, and combined
+TV season/episode with weighted percentages; completion/reread history,
+ratings (0.0–10.0), binary like/heart, built-in one-word-review plus
+club-wide/media-type/item custom questions with optional editable answers,
+private hide and club-visible skip (books/shows), Ongoing vs full Club Archive
+with type/member/title/search filters, sorts, member progress rows, and a
+missing-answer indicator.
+
+Meetings support one-off, date-only, linked-item, and weekly/monthly recurring
+"regular meetings" with logical occurrence projection, picker rotation, strict
+optional yes/no RSVP, month calendar/agenda, edit/cancel, and 7-day cleanup.
+Club settings expose unanimous voting proposals for delete item, delete
+question, kick member, revoke member data, and delete club, with vote changes,
+withdrawal, blocking-voter cancel, and atomic approved effects.
+
+Notifications include in-app inbox/read state, per-kind preferences and defaults
+(completion, intending to skip, all meetings), atomic notification/outbox
+writes, one `ANSWERS_UPDATED` notification per item for changed answer batches
+(decision 0045), large-club chunked fan-out, and a scheduled FCM HTTP v1 push
+worker with retries/backoff, partial-delivery tracking, dead-letter rows,
+invalid-token cleanup, and SNS-wired alarms (decisions 0038–0045).
+
+Not yet implemented or still open: optional goal-date-specific meeting UI,
+upcoming meeting reminders, "your turn to pick", completion/rating/question
+activity prompts, targeted invite-received notifications, Firebase Installation
+ID registration, local offline cache/sync, brand/UI polish, iOS client, Apple
+sign-in enablement, and release signing/store setup. `docs/DESIGN.md` was
+finalized with the accepted decisions (0001–0045) on Dec. 20, 2026; remaining
+product follow-ups are tracked in `TODO.md`.
 
 Read [AGENTS.md](AGENTS.md) before touching code.

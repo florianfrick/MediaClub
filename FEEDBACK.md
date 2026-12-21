@@ -1,27 +1,28 @@
-﻿## Needs more info
+﻿## Open feedback / needs info
 
-Add hardcover API logo if necessary
+- Add Hardcover API logo if necessary (TMDB attribution is already shown wherever TMDB metadata appears).
+- Meeting button placement feels weird.
+- Rename "club proposal" wording (UI currently uses "Proposals").
+- Should be able to tap an item in My Library to open the item detail screen.
+- Movies should show runtime/length; replace or extend the summary/bio text.
+- FAB menu feels ugly, especially on the item view.
+- Brainstorm Club Archive layouts and what information each card should show.
 
-Meeting button spot is weird
+## Acknowledged / needs design or implementation work
 
-Is revoking or deleting data actually necessary or desirable
+- When an RSVP option is picked, the UI response should be immediate even if the request is still in flight.
+- Slow to launch: cache the library locally (network-only today; only auth tokens persist).
+- Slow to load library on launch.
 
-Rename club proposal
+## Recent audit fixes verified (2026-12-20)
 
-Should be able to click an item in my library to go to item screen
-
-Movies should have the length Replace the summary bio text
-
-Fab menu ugly, especially item view
-
-## Not needs more info
-
-When RSVP option is picked, the ui response should be immediate, even if the actual process is still loading.
-
-Slow to launch (cache my library)
-
-## Personal test feedback (2026-12-20)
-
-Slow to load library on launch
-
-Need to brainstorm club archive layouts and what info it should show
+- TV season/episode progress is included in reset-progress, shared-data, relevance, and personal-library rules; malformed stored TV progress loads as untracked.
+- Reset progress is available for tracked TV progress in item detail.
+- Date-only meeting edits/series occurrences use the series timezone; public preview and notifications keep date-only calendar dates.
+- Invite deep-link consumption survives rotation/process restore and clears consumed intent data.
+- Skipped member details in public preview display "Intending to skip" instead of progress.
+- Add-book/add-media dialogs clear stale selections and chapter overrides; comma-decimal rating input works.
+- Notification preferences no longer race initial loading; empty inbox errors offer Retry.
+- No redundant rating/liked clear requests on completion/unwatch; TMDB attribution added to personal library and public preview.
+- Answer saves use one batch request and emit one `ANSWERS_UPDATED` notification per item when any answer changes (decision 0045).
+- Revocation/deletion scope confirmed in design finalization: keep self-revoke, personal delete, clear-all, and club-vote data revocation.
