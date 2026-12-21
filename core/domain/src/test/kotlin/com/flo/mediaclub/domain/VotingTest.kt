@@ -6,489 +6,199 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.time.Duration
 import java.time.Instant
 
 class VotingTest {
-    private val club = setOf("ana", "ben", "cleo")
-    private val target = "cleo"
-
-    private fun clubWide() = Proposal.create(ProposalKind.DELETE_CLUB, club)
+    private val now = Instant.parse("2026-03-01T18:00:00Z")
 
     @Test
-    fun `unanimous yes approves`() {
-        val proposal = clubWide()
+    fun `a pending proposal can be approved by an actor`() {
+        val proposal = Proposal(ProposalKind.DELETE_CLUB)
 
-        assertEquals(Outcome.PENDING, proposal.castVote("ana", Vote.YES).outcome)
-        assertEquals(Outcome.PENDING, proposal.castVote("ana", Vote.YES).castVote("ben", Vote.YES).outcome)
-
-        val approved = proposal
-            .castVote("ana", Vote.YES)
-            .castVote("ben", Vote.YES)
-            .castVote("cleo", Vote.YES)
-
-        assertEquals(Outcome.APPROVED, approved.outcome)
-    }
-
-    @Test
-    fun `one no stays pending instead of rejecting`() {
-        val pending = clubWide().castVote("ben", Vote.NO)
-
-        assertEquals(Outcome.PENDING, pending.outcome)
-        assertTrue(pending.isBlocking("ben"))
-        assertTrue(pending.canVote("ben"))
-    }
-
-    @Test
-    fun `a no after some yes votes stays pending`() {
-        val pending = clubWide()
-            .castVote("ana", Vote.YES)
-            .castVote("ben", Vote.NO)
-
-        assertEquals(Outcome.PENDING, pending.outcome)
-        assertFalse(pending.isBlocking("ana"))
-        assertTrue(pending.isBlocking("ben"))
-    }
-
-    @Test
-    fun `partial yes votes stay pending`() {
-        val pending = clubWide().castVote("ana", Vote.YES)
-
-        assertEquals(Outcome.PENDING, pending.outcome)
-        assertTrue(pending.canVote("ben"))
-        assertTrue(pending.canVote("ana"))
-        assertFalse(pending.isBlocking("ana"))
-        assertTrue(pending.isBlocking("ben"))
-    }
-
-    @Test
-    fun `a voter can change no to yes and approve`() {
-        val approved = clubWide()
-            .castVote("ana", Vote.YES)
-            .castVote("ben", Vote.YES)
-            .castVote("cleo", Vote.NO)
-            .castVote("cleo", Vote.YES)
-
-        assertEquals(Outcome.APPROVED, approved.outcome)
-    }
-
-    @Test
-    fun `a voter can change yes to no and block approval`() {
-        val pending = clubWide()
-            .castVote("ana", Vote.YES)
-            .castVote("ben", Vote.YES)
-            .castVote("ben", Vote.NO)
-
-        assertEquals(Outcome.PENDING, pending.outcome)
-        assertTrue(pending.isBlocking("ben"))
-        assertFalse(pending.isBlocking("ana"))
-    }
-
-    @Test
-    fun `a voter can withdraw their vote`() {
-        val withdrawn = clubWide()
-            .castVote("ana", Vote.YES)
-            .castVote("ben", Vote.YES)
-            .withdrawVote("ana")
-
-        assertEquals(Outcome.PENDING, withdrawn.outcome)
-        assertFalse(withdrawn.votes.containsKey("ana"))
-        assertTrue(withdrawn.canVote("ana"))
-        assertTrue(withdrawn.isBlocking("ana"))
-
-        val approved = withdrawn.castVote("ana", Vote.YES).castVote("cleo", Vote.YES)
-
-        assertEquals(Outcome.APPROVED, approved.outcome)
-    }
-
-    @Test
-    fun `withdrawing without a vote is rejected`() {
-        assertThrows(IllegalArgumentException::class.java) {
-            clubWide().withdrawVote("ana")
-        }
-    }
-
-    @Test
-    fun `an ineligible member cannot vote`() {
-        val proposal = clubWide()
-
-        assertThrows(IllegalArgumentException::class.java) {
-            proposal.castVote("mallory", Vote.YES)
-        }
-    }
-
-    @Test
-    fun `an eligible member who has not voted can cancel`() {
-        val proposal = Proposal.create(
-            ProposalKind.KICK_MEMBER,
-            setOf("ana", "ben", "cleo", "dave"),
-            targetId = "dave",
-        )
-            .castVote("ana", Vote.YES)
-            .castVote("ben", Vote.YES)
-
-        val rejected = proposal.cancel("cleo")
-
-        assertEquals(Outcome.REJECTED, rejected.outcome)
-        assertEquals("cleo", rejected.cancelledBy)
-    }
-
-    @Test
-    fun `a member who voted no can cancel`() {
-        val proposal = clubWide()
-            .castVote("ana", Vote.YES)
-            .castVote("ben", Vote.NO)
-
-        val rejected = proposal.cancel("ben")
-
-        assertEquals(Outcome.REJECTED, rejected.outcome)
-        assertEquals("ben", rejected.cancelledBy)
-    }
-
-    @Test
-    fun `a member who changes to no becomes able to cancel`() {
-        val proposal = clubWide()
-            .castVote("ana", Vote.YES)
-            .castVote("ben", Vote.YES)
-            .castVote("ben", Vote.NO)
-
-        val rejected = proposal.cancel("ben")
-
-        assertEquals(Outcome.REJECTED, rejected.outcome)
-        assertEquals("ben", rejected.cancelledBy)
-    }
-
-    @Test
-    fun `a yes voter cannot cancel`() {
-        val proposal = clubWide().castVote("ana", Vote.YES)
-
-        assertThrows(IllegalArgumentException::class.java) {
-            proposal.cancel("ana")
-        }
-    }
-
-    @Test
-    fun `an ineligible member cannot cancel`() {
-        val proposal = clubWide().castVote("ana", Vote.NO)
-
-        assertThrows(IllegalArgumentException::class.java) {
-            proposal.cancel("mallory")
-        }
-    }
-
-    @Test
-    fun `nothing is accepted once the proposal is rejected`() {
-        val rejected = clubWide().castVote("ana", Vote.NO).cancel("ana")
-
-        assertThrows(IllegalArgumentException::class.java) {
-            rejected.castVote("ben", Vote.YES)
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            rejected.withdrawVote("ana")
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            rejected.cancel("ben")
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            rejected.removeVoter("ben")
-        }
-    }
-
-    @Test
-    fun `nothing is accepted once the proposal is approved`() {
-        val approved = clubWide()
-            .castVote("ana", Vote.YES)
-            .castVote("ben", Vote.YES)
-            .castVote("cleo", Vote.YES)
-
-        assertThrows(IllegalArgumentException::class.java) {
-            approved.castVote("ana", Vote.NO)
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            approved.withdrawVote("ana")
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            approved.cancel("ana")
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            approved.removeVoter("ana")
-        }
-    }
-
-    @Test
-    fun `a member leaving mid-vote is removed and the remaining yes votes approve`() {
-        val pending = clubWide()
-            .castVote("ana", Vote.YES)
-            .castVote("ben", Vote.YES)
-
-        assertEquals(Outcome.PENDING, pending.outcome)
-
-        val approved = pending.removeVoter("cleo")
-
-        assertEquals(Outcome.APPROVED, approved.outcome)
-        assertEquals(setOf("ana", "ben"), approved.eligibleVoterIds)
-        assertFalse(approved.votes.containsKey("cleo"))
-    }
-
-    @Test
-    fun `removing a voter drops their no vote`() {
-        val approved = clubWide()
-            .castVote("ana", Vote.YES)
-            .castVote("ben", Vote.YES)
-            .castVote("cleo", Vote.NO)
-            .removeVoter("cleo")
-
-        assertEquals(Outcome.APPROVED, approved.outcome)
-        assertEquals(setOf("ana", "ben"), approved.eligibleVoterIds)
-    }
-
-    @Test
-    fun `removing a voter keeps the vote pending while others have not said yes`() {
-        val pending = clubWide()
-            .castVote("ana", Vote.YES)
-            .removeVoter("ben")
-
-        assertEquals(Outcome.PENDING, pending.outcome)
-        assertEquals(setOf("ana", "cleo"), pending.eligibleVoterIds)
-
-        val approved = pending.removeVoter("cleo")
-
-        assertEquals(Outcome.APPROVED, approved.outcome)
-        assertEquals(setOf("ana"), approved.eligibleVoterIds)
-    }
-
-    @Test
-    fun `a kick never lets the target vote`() {
-        val proposal = Proposal.create(ProposalKind.KICK_MEMBER, club, targetId = target)
-
-        assertEquals(setOf("ana", "ben"), proposal.eligibleVoterIds)
-        assertFalse(proposal.canVote(target))
-        assertThrows(IllegalArgumentException::class.java) {
-            proposal.castVote(target, Vote.YES)
-        }
-    }
-
-    @Test
-    fun `the target of a kick cannot cancel`() {
-        val proposal = Proposal.create(ProposalKind.KICK_MEMBER, club, targetId = target)
-            .castVote("ana", Vote.YES)
-
-        assertThrows(IllegalArgumentException::class.java) {
-            proposal.cancel(target)
-        }
-    }
-
-    @Test
-    fun `a kick approves without the target`() {
-        val approved = Proposal.create(ProposalKind.KICK_MEMBER, club, targetId = target)
-            .castVote("ana", Vote.YES)
-            .castVote("ben", Vote.YES)
-
-        assertEquals(Outcome.APPROVED, approved.outcome)
-    }
-
-    @Test
-    fun `a kick requires a target`() {
-        assertThrows(IllegalArgumentException::class.java) {
-            Proposal.create(ProposalKind.KICK_MEMBER, club)
-        }
-    }
-
-    @Test
-    fun `a data revocation excludes an inactive target`() {
-        val proposal = Proposal.create(
-            ProposalKind.REVOKE_MEMBER_DATA,
-            club,
-            targetId = target,
-            targetIsActive = false,
-        )
-
-        assertEquals(setOf("ana", "ben"), proposal.eligibleVoterIds)
-        assertFalse(proposal.canVote(target))
-    }
-
-    @Test
-    fun `a data revocation includes an active target`() {
-        val proposal = Proposal.create(
-            ProposalKind.REVOKE_MEMBER_DATA,
-            club,
-            targetId = target,
-            targetIsActive = true,
-        )
-
-        assertTrue(proposal.canVote(target))
-        assertEquals(club, proposal.eligibleVoterIds)
-    }
-
-    @Test
-    fun `an active target's yes is required to revoke their data`() {
-        val withoutTarget = Proposal.create(
-            ProposalKind.REVOKE_MEMBER_DATA,
-            club,
-            targetId = target,
-            targetIsActive = true,
-        )
-            .castVote("ana", Vote.YES)
-            .castVote("ben", Vote.YES)
-
-        assertEquals(Outcome.PENDING, withoutTarget.outcome)
-
-        val withTarget = withoutTarget.castVote(target, Vote.YES)
-
-        assertEquals(Outcome.APPROVED, withTarget.outcome)
-    }
-
-    @Test
-    fun `an empty eligible set never approves`() {
-        val proposal = Proposal.create(ProposalKind.DELETE_CLUB, emptySet())
+        val approved = proposal.approve("alex")
 
         assertEquals(Outcome.PENDING, proposal.outcome)
-        assertThrows(IllegalArgumentException::class.java) {
-            proposal.castVote("ana", Vote.YES)
-        }
-    }
-
-    @Test
-    fun `a non-target proposal rejects a target`() {
-        assertThrows(IllegalArgumentException::class.java) {
-            Proposal.create(ProposalKind.DELETE_CLUB, club, targetId = target)
-        }
-    }
-
-    @Test
-    fun `a delete item proposal carries its book id`() {
-        val proposal = Proposal.create(
-            ProposalKind.DELETE_ITEM,
-            setOf("ana", "ben"),
-            bookId = "book-1",
-        )
-
-        assertEquals("book-1", proposal.bookId)
-        assertEquals(Outcome.PENDING, proposal.outcome)
-    }
-
-    @Test
-    fun `a delete item proposal requires a book id`() {
-        assertThrows(IllegalArgumentException::class.java) {
-            Proposal.create(ProposalKind.DELETE_ITEM, setOf("ana"))
-        }
-    }
-
-    @Test
-    fun `a non-item proposal rejects a book id`() {
-        assertThrows(IllegalArgumentException::class.java) {
-            Proposal.create(ProposalKind.DELETE_CLUB, setOf("ana"), bookId = "book-1")
-        }
-    }
-
-    @Test
-    fun `removing several voters at once recomputes the outcome`() {
-        val approved = clubWide()
-            .castVote("ana", Vote.YES)
-            .removeVoters(setOf("ben", "cleo"))
-
+        assertNull(proposal.decidedBy)
         assertEquals(Outcome.APPROVED, approved.outcome)
-        assertEquals(setOf("ana"), approved.eligibleVoterIds)
-        assertTrue(approved.votes.keys == setOf("ana"))
+        assertEquals("alex", approved.decidedBy)
     }
 
     @Test
-    fun `removing voters from a decided proposal is rejected`() {
-        val rejected = clubWide().castVote("ana", Vote.NO).cancel("ana")
+    fun `a pending proposal can be rejected by an actor`() {
+        val rejected = Proposal(ProposalKind.DELETE_CLUB).reject("alex")
 
+        assertEquals(Outcome.REJECTED, rejected.outcome)
+        assertEquals("alex", rejected.decidedBy)
+    }
+
+    @Test
+    fun `a decided proposal cannot be decided again`() {
+        val approved = Proposal(ProposalKind.DELETE_CLUB).approve("alex")
+        val rejected = Proposal(ProposalKind.DELETE_CLUB).reject("alex")
+
+        assertThrows(IllegalArgumentException::class.java) { approved.approve("maya") }
+        assertThrows(IllegalArgumentException::class.java) { approved.reject("maya") }
+        assertThrows(IllegalArgumentException::class.java) { rejected.approve("maya") }
+        assertThrows(IllegalArgumentException::class.java) { rejected.reject("maya") }
+    }
+
+    @Test
+    fun `target kinds require a target and non-target kinds reject one`() {
         assertThrows(IllegalArgumentException::class.java) {
-            rejected.removeVoters(setOf("ben"))
+            Proposal(ProposalKind.KICK_MEMBER)
         }
+        assertThrows(IllegalArgumentException::class.java) {
+            Proposal(ProposalKind.KICK_MEMBER, targetId = " ")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Proposal(ProposalKind.REVOKE_MEMBER_DATA)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Proposal(ProposalKind.DELETE_CLUB, targetId = "maya")
+        }
+        assertEquals("maya", Proposal(ProposalKind.KICK_MEMBER, targetId = "maya").targetId)
     }
 
     @Test
-    fun `active member requires active status and a write within ninety days`() {
-        val now = Instant.parse("2026-03-01T18:00:00Z")
-        val recent = Membership(lastWriteAt = now.minus(Duration.ofDays(89)))
-        val edge = Membership(lastWriteAt = now.minus(VotingRules.ACTIVE_WINDOW))
-        val left = Membership(
-            status = MembershipStatus.LEFT,
-            lastWriteAt = now.minus(Duration.ofDays(1)),
-        )
-        val neverWrote = Membership(lastWriteAt = null)
-
-        assertTrue(VotingRules.isActive(recent, now))
-        assertFalse(VotingRules.isActive(edge, now))
-        assertFalse(VotingRules.isActive(left, now))
-        assertFalse(VotingRules.isActive(neverWrote, now))
-    }
-
-    @Test
-    fun `relevant participation means tracked completed or rated`() {
-        assertTrue(
-            VotingRules.isRelevantParticipation(
-                Participation(progress = Progress.Tracked(ProgressMethod.PAGES, 10, 100)),
-            ),
-        )
-        assertTrue(
-            VotingRules.isRelevantParticipation(
-                Participation(
-                    progress = Progress.SeasonEpisode(1, 2, listOf(10, 10)),
-                ),
-            ),
-        )
-        assertTrue(VotingRules.isRelevantParticipation(Participation(completed = true)))
-        assertTrue(
-            VotingRules.isRelevantParticipation(
-                Participation(rating = Rating.of(8.5)),
-            ),
-        )
-        assertFalse(VotingRules.isRelevantParticipation(Participation()))
-        assertFalse(VotingRules.isRelevantParticipation(Participation(hidden = true, skipped = true)))
-        assertFalse(VotingRules.isRelevantParticipation(null))
-    }
-
-    @Test
-    fun `item eligible voters are active engaged members only`() {
-        val now = Instant.parse("2026-03-01T18:00:00Z")
-        val members = listOf(
-            "ana" to Membership(lastWriteAt = now.minus(Duration.ofDays(1))),
-            "ben" to Membership(lastWriteAt = now.minus(Duration.ofDays(1))),
-            "cleo" to Membership(
-                status = MembershipStatus.LEFT,
-                lastWriteAt = now.minus(Duration.ofDays(1)),
-            ),
-            "dave" to Membership(lastWriteAt = now.minus(Duration.ofDays(100))),
-            "eve" to Membership(lastWriteAt = now.minus(Duration.ofDays(1))),
-        )
-        val participations = mapOf(
-            "ana" to Participation(progress = Progress.Tracked(ProgressMethod.PAGES, 10, 100)),
-            "ben" to Participation(hidden = true),
-            "cleo" to Participation(completed = true),
-            "dave" to Participation(completed = true),
-            "eve" to Participation(rating = Rating.of(9.0)),
-        )
-
-        val eligible = VotingRules.itemEligibleVoterIds(members, participations, now)
-
-        assertEquals(setOf("ana", "eve"), eligible)
-    }
-
-    @Test
-    fun `item eligible voters exclude members whose data the club cannot read`() {
-        val now = Instant.parse("2026-03-01T18:00:00Z")
-        val active = Membership(lastWriteAt = now.minus(Duration.ofDays(1)))
-        val revoked = active.copy(clubDataHiddenAt = now.minus(Duration.ofDays(2)))
-        val members = listOf("ana" to active, "ben" to revoked)
-        val participations = mapOf(
-            "ana" to Participation(completed = true),
-            "ben" to Participation(completed = true),
-        )
-
+    fun `book and question ids belong only to their kinds`() {
         assertEquals(
-            setOf("ana"),
-            VotingRules.itemEligibleVoterIds(members, participations, now),
+            "book-1",
+            Proposal(ProposalKind.DELETE_ITEM, bookId = "book-1").bookId,
         )
+        assertThrows(IllegalArgumentException::class.java) {
+            Proposal(ProposalKind.DELETE_ITEM)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Proposal(ProposalKind.DELETE_ITEM, bookId = " ")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Proposal(ProposalKind.DELETE_CLUB, bookId = "book-1")
+        }
+        assertEquals(
+            "question-1",
+            Proposal(ProposalKind.DELETE_QUESTION, questionId = "question-1").questionId,
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            Proposal(ProposalKind.DELETE_QUESTION)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Proposal(ProposalKind.DELETE_QUESTION, questionId = " ")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Proposal(ProposalKind.DELETE_CLUB, questionId = "question-1")
+        }
+    }
+
+    @Test
+    fun `decidedBy must not be blank`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            Proposal(ProposalKind.DELETE_CLUB, decidedBy = " ")
+        }
+    }
+
+    @Test
+    fun `owners always have every permission including direct actions`() {
+        val allOff = ClubPermissions(
+            deleteItem = ActionPermission.OFF,
+            deleteQuestion = ActionPermission.OFF,
+            kickMember = ActionPermission.OFF,
+            revokeMemberData = ActionPermission.OFF,
+            deleteClub = ActionPermission.OFF,
+        )
+        ProposalKind.values().forEach { kind ->
+            ActionPermission.values().forEach { required ->
+                assertTrue(ProposalPermissions.allows(true, allOff, kind, required))
+            }
+        }
+    }
+
+    @Test
+    fun `non-owner permission gates direct and propose levels`() {
+        val permissions = ClubPermissions(
+            deleteItem = ActionPermission.OFF,
+            deleteQuestion = ActionPermission.PROPOSE,
+            kickMember = ActionPermission.DIRECT,
+        )
+
+        assertFalse(
+            ProposalPermissions.allows(
+                false, permissions, ProposalKind.DELETE_ITEM, ActionPermission.PROPOSE,
+            ),
+        )
+        assertFalse(
+            ProposalPermissions.allows(
+                false, permissions, ProposalKind.DELETE_ITEM, ActionPermission.DIRECT,
+            ),
+        )
+        assertTrue(
+            ProposalPermissions.allows(
+                false, permissions, ProposalKind.DELETE_ITEM, ActionPermission.OFF,
+            ),
+        )
+
+        assertTrue(
+            ProposalPermissions.allows(
+                false, permissions, ProposalKind.DELETE_QUESTION, ActionPermission.PROPOSE,
+            ),
+        )
+        assertFalse(
+            ProposalPermissions.allows(
+                false, permissions, ProposalKind.DELETE_QUESTION, ActionPermission.DIRECT,
+            ),
+        )
+
+        assertTrue(
+            ProposalPermissions.allows(
+                false, permissions, ProposalKind.KICK_MEMBER, ActionPermission.PROPOSE,
+            ),
+        )
+        assertTrue(
+            ProposalPermissions.allows(
+                false, permissions, ProposalKind.KICK_MEMBER, ActionPermission.DIRECT,
+            ),
+        )
+        assertFalse(
+            ProposalPermissions.allows(
+                false, permissions, ProposalKind.KICK_MEMBER, ActionPermission.OFF,
+            ),
+        )
+    }
+
+    @Test
+    fun `club permissions map kinds and default to propose with request links`() {
+        val defaults = ClubPermissions()
+
+        assertEquals(ActionPermission.PROPOSE, defaults.deleteItem)
+        assertEquals(ActionPermission.PROPOSE, defaults.deleteQuestion)
+        assertEquals(ActionPermission.PROPOSE, defaults.kickMember)
+        assertEquals(ActionPermission.PROPOSE, defaults.revokeMemberData)
+        assertEquals(ActionPermission.PROPOSE, defaults.deleteClub)
+        assertEquals(LinkPermission.REQUEST, defaults.linkPermission)
+        assertEquals(ActionPermission.PROPOSE, defaults.forKind(ProposalKind.DELETE_ITEM))
+        assertEquals(ActionPermission.PROPOSE, defaults.forKind(ProposalKind.DELETE_QUESTION))
+        assertEquals(ActionPermission.PROPOSE, defaults.forKind(ProposalKind.KICK_MEMBER))
+        assertEquals(ActionPermission.PROPOSE, defaults.forKind(ProposalKind.REVOKE_MEMBER_DATA))
+        assertEquals(ActionPermission.PROPOSE, defaults.forKind(ProposalKind.DELETE_CLUB))
+    }
+
+    @Test
+    fun `link permissions gate request and invite link creation`() {
+        val none = ClubPermissions(linkPermission = LinkPermission.NONE)
+        val request = ClubPermissions(linkPermission = LinkPermission.REQUEST)
+        val invite = ClubPermissions(linkPermission = LinkPermission.INVITE)
+
+        assertFalse(none.allowsCreatingLink(InviteKind.REQUEST))
+        assertFalse(none.allowsCreatingLink(InviteKind.INVITE))
+
+        assertTrue(request.allowsCreatingLink(InviteKind.REQUEST))
+        assertFalse(request.allowsCreatingLink(InviteKind.INVITE))
+
+        assertTrue(invite.allowsCreatingLink(InviteKind.REQUEST))
+        assertTrue(invite.allowsCreatingLink(InviteKind.INVITE))
     }
 
     @Test
     fun `items to archive on revocation are those with no other club-readable participant`() {
-        val now = Instant.parse("2026-03-01T18:00:00Z")
         val active = Membership(lastWriteAt = now)
         val revoked = active.copy(clubDataHiddenAt = now)
         val left = Membership(
@@ -508,7 +218,7 @@ class VotingTest {
             "book-other" to setOf("alex"),
         )
 
-        val archived = VotingRules.itemsToArchiveOnRevocation(
+        val archived = itemsToArchiveOnRevocation(
             targetId = "maya",
             bookIds = listOf("book-shared", "book-only-maya", "book-with-hidden", "book-other"),
             participantIdsByBook = participants,
@@ -516,60 +226,5 @@ class VotingTest {
         )
 
         assertEquals(listOf("book-only-maya", "book-with-hidden"), archived)
-    }
-
-    @Test
-    fun `a delete question proposal carries its question id`() {
-        val proposal = Proposal.create(
-            ProposalKind.DELETE_QUESTION,
-            setOf("ana", "ben"),
-            questionId = "question-1",
-        )
-
-        assertEquals("question-1", proposal.questionId)
-        assertNull(proposal.bookId)
-        assertEquals(Outcome.PENDING, proposal.outcome)
-    }
-
-    @Test
-    fun `a delete question proposal requires a question id`() {
-        assertThrows(IllegalArgumentException::class.java) {
-            Proposal.create(ProposalKind.DELETE_QUESTION, setOf("ana"))
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            Proposal.create(ProposalKind.DELETE_QUESTION, setOf("ana"), questionId = " ")
-        }
-    }
-
-    @Test
-    fun `a non-question proposal rejects a question id`() {
-        assertThrows(IllegalArgumentException::class.java) {
-            Proposal.create(
-                ProposalKind.DELETE_CLUB,
-                setOf("ana"),
-                questionId = "question-1",
-            )
-        }
-    }
-
-    @Test
-    fun `question eligible voters are active answerers the club can read`() {
-        val now = Instant.parse("2026-03-01T18:00:00Z")
-        val active = Membership(lastWriteAt = now.minus(Duration.ofDays(1)))
-        val members = listOf(
-            "ana" to active,
-            "ben" to active,
-            "cleo" to Membership(
-                status = MembershipStatus.LEFT,
-                lastWriteAt = now.minus(Duration.ofDays(1)),
-            ),
-            "dave" to Membership(lastWriteAt = now.minus(Duration.ofDays(100))),
-            "eve" to active.copy(clubDataHiddenAt = now.minus(Duration.ofDays(2))),
-        )
-        val answered = setOf("ana", "cleo", "dave", "eve")
-
-        val eligible = VotingRules.questionEligibleVoterIds(members, answered, now)
-
-        assertEquals(setOf("ana"), eligible)
     }
 }

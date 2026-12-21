@@ -3,10 +3,22 @@ package com.flo.mediaclub.backend
 import kotlinx.serialization.Serializable
 
 @Serializable
+data class ClubPermissionsDto(
+    val deleteItem: String = "PROPOSE",
+    val deleteQuestion: String = "PROPOSE",
+    val kickMember: String = "PROPOSE",
+    val revokeMemberData: String = "PROPOSE",
+    val deleteClub: String = "PROPOSE",
+    val linkPermission: String = "REQUEST",
+)
+
+@Serializable
 data class ClubDto(
     val id: String,
     val name: String,
     val privacy: String,
+    val ownerId: String = "",
+    val permissions: ClubPermissionsDto = ClubPermissionsDto(),
 )
 
 @Serializable
@@ -24,6 +36,21 @@ data class CreateClubRequest(
 @Serializable
 data class UpdateClubPrivacyRequest(
     val privacy: String? = null,
+)
+
+@Serializable
+data class UpdateClubPermissionsRequest(
+    val deleteItem: String? = null,
+    val deleteQuestion: String? = null,
+    val kickMember: String? = null,
+    val revokeMemberData: String? = null,
+    val deleteClub: String? = null,
+    val linkPermission: String? = null,
+)
+
+@Serializable
+data class TransferOwnerRequest(
+    val ownerId: String? = null,
 )
 
 @Serializable
@@ -165,7 +192,6 @@ data class PublicClubResponse(
     val questions: List<QuestionDto> = emptyList(),
     val meetings: List<MeetingDto> = emptyList(),
     val series: List<SeriesDto> = emptyList(),
-    val proposals: List<ProposalDto> = emptyList(),
 )
 
 @Serializable
@@ -326,6 +352,7 @@ data class CreateQuestionRequest(
 
 @Serializable
 data class InviteRequest(
+    val kind: String? = null,
     val memberName: String? = null,
 )
 
@@ -334,12 +361,36 @@ data class InviteResponse(
     val code: String,
     val link: String,
     val expiresAt: String,
+    val kind: String = "REQUEST",
 )
 
 @Serializable
-data class JoinRequest(
+data class JoinClubRequest(
     val code: String? = null,
     val memberName: String? = null,
+)
+
+@Serializable
+data class JoinClubResponse(
+    val status: String,
+    val club: ClubDto? = null,
+)
+
+@Serializable
+data class JoinRequestDto(
+    val userId: String,
+    val name: String,
+    val requestedAt: String,
+)
+
+@Serializable
+data class JoinRequestsResponse(
+    val requests: List<JoinRequestDto>,
+)
+
+@Serializable
+data class LeaveRequest(
+    val newOwnerId: String? = null,
 )
 
 @Serializable
@@ -356,9 +407,7 @@ data class ProposalDto(
     val questionId: String? = null,
     val targetId: String? = null,
     val outcome: String,
-    val eligibleVoterIds: List<String>,
-    val votes: Map<String, String>,
-    val cancelledBy: String? = null,
+    val decidedBy: String? = null,
     val createdBy: String,
     val createdAt: String,
     val updatedAt: String,

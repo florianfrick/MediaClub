@@ -27,8 +27,8 @@ interface ClubsRepository {
     )
 
     /**
-     * Redeems an invite code through the API, adds the club to my clubs, and
-     * invokes [onResult] with it or a failure carrying a user-facing message.
+     * Redeems an invite/request code through the API and invokes [onResult]
+     * with a joined club, a submitted/pending request status, or a failure.
      */
-    fun joinClub(code: String, onResult: (Result<Club>) -> Unit)
+    fun joinClub(code: String, onResult: (Result<JoinResult>) -> Unit)
 }

@@ -10,7 +10,6 @@ import com.flo.mediaclub.domain.QuestionScope
 import com.flo.mediaclub.domain.Rating
 import com.flo.mediaclub.domain.Rsvp
 import com.flo.mediaclub.domain.SeriesFrequency
-import com.flo.mediaclub.domain.Vote
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -216,7 +215,7 @@ class ClubJsonParsingTest {
     }
 
     @Test
-    fun proposals_snapshot_parses_kinds_outcomes_votes_and_targets() {
+    fun proposals_snapshot_parses_kinds_outcomes_and_deciders() {
         val snapshot = parseProposalsSnapshot(ApiContractFixtures.PROPOSALS_JSON)
 
         assertEquals("alex", snapshot.currentMemberId)
@@ -226,19 +225,18 @@ class ClubJsonParsingTest {
         assertEquals(ProposalKind.DELETE_QUESTION, pending.kind)
         assertEquals("q-club", pending.questionId)
         assertEquals(Outcome.PENDING, pending.outcome)
-        assertEquals(listOf("alex", "maya"), pending.eligibleVoterIds)
-        assertEquals(mapOf("alex" to Vote.YES), pending.votes)
-        assertNull(pending.cancelledBy)
+        assertNull(pending.decidedBy)
         assertEquals("alex", pending.createdBy)
 
         val approved = snapshot.proposals[1]
         assertEquals(ProposalKind.DELETE_ITEM, approved.kind)
         assertEquals("book-hardcover-101", approved.bookId)
         assertEquals(Outcome.APPROVED, approved.outcome)
+        assertEquals("alex", approved.decidedBy)
     }
 
     @Test
-    fun public_club_response_combines_library_meetings_and_proposals_sections() {
+    fun public_club_response_combines_library_meetings_and_series_sections() {
         val publicClub = parsePublicClub(ApiContractFixtures.PUBLIC_CLUB_JSON)
 
         assertEquals("club-1", publicClub.club.id)
@@ -248,8 +246,34 @@ class ClubJsonParsingTest {
         assertEquals(1, publicClub.questions.size)
         assertEquals("meeting-1", publicClub.meetings.single().id)
         assertEquals("series-1", publicClub.series.single().id)
-        assertEquals("proposal-1", publicClub.proposals.single().id)
-        assertEquals(ProposalKind.DELETE_CLUB, publicClub.proposals.single().kind)
+    }
+
+    @Test
+    fun club_parser_reads_owner_and_permissions_and_defaults_missing_fields() {
+        val club = parseClubJson(
+            org.json.JSONObject(
+                """{"id":"club-1","name":"Club","privacy":"PRIVATE","ownerId":"alex","permissions":{"deleteItem":"DIRECT","deleteQuestion":"OFF","kickMember":"PROPOSE","revokeMemberData":"PROPOSE","deleteClub":"OFF","linkPermission":"NONE"}}""",
+            ),
+        )
+        assertEquals("alex", club.ownerId)
+        assertEquals(com.flo.mediaclub.domain.ActionPermission.DIRECT, club.permissions.deleteItem)
+        assertEquals(com.flo.mediaclub.domain.ActionPermission.OFF, club.permissions.deleteQuestion)
+        assertEquals(com.flo.mediaclub.domain.LinkPermission.NONE, club.permissions.linkPermission)
+
+        val legacy = parseClubJson(org.json.JSONObject("""{"id":"club-2","name":"Old","privacy":"PRIVATE"}"""))
+        assertEquals("", legacy.ownerId)
+        assertEquals(com.flo.mediaclub.domain.ClubPermissions(), legacy.permissions)
+    }
+
+    @Test
+    fun join_requests_snapshot_parses_pending_requests() {
+        val requests = parseJoinRequestsSnapshot(
+            """{"requests":[{"userId":"zoe","name":"Zoe","requestedAt":"2026-03-01T18:00:00Z"}]}""",
+        )
+        assertEquals(1, requests.size)
+        assertEquals("zoe", requests.single().userId)
+        assertEquals("Zoe", requests.single().name)
+        assertEquals(Instant.parse("2026-03-01T18:00:00Z"), requests.single().requestedAt)
     }
 
     @Test

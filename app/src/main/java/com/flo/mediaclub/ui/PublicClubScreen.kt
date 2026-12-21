@@ -30,7 +30,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.flo.mediaclub.data.ClubBook
 import com.flo.mediaclub.data.ClubMeeting
-import com.flo.mediaclub.data.ClubProposal
 import com.flo.mediaclub.data.ClubSeries
 import com.flo.mediaclub.data.Member
 import com.flo.mediaclub.data.PublicClub
@@ -86,7 +85,7 @@ fun PublicClubScreen(
                             style = MaterialTheme.typography.titleMedium,
                         )
                         Text(
-                            text = "Anyone with this invite link can view the club. Sign in to join and track your own progress.",
+                            text = "Anyone with this link can view the club read-only. Sign in to request to join or join depending on the link, then track your own progress.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -218,26 +217,6 @@ fun PublicClubScreen(
                 }
             }
 
-            item {
-                HorizontalDivider()
-                Text(
-                    text = "Proposals",
-                    style = MaterialTheme.typography.titleMedium,
-                )
-            }
-            if (preview.proposals.isEmpty()) {
-                item {
-                    Text(
-                        text = "No proposals yet.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            } else {
-                items(preview.proposals, key = { "public-proposal-${it.id}" }) { proposal ->
-                    PublicProposalCard(proposal = proposal, memberName = memberName)
-                }
-            }
             if (preview.books.any { it.mediaType != MediaType.BOOK }) {
                 item(key = "public-tmdb-attribution") {
                     TmdbAttribution(modifier = Modifier.padding(top = 8.dp))
@@ -472,50 +451,6 @@ private fun PublicMeetingCard(
                 if (no.isNotEmpty()) {
                     Text(text = "No: $no", style = MaterialTheme.typography.bodySmall)
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PublicProposalCard(
-    proposal: ClubProposal,
-    memberName: (String) -> String,
-) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Text(
-                text = "${proposal.kind.name.lowercase().replace('_', ' ')} · ${proposal.outcome.name.lowercase()}",
-                style = MaterialTheme.typography.titleSmall,
-            )
-            Text(
-                text = "Created by ${memberName(proposal.createdBy)}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (proposal.votes.isNotEmpty()) {
-                Text(
-                    text = "Votes: " + proposal.votes.entries.joinToString(", ") { (id, vote) ->
-                        "${memberName(id)} ${vote.name}"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            if (proposal.eligibleVoterIds.isNotEmpty()) {
-                Text(
-                    text = "Eligible: " + proposal.eligibleVoterIds.joinToString(", ") { memberName(it) },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            proposal.cancelledBy?.let { cancelledBy ->
-                Text(
-                    text = "Cancelled by ${memberName(cancelledBy)}",
-                    style = MaterialTheme.typography.bodySmall,
-                )
             }
         }
     }

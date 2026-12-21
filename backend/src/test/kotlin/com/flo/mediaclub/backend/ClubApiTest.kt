@@ -1721,7 +1721,7 @@ class ClubApiTest {
         assertEquals(8, invite.code.length)
         assertTrue(invite.code.all { it in "ABCDEFGHJKLMNPQRSTUVWXYZ23456789" })
         assertEquals("com.flo.mediaclub://join?code=${invite.code}", invite.link)
-        assertEquals(clock.now.plus(Duration.ofDays(14)).toString(), invite.expiresAt)
+        assertEquals(clock.now.plus(Duration.ofHours(72)).toString(), invite.expiresAt)
         val stored = store.findInvite(invite.code)
         assertNotNull(stored)
         assertEquals("book-club", stored!!.clubId)
@@ -1752,7 +1752,7 @@ class ClubApiTest {
     @Test
     fun `invite creation refreshes the caller's stored display name`() {
         store.seedClub(
-            club = ClubRecord("raw-name-club", "Raw Name Club"),
+            club = ClubRecord("raw-name-club", "Raw Name Club", ownerId = "sub-zoe"),
             members = listOf(
                 MemberRecord(
                     "sub-zoe",
@@ -1794,7 +1794,7 @@ class ClubApiTest {
         val club = json.decodeFromString(ClubDto.serializer(), created.body)
         val invite = json.decodeFromString(
             InviteResponse.serializer(),
-            api.send(ApiRequest("POST", "/clubs/${club.id}/invites", headers("zoe"))).body,
+            api.send(ApiRequest("POST", "/clubs/${club.id}/invites", headers("zoe"), """{"kind":"INVITE"}""")).body,
         )
 
         val joined = api.send(
@@ -1807,8 +1807,8 @@ class ClubApiTest {
         )
 
         assertEquals(201, joined.status)
-        val joinedClub = json.decodeFromString(ClubDto.serializer(), joined.body)
-        assertEquals(club.id, joinedClub.id)
+        val joinedClub = json.decodeFromString(JoinClubResponse.serializer(), joined.body)
+        assertEquals(club.id, joinedClub.club?.id)
         val records = store.loadClub(club.id)!!
         assertEquals(listOf("newbie", "zoe"), records.members.map { it.id })
         val newbie = records.members.first { it.id == "newbie" }
@@ -1829,7 +1829,7 @@ class ClubApiTest {
     fun `joining a club the caller already belongs to is idempotent`() {
         val invite = json.decodeFromString(
             InviteResponse.serializer(),
-            api.send(ApiRequest("POST", "/clubs/book-club/invites", headers("alex"))).body,
+            api.send(ApiRequest("POST", "/clubs/book-club/invites", headers("alex"), """{"kind":"INVITE"}""")).body,
         )
 
         val first = api.send(
@@ -1862,7 +1862,7 @@ class ClubApiTest {
         val hiddenAt = start.minus(Duration.ofDays(5))
         val deletedAt = start.minus(Duration.ofDays(4))
         store.seedClub(
-            club = ClubRecord("rejoin-club", "Rejoin Club"),
+            club = ClubRecord("rejoin-club", "Rejoin Club", ownerId = "zoe"),
             members = listOf(
                 MemberRecord("zoe", "Zoe", Membership(status = MembershipStatus.ACTIVE, lastWriteAt = start)),
                 MemberRecord(
@@ -1905,7 +1905,7 @@ class ClubApiTest {
         )
         val invite = json.decodeFromString(
             InviteResponse.serializer(),
-            api.send(ApiRequest("POST", "/clubs/rejoin-club/invites", headers("zoe"))).body,
+            api.send(ApiRequest("POST", "/clubs/rejoin-club/invites", headers("zoe"), """{"kind":"INVITE"}""")).body,
         )
         clock.now = start.plus(Duration.ofDays(1))
 
@@ -1959,7 +1959,7 @@ class ClubApiTest {
 
         val invite = json.decodeFromString(
             InviteResponse.serializer(),
-            api.send(ApiRequest("POST", "/clubs/book-club/invites", headers("alex"))).body,
+            api.send(ApiRequest("POST", "/clubs/book-club/invites", headers("alex"), """{"kind":"INVITE"}""")).body,
         )
         clock.now = start.plus(Duration.ofDays(14))
         val expired = api.send(
@@ -2107,7 +2107,7 @@ class ClubApiTest {
         assertEquals(201, meeting.status)
         val code = json.decodeFromString(
             InviteResponse.serializer(),
-            api.send(ApiRequest("POST", "/clubs/book-club/invites", headers("alex"))).body,
+            api.send(ApiRequest("POST", "/clubs/book-club/invites", headers("alex"), """{"kind":"INVITE"}""")).body,
         ).code
 
         val preview = api.send(ApiRequest("GET", "/public/invites/$code"))
@@ -2149,7 +2149,7 @@ class ClubApiTest {
         assertEquals(200, revoke.status)
         val code = json.decodeFromString(
             InviteResponse.serializer(),
-            api.send(ApiRequest("POST", "/clubs/book-club/invites", headers("alex"))).body,
+            api.send(ApiRequest("POST", "/clubs/book-club/invites", headers("alex"), """{"kind":"INVITE"}""")).body,
         ).code
 
         val preview = api.send(ApiRequest("GET", "/public/invites/$code"))
@@ -2165,7 +2165,7 @@ class ClubApiTest {
     fun `public invite preview rejects private expired unknown and malformed invites`() {
         val privateInvite = json.decodeFromString(
             InviteResponse.serializer(),
-            api.send(ApiRequest("POST", "/clubs/book-club/invites", headers("alex"))).body,
+            api.send(ApiRequest("POST", "/clubs/book-club/invites", headers("alex"), """{"kind":"INVITE"}""")).body,
         )
         val privatePreview = api.send(ApiRequest("GET", "/public/invites/${privateInvite.code}"))
         assertEquals(403, privatePreview.status)
@@ -2259,6 +2259,10 @@ class ClubApiTest {
                 "MEETING_CANCELLED",
                 "MEETING_REMINDER",
                 "YOUR_TURN_TO_PICK",
+                "JOIN_REQUESTED",
+                "JOIN_REQUEST_APPROVED",
+                "JOIN_REQUEST_REJECTED",
+                "PROPOSAL_SUBMITTED",
             ),
             defaults.enabledKinds,
         )
@@ -2355,7 +2359,7 @@ class ClubApiTest {
         val clubId = json.decodeFromString(ClubDto.serializer(), created.body).id
         val invite = json.decodeFromString(
             InviteResponse.serializer(),
-            api.send(ApiRequest("POST", "/clubs/$clubId/invites", headers("zoe"))).body,
+            api.send(ApiRequest("POST", "/clubs/$clubId/invites", headers("zoe"), """{"kind":"INVITE"}""")).body,
         )
         assertEquals(
             201,

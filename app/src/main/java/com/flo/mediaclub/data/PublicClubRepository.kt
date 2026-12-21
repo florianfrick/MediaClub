@@ -9,7 +9,6 @@ data class PublicClub(
     val questions: List<Question>,
     val meetings: List<ClubMeeting>,
     val series: List<ClubSeries>,
-    val proposals: List<ClubProposal>,
 )
 
 /** Loads the read-only snapshot reached from a public club invite link. */

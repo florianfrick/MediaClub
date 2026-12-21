@@ -1,9 +1,11 @@
 package com.flo.mediaclub.backend
 
+import com.flo.mediaclub.domain.ClubPermissions
 import com.flo.mediaclub.domain.ClubPrivacy
 import com.flo.mediaclub.domain.Invite
 import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.ItemShare
+import com.flo.mediaclub.domain.JoinRequest
 import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.Meeting
 import com.flo.mediaclub.domain.MeetingSeries
@@ -14,7 +16,6 @@ import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Proposal
 import com.flo.mediaclub.domain.Question
 import com.flo.mediaclub.domain.Rsvp
-import com.flo.mediaclub.domain.Vote
 import java.time.Duration
 import java.time.Instant
 
@@ -22,6 +23,8 @@ data class ClubRecord(
     val id: String,
     val name: String,
     val privacy: ClubPrivacy = ClubPrivacy.PRIVATE,
+    val ownerId: String = "",
+    val permissions: ClubPermissions = ClubPermissions(),
 )
 
 data class MemberRecord(
@@ -68,7 +71,7 @@ data class BookItemRecord(
     val totalChapters: Int?,
     val activity: ItemActivity,
     val createdAt: Instant,
-    /** Set when a DELETE_ITEM vote archives the item; archived rows stay retained. */
+    /** Set when an approved or direct DELETE_ITEM action archives the item; archived rows stay retained. */
     val archivedAt: Instant? = null,
 )
 
@@ -234,7 +237,7 @@ data class RsvpRecord(
     val response: Rsvp,
 )
 
-/** Club-owned governance proposal row with its current votes and optimistic version. */
+/** Club-owned governance proposal row with its current decision and optimistic version. */
 data class ProposalRecord(
     val id: String,
     val proposal: Proposal,
@@ -244,10 +247,10 @@ data class ProposalRecord(
     val version: Int,
 )
 
-/** One vote-row write; a null vote deletes the member's vote row (withdraw). */
-data class VoteChange(
-    val memberId: String,
-    val vote: Vote?,
+/** One join request row per user + club, with its optimistic version. */
+data class JoinRequestRecord(
+    val request: JoinRequest,
+    val version: Int,
 )
 
 /**
@@ -301,8 +304,6 @@ data class DeleteClubEffect(
 data class ProposalUpdate(
     val proposal: ProposalRecord,
     val expectedVersion: Int,
-    val voteChanges: List<VoteChange> = emptyList(),
-    val removedVoterIds: List<String> = emptyList(),
     val effects: List<ProposalEffect> = emptyList(),
 )
 
@@ -316,6 +317,7 @@ data class ClubRecords(
     val series: List<SeriesRecord> = emptyList(),
     val proposals: List<ProposalRecord> = emptyList(),
     val questions: List<Question> = emptyList(),
+    val joinRequests: List<JoinRequestRecord> = emptyList(),
 )
 
 /** Raised when a conditional participation write loses an optimistic-concurrency race. */
@@ -333,7 +335,7 @@ class MembershipConflictException(message: String, cause: Throwable? = null) : R
 /** Raised when a meeting or RSVP write loses a version or membership-status race. */
 class MeetingConflictException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
 
-/** Raised when a proposal or vote write loses a version or membership-status race. */
+/** Raised when a proposal decision/effect write loses a version or membership-status race. */
 class ProposalConflictException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
 
 /** Raised when a question write loses an existence, archive, or membership race. */
@@ -368,6 +370,17 @@ interface ClubStore {
      * [now] in one transaction. Only active members may call this through the API.
      */
     fun updateClubPrivacy(clubId: String, privacy: ClubPrivacy, memberId: String, now: Instant)
+
+    /** Updates non-owner permissions and records the owner's last write. */
+    fun updateClubPermissions(
+        clubId: String,
+        permissions: ClubPermissions,
+        memberId: String,
+        now: Instant,
+    )
+
+    /** Transfers ownership from [actorId] to an active [newOwnerId] and records the actor's write. */
+    fun transferOwner(clubId: String, newOwnerId: String, actorId: String, now: Instant)
 
     /** Looks up one shared media row by canonical id, or null when absent. */
     fun findMedia(mediaId: String): MediaRecord?
@@ -416,27 +429,72 @@ interface ClubStore {
      * When [isNewMember] is true both rows must not exist yet; otherwise the
      * existing membership row is replaced with the reactivated one (preserving
      * any revocation flags on [member.membership]) and the index row is
-     * updated. Throws [MembershipConflictException] on a concurrent race.
+     * updated. When [clearPendingJoinRequest] is true an existing pending
+     * `JOIN_REQUEST` row for the member is removed in the same transaction
+     * (an auto-join link supersedes an outstanding request). Throws
+     * [MembershipConflictException] on a concurrent race.
      */
     fun joinClub(
         clubId: String,
         member: MemberRecord,
         isNewMember: Boolean,
         notificationWrites: NotificationWrites = NotificationWrites(),
+        clearPendingJoinRequest: Boolean = false,
     )
 
     /**
      * Atomically marks the member's membership `LEFT` with [now] as its last
-     * write, mirrors `LEFT` to the `USER#` index row, and applies any pending
-     * proposal updates caused by removing this voter. Throws
-     * [MembershipConflictException] when the member is not active, vanished, or
-     * a proposal/effect write conflicted.
+     * write and mirrors `LEFT` to the `USER#` index row. When [newOwnerId] is
+     * non-null the club `META` owner is atomically transferred to that active
+     * member in the same transaction. Throws [MembershipConflictException] when
+     * the member is not active, vanished, or a transfer condition conflicted.
      */
     fun leaveClub(
         clubId: String,
         memberId: String,
         now: Instant,
-        proposalUpdates: List<ProposalUpdate> = emptyList(),
+        newOwnerId: String? = null,
+    )
+
+    /**
+     * Writes or updates a single join request row (expectedVersion 0 creates)
+     * and writes [notificationWrites] atomically.
+     */
+    fun saveJoinRequest(
+        clubId: String,
+        request: JoinRequestRecord,
+        expectedVersion: Int,
+        notificationWrites: NotificationWrites = NotificationWrites(),
+    )
+
+    /**
+     * Atomically approves a pending join request, writes/reactivates [member],
+     * mirrors its index row, records [actorId]'s last write, and writes
+     * [notificationWrites]. Throws [MembershipConflictException] on conflict.
+     */
+    fun approveJoinRequest(
+        clubId: String,
+        request: JoinRequestRecord,
+        expectedVersion: Int,
+        member: MemberRecord,
+        isNewMember: Boolean,
+        actorId: String,
+        now: Instant,
+        notificationWrites: NotificationWrites = NotificationWrites(),
+    )
+
+    /**
+     * Atomically rejects a pending join request, records [actorId]'s last
+     * write, and writes [notificationWrites]. Throws [MembershipConflictException]
+     * on conflict.
+     */
+    fun rejectJoinRequest(
+        clubId: String,
+        request: JoinRequestRecord,
+        expectedVersion: Int,
+        actorId: String,
+        now: Instant,
+        notificationWrites: NotificationWrites = NotificationWrites(),
     )
 
     /**
@@ -651,6 +709,7 @@ interface ClubStore {
         series: List<SeriesRecord> = emptyList(),
         proposals: List<ProposalRecord> = emptyList(),
         questions: List<Question> = emptyList(),
+        joinRequests: List<JoinRequestRecord> = emptyList(),
     )
 
     /**
@@ -688,33 +747,31 @@ interface ClubStore {
         proposal: ProposalRecord,
         memberId: String,
         now: Instant,
+        effects: List<ProposalEffect> = emptyList(),
+        notificationWrites: NotificationWrites = NotificationWrites(),
     )
 
     /**
      * Atomically replaces a proposal (expecting [ProposalUpdate.expectedVersion]),
-     * applies its vote row changes, removed-voter vote deletes, and approved
-     * effects, and records [now] as [memberId]'s last write when non-null
-     * (null is used for inactivity pruning). Throws [ProposalConflictException]
-     * on any version, membership, or effect conflict.
+     * applies its approved effects, and records [now] as [memberId]'s last write
+     * when non-null. Throws [ProposalConflictException] on any version,
+     * membership, or effect conflict.
      */
     fun updateProposal(
         clubId: String,
         update: ProposalUpdate,
         memberId: String?,
         now: Instant,
-    ) = updateProposals(clubId, listOf(update), memberId, now)
+        requireOwner: Boolean = false,
+    ) = updateProposals(clubId, listOf(update), memberId, now, requireOwner)
 
-    /**
-     * Applies several proposal updates and their effects in one transaction.
-     * Used when a single write decides more than one proposal (e.g. leaving
-     * removes a voter from several pending proposals). Throws
-     * [ProposalConflictException] on any version, membership, or effect conflict.
-     */
+    /** Applies proposal updates and their effects in one transaction. */
     fun updateProposals(
         clubId: String,
         updates: List<ProposalUpdate>,
         memberId: String?,
         now: Instant,
+        requireOwner: Boolean = false,
     )
 
     /**

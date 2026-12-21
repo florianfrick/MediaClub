@@ -1,10 +1,16 @@
 package com.flo.mediaclub.backend
 
+import com.flo.mediaclub.domain.ActionPermission
+import com.flo.mediaclub.domain.ClubPermissions
 import com.flo.mediaclub.domain.ClubPrivacy
 import com.flo.mediaclub.domain.Invite
+import com.flo.mediaclub.domain.InviteKind
 import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.ItemShare
 import com.flo.mediaclub.domain.ItemSharing
+import com.flo.mediaclub.domain.JoinRequest
+import com.flo.mediaclub.domain.JoinRequestStatus
+import com.flo.mediaclub.domain.LinkPermission
 import com.flo.mediaclub.domain.Meeting
 import com.flo.mediaclub.domain.MeetingSeries
 import com.flo.mediaclub.domain.SeriesFrequency
@@ -15,6 +21,7 @@ import com.flo.mediaclub.domain.Membership
 import com.flo.mediaclub.domain.MembershipStatus
 import com.flo.mediaclub.domain.NotificationKind
 import com.flo.mediaclub.domain.NotificationPreferences
+import com.flo.mediaclub.domain.Outcome
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
@@ -24,7 +31,6 @@ import com.flo.mediaclub.domain.Question
 import com.flo.mediaclub.domain.QuestionScope
 import com.flo.mediaclub.domain.Rating
 import com.flo.mediaclub.domain.Rsvp
-import com.flo.mediaclub.domain.Vote
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue
 import software.amazon.awssdk.services.dynamodb.model.BatchGetItemRequest
@@ -66,8 +72,8 @@ import java.time.ZoneId
  *   - `MEETING#<meetingId>` — club-owned meeting: `startsAt`, optional `bookId`, status, timestamps, `version`, plus `seriesId`, `occurrenceSlot`, `pickerId` for series occurrences
  *   - `RSVP#<meetingId>#<memberId>` — member-owned RSVP (`YES`/`NO`); absent row means no response
  *   - `SERIES#<seriesId>` — club-owned recurring series: `dayOfWeek`, `localTime`, `timeZone`, `rotation`, `rotationOrder`, `rotationStartSlot`, timestamps, `version`
- *   - `PROPOSAL#<proposalId>` — club-owned proposal: `kind`, optional `bookId`, `eligibleVoterIds`, `createdBy`, timestamps, optional `cancelledBy`, `version`
- *   - `VOTE#<proposalId>#<memberId>` — one member's vote (`YES`/`NO`); absent row means no vote
+ *   - `PROPOSAL#<proposalId>` — club-owned proposal: `kind`, optional `bookId`/`questionId`/`targetId`, `outcome`, optional `decidedBy`, `createdBy`, timestamps, `version`
+ *   - `JOIN_REQUEST#<userId>` — one join request row per user and club with status, name, requested/decided timestamps, decider, `version`
  *   - `QUESTION#<questionId>` — club-owned custom question: `prompt`, `scope`, optional `bookId`, `createdBy`, timestamps, optional `archivedAt`, `default`
  * - Under `PK = USER#<userId>`:
  *   - `MEMBERSHIP#<clubId>` — my-clubs index row mirroring membership status
@@ -141,27 +147,8 @@ class DynamoClubStore(
 
         val participations = loadClubParticipations(members, books)
 
-        val votesByProposal = mutableMapOf<String, MutableMap<String, Vote>>()
-        items.filter { it.sk().startsWith("VOTE#") }.forEach { item ->
-            val row = "VOTE row ${item.sk()}"
-            val proposalId = item.string("proposalId")?.trim()?.takeIf { it.isNotEmpty() }
-                ?: item.sk().removePrefix("VOTE#").substringBefore("#")
-                    .takeIf { it.isNotEmpty() }
-                ?: throw IllegalStateException("Malformed $row: missing proposalId")
-            val memberId = item.string("memberId")?.trim()?.takeIf { it.isNotEmpty() }
-                ?: throw IllegalStateException("Malformed $row: missing memberId")
-            val vote = item.string("vote")
-                ?.let { runCatching { Vote.valueOf(it) }.getOrNull() }
-                ?: throw IllegalStateException("Malformed $row: invalid vote")
-            votesByProposal.getOrPut(proposalId) { mutableMapOf() }[memberId] = vote
-        }
-
         return ClubRecords(
-            club = ClubRecord(
-                id = clubId,
-                name = meta.string("name") ?: clubId,
-                privacy = parsePrivacy(meta.string("privacy")),
-            ),
+            club = parseClubRecord(clubId, meta),
             members = members,
             books = books,
             participations = participations,
@@ -182,13 +169,41 @@ class DynamoClubStore(
                 .map { parseSeries(it) }
                 .sortedWith(compareBy({ it.series.createdAt }, { it.series.id })),
             proposals = items.filter { it.sk().startsWith("PROPOSAL#") }
-                .map { parseProposal(it, votesByProposal) }
+                .map { parseProposal(it) }
                 .sortedWith(compareBy({ it.createdAt }, { it.id })),
             questions = items.filter { it.sk().startsWith("QUESTION#") }
                 .map { parseQuestion(it) }
                 .sortedWith(compareBy({ it.createdAt }, { it.id })),
+            joinRequests = items.filter { it.sk().startsWith("JOIN_REQUEST#") }
+                .map { parseJoinRequestRecord(it) }
+                .sortedWith(compareBy({ it.request.requestedAt }, { it.request.userId })),
         )
     }
+
+    private fun parseClubRecord(id: String, item: Map<String, AttributeValue>): ClubRecord =
+        ClubRecord(
+            id = id,
+            name = item.string("name") ?: id,
+            privacy = parsePrivacy(item.string("privacy")),
+            ownerId = item.string("ownerId").orEmpty(),
+            permissions = parsePermissions(item),
+        )
+
+    private fun parsePermissions(item: Map<String, AttributeValue>): ClubPermissions =
+        ClubPermissions(
+            deleteItem = parseActionPermission(item.string("permDeleteItem")),
+            deleteQuestion = parseActionPermission(item.string("permDeleteQuestion")),
+            kickMember = parseActionPermission(item.string("permKickMember")),
+            revokeMemberData = parseActionPermission(item.string("permRevokeMemberData")),
+            deleteClub = parseActionPermission(item.string("permDeleteClub")),
+            linkPermission = item.string("permLink")
+                ?.let { runCatching { LinkPermission.valueOf(it) }.getOrNull() }
+                ?: LinkPermission.REQUEST,
+        )
+
+    private fun parseActionPermission(raw: String?): ActionPermission =
+        raw?.let { runCatching { ActionPermission.valueOf(it) }.getOrNull() }
+            ?: ActionPermission.PROPOSE
 
     /**
      * Joins each member's global item rows to the club's books by canonical
@@ -746,10 +761,7 @@ class DynamoClubStore(
         }
     }
 
-    private fun parseProposal(
-        item: Map<String, AttributeValue>,
-        votesByProposal: Map<String, Map<String, Vote>>,
-    ): ProposalRecord {
+    private fun parseProposal(item: Map<String, AttributeValue>): ProposalRecord {
         val sk = item.sk()
         val row = "PROPOSAL row $sk"
         val id = item.string("proposalId")?.trim()?.takeIf { it.isNotEmpty() }
@@ -758,21 +770,20 @@ class DynamoClubStore(
         val kind = item.string("kind")
             ?.let { runCatching { ProposalKind.valueOf(it) }.getOrNull() }
             ?: throw IllegalStateException("Malformed $row: invalid kind")
-        val eligible = item["eligibleVoterIds"]?.l()?.map { it.s().orEmpty() } ?: emptyList()
         val createdAt = parseInstantOrThrow("$row createdAt", item.string("createdAt"))
         val updatedAt = item.string("updatedAt")?.let {
             parseInstantOrThrow("$row updatedAt", it)
         } ?: createdAt
-        val votes = votesByProposal[id].orEmpty()
         val proposal = try {
             Proposal(
                 kind = kind,
-                eligibleVoterIds = eligible.toSet(),
-                votes = votes,
                 targetId = item.string("targetId")?.takeIf { it.isNotBlank() },
                 bookId = item.string("bookId")?.takeIf { it.isNotBlank() },
                 questionId = item.string("questionId")?.takeIf { it.isNotBlank() },
-                cancelledBy = item.string("cancelledBy")?.takeIf { it.isNotBlank() },
+                outcome = item.string("outcome")
+                    ?.let { runCatching { Outcome.valueOf(it) }.getOrNull() }
+                    ?: Outcome.PENDING,
+                decidedBy = item.string("decidedBy")?.takeIf { it.isNotBlank() },
             )
         } catch (e: IllegalArgumentException) {
             throw IllegalStateException("Malformed $row: ${e.message}", e)
@@ -785,6 +796,27 @@ class DynamoClubStore(
             updatedAt = updatedAt,
             version = item.int("version") ?: 1,
         )
+    }
+
+    private fun parseJoinRequestRecord(item: Map<String, AttributeValue>): JoinRequestRecord {
+        val sk = item.sk()
+        val row = "JOIN_REQUEST row $sk"
+        val userId = item.string("userId")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: sk.removePrefix("JOIN_REQUEST#").takeIf { it.isNotEmpty() }
+            ?: throw IllegalStateException("Malformed $row: missing userId")
+        val request = JoinRequest(
+            userId = userId,
+            name = item.string("name")?.takeIf { it.isNotBlank() } ?: userId,
+            status = item.string("status")
+                ?.let { runCatching { JoinRequestStatus.valueOf(it) }.getOrNull() }
+                ?: JoinRequestStatus.PENDING,
+            requestedAt = parseInstantOrThrow("$row requestedAt", item.string("requestedAt")),
+            decidedAt = item.string("decidedAt")?.let {
+                parseInstantOrThrow("$row decidedAt", it)
+            },
+            decidedBy = item.string("decidedBy")?.takeIf { it.isNotBlank() },
+        )
+        return JoinRequestRecord(request = request, version = item.int("version") ?: 1)
     }
 
     private fun parseMeeting(item: Map<String, AttributeValue>): MeetingRecord {
@@ -888,11 +920,7 @@ class DynamoClubStore(
             val id = item.string("clubId")
                 ?: item.getValue("PK")?.s()?.removePrefix("CLUB#")
                 ?: return@forEach
-            clubs += ClubRecord(
-                id = id,
-                name = item.string("name") ?: id,
-                privacy = parsePrivacy(item.string("privacy")),
-            )
+            clubs += parseClubRecord(id, item)
         }
         return clubs.distinctBy { it.id }.sortedWith(compareBy({ it.name }, { it.id }))
     }
@@ -943,11 +971,12 @@ class DynamoClubStore(
             .tableName(tableName)
             .key(key(clubPk, "META"))
             .updateExpression("SET privacy = :privacy")
-            .conditionExpression("attribute_exists(PK) AND entity = :club")
+            .conditionExpression("attribute_exists(PK) AND entity = :club AND ownerId = :owner")
             .expressionAttributeValues(
                 mapOf(
                     ":privacy" to s(privacy.name),
                     ":club" to s("CLUB"),
+                    ":owner" to s(memberId),
                 ),
             )
             .build()
@@ -1016,11 +1045,7 @@ class DynamoClubStore(
             val pk = item.string("PK")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val id = item.string("clubId")?.takeIf { it.isNotBlank() } ?: pk.removePrefix("CLUB#")
             if (id.isBlank()) return@mapNotNull null
-            ClubRecord(
-                id = id,
-                name = item.string("name") ?: id,
-                privacy = parsePrivacy(item.string("privacy")),
-            )
+            parseClubRecord(id, item)
         }.distinctBy { it.id }.sortedWith(compareBy({ it.name }, { it.id }))
     }
 
@@ -1166,6 +1191,9 @@ class DynamoClubStore(
             createdBy = item.string("createdBy").orEmpty(),
             createdAt = createdAt,
             expiresAt = expiresAt,
+            kind = item.string("kind")
+                ?.let { runCatching { InviteKind.valueOf(it) }.getOrNull() }
+                ?: InviteKind.REQUEST,
         )
     }
 
@@ -1174,6 +1202,7 @@ class DynamoClubStore(
         member: MemberRecord,
         isNewMember: Boolean,
         notificationWrites: NotificationWrites,
+        clearPendingJoinRequest: Boolean,
     ) {
         val clubPk = pk(clubId)
         val memberPut = Put.builder()
@@ -1190,15 +1219,24 @@ class DynamoClubStore(
                 if (isNewMember) conditionExpression("attribute_not_exists(PK)")
             }
             .build()
+        val writes = mutableListOf(
+            TransactWriteItem.builder().put(memberPut).build(),
+            TransactWriteItem.builder().put(indexPut).build(),
+        )
+        if (clearPendingJoinRequest) {
+            val delete = Delete.builder()
+                .tableName(tableName)
+                .key(key(clubPk, "JOIN_REQUEST#${member.id}"))
+                .conditionExpression("attribute_exists(PK) AND #status = :pending")
+                .expressionAttributeNames(mapOf("#status" to "status"))
+                .expressionAttributeValues(mapOf(":pending" to s(JoinRequestStatus.PENDING.name)))
+                .build()
+            writes += TransactWriteItem.builder().delete(delete).build()
+        }
         try {
             client.transactWriteItems(
                 TransactWriteItemsRequest.builder()
-                    .transactItems(
-                        listOf(
-                            TransactWriteItem.builder().put(memberPut).build(),
-                            TransactWriteItem.builder().put(indexPut).build(),
-                        ) + notificationWriteItems(notificationWrites),
-                    )
+                    .transactItems(writes + notificationWriteItems(notificationWrites))
                     .build(),
             )
         } catch (e: TransactionCanceledException) {
@@ -1206,25 +1244,330 @@ class DynamoClubStore(
         }
     }
 
+    override fun updateClubPermissions(
+        clubId: String,
+        permissions: ClubPermissions,
+        memberId: String,
+        now: Instant,
+    ) {
+        val clubPk = pk(clubId)
+        val update = Update.builder()
+            .tableName(tableName)
+            .key(key(clubPk, "META"))
+            .updateExpression(
+                "SET permDeleteItem = :deleteItem, permDeleteQuestion = :deleteQuestion, " +
+                    "permKickMember = :kickMember, permRevokeMemberData = :revokeMemberData, " +
+                    "permDeleteClub = :deleteClub, permLink = :link",
+            )
+            .conditionExpression("attribute_exists(PK) AND entity = :club AND ownerId = :owner")
+            .expressionAttributeValues(
+                mapOf(
+                    ":deleteItem" to s(permissions.deleteItem.name),
+                    ":deleteQuestion" to s(permissions.deleteQuestion.name),
+                    ":kickMember" to s(permissions.kickMember.name),
+                    ":revokeMemberData" to s(permissions.revokeMemberData.name),
+                    ":deleteClub" to s(permissions.deleteClub.name),
+                    ":link" to s(permissions.linkPermission.name),
+                    ":club" to s("CLUB"),
+                    ":owner" to s(memberId),
+                ),
+            )
+            .build()
+        try {
+            client.transactWriteItems(
+                TransactWriteItemsRequest.builder()
+                    .transactItems(
+                        listOf(
+                            TransactWriteItem.builder().update(update).build(),
+                            memberLastWriteItem(clubPk, memberId, now),
+                        ),
+                    )
+                    .build(),
+            )
+        } catch (e: TransactionCanceledException) {
+            throw ClubConflictException("Club permissions changed concurrently", e)
+        }
+    }
+
+    override fun transferOwner(clubId: String, newOwnerId: String, actorId: String, now: Instant) {
+        val clubPk = pk(clubId)
+        val ownerUpdate = Update.builder()
+            .tableName(tableName)
+            .key(key(clubPk, "META"))
+            .updateExpression("SET ownerId = :newOwner")
+            .conditionExpression("attribute_exists(PK) AND entity = :club AND ownerId = :actor")
+            .expressionAttributeValues(
+                mapOf(
+                    ":newOwner" to s(newOwnerId),
+                    ":actor" to s(actorId),
+                    ":club" to s("CLUB"),
+                ),
+            )
+            .build()
+        val targetCheck = ConditionCheck.builder()
+            .tableName(tableName)
+            .key(key(clubPk, "MEMBER#$newOwnerId"))
+            .conditionExpression("attribute_exists(PK) AND membershipStatus = :active")
+            .expressionAttributeValues(mapOf(":active" to s(MembershipStatus.ACTIVE.name)))
+            .build()
+        try {
+            client.transactWriteItems(
+                TransactWriteItemsRequest.builder()
+                    .transactItems(
+                        listOf(
+                            TransactWriteItem.builder().update(ownerUpdate).build(),
+                            TransactWriteItem.builder().conditionCheck(targetCheck).build(),
+                            memberLastWriteItem(clubPk, actorId, now),
+                        ),
+                    )
+                    .build(),
+            )
+        } catch (e: TransactionCanceledException) {
+            throw ClubConflictException("Ownership transfer conflicted", e)
+        }
+    }
+
     override fun leaveClub(
         clubId: String,
         memberId: String,
         now: Instant,
-        proposalUpdates: List<ProposalUpdate>,
+        newOwnerId: String?,
     ) {
-        val builder = ProposalTxBuilder(clubId, now)
-        builder.addLeave(memberId, now)
-        proposalUpdates.forEach { builder.addProposalUpdate(it) }
+        val clubPk = pk(clubId)
+        val memberUpdate = Update.builder()
+            .tableName(tableName)
+            .key(key(clubPk, "MEMBER#$memberId"))
+            .updateExpression("SET membershipStatus = :left, lastWriteAt = :now")
+            .conditionExpression("attribute_exists(PK) AND membershipStatus = :active")
+            .expressionAttributeValues(
+                mapOf(
+                    ":left" to s(MembershipStatus.LEFT.name),
+                    ":active" to s(MembershipStatus.ACTIVE.name),
+                    ":now" to s(now.toString()),
+                ),
+            )
+            .build()
+        val indexUpdate = Update.builder()
+            .tableName(tableName)
+            .key(key(userPk(memberId), "MEMBERSHIP#$clubId"))
+            .updateExpression("SET #status = :left, lastWriteAt = :now")
+            .conditionExpression("attribute_exists(PK)")
+            .expressionAttributeNames(mapOf("#status" to "status"))
+            .expressionAttributeValues(
+                mapOf(
+                    ":left" to s(MembershipStatus.LEFT.name),
+                    ":now" to s(now.toString()),
+                ),
+            )
+            .build()
+        val writes = mutableListOf(
+            TransactWriteItem.builder().update(memberUpdate).build(),
+            TransactWriteItem.builder().update(indexUpdate).build(),
+        )
+        if (newOwnerId != null) {
+            writes += TransactWriteItem.builder().conditionCheck(
+                ConditionCheck.builder()
+                    .tableName(tableName)
+                    .key(key(clubPk, "MEMBER#$newOwnerId"))
+                    .conditionExpression("attribute_exists(PK) AND membershipStatus = :active")
+                    .expressionAttributeValues(mapOf(":active" to s(MembershipStatus.ACTIVE.name)))
+                    .build(),
+            ).build()
+            writes += TransactWriteItem.builder().update(
+                Update.builder()
+                    .tableName(tableName)
+                    .key(key(clubPk, "META"))
+                    .updateExpression("SET ownerId = :newOwner")
+                    .conditionExpression(
+                        "attribute_exists(PK) AND entity = :club AND ownerId = :actor",
+                    )
+                    .expressionAttributeValues(
+                        mapOf(
+                            ":newOwner" to s(newOwnerId),
+                            ":club" to s("CLUB"),
+                            ":actor" to s(memberId),
+                        ),
+                    )
+                    .build(),
+            ).build()
+        }
+        try {
+            client.transactWriteItems(
+                TransactWriteItemsRequest.builder().transactItems(writes).build(),
+            )
+        } catch (e: TransactionCanceledException) {
+            throw MembershipConflictException("Membership or ownership transfer conflicted", e)
+        }
+    }
+
+    override fun saveJoinRequest(
+        clubId: String,
+        request: JoinRequestRecord,
+        expectedVersion: Int,
+        notificationWrites: NotificationWrites,
+    ) {
+        val clubPk = pk(clubId)
+        val requestPut = Put.builder()
+            .tableName(tableName)
+            .item(joinRequestItem(clubPk, request.request, expectedVersion + 1))
+            .conditionExpression(
+                if (expectedVersion == 0) {
+                    "attribute_not_exists(PK)"
+                } else {
+                    "attribute_exists(PK) AND #version = :expected"
+                },
+            )
+            .apply {
+                if (expectedVersion > 0) {
+                    expressionAttributeNames(mapOf("#version" to "version"))
+                    expressionAttributeValues(mapOf(":expected" to n(expectedVersion.toString())))
+                }
+            }
+            .build()
+        val extra = notificationWriteItems(notificationWrites)
+        if (extra.isEmpty()) {
+            try {
+                client.putItem(
+                    PutItemRequest.builder()
+                        .tableName(tableName)
+                        .item(joinRequestItem(clubPk, request.request, expectedVersion + 1))
+                        .conditionExpression(
+                            if (expectedVersion == 0) {
+                                "attribute_not_exists(PK)"
+                            } else {
+                                "attribute_exists(PK) AND #version = :expected"
+                            },
+                        )
+                        .apply {
+                            if (expectedVersion > 0) {
+                                expressionAttributeNames(mapOf("#version" to "version"))
+                                expressionAttributeValues(
+                                    mapOf(":expected" to n(expectedVersion.toString())),
+                                )
+                            }
+                        }
+                        .build(),
+                )
+            } catch (e: ConditionalCheckFailedException) {
+                throw MembershipConflictException("Join request changed concurrently", e)
+            }
+            return
+        }
         try {
             client.transactWriteItems(
                 TransactWriteItemsRequest.builder()
-                    .transactItems(builder.build())
+                    .transactItems(
+                        listOf(TransactWriteItem.builder().put(requestPut).build()) + extra,
+                    )
                     .build(),
             )
         } catch (e: TransactionCanceledException) {
-            throw MembershipConflictException("Membership is not active or changed concurrently", e)
+            throw MembershipConflictException("Join request changed concurrently", e)
         }
-        if (builder.deletesClub) cleanupDeletedClub(clubId)
+    }
+
+    override fun approveJoinRequest(
+        clubId: String,
+        request: JoinRequestRecord,
+        expectedVersion: Int,
+        member: MemberRecord,
+        isNewMember: Boolean,
+        actorId: String,
+        now: Instant,
+        notificationWrites: NotificationWrites,
+    ) {
+        val clubPk = pk(clubId)
+        val requestPut = Put.builder()
+            .tableName(tableName)
+            .item(joinRequestItem(clubPk, request.request, expectedVersion + 1))
+            .conditionExpression("attribute_exists(PK) AND #version = :expected")
+            .expressionAttributeNames(mapOf("#version" to "version"))
+            .expressionAttributeValues(mapOf(":expected" to n(expectedVersion.toString())))
+            .build()
+        val memberPut = Put.builder()
+            .tableName(tableName)
+            .item(memberItem(clubPk, member))
+            .conditionExpression(
+                if (isNewMember) "attribute_not_exists(PK)" else "attribute_exists(PK)",
+            )
+            .build()
+        val indexPut = Put.builder()
+            .tableName(tableName)
+            .item(membershipIndexItem(member.id, clubId, member.membership))
+            .apply { if (isNewMember) conditionExpression("attribute_not_exists(PK)") }
+            .build()
+        val ownerCheck = ConditionCheck.builder()
+            .tableName(tableName)
+            .key(key(clubPk, "META"))
+            .conditionExpression("attribute_exists(PK) AND entity = :club AND ownerId = :actor")
+            .expressionAttributeValues(
+                mapOf(
+                    ":club" to s("CLUB"),
+                    ":actor" to s(actorId),
+                ),
+            )
+            .build()
+        try {
+            client.transactWriteItems(
+                TransactWriteItemsRequest.builder()
+                    .transactItems(
+                        listOf(
+                            TransactWriteItem.builder().put(requestPut).build(),
+                            TransactWriteItem.builder().put(memberPut).build(),
+                            TransactWriteItem.builder().put(indexPut).build(),
+                            TransactWriteItem.builder().conditionCheck(ownerCheck).build(),
+                            memberLastWriteItem(clubPk, actorId, now),
+                        ) + notificationWriteItems(notificationWrites),
+                    )
+                    .build(),
+            )
+        } catch (e: TransactionCanceledException) {
+            throw MembershipConflictException("Join request or membership changed concurrently", e)
+        }
+    }
+
+    override fun rejectJoinRequest(
+        clubId: String,
+        request: JoinRequestRecord,
+        expectedVersion: Int,
+        actorId: String,
+        now: Instant,
+        notificationWrites: NotificationWrites,
+    ) {
+        val clubPk = pk(clubId)
+        val requestPut = Put.builder()
+            .tableName(tableName)
+            .item(joinRequestItem(clubPk, request.request, expectedVersion + 1))
+            .conditionExpression("attribute_exists(PK) AND #version = :expected")
+            .expressionAttributeNames(mapOf("#version" to "version"))
+            .expressionAttributeValues(mapOf(":expected" to n(expectedVersion.toString())))
+            .build()
+        val ownerCheck = ConditionCheck.builder()
+            .tableName(tableName)
+            .key(key(clubPk, "META"))
+            .conditionExpression("attribute_exists(PK) AND entity = :club AND ownerId = :actor")
+            .expressionAttributeValues(
+                mapOf(
+                    ":club" to s("CLUB"),
+                    ":actor" to s(actorId),
+                ),
+            )
+            .build()
+        try {
+            client.transactWriteItems(
+                TransactWriteItemsRequest.builder()
+                    .transactItems(
+                        listOf(
+                            TransactWriteItem.builder().put(requestPut).build(),
+                            TransactWriteItem.builder().conditionCheck(ownerCheck).build(),
+                            memberLastWriteItem(clubPk, actorId, now),
+                        ) + notificationWriteItems(notificationWrites),
+                    )
+                    .build(),
+            )
+        } catch (e: TransactionCanceledException) {
+            throw MembershipConflictException("Join request changed concurrently", e)
+        }
     }
 
     override fun updateParticipation(
@@ -1385,6 +1728,7 @@ class DynamoClubStore(
         series: List<SeriesRecord>,
         proposals: List<ProposalRecord>,
         questions: List<Question>,
+        joinRequests: List<JoinRequestRecord>,
     ) {
         val pk = pk(club.id)
         val existing = queryAll(pk)
@@ -1541,20 +1885,20 @@ class DynamoClubStore(
                     .item(proposalItem(pk, record, record.version))
                     .build(),
             )
-            record.proposal.votes.forEach { (memberId, vote) ->
-                client.putItem(
-                    PutItemRequest.builder()
-                        .tableName(tableName)
-                        .item(voteItem(pk, record.id, memberId, vote, record.updatedAt))
-                        .build(),
-                )
-            }
         }
         questions.forEach { question ->
             client.putItem(
                 PutItemRequest.builder()
                     .tableName(tableName)
                     .item(questionItem(pk, question))
+                    .build(),
+            )
+        }
+        joinRequests.forEach { record ->
+            client.putItem(
+                PutItemRequest.builder()
+                    .tableName(tableName)
+                    .item(joinRequestItem(pk, record.request, record.version))
                     .build(),
             )
         }
@@ -1621,27 +1965,22 @@ class DynamoClubStore(
         proposal: ProposalRecord,
         memberId: String,
         now: Instant,
+        effects: List<ProposalEffect>,
+        notificationWrites: NotificationWrites,
     ) {
-        val clubPk = pk(clubId)
-        val proposalPut = Put.builder()
-            .tableName(tableName)
-            .item(proposalItem(clubPk, proposal, version = 1))
-            .conditionExpression("attribute_not_exists(PK)")
-            .build()
+        val builder = ProposalTxBuilder(clubId, now)
+        builder.addCallerLastWrite(memberId, now)
+        builder.addNewProposal(proposal)
+        builder.addEffects(effects)
+        val writes = builder.build() + notificationWriteItems(notificationWrites)
         try {
             client.transactWriteItems(
-                TransactWriteItemsRequest.builder()
-                    .transactItems(
-                        listOf(
-                            TransactWriteItem.builder().put(proposalPut).build(),
-                            memberLastWriteItem(clubPk, memberId, now),
-                        ),
-                    )
-                    .build(),
+                TransactWriteItemsRequest.builder().transactItems(writes).build(),
             )
         } catch (e: TransactionCanceledException) {
             throw ProposalConflictException("Proposal creation conflicted", e)
         }
+        if (builder.deletesClub) cleanupDeletedClub(clubId)
     }
 
     override fun updateProposals(
@@ -1649,8 +1988,12 @@ class DynamoClubStore(
         updates: List<ProposalUpdate>,
         memberId: String?,
         now: Instant,
+        requireOwner: Boolean,
     ) {
-        val builder = ProposalTxBuilder(clubId, now)
+        if (requireOwner && memberId == null) {
+            throw ProposalConflictException("An owner must approve or reject the proposal")
+        }
+        val builder = ProposalTxBuilder(clubId, now, if (requireOwner) memberId else null)
         if (memberId != null) builder.addCallerLastWrite(memberId, now)
         updates.forEach { builder.addProposalUpdate(it) }
         val writes = builder.build()
@@ -1699,6 +2042,7 @@ class DynamoClubStore(
     private inner class ProposalTxBuilder(
         private val clubId: String,
         private val now: Instant,
+        private val requiredOwnerId: String? = null,
     ) {
         private val clubPk = pk(clubId)
         private val memberSpecs = linkedMapOf<String, MemberSpec>()
@@ -1707,6 +2051,7 @@ class DynamoClubStore(
         private val deletes = linkedMapOf<String, Map<String, AttributeValue>>()
         private val archiveBooks = linkedSetOf<String>()
         private val archiveQuestions = linkedSetOf<String>()
+        private val forbiddenOwnerIds = linkedSetOf<String>()
         private var deleteClub = false
 
         val deletesClub: Boolean
@@ -1730,6 +2075,16 @@ class DynamoClubStore(
             spec.setLastWriteAt(at)
         }
 
+        fun addNewProposal(record: ProposalRecord) {
+            val proposalPut = Put.builder()
+                .tableName(tableName)
+                .item(proposalItem(clubPk, record, version = 1))
+                .conditionExpression("attribute_not_exists(PK)")
+                .build()
+            proposalPuts[txKey(clubPk, "PROPOSAL#${record.id}")] =
+                TransactWriteItem.builder().put(proposalPut).build()
+        }
+
         fun addProposalUpdate(update: ProposalUpdate) {
             val proposalId = update.proposal.id
             val proposalPut = Put.builder()
@@ -1743,28 +2098,19 @@ class DynamoClubStore(
                 .build()
             proposalPuts[txKey(clubPk, "PROPOSAL#$proposalId")] =
                 TransactWriteItem.builder().put(proposalPut).build()
+            addEffects(update.effects)
+        }
 
-            update.voteChanges.forEach { change ->
-                val sk = "VOTE#$proposalId#${change.memberId}"
-                if (change.vote == null) {
-                    addDelete(sk)
-                } else {
-                    val votePut = Put.builder()
-                        .tableName(tableName)
-                        .item(voteItem(clubPk, proposalId, change.memberId, change.vote, now))
-                        .build()
-                    proposalPuts[txKey(clubPk, sk)] =
-                        TransactWriteItem.builder().put(votePut).build()
-                }
-            }
-            update.removedVoterIds.forEach { addDelete("VOTE#$proposalId#$it") }
-            update.effects.forEach { effect ->
+        fun addEffects(effects: List<ProposalEffect>) {
+            effects.forEach { effect ->
                 when (effect) {
                     is DeleteItemEffect -> addDeleteItem(effect)
                     is KickMemberEffect -> {
                         val spec = memberSpec(effect.targetId)
+                        spec.requireActive()
                         spec.setStatus(MembershipStatus.KICKED)
                         spec.setLastWriteAt(effect.kickedAt)
+                        forbiddenOwnerIds += effect.targetId
                         updateIndex(
                             effect.targetId,
                             "status" to s(MembershipStatus.KICKED.name),
@@ -1775,6 +2121,7 @@ class DynamoClubStore(
                         val spec = memberSpec(effect.targetId)
                         spec.requireNotRevoked()
                         spec.setClubDataHiddenAt(effect.revokedAt)
+                        forbiddenOwnerIds += effect.targetId
                         effect.archivedItems.forEach { addDeleteItem(it) }
                         updateIndex(
                             effect.targetId,
@@ -1801,6 +2148,25 @@ class DynamoClubStore(
                 // removes the remaining club-owned rows and invites after commit.
                 addDelete("META")
             } else {
+                if (requiredOwnerId != null || forbiddenOwnerIds.isNotEmpty()) {
+                    val parts = mutableListOf("attribute_exists(PK)", "entity = :clubMeta")
+                    val values = linkedMapOf(":clubMeta" to s("CLUB"))
+                    requiredOwnerId?.let { ownerId ->
+                        parts += "ownerId = :requiredOwner"
+                        values[":requiredOwner"] = s(ownerId)
+                    }
+                    forbiddenOwnerIds.forEachIndexed { index, ownerId ->
+                        parts += "ownerId <> :forbiddenOwner$index"
+                        values[":forbiddenOwner$index"] = s(ownerId)
+                    }
+                    val check = ConditionCheck.builder()
+                        .tableName(tableName)
+                        .key(key(clubPk, "META"))
+                        .conditionExpression(parts.joinToString(" AND "))
+                        .expressionAttributeValues(values)
+                        .build()
+                    writes += TransactWriteItem.builder().conditionCheck(check).build()
+                }
                 archiveBooks.forEach { bookId ->
                     val archiveUpdate = Update.builder()
                         .tableName(tableName)
@@ -1823,9 +2189,23 @@ class DynamoClubStore(
                 }
             }
             deletes.values.forEach { keyMap ->
-                writes += TransactWriteItem.builder()
-                    .delete(Delete.builder().tableName(tableName).key(keyMap).build())
-                    .build()
+                val deleteBuilder = Delete.builder().tableName(tableName).key(keyMap)
+                val ownerId = requiredOwnerId
+                if (deleteClub && ownerId != null &&
+                    keyMap["PK"]?.s() == clubPk && keyMap["SK"]?.s() == "META"
+                ) {
+                    deleteBuilder
+                        .conditionExpression(
+                            "attribute_exists(PK) AND entity = :clubMeta AND ownerId = :requiredOwner",
+                        )
+                        .expressionAttributeValues(
+                            mapOf(
+                                ":clubMeta" to s("CLUB"),
+                                ":requiredOwner" to s(ownerId),
+                            ),
+                        )
+                }
+                writes += TransactWriteItem.builder().delete(deleteBuilder.build()).build()
             }
             return writes
         }
@@ -2553,6 +2933,13 @@ class DynamoClubStore(
         "clubId" to s(club.id),
         "name" to s(club.name),
         "privacy" to s(club.privacy.name),
+        "ownerId" to s(club.ownerId),
+        "permDeleteItem" to s(club.permissions.deleteItem.name),
+        "permDeleteQuestion" to s(club.permissions.deleteQuestion.name),
+        "permKickMember" to s(club.permissions.kickMember.name),
+        "permRevokeMemberData" to s(club.permissions.revokeMemberData.name),
+        "permDeleteClub" to s(club.permissions.deleteClub.name),
+        "permLink" to s(club.permissions.linkPermission.name),
     )
 
     private fun memberItem(pk: String, member: MemberRecord): Map<String, AttributeValue> = buildMap {
@@ -3357,7 +3744,25 @@ class DynamoClubStore(
         "createdBy" to s(invite.createdBy),
         "createdAt" to s(invite.createdAt.toString()),
         "expiresAt" to s(invite.expiresAt.toString()),
+        "kind" to s(invite.kind.name),
     )
+
+    private fun joinRequestItem(
+        pk: String,
+        request: JoinRequest,
+        version: Int,
+    ): Map<String, AttributeValue> = buildMap {
+        put("PK", s(pk))
+        put("SK", s("JOIN_REQUEST#${request.userId}"))
+        put("entity", s("JOIN_REQUEST"))
+        put("userId", s(request.userId))
+        put("name", s(request.name))
+        put("status", s(request.status.name))
+        put("requestedAt", s(request.requestedAt.toString()))
+        request.decidedAt?.let { put("decidedAt", s(it.toString())) }
+        request.decidedBy?.let { put("decidedBy", s(it)) }
+        put("version", n(version.toString()))
+    }
 
     private fun meetingItem(
         pk: String,
@@ -3433,32 +3838,13 @@ class DynamoClubStore(
         proposal.targetId?.let { put("targetId", s(it)) }
         proposal.bookId?.let { put("bookId", s(it)) }
         proposal.questionId?.let { put("questionId", s(it)) }
-        put(
-            "eligibleVoterIds",
-            AttributeValue.builder().l(proposal.eligibleVoterIds.sorted().map { s(it) }).build(),
-        )
+        put("outcome", s(proposal.outcome.name))
+        proposal.decidedBy?.let { put("decidedBy", s(it)) }
         put("createdBy", s(record.createdBy))
         put("createdAt", s(record.createdAt.toString()))
         put("updatedAt", s(record.updatedAt.toString()))
-        proposal.cancelledBy?.let { put("cancelledBy", s(it)) }
         put("version", n(version.toString()))
     }
-
-    private fun voteItem(
-        pk: String,
-        proposalId: String,
-        memberId: String,
-        vote: Vote,
-        updatedAt: Instant,
-    ): Map<String, AttributeValue> = mapOf(
-        "PK" to s(pk),
-        "SK" to s("VOTE#$proposalId#$memberId"),
-        "entity" to s("VOTE"),
-        "proposalId" to s(proposalId),
-        "memberId" to s(memberId),
-        "vote" to s(vote.name),
-        "updatedAt" to s(updatedAt.toString()),
-    )
 
     private fun questionItem(
         pk: String,

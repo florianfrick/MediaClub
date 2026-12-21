@@ -80,19 +80,25 @@ class HttpClubsRepository(
         }
     }
 
-    override fun joinClub(code: String, onResult: (Result<Club>) -> Unit) {
+    override fun joinClub(code: String, onResult: (Result<JoinResult>) -> Unit) {
         scope.launch {
             try {
                 val body = JSONObject()
                     .put("code", code.trim())
                     .put("memberName", memberName())
                     .toString()
-                val joined = parseClub(JSONObject(api.request("POST", "/clubs/join", body)))
-                generation++
-                clubs = (clubs.filterNot { it.id == joined.id } + joined)
-                    .sortedWith(compareBy({ it.name }, { it.id }))
+                val response = JSONObject(api.request("POST", "/clubs/join", body))
+                val status = runCatching { JoinStatus.valueOf(response.getString("status")) }
+                    .getOrNull()
+                    ?: throw IllegalStateException("Unexpected join status")
+                val joined = response.optJSONObject("club")?.let(::parseClub)
+                if (joined != null) {
+                    generation++
+                    clubs = (clubs.filterNot { it.id == joined.id } + joined)
+                        .sortedWith(compareBy({ it.name }, { it.id }))
+                }
                 errorMessage = null
-                onResult(Result.success(joined))
+                onResult(Result.success(JoinResult(status, joined)))
             } catch (e: Exception) {
                 onResult(Result.failure(e))
             }

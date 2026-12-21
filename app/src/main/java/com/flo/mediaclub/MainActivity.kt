@@ -53,6 +53,7 @@ import com.flo.mediaclub.data.HttpPublicClubRepository
 import com.flo.mediaclub.data.InMemoryClubRepository
 import com.flo.mediaclub.data.InMemoryClubsRepository
 import com.flo.mediaclub.data.InMemoryPersonalLibraryRepository
+import com.flo.mediaclub.data.JoinStatus
 import com.flo.mediaclub.data.NotificationsRepository
 import com.flo.mediaclub.data.PersonalLibraryRepository
 import com.flo.mediaclub.data.PublicClub
@@ -468,6 +469,7 @@ fun MediaClub(
     var showingPersonalLibrary by rememberSaveable { mutableStateOf(false) }
     var joiningInvite by remember { mutableStateOf(false) }
     var joinInviteError by remember { mutableStateOf<String?>(null) }
+    var joinInviteNotice by remember { mutableStateOf<String?>(null) }
 
     // With a single club, open it directly (keeps the local dev book-club flow).
     // With several clubs, show the picker; with none, show the create empty state.
@@ -508,16 +510,28 @@ fun MediaClub(
         joinInviteError = null
         clubsRepository.joinClub(code) { result ->
             joiningInvite = false
-            result.onSuccess { club ->
-                departedClubId = ""
-                showingClubList = false
-                openedClubId = club.id
-                selectedBookId = ""
-                showingMeetings = false
-                showingSettings = false
-                showingNotifications = false
-                showingNotificationPreferences = false
-                showingPersonalLibrary = false
+            result.onSuccess { joined ->
+                val club = joined.club
+                if (joined.status == JoinStatus.JOINED && club != null) {
+                    departedClubId = ""
+                    showingClubList = false
+                    openedClubId = club.id
+                    selectedBookId = ""
+                    showingMeetings = false
+                    showingSettings = false
+                    showingNotifications = false
+                    showingNotificationPreferences = false
+                    showingPersonalLibrary = false
+                } else {
+                    showingClubList = true
+                    joinInviteNotice = when (joined.status) {
+                        JoinStatus.REQUESTED ->
+                            "Your join request was sent. The club owner must approve it before you join."
+                        JoinStatus.PENDING ->
+                            "You already have a pending join request for this club."
+                        JoinStatus.JOINED -> "Joined the club."
+                    }
+                }
             }.onFailure { error ->
                 joinInviteError = error.message ?: "Could not join the club."
             }
@@ -707,6 +721,19 @@ fun MediaClub(
             title = { Text("Joining club") },
             text = { Text("Redeeming your invite code...") },
             confirmButton = {},
+        )
+    }
+
+    joinInviteNotice?.let { message ->
+        AlertDialog(
+            onDismissRequest = { joinInviteNotice = null },
+            title = { Text("Join request") },
+            text = { Text(message) },
+            confirmButton = {
+                TextButton(onClick = { joinInviteNotice = null }) {
+                    Text("OK")
+                }
+            },
         )
     }
 

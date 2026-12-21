@@ -1,11 +1,18 @@
 package com.flo.mediaclub.backend
 
+import com.flo.mediaclub.domain.ActionPermission
 import com.flo.mediaclub.domain.Access
 import com.flo.mediaclub.domain.ClubCreation
+import com.flo.mediaclub.domain.ClubPermissions
 import com.flo.mediaclub.domain.ClubPrivacy
 import com.flo.mediaclub.domain.Completion
 import com.flo.mediaclub.domain.Invite
+import com.flo.mediaclub.domain.InviteKind
 import com.flo.mediaclub.domain.Invites
+import com.flo.mediaclub.domain.JoinRequest
+import com.flo.mediaclub.domain.JoinRequestStatus
+import com.flo.mediaclub.domain.JoinRequests
+import com.flo.mediaclub.domain.LinkPermission
 import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.ItemShare
 import com.flo.mediaclub.domain.ItemSharing
@@ -41,8 +48,7 @@ import com.flo.mediaclub.domain.Recurrence
 import com.flo.mediaclub.domain.Rsvp
 import com.flo.mediaclub.domain.Rsvps
 import com.flo.mediaclub.domain.SeriesOccurrence
-import com.flo.mediaclub.domain.Vote
-import com.flo.mediaclub.domain.VotingRules
+import com.flo.mediaclub.domain.itemsToArchiveOnRevocation
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -129,6 +135,13 @@ class ClubApi(
             is Route.ListClubs -> listClubs(userId)
             is Route.CreateClub -> createClub(request, userId)
             is Route.UpdateClubPrivacy -> updateClubPrivacy(request, route.clubId, userId)
+            is Route.UpdateClubPermissions -> updateClubPermissions(request, route.clubId, userId)
+            is Route.TransferOwner -> transferOwner(request, route.clubId, userId)
+            is Route.ListJoinRequests -> listJoinRequests(route.clubId, userId)
+            is Route.ApproveJoinRequest ->
+                approveJoinRequest(route.clubId, decodePathSegment(route.userId), userId)
+            is Route.RejectJoinRequest ->
+                rejectJoinRequest(route.clubId, decodePathSegment(route.userId), userId)
             is Route.ListNotifications -> listNotifications(userId)
             is Route.GetNotificationPreferences -> getNotificationPreferences(userId)
             is Route.UpdateNotificationPreferences -> updateNotificationPreferences(request, userId)
@@ -193,7 +206,7 @@ class ClubApi(
             }
             is Route.CreateInvite -> createInvite(request, route.clubId, userId)
             is Route.JoinClub -> joinClub(request, userId)
-            is Route.LeaveClub -> leaveClub(route.clubId, userId)
+            is Route.LeaveClub -> leaveClub(request, route.clubId, userId)
             is Route.ListMeetings -> withClub(route.clubId, userId) { records ->
                 val now = Instant.now(clock)
                 val range = parseMeetingRange(parseQuery(request.rawQuery), now)
@@ -236,8 +249,11 @@ class ClubApi(
             is Route.CreateProposal -> withActiveMember(route.clubId, userId) { records ->
                 createProposal(request, records, userId)
             }
-            is Route.SetVote -> withActiveMember(route.clubId, userId) { records ->
-                setVote(request, records, route.proposalId, userId)
+            is Route.ApproveProposal -> withActiveMember(route.clubId, userId) { records ->
+                approveProposal(records, route.proposalId, userId)
+            }
+            is Route.RejectProposal -> withActiveMember(route.clubId, userId) { records ->
+                rejectProposal(records, route.proposalId, userId)
             }
             is Route.CancelProposal -> withActiveMember(route.clubId, userId) { records ->
                 cancelProposal(records, route.proposalId, userId)
@@ -484,6 +500,8 @@ class ClubApi(
             id = bootstrap.club.id,
             name = bootstrap.club.name,
             privacy = bootstrap.club.privacy,
+            ownerId = bootstrap.club.ownerId,
+            permissions = bootstrap.club.permissions,
         )
         val creator = MemberRecord(
             id = userId,
@@ -498,7 +516,23 @@ class ClubApi(
         return ok(json.encodeToString(ClubDto.serializer(), club.toDto()), status = 201)
     }
 
-    private fun ClubRecord.toDto(): ClubDto = ClubDto(id, name, privacy.name)
+    private fun ClubRecord.toDto(): ClubDto = ClubDto(
+        id = id,
+        name = name,
+        privacy = privacy.name,
+        ownerId = ownerId,
+        permissions = ClubPermissionsDto(
+            deleteItem = permissions.deleteItem.name,
+            deleteQuestion = permissions.deleteQuestion.name,
+            kickMember = permissions.kickMember.name,
+            revokeMemberData = permissions.revokeMemberData.name,
+            deleteClub = permissions.deleteClub.name,
+            linkPermission = permissions.linkPermission.name,
+        ),
+    )
+
+    private fun isOwner(records: ClubRecords, userId: String): Boolean =
+        records.club.ownerId == userId
 
     private fun updateClubPrivacy(request: ApiRequest, clubId: String, userId: String): ApiResponse {
         val body = request.body?.takeIf { it.isNotBlank() } ?: return error(400, "Request body is required")
@@ -513,6 +547,9 @@ class ClubApi(
             else -> return error(400, "Privacy must be PRIVATE or PUBLIC")
         }
         return withActiveMember(clubId, userId) { records ->
+            if (!isOwner(records, userId)) {
+                return@withActiveMember error(403, "Only the club owner can change privacy")
+            }
             val now = Instant.now(clock)
             try {
                 store.updateClubPrivacy(clubId, privacy, userId, now)
@@ -520,6 +557,106 @@ class ClubApi(
                 return@withActiveMember error(409, "Club privacy changed concurrently; retry")
             }
             ok(json.encodeToString(ClubDto.serializer(), records.club.copy(privacy = privacy).toDto()))
+        }
+    }
+
+    private fun updateClubPermissions(
+        request: ApiRequest,
+        clubId: String,
+        userId: String,
+    ): ApiResponse {
+        val body = request.body?.takeIf { it.isNotBlank() } ?: return error(400, "Request body is required")
+        val payload = try {
+            json.decodeFromString(UpdateClubPermissionsRequest.serializer(), body)
+        } catch (e: SerializationException) {
+            return error(400, "Invalid permissions payload")
+        }
+        fun parseAction(raw: String?): ActionPermission? = when (raw) {
+            "OFF" -> ActionPermission.OFF
+            "PROPOSE" -> ActionPermission.PROPOSE
+            "DIRECT" -> ActionPermission.DIRECT
+            else -> null
+        }
+        val deleteItem = parseAction(payload.deleteItem)
+        val deleteQuestion = parseAction(payload.deleteQuestion)
+        val kickMember = parseAction(payload.kickMember)
+        val revokeMemberData = parseAction(payload.revokeMemberData)
+        val deleteClub = parseAction(payload.deleteClub)
+        val linkPermission = when (payload.linkPermission) {
+            "NONE" -> LinkPermission.NONE
+            "REQUEST" -> LinkPermission.REQUEST
+            "INVITE" -> LinkPermission.INVITE
+            else -> null
+        }
+        if (deleteItem == null || deleteQuestion == null || kickMember == null ||
+            revokeMemberData == null || deleteClub == null || linkPermission == null
+        ) {
+            return error(
+                400,
+                "Permissions require deleteItem, deleteQuestion, kickMember, " +
+                    "revokeMemberData, deleteClub, and linkPermission",
+            )
+        }
+        val permissions = ClubPermissions(
+            deleteItem = deleteItem,
+            deleteQuestion = deleteQuestion,
+            kickMember = kickMember,
+            revokeMemberData = revokeMemberData,
+            deleteClub = deleteClub,
+            linkPermission = linkPermission,
+        )
+        return withActiveMember(clubId, userId) { records ->
+            if (!isOwner(records, userId)) {
+                return@withActiveMember error(403, "Only the club owner can change permissions")
+            }
+            val now = Instant.now(clock)
+            try {
+                store.updateClubPermissions(clubId, permissions, userId, now)
+            } catch (e: ClubConflictException) {
+                return@withActiveMember error(409, "Club permissions changed concurrently; retry")
+            }
+            ok(
+                json.encodeToString(
+                    ClubDto.serializer(),
+                    records.club.copy(permissions = permissions).toDto(),
+                ),
+            )
+        }
+    }
+
+    private fun transferOwner(request: ApiRequest, clubId: String, userId: String): ApiResponse {
+        val body = request.body?.takeIf { it.isNotBlank() } ?: return error(400, "Request body is required")
+        val payload = try {
+            json.decodeFromString(TransferOwnerRequest.serializer(), body)
+        } catch (e: SerializationException) {
+            return error(400, "Invalid owner transfer payload")
+        }
+        val newOwnerId = payload.ownerId?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return error(400, "ownerId is required")
+        return withActiveMember(clubId, userId) { records ->
+            if (!isOwner(records, userId)) {
+                return@withActiveMember error(403, "Only the club owner can transfer ownership")
+            }
+            if (newOwnerId == userId) {
+                return@withActiveMember error(400, "You already own this club")
+            }
+            val target = records.members.firstOrNull { it.id == newOwnerId }
+                ?: return@withActiveMember error(404, "Member not found")
+            if (target.membership.status != MembershipStatus.ACTIVE) {
+                return@withActiveMember error(409, "The new owner must be an active member")
+            }
+            val now = Instant.now(clock)
+            try {
+                store.transferOwner(clubId, newOwnerId, userId, now)
+            } catch (e: ClubConflictException) {
+                return@withActiveMember error(409, "Ownership transfer conflicted; retry")
+            }
+            ok(
+                json.encodeToString(
+                    ClubDto.serializer(),
+                    records.club.copy(ownerId = newOwnerId).toDto(),
+                ),
+            )
         }
     }
 
@@ -662,7 +799,10 @@ class ClubApi(
                 clubName = records.club.name,
                 kind = row.kind.name,
                 actorId = row.actorId,
-                actorName = records.members.firstOrNull { it.id == row.actorId }?.name ?: row.actorId,
+                actorName = records.members.firstOrNull { it.id == row.actorId }?.name
+                    ?: records.joinRequests.firstOrNull { it.request.userId == row.actorId }
+                        ?.request?.name
+                    ?: row.actorId,
                 bookId = row.bookId,
                 bookTitle = book?.title,
                 meetingId = row.meetingId,
@@ -783,6 +923,45 @@ class ClubApi(
         return NotificationWrites(notifications = notifications, outbox = outbox, fanout = fanout)
     }
 
+    private fun notificationWritesForRecipients(
+        records: ClubRecords,
+        kind: NotificationKind,
+        actorId: String,
+        recipientIds: List<String>,
+        now: Instant,
+        bookId: String? = null,
+    ): NotificationWrites {
+        val recipients = recipientIds.distinct().filter { it.isNotBlank() }
+        if (recipients.isEmpty()) return NotificationWrites()
+        val preferences = store.loadNotificationPreferencesFor(recipients)
+        val notifications = mutableListOf<NotificationRecord>()
+        val outbox = mutableListOf<PushOutboxRecord>()
+        recipients.forEach { recipientId ->
+            if (!(preferences[recipientId] ?: NotificationPreferences()).allows(kind)) return@forEach
+            val notificationId = "notification-${UUID.randomUUID()}"
+            notifications += NotificationRecord(
+                userId = recipientId,
+                id = notificationId,
+                clubId = records.club.id,
+                kind = kind,
+                actorId = actorId,
+                bookId = bookId?.takeIf { it.isNotBlank() },
+                createdAt = now,
+            )
+            outbox += PushOutboxRecord(
+                id = "push-${UUID.randomUUID()}",
+                notificationId = notificationId,
+                userId = recipientId,
+                clubId = records.club.id,
+                kind = kind,
+                actorId = actorId,
+                bookId = bookId?.takeIf { it.isNotBlank() },
+                createdAt = now,
+            )
+        }
+        return NotificationWrites(notifications = notifications, outbox = outbox)
+    }
+
     private sealed interface NameResult {
         data class Valid(val value: String) : NameResult
         data class Invalid(val message: String) : NameResult
@@ -821,6 +1000,15 @@ class ClubApi(
                 return error(400, "Invalid invite payload")
             }
         }
+        val kind = when (payload.kind?.trim()?.uppercase()) {
+            null, "" -> InviteKind.REQUEST
+            "REQUEST" -> InviteKind.REQUEST
+            "INVITE" -> InviteKind.INVITE
+            else -> return error(400, "Invite kind must be REQUEST or INVITE")
+        }
+        if (!isOwner(records, userId) && !records.club.permissions.allowsCreatingLink(kind)) {
+            return error(403, "You do not have permission to create this link")
+        }
         val memberName = if (payload.memberName == null) {
             null
         } else {
@@ -840,6 +1028,7 @@ class ClubApi(
                 clubId = clubId,
                 createdBy = userId,
                 now = now,
+                kind = kind,
             )
             try {
                 store.createInvite(candidate, memberName)
@@ -853,6 +1042,7 @@ class ClubApi(
             code = created.code,
             link = Invites.link(created.code),
             expiresAt = created.expiresAt.toString(),
+            kind = created.kind.name,
         )
         return ok(json.encodeToString(InviteResponse.serializer(), response), status = 201)
     }
@@ -865,7 +1055,7 @@ class ClubApi(
     private fun joinClub(request: ApiRequest, userId: String): ApiResponse {
         val body = request.body?.takeIf { it.isNotBlank() } ?: return error(400, "Request body is required")
         val payload = try {
-            json.decodeFromString(JoinRequest.serializer(), body)
+            json.decodeFromString(JoinClubRequest.serializer(), body)
         } catch (e: SerializationException) {
             return error(400, "Invalid join payload")
         }
@@ -891,7 +1081,54 @@ class ClubApi(
 
         val existing = records.members.firstOrNull { it.id == userId }
         if (existing != null && MembershipRules.isActive(existing.membership)) {
-            return ok(json.encodeToString(ClubDto.serializer(), records.club.toDto()))
+            val response = JoinClubResponse("JOINED", records.club.toDto())
+            return ok(json.encodeToString(JoinClubResponse.serializer(), response))
+        }
+
+        if (invite.kind == InviteKind.REQUEST) {
+            val memberName = suppliedName
+                ?: existing?.name?.takeIf { it.isNotBlank() }
+                ?: userId
+            val existingRequest = records.joinRequests.firstOrNull { it.request.userId == userId }
+            if (existingRequest != null) {
+                when (existingRequest.request.status) {
+                    JoinRequestStatus.PENDING -> {
+                        val response = JoinClubResponse("PENDING")
+                        return ok(json.encodeToString(JoinClubResponse.serializer(), response))
+                    }
+                    JoinRequestStatus.REJECTED -> if (!JoinRequests.canRetry(existingRequest.request, now)) {
+                        return error(409, "You cannot request to join again yet")
+                    }
+                    // A former member with an old approved request submits a fresh
+                    // pending request; approval is per join, not a permanent pass.
+                    JoinRequestStatus.APPROVED -> Unit
+                }
+            }
+            val request = JoinRequest(
+                userId = userId,
+                name = memberName,
+                status = JoinRequestStatus.PENDING,
+                requestedAt = now,
+            )
+            val writes = notificationWritesForRecipients(
+                records = records,
+                kind = NotificationKind.JOIN_REQUESTED,
+                actorId = userId,
+                recipientIds = listOf(records.club.ownerId),
+                now = now,
+            )
+            try {
+                store.saveJoinRequest(
+                    clubId = invite.clubId,
+                    request = JoinRequestRecord(request, existingRequest?.version ?: 0),
+                    expectedVersion = existingRequest?.version ?: 0,
+                    notificationWrites = writes,
+                )
+            } catch (e: MembershipConflictException) {
+                return error(409, "Join request changed concurrently; retry")
+            }
+            val response = JoinClubResponse("REQUESTED")
+            return ok(json.encodeToString(JoinClubResponse.serializer(), response), status = 201)
         }
 
         val memberName = suppliedName
@@ -903,52 +1140,60 @@ class ClubApi(
             membership = MembershipRules.join(existing?.membership, now),
         )
         val writes = notificationWrites(records, userId, NotificationKind.MEMBER_JOINED)
+        val pendingRequest = records.joinRequests.any {
+            it.request.userId == userId && it.request.status == JoinRequestStatus.PENDING
+        }
         try {
             store.joinClub(
                 invite.clubId,
                 member,
                 isNewMember = existing == null,
                 notificationWrites = writes,
+                clearPendingJoinRequest = pendingRequest,
             )
         } catch (e: MembershipConflictException) {
             return error(409, "Membership changed concurrently; retry")
         }
         val status = if (existing == null) 201 else 200
-        return ok(json.encodeToString(ClubDto.serializer(), records.club.toDto()), status = status)
+        val response = JoinClubResponse("JOINED", records.club.toDto())
+        return ok(json.encodeToString(JoinClubResponse.serializer(), response), status = status)
     }
 
-    private fun leaveClub(clubId: String, userId: String): ApiResponse {
+    private fun leaveClub(request: ApiRequest, clubId: String, userId: String): ApiResponse {
         val records = store.loadClub(clubId) ?: return error(404, "Club not found")
         val existing = records.members.firstOrNull { it.id == userId }
             ?: return error(403, "Unknown member: $userId")
+        val payload = if (request.body.isNullOrBlank()) {
+            LeaveRequest()
+        } else {
+            try {
+                json.decodeFromString(LeaveRequest.serializer(), request.body)
+            } catch (e: SerializationException) {
+                return error(400, "Invalid leave payload")
+            }
+        }
+        val newOwnerId = payload.newOwnerId?.trim()?.takeIf { it.isNotEmpty() }
         return when (existing.membership.status) {
             MembershipStatus.ACTIVE -> {
-                val now = Instant.now(clock)
-                val proposalUpdates = records.proposals.mapNotNull { record ->
-                    if (record.proposal.outcome != Outcome.PENDING) {
-                        return@mapNotNull null
+                val owner = records.club.ownerId == userId
+                if (owner) {
+                    if (newOwnerId == null) {
+                        return error(400, "Choose a new owner before leaving the club")
                     }
-                    if (userId !in record.proposal.eligibleVoterIds) return@mapNotNull null
-                    val pruned = record.proposal.removeVoters(setOf(userId))
-                    val updated = record.copy(
-                        proposal = pruned,
-                        updatedAt = now,
-                        version = record.version + 1,
-                    )
-                    val effects = if (pruned.outcome == Outcome.APPROVED) {
-                        effectsForApproved(records, pruned, now)
-                    } else {
-                        emptyList()
+                    if (newOwnerId == userId) {
+                        return error(400, "Choose another member as the new owner")
                     }
-                    ProposalUpdate(
-                        proposal = updated,
-                        expectedVersion = record.version,
-                        removedVoterIds = listOf(userId),
-                        effects = effects,
-                    )
+                    val target = records.members.firstOrNull { it.id == newOwnerId }
+                        ?: return error(404, "New owner not found")
+                    if (target.membership.status != MembershipStatus.ACTIVE) {
+                        return error(409, "The new owner must be an active member")
+                    }
+                } else if (newOwnerId != null) {
+                    return error(400, "Only the club owner can transfer ownership")
                 }
+                val now = Instant.now(clock)
                 try {
-                    store.leaveClub(clubId, userId, now, proposalUpdates)
+                    store.leaveClub(clubId, userId, now, newOwnerId.takeIf { owner })
                 } catch (e: MembershipConflictException) {
                     return error(409, "Membership changed concurrently; retry")
                 }
@@ -963,6 +1208,118 @@ class ClubApi(
                 error(409, "Removed members cannot leave the club")
         }
     }
+
+    private fun listJoinRequests(clubId: String, userId: String): ApiResponse =
+        withActiveMember(clubId, userId) { records ->
+            if (!isOwner(records, userId)) {
+                return@withActiveMember error(403, "Only the club owner can view join requests")
+            }
+            ok(encodeJoinRequests(records))
+        }
+
+    private fun approveJoinRequest(clubId: String, targetUserId: String, actorId: String): ApiResponse =
+        withActiveMember(clubId, actorId) { records ->
+            if (!isOwner(records, actorId)) {
+                return@withActiveMember error(403, "Only the club owner can approve join requests")
+            }
+            val requestRecord = records.joinRequests.firstOrNull { it.request.userId == targetUserId }
+                ?: return@withActiveMember error(404, "Join request not found")
+            if (requestRecord.request.status != JoinRequestStatus.PENDING) {
+                return@withActiveMember error(409, "Join request is already decided")
+            }
+            val existing = records.members.firstOrNull { it.id == targetUserId }
+            if (existing != null && MembershipRules.isActive(existing.membership)) {
+                return@withActiveMember error(409, "This user is already a member")
+            }
+            val now = Instant.now(clock)
+            val request = requestRecord.request
+            val memberName = request.name.ifBlank {
+                existing?.name?.takeIf { it.isNotBlank() } ?: targetUserId
+            }
+            val member = MemberRecord(
+                id = targetUserId,
+                name = memberName,
+                membership = MembershipRules.join(existing?.membership, now),
+            )
+            val writes = notificationWritesForRecipients(
+                records = records,
+                kind = NotificationKind.JOIN_REQUEST_APPROVED,
+                actorId = actorId,
+                recipientIds = listOf(targetUserId),
+                now = now,
+            )
+            try {
+                store.approveJoinRequest(
+                    clubId = clubId,
+                    request = JoinRequestRecord(
+                        request = JoinRequests.approve(request, actorId, now),
+                        version = requestRecord.version,
+                    ),
+                    expectedVersion = requestRecord.version,
+                    member = member,
+                    isNewMember = existing == null,
+                    actorId = actorId,
+                    now = now,
+                    notificationWrites = writes,
+                )
+            } catch (e: MembershipConflictException) {
+                return@withActiveMember error(409, "Join request changed concurrently; retry")
+            }
+            ok(encodeJoinRequests(loadClubOrThrow(clubId)))
+        }
+
+    private fun rejectJoinRequest(clubId: String, targetUserId: String, actorId: String): ApiResponse =
+        withActiveMember(clubId, actorId) { records ->
+            if (!isOwner(records, actorId)) {
+                return@withActiveMember error(403, "Only the club owner can reject join requests")
+            }
+            val requestRecord = records.joinRequests.firstOrNull { it.request.userId == targetUserId }
+                ?: return@withActiveMember error(404, "Join request not found")
+            if (requestRecord.request.status != JoinRequestStatus.PENDING) {
+                return@withActiveMember error(409, "Join request is already decided")
+            }
+            val now = Instant.now(clock)
+            val writes = notificationWritesForRecipients(
+                records = records,
+                kind = NotificationKind.JOIN_REQUEST_REJECTED,
+                actorId = actorId,
+                recipientIds = listOf(targetUserId),
+                now = now,
+            )
+            try {
+                store.rejectJoinRequest(
+                    clubId = clubId,
+                    request = JoinRequestRecord(
+                        request = JoinRequests.reject(requestRecord.request, actorId, now),
+                        version = requestRecord.version,
+                    ),
+                    expectedVersion = requestRecord.version,
+                    actorId = actorId,
+                    now = now,
+                    notificationWrites = writes,
+                )
+            } catch (e: MembershipConflictException) {
+                return@withActiveMember error(409, "Join request changed concurrently; retry")
+            }
+            ok(encodeJoinRequests(loadClubOrThrow(clubId)))
+        }
+
+    private fun encodeJoinRequests(records: ClubRecords): String =
+        json.encodeToString(
+            JoinRequestsResponse.serializer(),
+            JoinRequestsResponse(
+                requests = records.joinRequests
+                    .filter { it.request.status == JoinRequestStatus.PENDING }
+                    .sortedWith(compareBy({ it.request.requestedAt }, { it.request.userId }))
+                    .map { record ->
+                        JoinRequestDto(
+                            userId = record.request.userId,
+                            name = record.request.name,
+                            requestedAt = record.request.requestedAt.toString(),
+                        )
+                    },
+            ),
+        )
 
     private fun searchBooks(request: ApiRequest): ApiResponse {
         val query = parseQuery(request.rawQuery)["q"]?.trim().orEmpty()
@@ -1486,6 +1843,11 @@ class ClubApi(
         bookId: String,
         userId: String,
     ): ApiResponse {
+        val direct = isOwner(records, userId) ||
+            records.club.permissions.deleteItem == ActionPermission.DIRECT
+        if (!direct) {
+            return error(403, "You do not have permission to delete items directly")
+        }
         records.books.firstOrNull { it.id == bookId } ?: return error(404, "Book not found")
         val memberships = records.members.associate { it.id to it.membership }
         val hasSharedData = records.participations.any { record ->
@@ -2438,49 +2800,8 @@ class ClubApi(
         }
     }
 
-    private fun listProposals(records: ClubRecords, userId: String): ApiResponse {
-        val now = Instant.now(clock)
-        val activeIds = activeVoterIds(records, now)
-        val updates = mutableListOf<ProposalUpdate>()
-        val updatedProposals = records.proposals.toMutableList()
-        records.proposals.forEachIndexed { index, record ->
-            val (pruned, removed) = pruneProposal(record.proposal, activeIds)
-            if (removed.isEmpty()) return@forEachIndexed
-            val updated = record.copy(
-                proposal = pruned,
-                updatedAt = now,
-                version = record.version + 1,
-            )
-            updatedProposals[index] = updated
-            val effects = if (pruned.outcome == Outcome.APPROVED) {
-                effectsForApproved(records, pruned, now)
-            } else {
-                emptyList()
-            }
-            updates += ProposalUpdate(
-                proposal = updated,
-                expectedVersion = record.version,
-                removedVoterIds = removed.toList(),
-                effects = effects,
-            )
-        }
-        if (updates.isEmpty()) return ok(encodeProposals(records, userId))
-        val snapshot = records.copy(proposals = updatedProposals)
-        val deletedClub = updates.any { update ->
-            update.effects.any { it is DeleteClubEffect }
-        }
-        return try {
-            store.updateProposals(records.club.id, updates, memberId = null, now = now)
-            if (deletedClub) {
-                ok(encodeProposals(snapshot, userId))
-            } else {
-                ok(encodeProposals(store.loadClub(records.club.id) ?: snapshot, userId))
-            }
-        } catch (e: ProposalConflictException) {
-            // Another request changed it; the reload below returns the latest state.
-            ok(encodeProposals(store.loadClub(records.club.id) ?: snapshot, userId))
-        }
-    }
+    private fun listProposals(records: ClubRecords, userId: String): ApiResponse =
+        ok(encodeProposals(records, userId))
 
     private fun createProposal(
         request: ApiRequest,
@@ -2514,6 +2835,15 @@ class ClubApi(
         val bookId = payload.bookId?.trim()?.takeIf { it.isNotEmpty() }
         val targetId = payload.targetId?.trim()?.takeIf { it.isNotEmpty() }
         val questionId = payload.questionId?.trim()?.takeIf { it.isNotEmpty() }
+        val owner = isOwner(records, userId)
+        val permission = records.club.permissions.forKind(kind)
+        if (!owner && permission == ActionPermission.OFF) {
+            return error(403, "You do not have permission to propose or perform this action")
+        }
+        val direct = owner || permission == ActionPermission.DIRECT
+        val outcome = if (direct) Outcome.APPROVED else Outcome.PENDING
+        val decidedBy = if (direct) userId else null
+        val pending = outcome == Outcome.PENDING
         val now = Instant.now(clock)
 
         val proposal = when (kind) {
@@ -2526,18 +2856,19 @@ class ClubApi(
                 }
                 val itemId = bookId ?: return error(400, "bookId is required")
                 if (records.books.none { it.id == itemId }) return error(404, "Book not found")
-                val duplicate = records.proposals.any { record ->
-                    record.proposal.kind == ProposalKind.DELETE_ITEM &&
-                        record.proposal.bookId == itemId &&
-                        record.proposal.outcome == Outcome.PENDING
-                }
-                if (duplicate) {
+                if (pending && records.proposals.any { record ->
+                        record.proposal.kind == ProposalKind.DELETE_ITEM &&
+                            record.proposal.bookId == itemId &&
+                            record.proposal.outcome == Outcome.PENDING
+                    }
+                ) {
                     return error(409, "A deletion proposal for this book is already pending")
                 }
-                Proposal.create(
+                Proposal(
                     kind = kind,
-                    relevantMemberIds = itemEligibleVoterIds(records, itemId, now, includeMemberId = userId),
                     bookId = itemId,
+                    outcome = outcome,
+                    decidedBy = decidedBy,
                 )
             }
             ProposalKind.KICK_MEMBER -> {
@@ -2551,23 +2882,27 @@ class ClubApi(
                 val target = records.members.firstOrNull { it.id == memberId }
                     ?: return error(404, "Member not found")
                 if (memberId == userId) {
-                    return error(400, "You cannot propose kicking yourself")
+                    return error(400, "You cannot kick yourself")
+                }
+                if (memberId == records.club.ownerId) {
+                    return error(409, "The club owner cannot be kicked")
                 }
                 if (target.membership.status != MembershipStatus.ACTIVE) {
                     return error(409, "Only active members can be kicked")
                 }
-                val duplicate = records.proposals.any { record ->
-                    record.proposal.kind == ProposalKind.KICK_MEMBER &&
-                        record.proposal.targetId == memberId &&
-                        record.proposal.outcome == Outcome.PENDING
-                }
-                if (duplicate) {
+                if (pending && records.proposals.any { record ->
+                        record.proposal.kind == ProposalKind.KICK_MEMBER &&
+                            record.proposal.targetId == memberId &&
+                            record.proposal.outcome == Outcome.PENDING
+                    }
+                ) {
                     return error(409, "A kick proposal for this member is already pending")
                 }
-                Proposal.create(
+                Proposal(
                     kind = kind,
-                    relevantMemberIds = activeVoterIds(records, now, includeMemberId = userId),
                     targetId = memberId,
+                    outcome = outcome,
+                    decidedBy = decidedBy,
                 )
             }
             ProposalKind.REVOKE_MEMBER_DATA -> {
@@ -2580,26 +2915,28 @@ class ClubApi(
                 val memberId = targetId ?: return error(400, "targetId is required")
                 val target = records.members.firstOrNull { it.id == memberId }
                     ?: return error(404, "Member not found")
+                if (memberId == records.club.ownerId) {
+                    return error(409, "The club owner's data cannot be revoked")
+                }
                 if (target.membership.clubDataHiddenAt != null) {
                     return error(409, "Access to this member's data is already revoked")
                 }
                 if (target.membership.memberDeletedAt != null) {
                     return error(409, "This member's data was deleted")
                 }
-                val duplicate = records.proposals.any { record ->
-                    record.proposal.kind == ProposalKind.REVOKE_MEMBER_DATA &&
-                        record.proposal.targetId == memberId &&
-                        record.proposal.outcome == Outcome.PENDING
-                }
-                if (duplicate) {
+                if (pending && records.proposals.any { record ->
+                        record.proposal.kind == ProposalKind.REVOKE_MEMBER_DATA &&
+                            record.proposal.targetId == memberId &&
+                            record.proposal.outcome == Outcome.PENDING
+                    }
+                ) {
                     return error(409, "A data revocation proposal for this member is already pending")
                 }
-                Proposal.create(
+                Proposal(
                     kind = kind,
-                    relevantMemberIds = activeVoterIds(records, now, includeMemberId = userId),
                     targetId = memberId,
-                    targetIsActive = memberId == userId ||
-                        VotingRules.isActive(target.membership, now),
+                    outcome = outcome,
+                    decidedBy = decidedBy,
                 )
             }
             ProposalKind.DELETE_CLUB -> {
@@ -2612,17 +2949,14 @@ class ClubApi(
                 if (payload.questionId != null) {
                     return error(400, "DELETE_CLUB does not take a questionId")
                 }
-                val duplicate = records.proposals.any { record ->
-                    record.proposal.kind == ProposalKind.DELETE_CLUB &&
-                        record.proposal.outcome == Outcome.PENDING
-                }
-                if (duplicate) {
+                if (pending && records.proposals.any { record ->
+                        record.proposal.kind == ProposalKind.DELETE_CLUB &&
+                            record.proposal.outcome == Outcome.PENDING
+                    }
+                ) {
                     return error(409, "A club deletion proposal is already pending")
                 }
-                Proposal.create(
-                    kind = kind,
-                    relevantMemberIds = activeVoterIds(records, now, includeMemberId = userId),
-                )
+                Proposal(kind = kind, outcome = outcome, decidedBy = decidedBy)
             }
             ProposalKind.DELETE_QUESTION -> {
                 if (payload.bookId != null) {
@@ -2641,23 +2975,19 @@ class ClubApi(
                 if (question.default) {
                     return error(400, "The default question cannot be deleted")
                 }
-                val duplicate = records.proposals.any { record ->
-                    record.proposal.kind == ProposalKind.DELETE_QUESTION &&
-                        record.proposal.questionId == id &&
-                        record.proposal.outcome == Outcome.PENDING
-                }
-                if (duplicate) {
+                if (pending && records.proposals.any { record ->
+                        record.proposal.kind == ProposalKind.DELETE_QUESTION &&
+                            record.proposal.questionId == id &&
+                            record.proposal.outcome == Outcome.PENDING
+                    }
+                ) {
                     return error(409, "A deletion proposal for this question is already pending")
                 }
-                Proposal.create(
+                Proposal(
                     kind = kind,
-                    relevantMemberIds = questionEligibleVoterIds(
-                        records,
-                        id,
-                        now,
-                        includeMemberId = userId,
-                    ),
                     questionId = id,
+                    outcome = outcome,
+                    decidedBy = decidedBy,
                 )
             }
         }
@@ -2670,84 +3000,79 @@ class ClubApi(
             updatedAt = now,
             version = 1,
         )
+        val effects = if (proposal.outcome == Outcome.APPROVED) {
+            effectsForApproved(records, proposal, now)
+        } else {
+            emptyList()
+        }
+        val notificationWrites = if (proposal.outcome == Outcome.PENDING) {
+            notificationWritesForRecipients(
+                records = records,
+                kind = NotificationKind.PROPOSAL_SUBMITTED,
+                actorId = userId,
+                recipientIds = listOf(records.club.ownerId),
+                now = now,
+                bookId = proposal.bookId,
+            )
+        } else {
+            NotificationWrites()
+        }
         try {
-            store.createProposal(records.club.id, record, userId, now)
+            store.createProposal(
+                clubId = records.club.id,
+                proposal = record,
+                memberId = userId,
+                now = now,
+                effects = effects,
+                notificationWrites = notificationWrites,
+            )
         } catch (e: ProposalConflictException) {
             return error(409, "Proposal could not be created; retry")
         }
-        return ok(encodeProposals(loadClubOrThrow(records.club.id), userId), status = 201)
+        val deletedClub = effects.any { it is DeleteClubEffect }
+        return if (deletedClub) {
+            val snapshot = records.copy(proposals = records.proposals + record)
+            ok(encodeProposals(snapshot, userId), status = 201)
+        } else {
+            ok(encodeProposals(loadClubOrThrow(records.club.id), userId), status = 201)
+        }
     }
 
-    private fun setVote(
-        request: ApiRequest,
+    private fun approveProposal(
         records: ClubRecords,
         proposalId: String,
         userId: String,
     ): ApiResponse {
-        val body = request.body?.takeIf { it.isNotBlank() } ?: return error(400, "Request body is required")
-        val element = try {
-            val obj = json.parseToJsonElement(body).jsonObject
-            if (obj.keys != setOf("vote")) return error(400, "Invalid vote payload")
-            obj.getValue("vote")
-        } catch (e: Exception) {
-            return error(400, "Invalid vote payload")
+        if (!isOwner(records, userId)) {
+            return error(403, "Only the club owner can approve proposals")
         }
-        val vote: Vote? = when {
-            element is JsonNull -> null
-            element is JsonPrimitive && element.isString -> when (element.content) {
-                Vote.YES.name -> Vote.YES
-                Vote.NO.name -> Vote.NO
-                else -> return error(400, "Vote must be YES, NO, or null")
-            }
-            else -> return error(400, "Vote must be YES, NO, or null")
-        }
-        val now = Instant.now(clock)
         val record = records.proposals.firstOrNull { it.id == proposalId }
             ?: return error(404, "Proposal not found")
         if (record.proposal.outcome != Outcome.PENDING) {
             return error(409, "Proposal is already decided")
         }
-        val activeIds = activeVoterIds(records, now)
-        val (pruned, removed) = pruneProposal(record.proposal, activeIds)
-        if (pruned.outcome != Outcome.PENDING) {
-            persistPrunedDecision(records, record, pruned, removed, now)
-            return error(409, "Proposal is already ${pruned.outcome.name.lowercase()}")
-        }
-        if (userId !in pruned.eligibleVoterIds) {
-            return error(403, "Not eligible to vote on this proposal")
-        }
-        val next = try {
-            if (vote == null) pruned.withdrawVote(userId) else pruned.castVote(userId, vote)
-        } catch (e: IllegalArgumentException) {
-            return error(409, e.message ?: "Vote cannot be changed")
-        }
+        approvalConflict(records, record.proposal)?.let { return error(409, it) }
+        val now = Instant.now(clock)
+        val proposal = record.proposal.approve(userId)
         val updated = record.copy(
-            proposal = next,
+            proposal = proposal,
             updatedAt = now,
             version = record.version + 1,
         )
-        val effects = if (next.outcome == Outcome.APPROVED) {
-            effectsForApproved(records, next, now)
-        } else {
-            emptyList()
-        }
-        val deletedClub = effects.any { it is DeleteClubEffect }
+        val effects = effectsForApproved(records, proposal, now)
         return try {
-            store.updateProposals(
+            store.updateProposal(
                 clubId = records.club.id,
-                updates = listOf(
-                    ProposalUpdate(
-                        proposal = updated,
-                        expectedVersion = record.version,
-                        voteChanges = listOf(VoteChange(userId, vote)),
-                        removedVoterIds = removed.toList(),
-                        effects = effects,
-                    ),
+                update = ProposalUpdate(
+                    proposal = updated,
+                    expectedVersion = record.version,
+                    effects = effects,
                 ),
                 memberId = userId,
                 now = now,
+                requireOwner = true,
             )
-            if (deletedClub) {
+            if (effects.any { it is DeleteClubEffect }) {
                 val snapshot = records.copy(
                     proposals = records.proposals.map { if (it.id == updated.id) updated else it },
                 )
@@ -2760,32 +3085,22 @@ class ClubApi(
         }
     }
 
-    private fun cancelProposal(
+    private fun rejectProposal(
         records: ClubRecords,
         proposalId: String,
         userId: String,
     ): ApiResponse {
-        val now = Instant.now(clock)
+        if (!isOwner(records, userId)) {
+            return error(403, "Only the club owner can reject proposals")
+        }
         val record = records.proposals.firstOrNull { it.id == proposalId }
             ?: return error(404, "Proposal not found")
         if (record.proposal.outcome != Outcome.PENDING) {
             return error(409, "Proposal is already decided")
         }
-        val activeIds = activeVoterIds(records, now)
-        val (pruned, removed) = pruneProposal(record.proposal, activeIds)
-        if (pruned.outcome != Outcome.PENDING) {
-            persistPrunedDecision(records, record, pruned, removed, now)
-            return error(409, "Proposal is already ${pruned.outcome.name.lowercase()}")
-        }
-        if (userId !in pruned.eligibleVoterIds) {
-            return error(403, "Not eligible to cancel this proposal")
-        }
-        if (!pruned.isBlocking(userId)) {
-            return error(409, "You have voted yes and are not blocking this proposal")
-        }
-        val rejected = pruned.cancel(userId)
+        val now = Instant.now(clock)
         val updated = record.copy(
-            proposal = rejected,
+            proposal = record.proposal.reject(userId),
             updatedAt = now,
             version = record.version + 1,
         )
@@ -2795,7 +3110,42 @@ class ClubApi(
                 update = ProposalUpdate(
                     proposal = updated,
                     expectedVersion = record.version,
-                    removedVoterIds = removed.toList(),
+                ),
+                memberId = userId,
+                now = now,
+                requireOwner = true,
+            )
+            ok(encodeProposals(loadClubOrThrow(records.club.id), userId))
+        } catch (e: ProposalConflictException) {
+            error(409, "Proposal changed concurrently; reload and retry")
+        }
+    }
+
+    private fun cancelProposal(
+        records: ClubRecords,
+        proposalId: String,
+        userId: String,
+    ): ApiResponse {
+        val record = records.proposals.firstOrNull { it.id == proposalId }
+            ?: return error(404, "Proposal not found")
+        if (record.proposal.outcome != Outcome.PENDING) {
+            return error(409, "Proposal is already decided")
+        }
+        if (record.createdBy != userId) {
+            return error(403, "Only the creator can cancel this proposal")
+        }
+        val now = Instant.now(clock)
+        val updated = record.copy(
+            proposal = record.proposal.reject(userId),
+            updatedAt = now,
+            version = record.version + 1,
+        )
+        return try {
+            store.updateProposal(
+                clubId = records.club.id,
+                update = ProposalUpdate(
+                    proposal = updated,
+                    expectedVersion = record.version,
                 ),
                 memberId = userId,
                 now = now,
@@ -2806,127 +3156,56 @@ class ClubApi(
         }
     }
 
-    /** Persists an outcome that became decided only because inactive voters were pruned. */
-    private fun persistPrunedDecision(
-        records: ClubRecords,
-        record: ProposalRecord,
-        pruned: Proposal,
-        removed: Set<String>,
-        now: Instant,
-    ) {
-        val updated = record.copy(
-            proposal = pruned,
-            updatedAt = now,
-            version = record.version + 1,
-        )
-        val effects = if (pruned.outcome == Outcome.APPROVED) {
-            effectsForApproved(records, pruned, now)
-        } else {
-            emptyList()
-        }
-        try {
-            store.updateProposals(
-                clubId = records.club.id,
-                updates = listOf(
-                    ProposalUpdate(
-                        proposal = updated,
-                        expectedVersion = record.version,
-                        removedVoterIds = removed.toList(),
-                        effects = effects,
-                    ),
-                ),
-                memberId = null,
-                now = now,
-            )
-        } catch (e: ProposalConflictException) {
-            // Best effort; the next read sees the latest state.
-        }
-    }
-
-    private fun activeVoterIds(
-        records: ClubRecords,
-        now: Instant,
-        includeMemberId: String? = null,
-    ): Set<String> =
-        records.members
-            .filter { member ->
-                VotingRules.isActive(member.membership, now) ||
-                    (member.id == includeMemberId &&
-                        member.membership.status == MembershipStatus.ACTIVE)
-            }
-            .map { it.id }
-            .toSet()
-
-    private fun pruneProposal(
-        proposal: Proposal,
-        activeVoterIds: Set<String>,
-    ): Pair<Proposal, Set<String>> {
-        if (proposal.outcome != Outcome.PENDING) return proposal to emptySet()
-        val removed = proposal.eligibleVoterIds - activeVoterIds
-        if (removed.isEmpty()) return proposal to emptySet()
-        return proposal.removeVoters(removed) to removed
-    }
-
-    private fun itemEligibleVoterIds(
-        records: ClubRecords,
-        bookId: String,
-        now: Instant,
-        includeMemberId: String? = null,
-    ): Set<String> {
-        val memberships = records.members.associate { it.id to it.membership }
-        val participationByMember = records.participations
-            .filter { it.bookId == bookId }
-            .filter { record ->
-                Access.clubCanRead(memberships[record.memberId] ?: Membership(), record.share)
-            }
-            .associate { it.memberId to it.participation }
-        val members = records.members.map { member ->
-            val membership = if (member.id == includeMemberId &&
-                member.membership.status == MembershipStatus.ACTIVE
-            ) {
-                member.membership.copy(lastWriteAt = now)
+    /**
+     * Re-validates the proposal target at approval time: ownership may have
+     * transferred, members may have left, and items/questions may have been
+     * deleted since the proposal was created.
+     */
+    private fun approvalConflict(records: ClubRecords, proposal: Proposal): String? =
+        when (proposal.kind) {
+            ProposalKind.DELETE_ITEM -> if (records.books.none { it.id == proposal.bookId }) {
+                "The item no longer exists"
             } else {
-                member.membership
+                null
             }
-            member.id to membership
+            ProposalKind.DELETE_QUESTION -> {
+                val exists = records.questions.any {
+                    it.id == proposal.questionId && it.archivedAt == null
+                }
+                if (!exists) "The question no longer exists" else null
+            }
+            ProposalKind.KICK_MEMBER -> {
+                val targetId = proposal.targetId!!
+                if (targetId == records.club.ownerId) {
+                    "The club owner cannot be kicked"
+                } else {
+                    val target = records.members.firstOrNull { it.id == targetId }
+                    when {
+                        target == null -> "Member not found"
+                        target.membership.status != MembershipStatus.ACTIVE ->
+                            "Only active members can be kicked"
+                        else -> null
+                    }
+                }
+            }
+            ProposalKind.REVOKE_MEMBER_DATA -> {
+                val targetId = proposal.targetId!!
+                if (targetId == records.club.ownerId) {
+                    "The club owner's data cannot be revoked"
+                } else {
+                    val target = records.members.firstOrNull { it.id == targetId }
+                    when {
+                        target == null -> "Member not found"
+                        target.membership.clubDataHiddenAt != null ->
+                            "Access to this member's data is already revoked"
+                        target.membership.memberDeletedAt != null ->
+                            "This member's data was deleted"
+                        else -> null
+                    }
+                }
+            }
+            ProposalKind.DELETE_CLUB -> null
         }
-        return VotingRules.itemEligibleVoterIds(
-            members = members,
-            participationByMember = participationByMember,
-            now = now,
-        )
-    }
-
-    private fun questionEligibleVoterIds(
-        records: ClubRecords,
-        questionId: String,
-        now: Instant,
-        includeMemberId: String? = null,
-    ): Set<String> {
-        val memberships = records.members.associate { it.id to it.membership }
-        val answeredMemberIds = records.participations
-            .filter { record ->
-                Access.clubCanRead(memberships[record.memberId] ?: Membership(), record.share) &&
-                    record.participation.answers[questionId]?.isNotBlank() == true
-            }
-            .map { it.memberId }
-            .toSet()
-        val members = records.members.map { member ->
-            val membership = if (member.id == includeMemberId &&
-                member.membership.status == MembershipStatus.ACTIVE
-            ) {
-                member.membership.copy(lastWriteAt = now)
-            } else {
-                member.membership
-            }
-            member.id to membership
-        }
-        return VotingRules.questionEligibleVoterIds(
-            members = members,
-            answeredMemberIds = answeredMemberIds,
-            now = now,
-        )
-    }
 
     private fun effectsForApproved(
         records: ClubRecords,
@@ -2948,7 +3227,7 @@ class ClubApi(
                 }
                 .groupBy({ it.bookId }, { it.memberId })
                 .mapValues { (_, ids) -> ids.toSet() }
-            val archiveIds = VotingRules.itemsToArchiveOnRevocation(
+            val archiveIds = itemsToArchiveOnRevocation(
                 targetId = targetId,
                 bookIds = records.books.map { it.id },
                 participantIdsByBook = participantIdsByBook,
@@ -3000,29 +3279,31 @@ class ClubApi(
     private fun encodeProposals(records: ClubRecords, userId: String): String =
         json.encodeToString(ProposalsResponse.serializer(), proposalsResponse(records, userId))
 
-    private fun proposalsResponse(records: ClubRecords, userId: String?): ProposalsResponse =
-        ProposalsResponse(
+    private fun proposalsResponse(records: ClubRecords, userId: String?): ProposalsResponse {
+        val owner = userId != null && records.club.ownerId == userId
+        return ProposalsResponse(
             club = records.club.toDto(),
             members = records.members.map { MemberDto(it.id, it.name, it.membership.status.name) },
             currentMemberId = userId.orEmpty(),
-            proposals = records.proposals.map { record ->
-                val proposal = record.proposal
-                ProposalDto(
-                    id = record.id,
-                    kind = proposal.kind.name,
-                    bookId = proposal.bookId,
-                    questionId = proposal.questionId,
-                    targetId = proposal.targetId,
-                    outcome = proposal.outcome.name,
-                    eligibleVoterIds = proposal.eligibleVoterIds.sorted(),
-                    votes = proposal.votes.mapValues { it.value.name }.toSortedMap(),
-                    cancelledBy = proposal.cancelledBy,
-                    createdBy = record.createdBy,
-                    createdAt = record.createdAt.toString(),
-                    updatedAt = record.updatedAt.toString(),
-                )
-            },
+            proposals = records.proposals
+                .filter { owner || it.createdBy == userId.orEmpty() }
+                .map { record ->
+                    val proposal = record.proposal
+                    ProposalDto(
+                        id = record.id,
+                        kind = proposal.kind.name,
+                        bookId = proposal.bookId,
+                        questionId = proposal.questionId,
+                        targetId = proposal.targetId,
+                        outcome = proposal.outcome.name,
+                        decidedBy = proposal.decidedBy,
+                        createdBy = record.createdBy,
+                        createdAt = record.createdAt.toString(),
+                        updatedAt = record.updatedAt.toString(),
+                    )
+                },
         )
+    }
 
     private fun validateRotation(records: ClubRecords, rotation: List<String>): String? {
         rotation.forEach { memberId ->
@@ -3302,7 +3583,6 @@ class ClubApi(
     private fun publicClubResponse(records: ClubRecords): PublicClubResponse {
         val library = libraryResponse(records, userId = null)
         val meetings = meetingsResponse(records, userId = null)
-        val proposals = proposalsResponse(records, userId = null)
         return PublicClubResponse(
             club = library.club,
             members = library.members,
@@ -3310,7 +3590,6 @@ class ClubApi(
             questions = library.questions,
             meetings = meetings.meetings,
             series = meetings.series,
-            proposals = proposals.proposals,
         )
     }
 
@@ -3364,7 +3643,12 @@ class ClubApi(
         data object ListClubs : Route
         data object CreateClub : Route
         data class UpdateClubPrivacy(val clubId: String) : Route
+        data class UpdateClubPermissions(val clubId: String) : Route
+        data class TransferOwner(val clubId: String) : Route
         data class GetPublicInvite(val code: String) : Route
+        data class ListJoinRequests(val clubId: String) : Route
+        data class ApproveJoinRequest(val clubId: String, val userId: String) : Route
+        data class RejectJoinRequest(val clubId: String, val userId: String) : Route
         data object ListNotifications : Route
         data object GetNotificationPreferences : Route
         data object UpdateNotificationPreferences : Route
@@ -3415,7 +3699,8 @@ class ClubApi(
         data class DeleteSeries(val clubId: String, val seriesId: String) : Route
         data class ListProposals(val clubId: String) : Route
         data class CreateProposal(val clubId: String) : Route
-        data class SetVote(val clubId: String, val proposalId: String) : Route
+        data class ApproveProposal(val clubId: String, val proposalId: String) : Route
+        data class RejectProposal(val clubId: String, val proposalId: String) : Route
         data class CancelProposal(val clubId: String, val proposalId: String) : Route
 
         companion object {
@@ -3424,6 +3709,18 @@ class ClubApi(
                 method == "POST" && segments.size == 1 && segments[0] == "clubs" -> CreateClub
                 method == "PUT" && segments.size == 3 && segments[0] == "clubs" &&
                     segments[2] == "privacy" -> UpdateClubPrivacy(segments[1])
+                method == "PUT" && segments.size == 3 && segments[0] == "clubs" &&
+                    segments[2] == "permissions" -> UpdateClubPermissions(segments[1])
+                method == "PUT" && segments.size == 3 && segments[0] == "clubs" &&
+                    segments[2] == "owner" -> TransferOwner(segments[1])
+                method == "GET" && segments.size == 3 && segments[0] == "clubs" &&
+                    segments[2] == "join-requests" -> ListJoinRequests(segments[1])
+                method == "POST" && segments.size == 5 && segments[0] == "clubs" &&
+                    segments[2] == "join-requests" && segments[4] == "approve" ->
+                    ApproveJoinRequest(segments[1], segments[3])
+                method == "POST" && segments.size == 5 && segments[0] == "clubs" &&
+                    segments[2] == "join-requests" && segments[4] == "reject" ->
+                    RejectJoinRequest(segments[1], segments[3])
                 method == "GET" && segments.size == 3 && segments[0] == "public" &&
                     segments[1] == "invites" -> GetPublicInvite(segments[2])
                 method == "GET" && segments.size == 1 && segments[0] == "notifications" ->
@@ -3515,8 +3812,12 @@ class ClubApi(
                     ListProposals(segments[1])
                 method == "POST" && segments.size == 3 && segments[0] == "clubs" && segments[2] == "proposals" ->
                     CreateProposal(segments[1])
-                method == "PUT" && segments.size == 5 && segments[0] == "clubs" && segments[2] == "proposals" &&
-                    segments[4] == "vote" -> SetVote(segments[1], segments[3])
+                method == "POST" && segments.size == 5 && segments[0] == "clubs" &&
+                    segments[2] == "proposals" && segments[4] == "approve" ->
+                    ApproveProposal(segments[1], segments[3])
+                method == "POST" && segments.size == 5 && segments[0] == "clubs" &&
+                    segments[2] == "proposals" && segments[4] == "reject" ->
+                    RejectProposal(segments[1], segments[3])
                 method == "POST" && segments.size == 5 && segments[0] == "clubs" && segments[2] == "proposals" &&
                     segments[4] == "cancel" -> CancelProposal(segments[1], segments[3])
                 else -> null

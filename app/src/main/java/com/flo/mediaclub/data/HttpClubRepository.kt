@@ -3,7 +3,9 @@ package com.flo.mediaclub.data
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.flo.mediaclub.domain.ClubPermissions
 import com.flo.mediaclub.domain.Completion
+import com.flo.mediaclub.domain.InviteKind
 import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.Likes
 import com.flo.mediaclub.domain.MediaType
@@ -20,7 +22,6 @@ import com.flo.mediaclub.domain.Rating
 import com.flo.mediaclub.domain.Ratings
 import com.flo.mediaclub.domain.Rsvp
 import com.flo.mediaclub.domain.SeriesFrequency
-import com.flo.mediaclub.domain.Vote
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -78,6 +79,9 @@ class HttpClubRepository(
     override var proposals by mutableStateOf<List<ClubProposal>>(emptyList())
         private set
 
+    override var joinRequests by mutableStateOf<List<ClubJoinRequest>>(emptyList())
+        private set
+
     override var questions by mutableStateOf<List<Question>>(listOf(Questions.defaultQuestion))
         private set
 
@@ -100,7 +104,7 @@ class HttpClubRepository(
 
     override fun refresh() {
         scope.launch {
-            if (isLoading) return@launch
+            if (isLoading || clubDeleted) return@launch
             isLoading = true
             try {
                 val requestId = ++meetingsRequestId
@@ -379,6 +383,88 @@ class HttpClubRepository(
                     JSONObject(api.request("PUT", "/clubs/$clubId/privacy", body)),
                 )
                 club = updated
+                errorMessage = null
+                onResult(Result.success(Unit))
+            } catch (e: Exception) {
+                onResult(Result.failure(e))
+            }
+        }
+    }
+
+    override fun setClubPermissions(
+        permissions: ClubPermissions,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
+        scope.launch {
+            try {
+                val body = JSONObject()
+                    .put("deleteItem", permissions.deleteItem.name)
+                    .put("deleteQuestion", permissions.deleteQuestion.name)
+                    .put("kickMember", permissions.kickMember.name)
+                    .put("revokeMemberData", permissions.revokeMemberData.name)
+                    .put("deleteClub", permissions.deleteClub.name)
+                    .put("linkPermission", permissions.linkPermission.name)
+                    .toString()
+                club = parseClubJson(
+                    JSONObject(api.request("PUT", "/clubs/$clubId/permissions", body)),
+                )
+                errorMessage = null
+                onResult(Result.success(Unit))
+            } catch (e: Exception) {
+                onResult(Result.failure(e))
+            }
+        }
+    }
+
+    override fun transferOwnership(memberId: String, onResult: (Result<Unit>) -> Unit) {
+        scope.launch {
+            try {
+                val body = JSONObject().put("ownerId", memberId).toString()
+                club = parseClubJson(JSONObject(api.request("PUT", "/clubs/$clubId/owner", body)))
+                errorMessage = null
+                onResult(Result.success(Unit))
+            } catch (e: Exception) {
+                onResult(Result.failure(e))
+            }
+        }
+    }
+
+    override fun loadJoinRequests() {
+        scope.launch {
+            try {
+                joinRequests = parseJoinRequestsSnapshot(
+                    api.request("GET", "/clubs/$clubId/join-requests"),
+                )
+                errorMessage = null
+            } catch (e: Exception) {
+                errorMessage = e.message ?: "Could not load join requests."
+            }
+        }
+    }
+
+    override fun approveJoinRequest(userId: String, onResult: (Result<Unit>) -> Unit) {
+        scope.launch {
+            try {
+                val encoded = URLEncoder.encode(userId, "UTF-8")
+                joinRequests = parseJoinRequestsSnapshot(
+                    api.request("POST", "/clubs/$clubId/join-requests/$encoded/approve"),
+                )
+                refresh()
+                errorMessage = null
+                onResult(Result.success(Unit))
+            } catch (e: Exception) {
+                onResult(Result.failure(e))
+            }
+        }
+    }
+
+    override fun rejectJoinRequest(userId: String, onResult: (Result<Unit>) -> Unit) {
+        scope.launch {
+            try {
+                val encoded = URLEncoder.encode(userId, "UTF-8")
+                joinRequests = parseJoinRequestsSnapshot(
+                    api.request("POST", "/clubs/$clubId/join-requests/$encoded/reject"),
+                )
                 errorMessage = null
                 onResult(Result.success(Unit))
             } catch (e: Exception) {
@@ -944,10 +1030,13 @@ class HttpClubRepository(
         }
     }
 
-    override fun createInvite(onResult: (Result<InviteInfo>) -> Unit) {
+    override fun createInvite(kind: InviteKind, onResult: (Result<InviteInfo>) -> Unit) {
         scope.launch {
             try {
-                val body = JSONObject().put("memberName", memberName()).toString()
+                val body = JSONObject()
+                    .put("kind", kind.name)
+                    .put("memberName", memberName())
+                    .toString()
                 val response = JSONObject(api.request("POST", "/clubs/$clubId/invites", body))
                 errorMessage = null
                 onResult(
@@ -956,6 +1045,7 @@ class HttpClubRepository(
                             code = response.getString("code"),
                             link = response.getString("link"),
                             expiresAt = response.optString("expiresAt"),
+                            kind = parseInviteKind(response.optString("kind")),
                         ),
                     ),
                 )
@@ -965,10 +1055,11 @@ class HttpClubRepository(
         }
     }
 
-    override fun leaveClub(onResult: (Result<Unit>) -> Unit) {
+    override fun leaveClub(newOwnerId: String?, onResult: (Result<Unit>) -> Unit) {
         scope.launch {
             try {
-                api.request("POST", "/clubs/$clubId/leave")
+                val body = newOwnerId?.let { JSONObject().put("newOwnerId", it).toString() }
+                api.request("POST", "/clubs/$clubId/leave", body)
                 errorMessage = null
                 onResult(Result.success(Unit))
             } catch (e: Exception) {
@@ -1141,7 +1232,13 @@ class HttpClubRepository(
                         questionId?.let { put("questionId", it) }
                     }
                     .toString()
-                applyProposals(parseProposalsSnapshot(api.request("POST", "/clubs/$clubId/proposals", body)))
+                val existingIds = proposals.map { it.id }.toSet()
+                val snapshot = parseProposalsSnapshot(api.request("POST", "/clubs/$clubId/proposals", body))
+                applyProposals(snapshot)
+                val createdApproved = snapshot.proposals.any {
+                    it.id !in existingIds && it.outcome == Outcome.APPROVED
+                }
+                if (!clubDeleted && createdApproved) refresh()
                 errorMessage = null
                 onResult(Result.success(Unit))
             } catch (e: Exception) {
@@ -1150,19 +1247,33 @@ class HttpClubRepository(
         }
     }
 
-    override fun setVote(
-        proposalId: String,
-        vote: Vote?,
-        onResult: (Result<Unit>) -> Unit,
-    ) {
+    override fun approveProposal(proposalId: String, onResult: (Result<Unit>) -> Unit) {
         scope.launch {
             try {
-                val body = JSONObject()
-                    .put("vote", vote?.name ?: JSONObject.NULL)
-                    .toString()
+                val snapshot = parseProposalsSnapshot(
+                    api.request("POST", "/clubs/$clubId/proposals/$proposalId/approve"),
+                )
+                applyProposals(snapshot)
+                if (!clubDeleted && snapshot.proposals.any {
+                        it.id == proposalId && it.outcome == Outcome.APPROVED
+                    }
+                ) {
+                    refresh()
+                }
+                errorMessage = null
+                onResult(Result.success(Unit))
+            } catch (e: Exception) {
+                onResult(Result.failure(e))
+            }
+        }
+    }
+
+    override fun rejectProposal(proposalId: String, onResult: (Result<Unit>) -> Unit) {
+        scope.launch {
+            try {
                 applyProposals(
                     parseProposalsSnapshot(
-                        api.request("PUT", "/clubs/$clubId/proposals/$proposalId/vote", body),
+                        api.request("POST", "/clubs/$clubId/proposals/$proposalId/reject"),
                     ),
                 )
                 errorMessage = null

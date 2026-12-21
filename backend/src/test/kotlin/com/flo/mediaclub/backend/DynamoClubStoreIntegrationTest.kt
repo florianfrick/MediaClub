@@ -131,7 +131,7 @@ class DynamoClubStoreIntegrationTest {
             "POST",
             "/clubs/$clubId/invites",
             "alex",
-            """{"memberName":"Alex"}""",
+            """{"kind":"INVITE","memberName":"Alex"}""",
         )
         assertEquals(201, inviteResponse.status)
         val invite = json.decodeFromString(InviteResponse.serializer(), inviteResponse.body)
@@ -207,12 +207,12 @@ class DynamoClubStoreIntegrationTest {
     }
 
     @Test
-    fun `delete club approved vote removes club rows and retains member-owned rows on real table`() {
+    fun `delete club approval removes club rows and retains member-owned rows on real table`() {
         val created = send("POST", "/clubs", "alex", """{"name":"Delete Club","memberName":"Alex"}""")
         val clubId = json.decodeFromString(ClubDto.serializer(), created.body).id
         val invite = json.decodeFromString(
             InviteResponse.serializer(),
-            send("POST", "/clubs/$clubId/invites", "alex", """{"memberName":"Alex"}""").body,
+            send("POST", "/clubs/$clubId/invites", "alex", """{"kind":"INVITE","memberName":"Alex"}""").body,
         )
         assertEquals(
             201,
@@ -243,19 +243,19 @@ class DynamoClubStoreIntegrationTest {
         assertTrue(store.loadNotifications("maya").isNotEmpty())
         assertTrue(store.loadPushOutbox().any { it.userId == "maya" })
 
-        val proposal = json.decodeFromString(
-            ProposalsResponse.serializer(),
-            send("POST", "/clubs/$clubId/proposals", "alex", """{"kind":"DELETE_CLUB"}""").body,
-        ).proposals.single()
-        assertEquals(
-            200,
-            send("PUT", "/clubs/$clubId/proposals/${proposal.id}/vote", "alex", """{"vote":"YES"}""").status,
+        val deleteResponse = send(
+            "POST",
+            "/clubs/$clubId/proposals",
+            "alex",
+            """{"kind":"DELETE_CLUB"}""",
         )
+        assertEquals(201, deleteResponse.status)
         val approved = json.decodeFromString(
             ProposalsResponse.serializer(),
-            send("PUT", "/clubs/$clubId/proposals/${proposal.id}/vote", "maya", """{"vote":"YES"}""").body,
+            deleteResponse.body,
         ).proposals.single()
         assertEquals("APPROVED", approved.outcome)
+        assertEquals("alex", approved.decidedBy)
 
         assertNull(store.loadClub(clubId))
         assertEquals(0, rawQuery("CLUB#$clubId", "META").size)

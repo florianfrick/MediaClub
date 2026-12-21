@@ -247,8 +247,14 @@ class PersonalLibraryApiTest {
         )
 
         // Leaving and rejoining never restores revoked access.
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest("PUT", "/clubs/book-club/owner", headers("alex"), """{"ownerId":"maya"}"""),
+            ).status,
+        )
         assertEquals(200, api.send(ApiRequest("POST", "/clubs/book-club/leave", headers("alex"))).status)
-        val inviteResponse = api.send(ApiRequest("POST", "/clubs/book-club/invites", headers("maya")))
+        val inviteResponse = api.send(ApiRequest("POST", "/clubs/book-club/invites", headers("maya"), """{"kind":"INVITE"}"""))
         assertEquals(201, inviteResponse.status)
         val invite = json.decodeFromString(InviteResponse.serializer(), inviteResponse.body)
         val joined = api.send(
@@ -525,7 +531,7 @@ class PersonalLibraryApiTest {
         // Rejoining preserves memberDeletedAt and never restores the deleted data.
         val invite = json.decodeFromString(
             InviteResponse.serializer(),
-            api.send(ApiRequest("POST", "/clubs/book-club/invites", headers("maya"))).body,
+            api.send(ApiRequest("POST", "/clubs/book-club/invites", headers("alex"), """{"kind":"INVITE"}""")).body,
         )
         val joined = api.send(
             ApiRequest("POST", "/clubs/join", headers("alex"), """{"code":"${invite.code}"}"""),
@@ -629,7 +635,7 @@ class PersonalLibraryApiTest {
         )
         val invite = json.decodeFromString(
             InviteResponse.serializer(),
-            api.send(ApiRequest("POST", "/clubs/book-club/invites", headers("maya"))).body,
+            api.send(ApiRequest("POST", "/clubs/book-club/invites", headers("alex"), """{"kind":"INVITE"}""")).body,
         )
         assertEquals(
             200,
@@ -648,30 +654,17 @@ class PersonalLibraryApiTest {
     }
 
     @Test
-    fun `deliberate re-share after a club vote revocation clears the whole-member flag`() {
-        val proposal = decodeProposals(
-            api.send(
-                ApiRequest(
-                    "POST",
-                    "/clubs/book-club/proposals",
-                    headers("alex"),
-                    """{"kind":"REVOKE_MEMBER_DATA","targetId":"maya"}""",
-                ),
+    fun `deliberate re-share after a club data revocation clears the whole-member flag`() {
+        val revokeResponse = api.send(
+            ApiRequest(
+                "POST",
+                "/clubs/book-club/proposals",
+                headers("alex"),
+                """{"kind":"REVOKE_MEMBER_DATA","targetId":"maya"}""",
             ),
-        ).proposals.single()
-        listOf("alex", "sam", "maya").forEach { member ->
-            assertEquals(
-                200,
-                api.send(
-                    ApiRequest(
-                        "PUT",
-                        "/clubs/book-club/proposals/${proposal.id}/vote",
-                        headers(member),
-                        """{"vote":"YES"}""",
-                    ),
-                ).status,
-            )
-        }
+        )
+        assertEquals(201, revokeResponse.status)
+        assertEquals("APPROVED", decodeProposals(revokeResponse).proposals.single().outcome)
         val hiddenMembership = store.loadClub("book-club")!!
             .members.first { it.id == "maya" }.membership
         assertNotNull(hiddenMembership.clubDataHiddenAt)

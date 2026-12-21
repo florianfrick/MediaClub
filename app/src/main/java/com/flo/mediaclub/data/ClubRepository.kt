@@ -1,5 +1,7 @@
 package com.flo.mediaclub.data
 
+import com.flo.mediaclub.domain.ClubPermissions
+import com.flo.mediaclub.domain.InviteKind
 import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProposalKind
@@ -9,7 +11,6 @@ import com.flo.mediaclub.domain.Questions
 import com.flo.mediaclub.domain.Rating
 import com.flo.mediaclub.domain.Rsvp
 import com.flo.mediaclub.domain.SeriesFrequency
-import com.flo.mediaclub.domain.Vote
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -26,6 +27,9 @@ interface ClubRepository {
     val meetings: List<ClubMeeting>
     val series: List<ClubSeries>
     val proposals: List<ClubProposal>
+    /** Pending join requests, loaded for the owner's settings queue. */
+    val joinRequests: List<ClubJoinRequest>
+        get() = emptyList()
     /** Club questions as returned by the server, built-in default first. */
     val questions: List<Question>
         get() = listOf(Questions.defaultQuestion)
@@ -62,6 +66,19 @@ interface ClubRepository {
 
     /** Changes the club's PRIVATE/PUBLIC privacy; the callback reports success or failure. */
     fun setClubPrivacy(privacy: String, onResult: (Result<Unit>) -> Unit = {})
+
+    /** Updates non-owner action/link permissions (owner only). */
+    fun setClubPermissions(permissions: ClubPermissions, onResult: (Result<Unit>) -> Unit = {})
+
+    /** Transfers club ownership to an active member (owner only). */
+    fun transferOwnership(memberId: String, onResult: (Result<Unit>) -> Unit = {})
+
+    /** Loads pending join requests for the owner. */
+    fun loadJoinRequests()
+
+    fun approveJoinRequest(userId: String, onResult: (Result<Unit>) -> Unit = {})
+
+    fun rejectJoinRequest(userId: String, onResult: (Result<Unit>) -> Unit = {})
 
     fun markComplete(bookId: String, onResult: (Result<Unit>) -> Unit = {})
 
@@ -185,11 +202,11 @@ interface ClubRepository {
     /** Marks the caller as intending to skip a book or show, or undoes it. */
     fun setSkipped(bookId: String, skipped: Boolean)
 
-    /** Creates a reusable invite link for this club (active members only). */
-    fun createInvite(onResult: (Result<InviteInfo>) -> Unit)
+    /** Creates a reusable request or auto-join link when permitted. */
+    fun createInvite(kind: InviteKind, onResult: (Result<InviteInfo>) -> Unit)
 
-    /** Leaves this club; the member's data is retained and can be rejoined. */
-    fun leaveClub(onResult: (Result<Unit>) -> Unit)
+    /** Leaves this club; a departing owner must supply [newOwnerId]. */
+    fun leaveClub(newOwnerId: String? = null, onResult: (Result<Unit>) -> Unit)
 
     /** Loads meetings and projected series occurrences whose time falls in [from]..[to]. */
     fun loadCalendar(from: Instant, to: Instant)
@@ -264,13 +281,12 @@ interface ClubRepository {
         onResult: (Result<Unit>) -> Unit,
     )
 
-    /** Casts, changes, or (with null) withdraws the caller's vote on a proposal. */
-    fun setVote(
-        proposalId: String,
-        vote: Vote?,
-        onResult: (Result<Unit>) -> Unit,
-    )
+    /** Owner approves a pending proposal. */
+    fun approveProposal(proposalId: String, onResult: (Result<Unit>) -> Unit = {})
 
-    /** Cancels a pending proposal as a blocking voter. */
+    /** Owner rejects a pending proposal. */
+    fun rejectProposal(proposalId: String, onResult: (Result<Unit>) -> Unit = {})
+
+    /** Creator cancels their own pending proposal. */
     fun cancelProposal(proposalId: String, onResult: (Result<Unit>) -> Unit)
 }

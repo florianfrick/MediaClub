@@ -1,6 +1,10 @@
 package com.flo.mediaclub.data
 
+import com.flo.mediaclub.domain.ActionPermission
+import com.flo.mediaclub.domain.ClubPermissions
+import com.flo.mediaclub.domain.InviteKind
 import com.flo.mediaclub.domain.ItemActivity
+import com.flo.mediaclub.domain.LinkPermission
 import com.flo.mediaclub.domain.MeetingStatus
 import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.Outcome
@@ -14,7 +18,6 @@ import com.flo.mediaclub.domain.Questions
 import com.flo.mediaclub.domain.Rating
 import com.flo.mediaclub.domain.Rsvp
 import com.flo.mediaclub.domain.SeriesFrequency
-import com.flo.mediaclub.domain.Vote
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.DayOfWeek
@@ -48,13 +51,35 @@ internal fun parseClubJson(item: JSONObject): Club = Club(
     id = item.getString("id"),
     name = item.getString("name"),
     privacy = item.optString("privacy").ifBlank { "PRIVATE" },
+    ownerId = item.optString("ownerId"),
+    permissions = parseClubPermissions(item.optJSONObject("permissions")),
 )
+
+internal fun parseClubPermissions(item: JSONObject?): ClubPermissions {
+    fun action(name: String, fallback: ActionPermission): ActionPermission =
+        item?.optString(name)?.let { raw ->
+            runCatching { ActionPermission.valueOf(raw) }.getOrNull()
+        } ?: fallback
+    val link = item?.optString("linkPermission")?.let { raw ->
+        runCatching { LinkPermission.valueOf(raw) }.getOrNull()
+    } ?: LinkPermission.REQUEST
+    return ClubPermissions(
+        deleteItem = action("deleteItem", ActionPermission.PROPOSE),
+        deleteQuestion = action("deleteQuestion", ActionPermission.PROPOSE),
+        kickMember = action("kickMember", ActionPermission.PROPOSE),
+        revokeMemberData = action("revokeMemberData", ActionPermission.PROPOSE),
+        deleteClub = action("deleteClub", ActionPermission.PROPOSE),
+        linkPermission = link,
+    )
+}
+
+internal fun parseInviteKind(raw: String?): InviteKind =
+    raw?.let { runCatching { InviteKind.valueOf(it) }.getOrNull() } ?: InviteKind.REQUEST
 
 internal fun parsePublicClub(text: String): PublicClub {
     val root = JSONObject(text)
     val library = parseLibrarySnapshot(text)
     val meetings = parseMeetingsSnapshot(text)
-    val proposals = parseProposalsSnapshot(text)
     return PublicClub(
         club = parseClubJson(root.getJSONObject("club")),
         members = library.members,
@@ -62,7 +87,6 @@ internal fun parsePublicClub(text: String): PublicClub {
         questions = library.questions,
         meetings = meetings.meetings,
         series = meetings.series,
-        proposals = proposals.proposals,
     )
 }
 
@@ -252,16 +276,6 @@ internal fun parseProposalsSnapshot(text: String): ProposalsSnapshot {
         val item = proposalsJson.getJSONObject(index)
         val kind = runCatching { ProposalKind.valueOf(item.getString("kind")) }.getOrNull()
             ?: return@mapNotNull null
-        val votesJson = item.optJSONObject("votes")
-        val votes = if (votesJson == null) {
-            emptyMap()
-        } else {
-            votesJson.keys().asSequence().mapNotNull { memberId ->
-                val vote = runCatching { Vote.valueOf(votesJson.getString(memberId)) }.getOrNull()
-                    ?: return@mapNotNull null
-                memberId to vote
-            }.toMap()
-        }
         ClubProposal(
             id = item.getString("id"),
             kind = kind,
@@ -269,9 +283,7 @@ internal fun parseProposalsSnapshot(text: String): ProposalsSnapshot {
             questionId = item.optNullableString("questionId"),
             targetId = item.optNullableString("targetId"),
             outcome = Outcome.valueOf(item.getString("outcome")),
-            eligibleVoterIds = item.optJSONArray("eligibleVoterIds").toStringList(),
-            votes = votes,
-            cancelledBy = item.optNullableString("cancelledBy"),
+            decidedBy = item.optNullableString("decidedBy"),
             createdBy = item.optString("createdBy"),
             createdAt = item.optString("createdAt"),
             updatedAt = item.optString("updatedAt"),
@@ -282,6 +294,22 @@ internal fun parseProposalsSnapshot(text: String): ProposalsSnapshot {
         currentMemberId = root.optString("currentMemberId"),
         proposals = parsedProposals,
     )
+}
+
+internal fun parseJoinRequestsSnapshot(text: String): List<ClubJoinRequest> {
+    val array = JSONObject(text).optJSONArray("requests") ?: JSONArray()
+    return (0 until array.length()).mapNotNull { index ->
+        val item = array.getJSONObject(index)
+        val userId = item.optString("userId").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+        val requestedAt = item.optNullableString("requestedAt")
+            ?.let { runCatching { Instant.parse(it) }.getOrNull() }
+            ?: return@mapNotNull null
+        ClubJoinRequest(
+            userId = userId,
+            name = item.optString("name").ifBlank { userId },
+            requestedAt = requestedAt,
+        )
+    }
 }
 
 internal fun JSONObject.optNullableInstant(name: String): Instant? =

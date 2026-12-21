@@ -521,6 +521,9 @@ export class MediaClubStack extends cdk.Stack {
 
     const integration = new integrations.HttpLambdaIntegration("LambdaIntegration", this.apiFunction, {
       payloadFormatVersion: apigwv2.PayloadFormatVersion.VERSION_2_0,
+      // One API-scoped invoke permission keeps the Lambda function policy well
+      // under AWS's 20 KB limit as routes are added.
+      scopePermissionToRoute: false,
     });
 
     const authorizer = new authorizers.HttpUserPoolAuthorizer("CognitoAuthorizer", this.userPool, {
@@ -577,6 +580,31 @@ export class MediaClubStack extends cdk.Stack {
         method: apigwv2.HttpMethod.PUT,
         path: "/clubs/{clubId}/privacy",
         id: "UpdateClubPrivacy",
+      },
+      {
+        method: apigwv2.HttpMethod.PUT,
+        path: "/clubs/{clubId}/permissions",
+        id: "UpdateClubPermissions",
+      },
+      {
+        method: apigwv2.HttpMethod.PUT,
+        path: "/clubs/{clubId}/owner",
+        id: "TransferOwner",
+      },
+      {
+        method: apigwv2.HttpMethod.GET,
+        path: "/clubs/{clubId}/join-requests",
+        id: "ListJoinRequests",
+      },
+      {
+        method: apigwv2.HttpMethod.POST,
+        path: "/clubs/{clubId}/join-requests/{userId}/approve",
+        id: "ApproveJoinRequest",
+      },
+      {
+        method: apigwv2.HttpMethod.POST,
+        path: "/clubs/{clubId}/join-requests/{userId}/reject",
+        id: "RejectJoinRequest",
       },
       {
         method: apigwv2.HttpMethod.GET,
@@ -688,9 +716,14 @@ export class MediaClubStack extends cdk.Stack {
       { method: apigwv2.HttpMethod.GET, path: "/clubs/{clubId}/proposals", id: "ListProposals" },
       { method: apigwv2.HttpMethod.POST, path: "/clubs/{clubId}/proposals", id: "CreateProposal" },
       {
-        method: apigwv2.HttpMethod.PUT,
-        path: "/clubs/{clubId}/proposals/{proposalId}/vote",
-        id: "SetProposalVote",
+        method: apigwv2.HttpMethod.POST,
+        path: "/clubs/{clubId}/proposals/{proposalId}/approve",
+        id: "ApproveProposal",
+      },
+      {
+        method: apigwv2.HttpMethod.POST,
+        path: "/clubs/{clubId}/proposals/{proposalId}/reject",
+        id: "RejectProposal",
       },
       {
         method: apigwv2.HttpMethod.POST,

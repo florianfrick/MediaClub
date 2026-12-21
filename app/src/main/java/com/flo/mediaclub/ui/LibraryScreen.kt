@@ -66,6 +66,7 @@ import com.flo.mediaclub.data.ClubNotification
 import com.flo.mediaclub.data.ClubRepository
 import com.flo.mediaclub.data.InviteInfo
 import com.flo.mediaclub.data.Member
+import com.flo.mediaclub.domain.InviteKind
 import com.flo.mediaclub.data.NotificationsRepository
 import com.flo.mediaclub.domain.ArchiveQuery
 import com.flo.mediaclub.domain.ArchiveSort
@@ -973,7 +974,11 @@ internal fun InviteDialog(
                                         type = "text/plain"
                                         putExtra(
                                             Intent.EXTRA_TEXT,
-                                            "Join my club on MediaClub with code ${invite.code}: ${invite.link}",
+                                            if (invite.kind == InviteKind.INVITE) {
+                                                "Join my club on MediaClub with code ${invite.code}: ${invite.link}"
+                                            } else {
+                                                "Request to join my club on MediaClub with code ${invite.code}: ${invite.link}"
+                                            },
                                         )
                                     }
                                     runCatching {

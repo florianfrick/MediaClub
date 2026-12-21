@@ -17,7 +17,7 @@ class AccessTest {
     }
 
     @Test
-    fun `a club vote revokes club access but leaves the owner's copy`() {
+    fun `a club revocation hides data from the club but leaves the owner's copy`() {
         val membership = active.copy(clubDataHiddenAt = revokedAt)
 
         assertFalse(Access.clubCanRead(membership, shared))

@@ -21,10 +21,12 @@ history preserves the historical “why” for superseded choices.
   atomic multi-item changes. No GSIs are added. Integrity and access rules live
   in the shared Kotlin domain/API layer and tests, not database features.
 - **Current key layout:**
-  - `PK = CLUB#<clubId>`: `META`, `MEMBER#<memberId>`, `BOOK#<bookId>`,
-    `MEETING#<meetingId>`, `RSVP#<meetingId>#<memberId>`, `SERIES#<seriesId>`,
-    `PROPOSAL#<proposalId>`, `VOTE#<proposalId>#<memberId>`,
-    `QUESTION#<questionId>`.
+  - `PK = CLUB#<clubId>`: `META` (name, privacy, ownerId, permissions),
+    `MEMBER#<memberId>`, `BOOK#<bookId>`, `MEETING#<meetingId>`,
+    `RSVP#<meetingId>#<memberId>`, `SERIES#<seriesId>`,
+    `PROPOSAL#<proposalId>`, `QUESTION#<questionId>`, and
+    `JOIN_REQUEST#<userId>` (one row per user + club; versioned status
+    `PENDING`/`APPROVED`/`REJECTED`, requested/decided timestamps, decider).
   - `PK = MEDIA#<provider>:<providerId>`, `SK = META`: shared catalogue row.
   - `PK = USER#<userId>`: `MEMBERSHIP#<clubId>`, `ITEM#<mediaId>`,
     `COMPLETION#<mediaId>#<instant>`, `NOTIFICATION#<createdAt>#<id>` (or
@@ -36,9 +38,15 @@ history preserves the historical “why” for superseded choices.
   - `PK = NOTIFICATION_FANOUT`, `SK = FANOUT#<id>`;
     `PK = DEVICE#<token>`, `SK = META` (device-token owner).
 - **Club deletion:** `DELETE_CLUB` deletes the club `META` row atomically as the
-  route gate, then best-effort removes other club-owned rows and invites. It
-  retains `MEMBER#` and `RSVP#` rows, member-owned `USER#` rows, and shared
-  `MEDIA#` rows.
+  route gate, then best-effort removes other club-owned rows, join requests,
+  proposals, and invites. It retains `MEMBER#` and `RSVP#` rows, member-owned
+  `USER#` rows, and shared `MEDIA#` rows.
+- **Links and ownership writes:** invites live at `PK = INVITE#<code>, SK = META`
+  with kind (`REQUEST`/`INVITE`) and a 72-hour expiry. Ownership transfer,
+  owner leave with replacement owner, join-request decisions, and permissions
+  updates are conditional transactions that record the acting member's
+  `lastWriteAt`. An auto-join invite clears the user's pending join request in
+  the same transaction.
 - **Pre-release data:** legacy/dev rows are disposable; no migrations are written
   for old per-club `PARTICIPATION#`/`COMPLETION#` rows or superseded fields.
 
@@ -102,6 +110,9 @@ history preserves the historical “why” for superseded choices.
 
 ## Lambda packaging, deployment, and secrets
 
+- **HTTP API invoke permission:** all HTTP API routes share one API-scoped
+  `AWS::Lambda::Permission` (`scopePermissionToRoute: false` in CDK, source ARN
+  `*/*/*`) so route growth does not exceed Lambda's 20 KB function policy limit.
 - **Lambda artifact:** `:backend:buildLambdaArtifact` stages an unpacked directory
   at `backend/build/lambda/` with runtime classes at the root and dependency jars
   under `lib/` (including `:core:domain`) using a plain Gradle `Sync` task. CDK
@@ -162,16 +173,17 @@ history preserves the historical “why” for superseded choices.
   flags without appending a date, and removing a completion date deletes its
   row. RSVPs are one per member and club-scoped meeting in the club partition
   (member-only writes, club-readable).
-- **Access flags:** whole-member `clubDataHiddenAt` (club-vote revocation) and
-  `memberDeletedAt` (personal clear-all) live on memberships; per-item
-  `clubDeletedAt` / `personalDeletedAt` live on the member item row.
+- **Access flags:** whole-member `clubDataHiddenAt` (owner-approved or direct
+  `REVOKE_MEMBER_DATA` revocation) and `memberDeletedAt` (personal clear-all)
+  live on memberships; per-item `clubDeletedAt` / `personalDeletedAt` live on
+  the member item row.
   `Access.clubCanRead` gates every club read; the owner always sees their own
   data unless personally deleted. A club never gets a copy; self-revoke/delete
   affects the owner row.
 - **Sharing/archiving:** “shares data” means row exists, club can read it, and
   it has progress/completion/history/rating/liked/answers/skipped. A private
   hide-only row does not count. After self-revoke, personal delete, clear-all,
-  or approved `REVOKE_MEMBER_DATA`, archive items where the caller/target was the
+  or an owner-approved/direct `REVOKE_MEMBER_DATA`, archive items where the caller/target was the
   only sharing member and cascade stored linked meetings/RSVPs. `share` clears
   per-item `clubDeletedAt` and whole-member revocation flags; archived club items
   are never unarchived. Rejoining reactivates the same membership row and
@@ -189,8 +201,9 @@ history preserves the historical “why” for superseded choices.
   user (`NOTIFICATION_PREFS`), device tokens per user (`DEVICE#`) plus a global
   owner row (`DEVICE#<token>/META`) so a token moves to the newest signed-in
   member. Notification rows store ids/kinds/times/optional item or meeting ids;
-  names/titles/meeting times are resolved when read, not copied. Scheduled
-  system rows use `actorId = "system"` and a deterministic
+  names/titles/meeting times are resolved when read, not copied (a non-member
+  join requester's name resolves from the club's `JOIN_REQUEST#<userId>` row).
+  Scheduled system rows use `actorId = "system"` and a deterministic
   `NOTIFICATION#SCHEDULED#<dedupeKey>` sort key; projected series occurrence
   times resolve from the deterministic occurrence id without materializing a
   meeting row.
@@ -287,13 +300,19 @@ history preserves the historical “why” for superseded choices.
   option responds optimistically. Deleting a regular meeting is labelled
   “Delete regular meeting” (previously “Stop regular meeting”).
 - **Settings/navigation:** club settings top bar has error-colored Leave club
-  action (moved from library); Invite lives in settings; deleting an item
-  directly archives untouched items with no club-readable member data instead
-  of creating an empty proposal; proposal wording remains
-  “Proposals” in current UI; custom club-wide/media-type/item questions can be
-  added/edited/deleted via proposals; notifications screen and preferences are
-  reachable from library; personal library and club notifications UI follow the
-  current route shapes in `docs/API.md`.
+  action (moved from library); a leaving owner must pick an active replacement
+  owner; Invite lives in settings and lets the member choose a request link or
+  auto-join invite link (only kinds their permission allows, both 72 hours);
+  owners see pending join requests with approve/reject actions and can
+  configure non-owner action/link permissions and transfer ownership; deleting
+  an untouched item directly archives it only for the owner or members with
+  `DELETE_ITEM == DIRECT`, while `PROPOSE` creates a pending proposal; proposal
+  wording remains "Proposals" in current UI, showing only proposals the caller
+  may see (owner sees all, other members see their own) with owner
+  approve/reject and creator cancel actions; custom club-wide/media-type/item
+  questions can be added/edited/deleted via proposals; notifications screen and
+  preferences are reachable from library; personal library and club
+  notifications UI follow the current route shapes in `docs/API.md`.
 - **Auth/account UI:** post-sign-in username chooser, device notification
   permission prompt once per install, and sign-out flow follow the invariants
   above.

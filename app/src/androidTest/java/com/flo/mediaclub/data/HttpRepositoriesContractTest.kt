@@ -1,5 +1,9 @@
 package com.flo.mediaclub.data
 
+import com.flo.mediaclub.domain.ActionPermission
+import com.flo.mediaclub.domain.ClubPermissions
+import com.flo.mediaclub.domain.InviteKind
+import com.flo.mediaclub.domain.LinkPermission
 import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.NotificationKind
 import com.flo.mediaclub.domain.NotificationPreferences
@@ -10,7 +14,6 @@ import com.flo.mediaclub.domain.QuestionScope
 import com.flo.mediaclub.domain.Rating
 import com.flo.mediaclub.domain.Rsvp
 import com.flo.mediaclub.domain.SeriesFrequency
-import com.flo.mediaclub.domain.Vote
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -47,6 +50,14 @@ class HttpRepositoriesContractTest {
             "PUT" to "/clubs/club-1/questions/q-club" -> TestResponse(200, ApiContractFixtures.LIBRARY_JSON)
             "POST" to "/clubs/club-1/invites" -> TestResponse(201, ApiContractFixtures.INVITE_JSON)
             "PUT" to "/clubs/club-1/privacy" -> TestResponse(200, ApiContractFixtures.CLUB_JSON)
+            "PUT" to "/clubs/club-1/permissions" -> TestResponse(200, ApiContractFixtures.CLUB_JSON)
+            "PUT" to "/clubs/club-1/owner" -> TestResponse(200, ApiContractFixtures.CLUB_JSON)
+            "GET" to "/clubs/club-1/join-requests" ->
+                TestResponse(200, """{"requests":[{"userId":"zoe","name":"Zoe","requestedAt":"2026-03-01T18:00:00Z"}]}""")
+            "POST" to "/clubs/club-1/join-requests/zoe/approve" ->
+                TestResponse(200, """{"requests":[]}""")
+            "POST" to "/clubs/club-1/join-requests/zoe/reject" ->
+                TestResponse(200, """{"requests":[]}""")
             "POST" to "/clubs/club-1/leave" -> TestResponse(200, """{"clubId":"club-1","status":"LEFT"}""")
             "POST" to "/clubs/club-1/meetings" -> TestResponse(201, ApiContractFixtures.MEETINGS_JSON)
             "PUT" to "/clubs/club-1/meetings/meeting-1" -> TestResponse(200, ApiContractFixtures.MEETINGS_JSON)
@@ -58,7 +69,9 @@ class HttpRepositoriesContractTest {
             "PUT" to "/clubs/club-1/series/series-1" -> TestResponse(200, ApiContractFixtures.MEETINGS_JSON)
             "DELETE" to "/clubs/club-1/series/series-1" -> TestResponse(200, ApiContractFixtures.MEETINGS_JSON)
             "POST" to "/clubs/club-1/proposals" -> TestResponse(201, ApiContractFixtures.PROPOSALS_JSON)
-            "PUT" to "/clubs/club-1/proposals/proposal-1/vote" ->
+            "POST" to "/clubs/club-1/proposals/proposal-1/approve" ->
+                TestResponse(200, ApiContractFixtures.PROPOSALS_JSON)
+            "POST" to "/clubs/club-1/proposals/proposal-1/reject" ->
                 TestResponse(200, ApiContractFixtures.PROPOSALS_JSON)
             "POST" to "/clubs/club-1/proposals/proposal-1/cancel" ->
                 TestResponse(200, ApiContractFixtures.PROPOSALS_JSON)
@@ -329,14 +342,61 @@ class HttpRepositoriesContractTest {
                 }.bodyJson().getString("prompt"),
             )
 
-            val invite = awaitCallback { callback -> repository.createInvite(callback) }
+            val invite = awaitCallback { callback -> repository.createInvite(InviteKind.REQUEST, callback) }
             assertEquals("ABC23456", invite.getOrThrow().code)
-            assertEquals(
-                "Alex",
-                waitForRequest(server) {
-                    it.method == "POST" && it.path == "/clubs/club-1/invites"
-                }.bodyJson().getString("memberName"),
+            assertEquals(InviteKind.REQUEST, invite.getOrThrow().kind)
+            val inviteBody = waitForRequest(server) {
+                it.method == "POST" && it.path == "/clubs/club-1/invites"
+            }.bodyJson()
+            assertEquals("REQUEST", inviteBody.getString("kind"))
+            assertEquals("Alex", inviteBody.getString("memberName"))
+
+            assertTrue(
+                awaitCallback { callback ->
+                    repository.setClubPermissions(
+                        ClubPermissions(
+                            deleteItem = ActionPermission.DIRECT,
+                            deleteQuestion = ActionPermission.OFF,
+                            kickMember = ActionPermission.PROPOSE,
+                            revokeMemberData = ActionPermission.PROPOSE,
+                            deleteClub = ActionPermission.OFF,
+                            linkPermission = LinkPermission.NONE,
+                        ),
+                        callback,
+                    )
+                }.isSuccess,
             )
+            val permissionsBody = waitForRequest(server) {
+                it.method == "PUT" && it.path == "/clubs/club-1/permissions"
+            }.bodyJson()
+            assertEquals("DIRECT", permissionsBody.getString("deleteItem"))
+            assertEquals("OFF", permissionsBody.getString("deleteQuestion"))
+            assertEquals("NONE", permissionsBody.getString("linkPermission"))
+
+            assertTrue(
+                awaitCallback { callback -> repository.transferOwnership("maya", callback) }.isSuccess,
+            )
+            assertEquals(
+                "maya",
+                waitForRequest(server) {
+                    it.method == "PUT" && it.path == "/clubs/club-1/owner"
+                }.bodyJson().getString("ownerId"),
+            )
+
+            repository.loadJoinRequests()
+            waitUntil("join requests load") { repository.joinRequests.size == 1 }
+            assertEquals("zoe", repository.joinRequests.single().userId)
+            assertEquals("Zoe", repository.joinRequests.single().name)
+            waitForRequest(server) {
+                it.method == "GET" && it.path == "/clubs/club-1/join-requests"
+            }
+
+            assertTrue(
+                awaitCallback { callback -> repository.approveJoinRequest("zoe", callback) }.isSuccess,
+            )
+            waitForRequest(server) {
+                it.method == "POST" && it.path == "/clubs/club-1/join-requests/zoe/approve"
+            }
 
             assertTrue(
                 awaitCallback { callback -> repository.setClubPrivacy("PUBLIC", callback) }.isSuccess,
@@ -349,11 +409,14 @@ class HttpRepositoriesContractTest {
             )
 
             assertTrue(
-                awaitCallback { callback -> repository.leaveClub(callback) }.isSuccess,
+                awaitCallback { callback -> repository.leaveClub("maya", callback) }.isSuccess,
             )
-            waitForRequest(server) {
-                it.method == "POST" && it.path == "/clubs/club-1/leave"
-            }
+            assertEquals(
+                "maya",
+                waitForRequest(server) {
+                    it.method == "POST" && it.path == "/clubs/club-1/leave"
+                }.bodyJson().getString("newOwnerId"),
+            )
         }
     }
 
@@ -520,21 +583,17 @@ class HttpRepositoriesContractTest {
             assertFalse(createBody.has("targetId"))
 
             assertTrue(
-                awaitCallback { callback ->
-                    repository.setVote("proposal-1", Vote.YES, callback)
-                }.isSuccess,
+                awaitCallback { callback -> repository.approveProposal("proposal-1", callback) }.isSuccess,
             )
-            assertEquals(
-                "YES",
-                waitForRequest(server) {
-                    it.method == "PUT" && it.path == "/clubs/club-1/proposals/proposal-1/vote"
-                }.bodyJson().getString("vote"),
-            )
-
-            repository.setVote("proposal-1", null) {}
             waitForRequest(server) {
-                it.method == "PUT" && it.path == "/clubs/club-1/proposals/proposal-1/vote" &&
-                    JSONObject(it.body).isNull("vote")
+                it.method == "POST" && it.path == "/clubs/club-1/proposals/proposal-1/approve"
+            }
+
+            assertTrue(
+                awaitCallback { callback -> repository.rejectProposal("proposal-1", callback) }.isSuccess,
+            )
+            waitForRequest(server) {
+                it.method == "POST" && it.path == "/clubs/club-1/proposals/proposal-1/reject"
             }
 
             assertTrue(
@@ -596,7 +655,10 @@ class HttpRepositoriesContractTest {
             val joined = awaitCallback { callback ->
                 clubsRepository.joinClub(" ABC234 ", callback)
             }
-            assertEquals(Club("club-joined", "Joined Club", "PRIVATE"), joined.getOrThrow())
+            assertEquals(
+                JoinResult(JoinStatus.JOINED, Club("club-joined", "Joined Club", "PRIVATE")),
+                joined.getOrThrow(),
+            )
             val joinBody = waitForRequest(server) {
                 it.method == "POST" && it.path == "/clubs/join"
             }.bodyJson()
@@ -667,7 +729,6 @@ class HttpRepositoriesContractTest {
             assertEquals(listOf("book-hardcover-101"), club.books.map { it.id })
             assertEquals("meeting-1", club.meetings.single().id)
             assertEquals("series-1", club.series.single().id)
-            assertEquals("proposal-1", club.proposals.single().id)
             val previewRequest = waitForRequest(server) {
                 it.method == "GET" && it.path == "/public/invites/ABC123"
             }

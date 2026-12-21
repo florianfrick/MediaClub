@@ -105,7 +105,7 @@ Harness helpers:
 | `h.expectStatus(response, expected, label)` | Assert an HTTP status, printing the response body on failure |
 | `h.check(condition, label)` / `h.equal(actual, expected, label)` | Assertions with readable smoke output |
 | `h.createClub({ as, name, privacy, memberName })` | `POST /clubs` with defaults and automatic club tracking |
-| `h.createInvite(clubId, { as, memberName })` | `POST /clubs/{id}/invites` with automatic invite tracking |
+| `h.createInvite(clubId, { as, memberName, kind = "INVITE" })` | `POST /clubs/{id}/invites` (`REQUEST` or `INVITE`) with automatic invite tracking |
 | `h.registerDeviceToken({ as, token })` | Register an Android device token and track it for cleanup |
 | `h.user(alias)` | The generated fake user id for an alias (`smoke-<runId>-<alias>`) |
 | `h.trackClub(id)`, `h.trackInvite(code)`, `h.trackDeviceToken(token)` | Register resources created via raw requests for cleanup |

@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import com.flo.mediaclub.R
 import com.flo.mediaclub.data.Club
 import com.flo.mediaclub.data.ClubsRepository
+import com.flo.mediaclub.data.JoinStatus
 import com.flo.mediaclub.domain.ClubCreation
 import com.flo.mediaclub.domain.Invites
 
@@ -57,6 +58,7 @@ fun ClubsScreen(
     var showJoinDialog by remember { mutableStateOf(false) }
     var joining by remember { mutableStateOf(false) }
     var joinError by remember { mutableStateOf<String?>(null) }
+    var joinNotice by remember { mutableStateOf<String?>(null) }
 
     Scaffold(
         topBar = {
@@ -195,6 +197,19 @@ fun ClubsScreen(
         )
     }
 
+    joinNotice?.let { message ->
+        AlertDialog(
+            onDismissRequest = { joinNotice = null },
+            title = { Text("Join request") },
+            text = { Text(message) },
+            confirmButton = {
+                TextButton(onClick = { joinNotice = null }) {
+                    Text("OK")
+                }
+            },
+        )
+    }
+
     if (showJoinDialog) {
         JoinClubDialog(
             isJoining = joining,
@@ -207,9 +222,20 @@ fun ClubsScreen(
                 joinError = null
                 repository.joinClub(code) { result ->
                     joining = false
-                    result.onSuccess { club ->
+                    result.onSuccess { joined ->
                         showJoinDialog = false
-                        onOpenClub(club.id)
+                        val club = joined.club
+                        if (joined.status == JoinStatus.JOINED && club != null) {
+                            onOpenClub(club.id)
+                        } else {
+                            joinNotice = when (joined.status) {
+                                JoinStatus.REQUESTED ->
+                                    "Your join request was sent. The club owner must approve it before you join."
+                                JoinStatus.PENDING ->
+                                    "You already have a pending join request for this club."
+                                JoinStatus.JOINED -> "Joined the club."
+                            }
+                        }
                     }.onFailure { error ->
                         joinError = error.message ?: "Could not join the club."
                     }
@@ -402,7 +428,7 @@ private fun CreateClubDialog(
                 }
                 Text(
                     text = if (privacy == "PUBLIC") {
-                        "Anyone with an invite link can view this club read-only. Joining still requires an invite."
+                        "Anyone with a link can view this club read-only. Joining depends on the link kind and owner approval."
                     } else {
                         "Only members can see this club."
                     },

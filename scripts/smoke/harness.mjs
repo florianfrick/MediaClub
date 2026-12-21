@@ -259,10 +259,13 @@ export class SmokeHarness {
     return response.body;
   }
 
-  async createInvite(clubId, { as = "alex", memberName = `Smoke ${as}` } = {}) {
+  async createInvite(
+    clubId,
+    { as = "alex", memberName = `Smoke ${as}`, kind = "INVITE" } = {},
+  ) {
     const response = await this.request("POST", `/clubs/${clubId}/invites`, {
       as,
-      body: { memberName },
+      body: { kind, memberName },
     });
     this.expectStatus(response, 201, "create smoke invite");
     this.trackInvite(response.body.code);

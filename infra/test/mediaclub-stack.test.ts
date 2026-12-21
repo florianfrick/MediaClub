@@ -238,7 +238,7 @@ describe("MediaClubStack", () => {
     expect(JSON.stringify(kms.Condition)).not.toContain("kms:ResourceAliases");
   });
 
-  test("HTTP API has forty-eight JWT-authorized routes, one public route, and a 2.0 Lambda integration", () => {
+  test("HTTP API has fifty-four JWT-authorized routes, one public route, and a 2.0 Lambda integration", () => {
     const { template } = synthStack();
     template.hasResourceProperties("AWS::ApiGatewayV2::Api", {
       ProtocolType: "HTTP",
@@ -275,6 +275,11 @@ describe("MediaClubStack", () => {
         "POST /notifications/device-tokens",
         "POST /notifications/device-tokens/remove",
         "PUT /clubs/{clubId}/privacy",
+        "PUT /clubs/{clubId}/permissions",
+        "PUT /clubs/{clubId}/owner",
+        "GET /clubs/{clubId}/join-requests",
+        "POST /clubs/{clubId}/join-requests/{userId}/approve",
+        "POST /clubs/{clubId}/join-requests/{userId}/reject",
         "GET /public/invites/{code}",
         "POST /clubs/join",
         "GET /me/library",
@@ -311,7 +316,8 @@ describe("MediaClubStack", () => {
         "DELETE /clubs/{clubId}/series/{seriesId}",
         "GET /clubs/{clubId}/proposals",
         "POST /clubs/{clubId}/proposals",
-        "PUT /clubs/{clubId}/proposals/{proposalId}/vote",
+        "POST /clubs/{clubId}/proposals/{proposalId}/approve",
+        "POST /clubs/{clubId}/proposals/{proposalId}/reject",
         "POST /clubs/{clubId}/proposals/{proposalId}/cancel",
       ].sort(),
     );
@@ -325,7 +331,17 @@ describe("MediaClubStack", () => {
         expect(props.AuthorizerId).toBeDefined();
       }
     }
-    template.resourceCountIs("AWS::ApiGatewayV2::Route", 49);
+    template.resourceCountIs("AWS::ApiGatewayV2::Route", 55);
+
+    const apiPermissions = Object.values(template.findResources("AWS::Lambda::Permission"))
+      .map((permission: any) => permission.Properties)
+      .filter(
+        (props: any) =>
+          props.Principal === "apigateway.amazonaws.com" &&
+          JSON.stringify(props.SourceArn).includes("execute-api"),
+      );
+    expect(apiPermissions).toHaveLength(1);
+    expect(JSON.stringify(apiPermissions[0].SourceArn)).toContain("/*/*/*");
   });
 
   test("Cognito user pool is Essentials with managed login and deploy-time IdP custom resources", () => {

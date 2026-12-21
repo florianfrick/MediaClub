@@ -401,7 +401,9 @@ class PushOutboxProcessor(
         }.toString()
 
     private fun pushMessage(records: ClubRecords, row: PushOutboxRecord): String {
-        val actorName = records.members.firstOrNull { it.id == row.actorId }?.name ?: row.actorId
+        val actorName = records.members.firstOrNull { it.id == row.actorId }?.name
+            ?: records.joinRequests.firstOrNull { it.request.userId == row.actorId }?.request?.name
+            ?: row.actorId
         val bookTitle = row.bookId?.let { id -> records.books.firstOrNull { it.id == id }?.title }
         val title = bookTitle?.let { "\"$it\"" }
         val clubName = records.club.name
@@ -424,6 +426,10 @@ class PushOutboxProcessor(
             NotificationKind.MEETING_REMINDER -> "has an upcoming meeting"
             NotificationKind.YOUR_TURN_TO_PICK -> "is next to pick"
             NotificationKind.COMPLETION_FOLLOW_UP -> "completed"
+            NotificationKind.JOIN_REQUESTED -> "requested to join"
+            NotificationKind.JOIN_REQUEST_APPROVED -> "approved a join request"
+            NotificationKind.JOIN_REQUEST_REJECTED -> "rejected a join request"
+            NotificationKind.PROPOSAL_SUBMITTED -> "submitted a proposal"
         }
         return when (row.kind) {
             NotificationKind.ITEM_ADDED -> "$actorName added ${title ?: "an item"} to $clubName"
@@ -447,6 +453,14 @@ class PushOutboxProcessor(
                 "How was $title? Add a rating or answer questions in $clubName"
             } else {
                 "Add a rating or answer questions in $clubName"
+            }
+            NotificationKind.JOIN_REQUESTED -> "$actorName requested to join $clubName"
+            NotificationKind.JOIN_REQUEST_APPROVED -> "Your request to join $clubName was approved"
+            NotificationKind.JOIN_REQUEST_REJECTED -> "Your request to join $clubName was rejected"
+            NotificationKind.PROPOSAL_SUBMITTED -> if (title != null) {
+                "$actorName submitted a proposal for $title in $clubName"
+            } else {
+                "$actorName submitted a proposal in $clubName"
             }
             NotificationKind.MEETING_SCHEDULED,
             NotificationKind.MEETING_CHANGED,

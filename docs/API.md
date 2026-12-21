@@ -25,7 +25,8 @@ rules are in `docs/DESIGN.md`; technical and deployment invariants are in
   except the read-only public invite preview `GET /public/invites/{code}`.
 - Routes that write club data require an `ACTIVE` membership (`403` otherwise);
   former (`LEFT`/`KICKED`) members with a membership row can still read the
-  library, meetings, and proposals.
+  library, meetings, and proposals. Only the club owner can change privacy,
+  permissions, or ownership and view or decide join requests.
   - Deployed path: API Gateway JWT authorizer validates the Cognito access
     token (`Authorization: Bearer <token>`); the Lambda reads the `sub` claim.
     `X-Dev-User-Id` is never read by the Lambda.
@@ -45,9 +46,14 @@ rules are in `docs/DESIGN.md`; technical and deployment invariants are in
 | POST | `/notifications/read-item` | 200 | Updated `NotificationsResponse` (body `{"clubId","bookId"}`) |
 | POST | `/notifications/device-tokens` | 200 | `{"registered":true}` (body `{"token","platform":"ANDROID"}`) |
 | POST | `/notifications/device-tokens/remove` | 200 | `{"registered":false}` (body `{"token"}`) |
-| PUT | `/clubs/{clubId}/privacy` | 200 | `Club` |
-| GET | `/public/invites/{code}` | 200 | `PublicClubResponse` (no auth, PUBLIC clubs only) |
-| POST | `/clubs/join` | 200/201 | `Club` (201 new member, 200 reactivated or already active) |
+| PUT | `/clubs/{clubId}/privacy` | 200 | `Club` (owner only) |
+| PUT | `/clubs/{clubId}/permissions` | 200 | `Club` (owner only) |
+| PUT | `/clubs/{clubId}/owner` | 200 | `Club` (owner only; body `{"ownerId":"<userId>"}`) |
+| GET | `/clubs/{clubId}/join-requests` | 200 | `JoinRequestsResponse` (owner only) |
+| POST | `/clubs/{clubId}/join-requests/{userId}/approve` | 200 | Updated `JoinRequestsResponse` (owner only) |
+| POST | `/clubs/{clubId}/join-requests/{userId}/reject` | 200 | Updated `JoinRequestsResponse` (owner only) |
+| GET | `/public/invites/{code}` | 200 | `PublicClubResponse` (no auth, PUBLIC clubs only; private links return 403 with no club data) |
+| POST | `/clubs/join` | 200/201 | `JoinClubResponse` (201 new request or new member; 200 pending request, reactivated, or already active) |
 | GET | `/me/library` | 200 | `PersonalLibraryResponse` — caller's own member-owned items outside any club |
 | POST | `/me/items/{mediaId}/revoke` | 200 | Updated `PersonalLibraryResponse` (body `{ "scope": "CLUB" \| "PERSONAL" }`) |
 | POST | `/me/items/{mediaId}/share` | 200 | Updated `PersonalLibraryResponse` |
@@ -61,7 +67,7 @@ rules are in `docs/DESIGN.md`; technical and deployment invariants are in
 | POST | `/clubs/{clubId}/books/{bookId}/complete` | 200 | Updated `LibraryResponse` |
 | POST | `/clubs/{clubId}/books/{bookId}/complete-before-joining` | 200 | Updated `LibraryResponse` |
 | DELETE | `/clubs/{clubId}/books/{bookId}/completions` | 200 | Updated `LibraryResponse` (body `{"completedAt":"<instant>"}`) |
-| DELETE | `/clubs/{clubId}/books/{bookId}` | 200 | Updated `LibraryResponse` (direct delete for untouched items) |
+| DELETE | `/clubs/{clubId}/books/{bookId}` | 200 | Updated `LibraryResponse` (direct delete for untouched items by owner or `DIRECT` permission) |
 | PUT | `/clubs/{clubId}/books/{bookId}/rating` | 200 | Updated `LibraryResponse` |
 | PUT | `/clubs/{clubId}/books/{bookId}/liked` | 200 | Updated `LibraryResponse` |
 | PUT | `/clubs/{clubId}/books/{bookId}/hidden` | 200 | Updated `LibraryResponse` |
@@ -82,7 +88,8 @@ rules are in `docs/DESIGN.md`; technical and deployment invariants are in
 | DELETE | `/clubs/{clubId}/series/{seriesId}` | 200 | `MeetingsResponse` |
 | GET | `/clubs/{clubId}/proposals` | 200 | `ProposalsResponse` |
 | POST | `/clubs/{clubId}/proposals` | 201 | `ProposalsResponse` |
-| PUT | `/clubs/{clubId}/proposals/{proposalId}/vote` | 200 | `ProposalsResponse` |
+| POST | `/clubs/{clubId}/proposals/{proposalId}/approve` | 200 | `ProposalsResponse` (owner only) |
+| POST | `/clubs/{clubId}/proposals/{proposalId}/reject` | 200 | `ProposalsResponse` (owner only) |
 | POST | `/clubs/{clubId}/proposals/{proposalId}/cancel` | 200 | `ProposalsResponse` |
 
 ## Payloads
@@ -90,7 +97,40 @@ rules are in `docs/DESIGN.md`; technical and deployment invariants are in
 ### Models
 
 ```json
-Club = { "id": "club-<uuid>", "name": "...", "privacy": "PRIVATE" }
+Club = {
+  "id": "club-<uuid>",
+  "name": "...",
+  "privacy": "PRIVATE" | "PUBLIC",
+  "ownerId": "<userId>",
+  "permissions": {
+    "deleteItem": "OFF" | "PROPOSE" | "DIRECT",
+    "deleteQuestion": "OFF" | "PROPOSE" | "DIRECT",
+    "kickMember": "OFF" | "PROPOSE" | "DIRECT",
+    "revokeMemberData": "OFF" | "PROPOSE" | "DIRECT",
+    "deleteClub": "OFF" | "PROPOSE" | "DIRECT",
+    "linkPermission": "NONE" | "REQUEST" | "INVITE"
+  }
+}
+
+InviteResponse = {
+  "code": "ABCD2345",
+  "link": "com.flo.mediaclub://join?code=ABCD2345",
+  "expiresAt": "<instant>",
+  "kind": "REQUEST" | "INVITE"
+}
+
+JoinClubResponse = {
+  "status": "JOINED" | "REQUESTED" | "PENDING",
+  "club": Club | null
+}
+
+JoinRequest = {
+  "userId": "<userId>",
+  "name": "...",
+  "requestedAt": "<instant>"
+}
+
+JoinRequestsResponse = { "requests": [JoinRequest] }
 
 Member = {
   "id": "<userId>",
@@ -262,13 +302,13 @@ MeetingsResponse = {
 
 Proposal = {
   "id": "proposal-<uuid>",
-  "kind": "DELETE_ITEM" | "KICK_MEMBER" | "REVOKE_MEMBER_DATA" | "DELETE_CLUB",
+  "kind": "DELETE_ITEM" | "DELETE_QUESTION" | "KICK_MEMBER" |
+          "REVOKE_MEMBER_DATA" | "DELETE_CLUB",
   "bookId": "book-hardcover-44767458" | null,
+  "questionId": "question-<uuid>" | null,
   "targetId": "<userId>" | null,
   "outcome": "PENDING" | "APPROVED" | "REJECTED",
-  "eligibleVoterIds": ["<userId>", ...],
-  "votes": { "<memberId>": "YES" | "NO" },
-  "cancelledBy": "<userId>" | null,
+  "decidedBy": "<userId>" | null,
   "createdBy": "<userId>",
   "createdAt": "<instant>",
   "updatedAt": "<instant>"
@@ -287,8 +327,7 @@ PublicClubResponse = {
   "books": [Book],
   "questions": [Question],
   "meetings": [Meeting],
-  "series": [Series],
-  "proposals": [Proposal]
+  "series": [Series]
 }
 
 Notification = {
@@ -300,7 +339,9 @@ Notification = {
           "LIKED" | "LIKE_REMOVED" | "SKIPPED" |
           "SKIPPED_UNDONE" | "MEETING_SCHEDULED" | "MEETING_CHANGED" |
           "MEETING_CANCELLED" | "MEMBER_JOINED" | "MEETING_REMINDER" |
-          "YOUR_TURN_TO_PICK" | "COMPLETION_FOLLOW_UP",
+          "YOUR_TURN_TO_PICK" | "COMPLETION_FOLLOW_UP" | "JOIN_REQUESTED" |
+          "JOIN_REQUEST_APPROVED" | "JOIN_REQUEST_REJECTED" |
+          "PROPOSAL_SUBMITTED",
   "actorId": "<userId>" | "system",
   "actorName": "..." | "system",
   "bookId": "book-hardcover-44767458" | null,
@@ -436,11 +477,64 @@ Body: `{ "name": "...", "memberName": "..."?, "privacy": "PRIVATE" | "PUBLIC"? }
 
 Body: `{ "privacy": "PRIVATE" | "PUBLIC" }`
 
-- Any `ACTIVE` member may change the club's privacy (`403` otherwise); no vote
-  is required. Records the caller's `lastWriteAt`. `privacy` must be `PRIVATE`
-  or `PUBLIC` (`400` otherwise). Returns `200` with the updated `Club`.
-- Public clubs expose `GET /public/invites/{code}` read-only; joining always
-  requires an invite.
+- Only the club owner may change the club's privacy (`403` for non-owners or
+  former members; `404` unknown club). Records the owner's `lastWriteAt`.
+  `privacy` must be `PRIVATE` or `PUBLIC` (`400` otherwise). Returns `200` with
+  the updated `Club`.
+- Public clubs expose `GET /public/invites/{code}` as a read-only preview
+  without proposals. Private-club links return `403` with no club data before
+  sign-in and only support requesting/joining after sign-in.
+
+### PUT /clubs/{clubId}/permissions
+
+Body: `{ "deleteItem": "OFF"|"PROPOSE"|"DIRECT", "deleteQuestion": ..., "kickMember": ..., "revokeMemberData": ..., "deleteClub": ..., "linkPermission": "NONE"|"REQUEST"|"INVITE" }`
+
+- All six fields are required and must use the allowed enum values (`400`
+  otherwise). Only the club owner may update permissions (`403` otherwise);
+  records the owner's `lastWriteAt`. Returns `200` with the updated `Club`.
+- Permissions govern non-owner `ACTIVE` members: `OFF` forbids proposals/actions,
+  `PROPOSE` submits a pending owner-approval proposal, and `DIRECT` records an
+  immediately `APPROVED` action. The owner always acts `DIRECT` and may create
+  either link kind regardless of `linkPermission`.
+- Defaults for a new club: all five actions `PROPOSE`, `linkPermission: "REQUEST"`
+  (request links only; no automatic non-owner auto-join invite links).
+
+### PUT /clubs/{clubId}/owner
+
+Body: `{ "ownerId": "<userId>" }`
+
+- Only the current club owner may transfer ownership (`403` otherwise). The
+  target must be a different `ACTIVE` member of the club: self-transfer is
+  `400`, unknown target `404`, inactive/former target `409`. Records the
+  outgoing owner's `lastWriteAt` and returns `200` with the updated `Club`.
+- The new owner immediately gains owner-only powers; the former owner becomes a
+  regular active member unless they later leave.
+
+### GET /clubs/{clubId}/join-requests
+
+- Owner only (`403` for non-owners/former members). Returns pending
+  `JoinRequestsResponse` entries ordered by `requestedAt` then `userId`. One
+  row exists per user and club; request rows are retained after decisions with
+  status `PENDING`, `APPROVED`, or `REJECTED` to enforce the 7-day retry
+  cooldown. Unknown club: `404`.
+
+### POST /clubs/{clubId}/join-requests/{userId}/approve
+
+No body. Owner only (`403` otherwise). Approves a `PENDING` join request and
+atomically creates/reactivates the member's `ACTIVE` membership and my-clubs
+index row, records the owner's `lastWriteAt`, and queues the requester's
+`JOIN_REQUEST_APPROVED` notification/push. Returns `200` with the updated
+pending queue. Unknown request `404`; already decided `409`; already-active
+member `409`.
+
+### POST /clubs/{clubId}/join-requests/{userId}/reject
+
+No body. Owner only (`403` otherwise). Marks a `PENDING` request `REJECTED`
+with the owner and time, records the owner's `lastWriteAt`, and queues the
+requester's `JOIN_REQUEST_REJECTED` notification/push. Returns `200` with the
+updated pending queue. Unknown request `404`; already decided `409`. Rejected
+requesters cannot submit another request until 7 days after `decidedAt`
+(`409` before then).
 
 ### GET /notifications
 
@@ -449,7 +543,10 @@ caller across all clubs, newest first. Member-action entries are club-visible
 actions by another `ACTIVE` member: item added, progress updated/cleared,
 completed, rated or rating cleared, answers updated, liked or like removed,
 skipped or skip undone, meeting/series scheduled/changed/cancelled, or member
-joined. Scheduled personal entries use `actorId`/`actorName` `"system"`: a
+joined. Actionable owner/request entries are `JOIN_REQUESTED` to the owner
+(with the non-member requester's name resolved from the join request),
+`PROPOSAL_SUBMITTED` to the owner when a non-owner creates a pending proposal,
+and `JOIN_REQUEST_APPROVED`/`JOIN_REQUEST_REJECTED` to the requester. Scheduled personal entries use `actorId`/`actorName` `"system"`: a
 `MEETING_REMINDER` is created 24 hours before an active meeting occurrence for
 active members without an RSVP; `YOUR_TURN_TO_PICK` is created at the same
 24-hour sweep for the assigned picker of a recurring occurrence (including
@@ -473,8 +570,10 @@ invariants.
 
 Returns the caller's `NotificationPreferences`. A member with no saved row gets
 the defaults: `COMPLETED`, `SKIPPED`, `MEETING_SCHEDULED`, `MEETING_CHANGED`,
-`MEETING_CANCELLED`, `MEETING_REMINDER`, and `YOUR_TURN_TO_PICK`; all other
-kinds, including `COMPLETION_FOLLOW_UP`, start disabled.
+`MEETING_CANCELLED`, `MEETING_REMINDER`, `YOUR_TURN_TO_PICK`,
+`JOIN_REQUESTED`, `JOIN_REQUEST_APPROVED`, `JOIN_REQUEST_REJECTED`, and
+`PROPOSAL_SUBMITTED`; all other kinds, including `COMPLETION_FOLLOW_UP`, start
+disabled.
 
 ### PUT /notifications/preferences
 
@@ -522,19 +621,19 @@ notifications for that club item read and returns the updated
 
 ### GET /public/invites/{code}
 
-No authentication required. Read-only preview of a `PUBLIC` club from an
-invite link, intended for the app's pre-sign-in public club view.
+No authentication required. Read-only preview of a `PUBLIC` club from a link,
+intended for the app's pre-sign-in public club view.
 
 - `code` is normalized like `POST /clubs/join`: malformed `400`, unknown `404`,
-  expired `410`, private club `403` without club data.
+  expired `410`, private club `403` with only `{"error":"Club is private"}` and
+  no club data.
 - Returns `PublicClubResponse`: the same club-readable library snapshot
   (`club`, `members` including each member's membership `status`, `books`,
-  `questions`), plus `meetings`, `series`, and
-  `proposals`. There is no `currentMemberId`; `hidden` is `null` for every
-  participation, and member data the club cannot read due to revocation is
-  excluded. Raw progress, completion dates, ratings, likes, skipped flags,
-  answers, meetings/RSVPs, series, and proposals/votes are visible. The route
-  performs no writes.
+  `questions`), plus `meetings` and `series`. Proposals are private and omitted.
+  There is no `currentMemberId`; `hidden` is `null` for every participation,
+  and member data the club cannot read due to revocation is excluded. Raw
+  progress, completion dates, ratings, likes, skipped flags, answers,
+  meetings/RSVPs, and series are visible. The route performs no writes.
 
 ### POST /clubs/join
 
@@ -542,9 +641,20 @@ Body: `{ "code": "...", "memberName": "..."? }`
 
 - `code` is trimmed and uppercased, then shape-checked (`400` if malformed).
 - Unknown code or club: `404`; expired code: `410`.
-- New member: `201`; reactivated `LEFT`/`KICKED` member: `200` on the same
-  membership row (revocation flags preserved); already active: idempotent `200`
-  with no write. Concurrent membership change: `409`.
+- Request link (`kind: "REQUEST"`): creates one pending `join_request` per
+  user and club and returns `201` `{"status":"REQUESTED"}` with no club data; the
+  owner gets a `JOIN_REQUESTED` notification. A duplicate pending request is
+  idempotent `200` `{"status":"PENDING"}`. An existing active membership still
+  returns `200` `JOINED` with the club. A rejected requester retries only after
+  7 days (`409` before then); an approved request joins the member when the owner
+  approves it, and a former member using a request link later submits a fresh
+  pending request.
+- Auto-join invite link (`kind: "INVITE"`): new member `201`, reactivated
+  `LEFT`/`KICKED` member `200` on the same membership row (revocation flags
+  preserved), already active idempotent `200`, all with
+  `{"status":"JOINED","club":Club}`. If the user has an existing pending
+  request, joining through an auto-join link clears that pending row in the
+  same transaction. Concurrent membership/request change: `409`.
 
 ### GET /clubs/{clubId}/library
 
@@ -742,16 +852,17 @@ when the caller has no completion on that instant; `409` concurrent change;
 
 ### DELETE /clubs/{clubId}/books/{bookId}
 
-No body. Directly archives an item only when it has no member club-readable
-data: no participation passing `ItemSharing.sharesWithClub` (tracked progress,
-completion state/history, rating, liked, answers, or skipped for a membership
-and share the club can read; private hide-only rows do not count). Any `ACTIVE`
-member may call it; it records the caller's `lastWriteAt` and removes stored
+No body. Directly archives an untouched item only when it has no member
+club-readable data: no participation passing `ItemSharing.sharesWithClub`
+(tracked progress, completion state/history, rating, liked, answers, or skipped
+for a membership and share the club can read; private hide-only rows do not
+count). Only the club owner or a non-owner with `DELETE_ITEM == DIRECT` may call
+it (`403` otherwise); it records the caller's `lastWriteAt` and removes stored
 linked meetings and RSVPs in the same transaction, leaving member-owned rows
 and shared catalogue rows intact. Returns `200` with the updated
 `LibraryResponse`. `409` when member data exists (use a `DELETE_ITEM`
 proposal), when the item is already archived, or on a concurrent change; `404`
-unknown club/book; `403` non-member or former member.
+unknown club/book; `403` non-member, former member, or insufficient permission.
 
 ### PUT /clubs/{clubId}/books/{bookId}/rating
 
@@ -865,21 +976,31 @@ Body: `{ "answer": "..." }` or `{ "answer": null }` to clear.
 
 ### POST /clubs/{clubId}/invites
 
-Body: optional `{ "memberName": "..."? }`
+Body: optional `{ "kind": "REQUEST" | "INVITE"?, "memberName": "..."? }` (`kind`
+defaults to `REQUEST`).
 
-- Only an `ACTIVE` member may create an invite (`403` otherwise).
-- Returns `201` `{ "code": "ABCD2345", "link": "com.flo.mediaclub://join?code=ABCD2345", "expiresAt": "<instant>" }`.
-- Codes are 8 characters from `ABCDEFGHJKLMNPQRSTUVWXYZ23456789`, reusable, and
-  valid 14 days (`PK=INVITE#<code>, SK=META`).
+- Only an `ACTIVE` member may create a link (`403` otherwise). The owner may
+  create either kind. Non-owner members may create `REQUEST` links when
+  `linkPermission` is `REQUEST` or `INVITE`, and `INVITE` links only when
+  `linkPermission` is `INVITE`; otherwise `403` (`NONE` blocks all non-owner
+  links and never auto-joins).
+- Returns `201` `InviteResponse` with `code`, `link`, and `expiresAt`.
+  Codes are 8 characters from `ABCDEFGHJKLMNPQRSTUVWXYZ23456789`, reusable, and
+  valid 72 hours from creation (`PK=INVITE#<code>, SK=META`). `REQUEST` links
+  create join requests for owner approval; `INVITE` links join immediately.
 - If `memberName` is supplied, the caller's stored display name is refreshed
-  and `lastWriteAt` is updated.
-- `400` invalid memberName; `409` could not allocate a code, retry.
+  and `lastWriteAt` is updated. `lastWriteAt` is also recorded on creation.
+- `400` invalid kind/memberName; `409` could not allocate a code, retry.
 
 ### POST /clubs/{clubId}/leave
 
-No body. Self-leave only.
+Body: optional `{ "newOwnerId": "<userId>" }`. Self-leave only.
 
-- Returns `200` `{ "clubId": "...", "status": "LEFT" }`.
+- Returns `200` `LeaveResponse`: `{ "clubId": "...", "status": "LEFT" }`.
+- A departing owner must supply a different `ACTIVE` member as `newOwnerId`:
+  omitted or self `400`, unknown target `404`, inactive/former target `409`.
+  Ownership transfer and the owner's `LEFT` status are written atomically.
+  Non-owners supplying `newOwnerId` get `400`.
 - Already `LEFT`: idempotent `200`; `KICKED`: `409`; non-member: `403`; unknown
   club: `404`. Membership row and `USER#` index are mirrored to `LEFT`;
   revocation flags and member-owned data are retained.
@@ -1033,13 +1154,13 @@ Body: `{ "startDate"?: "YYYY-MM-DD", "frequency"?: "WEEKLY" | "MONTHLY", "dayOfW
 ### GET /clubs/{clubId}/proposals
 
 Returns `ProposalsResponse` for club members (including former members with a
-membership row, like the library). Pending proposals prune voters who left,
-were kicked, or have been inactive for more than 90 days; the outcome is
-recomputed and an approved effect for any kind is applied (`DELETE_ITEM`
-archive/cascade, `DELETE_QUESTION` archive, `KICK_MEMBER`,
-`REVOKE_MEMBER_DATA`, or `DELETE_CLUB`; an approved `DELETE_CLUB` still returns
-the updated snapshot and later routes are `404`). `403` non-member; `404`
-unknown club.
+membership row, like the library). Proposals are private: the owner sees all
+proposals, while any other caller sees only proposals they created. `403`
+non-member; `404` unknown club. A decided proposal carries its `decidedBy`;
+approved effects are already applied (`DELETE_ITEM` archive/cascade,
+`DELETE_QUESTION` archive, `KICK_MEMBER`, `REVOKE_MEMBER_DATA`, or
+`DELETE_CLUB`; an approved `DELETE_CLUB` returns the final snapshot and later
+routes are `404`).
 
 ### POST /clubs/{clubId}/proposals
 
@@ -1051,54 +1172,57 @@ Body: `{ "kind": "<kind>", "bookId": "<bookId>"?, "targetId": "<userId>"?, "ques
   reject `bookId` and `questionId`), and `DELETE_CLUB` (takes none).
   Missing/unknown `kind`, unknown keys, wrong or blank ids, deleting the
   built-in default question, and self-kick are `400`; unknown book, target
-  member, or question is `404`; an archived question is `404`.
+  member, or question is `404`; an archived question is `404`. Targeting the
+  owner with `KICK_MEMBER` or `REVOKE_MEMBER_DATA` is `409` (owners are
+  protected). `KICK_MEMBER` requires an `ACTIVE` non-owner target (`409`
+  otherwise); `REVOKE_MEMBER_DATA` rejects an already-revoked or data-deleted
+  target (`409`).
+- The acting member's permission for the kind comes from the club permissions
+  matrix, with the owner always `DIRECT`: `OFF` returns `403`;
+  `DIRECT` creates and applies the action as `APPROVED` immediately with
+  `decidedBy` set to the actor; `PROPOSE` creates a `PENDING` proposal for owner
+  approval and queues a `PROPOSAL_SUBMITTED` notification to the owner.
 - A pending proposal for the same action target (same book, same question, same
-  member, or any pending `DELETE_CLUB`) is `409`. `KICK_MEMBER` requires an
-  `ACTIVE` target (`409` otherwise); `REVOKE_MEMBER_DATA` rejects a target
-  whose access is already revoked or whose data was deleted (`409`).
-- Eligible voters for `DELETE_ITEM` are `ACTIVE` members with a write within
-  90 days whose club-readable participation is tracked, completed, or rated.
-  Eligible voters for `DELETE_QUESTION` are `ACTIVE` members with a write
-  within 90 days whose club-readable data includes a non-blank answer to that
-  question (answers live on participation rows). Club-wide kinds use all active
-  members, counting the creator as active. The target is never eligible for a
-  kick; for a data revocation an active non-kicked target is eligible (their
-  own yes is required) while an inactive or former target is not. The eligible
-  set is fixed at creation and never grows; empty sets stay pending except that
-  an untouched item with no member club-readable data can be directly removed
-  with `DELETE /clubs/{clubId}/books/{bookId}` by any active member.
+  member, or any pending `DELETE_CLUB`) is `409`.
 - Requires an `ACTIVE` membership (`403` otherwise) and records the caller's
-  `lastWriteAt`. Returns `201` `ProposalsResponse`.
+  `lastWriteAt`. Returns `201` `ProposalsResponse` (an approved
+  `DELETE_ITEM`, `DELETE_QUESTION`, `KICK_MEMBER`, `REVOKE_MEMBER_DATA`, or
+  `DELETE_CLUB` applies its effect in the same transaction; archiving an item
+  removes its linked stored meetings/RSVPs while leaving member-owned rows and
+  the shared catalogue intact; `DELETE_CLUB` hard-deletes club-owned rows while
+  keeping member-owned rows, memberships, and the shared catalogue).
 
-### PUT /clubs/{clubId}/proposals/{proposalId}/vote
+### POST /clubs/{clubId}/proposals/{proposalId}/approve
 
-Body: `{ "vote": "YES" | "NO" | null }`
+No body. Owner only (`403` otherwise). Approves a `PENDING` proposal, records
+the owner as `decidedBy` and updates `updatedAt`, and applies its effect in the
+same transaction: `DELETE_ITEM` archives the book and removes its linked stored
+meetings/RSVPs; `DELETE_QUESTION` archives the question row (it leaves
+`LibraryResponse.questions`, cannot be edited or answered, and its answers stay
+on member-owned participation rows); `KICK_MEMBER` marks the target `KICKED`
+without revoking data access; `REVOKE_MEMBER_DATA` sets `clubDataHiddenAt` and
+archives items with no other club-readable member still sharing data (the
+member's own row is untouched); `DELETE_CLUB` hard-deletes club-owned rows
+while keeping member-owned rows, memberships, and the shared catalogue (the
+club `META` row is deleted in the transaction and remaining club-owned rows are
+cleaned up best-effort). Records the owner's `lastWriteAt` and returns `200`
+`ProposalsResponse` (an approved `DELETE_CLUB` still returns the updated
+snapshot). Unknown proposal `404`; already decided `409`; stale targets are
+`409` (the item/question is gone, the target is no longer active, or the target
+is now the club owner).
 
-- Casts/changes the caller's vote, or withdraws it with `null`. Identity comes
-  from the caller; unknown keys or other values are `400`.
-- Only eligible active members may vote (`403` otherwise); withdrawing without
-  a vote and voting on a decided proposal are `409`; unknown proposal is `404`.
-- Inactive/left/kicked voters are pruned before the vote; if the remaining
-  eligible voters have all said yes the proposal is approved and its effect is
-  applied in the same transaction: `DELETE_ITEM` archives the book and removes
-  its linked stored meetings/RSVPs; `DELETE_QUESTION` archives the question
-  row (it leaves `LibraryResponse.questions`, cannot be edited or answered, and
-  its answers stay on member-owned participation rows); `KICK_MEMBER` marks the
-  target `KICKED`;
-  `REVOKE_MEMBER_DATA` sets `clubDataHiddenAt` and archives items with no other
-  club-readable member still sharing data (the member's own row is untouched);
-  `DELETE_CLUB` hard-deletes club-owned rows while keeping member-owned rows
-  (stored outside the club partition), memberships, and the shared catalogue
-  (the club `META` row is deleted in the transaction and the remaining
-  club-owned rows are cleaned up best-effort). Records the caller's `lastWriteAt`.
-  Returns `200` `ProposalsResponse` (an approved `DELETE_CLUB` still returns the
-  updated snapshot).
+### POST /clubs/{clubId}/proposals/{proposalId}/reject
+
+No body. Owner only (`403` otherwise). Rejects a `PENDING` proposal with the
+owner as `decidedBy`, records the owner's `lastWriteAt`, and returns `200`
+`ProposalsResponse`. No club data changes. Unknown proposal `404`; already
+decided `409`.
 
 ### POST /clubs/{clubId}/proposals/{proposalId}/cancel
 
 No body.
 
-- Only an eligible active member who has not voted `YES` (blocking the vote)
-  may cancel (`403` ineligible; `409` if they voted yes or the proposal is
-  decided; `404` unknown club/proposal). Records `cancelledBy` and the caller's
-  `lastWriteAt`. Returns `200` `ProposalsResponse`.
+- Only the proposal's creator may cancel a pending proposal (`403` for another
+  member; `409` if the proposal is already decided; `404` unknown club or
+  proposal). Records the creator as `decidedBy` with outcome `REJECTED` and
+  records the caller's `lastWriteAt`. Returns `200` `ProposalsResponse`.

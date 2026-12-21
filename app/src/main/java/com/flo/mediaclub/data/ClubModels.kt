@@ -1,5 +1,7 @@
 package com.flo.mediaclub.data
 
+import com.flo.mediaclub.domain.ClubPermissions
+import com.flo.mediaclub.domain.InviteKind
 import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.MeetingStatus
@@ -10,7 +12,6 @@ import com.flo.mediaclub.domain.ProgressMethod
 import com.flo.mediaclub.domain.ProposalKind
 import com.flo.mediaclub.domain.Rsvp
 import com.flo.mediaclub.domain.SeriesFrequency
-import com.flo.mediaclub.domain.Vote
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -30,13 +31,29 @@ data class Club(
     val id: String,
     val name: String,
     val privacy: String = "PRIVATE",
+    val ownerId: String = "",
+    val permissions: ClubPermissions = ClubPermissions(),
 )
 
-/** A freshly created invite code and deep link for a club. */
+/** A freshly created invite/request code and deep link for a club. */
 data class InviteInfo(
     val code: String,
     val link: String,
     val expiresAt: String,
+    val kind: InviteKind = InviteKind.REQUEST,
+)
+
+enum class JoinStatus { JOINED, REQUESTED, PENDING }
+
+data class JoinResult(
+    val status: JoinStatus,
+    val club: Club? = null,
+)
+
+data class ClubJoinRequest(
+    val userId: String,
+    val name: String,
+    val requestedAt: Instant,
 )
 
 /**
@@ -179,10 +196,9 @@ data class ClubSeries(
 )
 
 /**
- * A destructive club action waiting for a unanimous vote (or already decided).
+ * A destructive club action awaiting owner approval or already decided.
  * [bookId] is set for `DELETE_ITEM`; [questionId] is set for `DELETE_QUESTION`;
- * [targetId] is the member for `KICK_MEMBER` and `REVOKE_MEMBER_DATA`. [votes]
- * maps member id to YES/NO.
+ * [targetId] is the member for `KICK_MEMBER` and `REVOKE_MEMBER_DATA`.
  */
 data class ClubProposal(
     val id: String,
@@ -191,18 +207,8 @@ data class ClubProposal(
     val questionId: String? = null,
     val targetId: String? = null,
     val outcome: Outcome = Outcome.PENDING,
-    val eligibleVoterIds: List<String> = emptyList(),
-    val votes: Map<String, Vote> = emptyMap(),
-    val cancelledBy: String? = null,
+    val decidedBy: String? = null,
     val createdBy: String = "",
     val createdAt: String = "",
     val updatedAt: String = "",
-) {
-    fun voteOf(memberId: String): Vote? = votes[memberId]
-
-    fun isEligible(memberId: String): Boolean = memberId in eligibleVoterIds
-
-    /** True while [memberId] is eligible and has not said yes, so they may cancel. */
-    fun isBlocking(memberId: String): Boolean =
-        outcome == Outcome.PENDING && isEligible(memberId) && votes[memberId] != Vote.YES
-}
+)

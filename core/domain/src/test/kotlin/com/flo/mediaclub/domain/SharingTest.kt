@@ -3,6 +3,7 @@ package com.flo.mediaclub.domain
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Duration
@@ -119,7 +120,7 @@ class SharingTest {
     }
 
     @Test
-    fun `invites expire fourteen days after creation`() {
+    fun `invites expire seventy-two hours after creation and default to request kind`() {
         val invite = Invites.create(
             code = "abcd2345",
             clubId = "club-1",
@@ -129,13 +130,78 @@ class SharingTest {
 
         assertEquals("ABCD2345", invite.code)
         assertEquals(now, invite.createdAt)
-        assertEquals(now.plus(Duration.ofDays(14)), invite.expiresAt)
-        assertFalse(Invites.isExpired(invite, now.plus(Duration.ofDays(14)).minusSeconds(1)))
-        assertTrue(Invites.isExpired(invite, now.plus(Duration.ofDays(14))))
+        assertEquals(InviteKind.REQUEST, invite.kind)
+        assertEquals(now.plus(Duration.ofHours(72)), invite.expiresAt)
+        assertFalse(Invites.isExpired(invite, now.plus(Duration.ofHours(72)).minusSeconds(1)))
+        assertTrue(Invites.isExpired(invite, now.plus(Duration.ofHours(72))))
+    }
+
+    @Test
+    fun `invites preserve their kind`() {
+        val invite = Invites.create(
+            code = "ABCD2345",
+            clubId = "club-1",
+            createdBy = "alex",
+            now = now,
+            kind = InviteKind.INVITE,
+        )
+
+        assertEquals(InviteKind.INVITE, invite.kind)
     }
 
     @Test(expected = IllegalArgumentException::class)
     fun `invites require a club and inviter`() {
         Invites.create("ABCD2345", " ", "alex", now)
+    }
+
+    @Test
+    fun `join requests approve and reject with a decider and time`() {
+        val request = JoinRequest(userId = "zoe", name = "Zoe", requestedAt = now)
+
+        val approved = JoinRequests.approve(request, "alex", now.plusSeconds(10))
+        val rejected = JoinRequests.reject(request, "alex", now.plusSeconds(10))
+
+        assertEquals(JoinRequestStatus.APPROVED, approved.status)
+        assertEquals(JoinRequestStatus.PENDING, request.status)
+        assertEquals(now.plusSeconds(10), approved.decidedAt)
+        assertEquals("alex", approved.decidedBy)
+        assertEquals(JoinRequestStatus.REJECTED, rejected.status)
+        assertEquals(now.plusSeconds(10), rejected.decidedAt)
+        assertEquals("alex", rejected.decidedBy)
+        assertTrue(JoinRequests.canRetry(approved, now))
+    }
+
+    @Test
+    fun `decided join requests cannot be decided again`() {
+        val pending = JoinRequest(userId = "zoe", name = "Zoe", requestedAt = now)
+        val approved = JoinRequests.approve(pending, "alex", now)
+        val rejected = JoinRequests.reject(pending, "alex", now)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            JoinRequests.approve(approved, "alex", now)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            JoinRequests.reject(rejected, "alex", now)
+        }
+    }
+
+    @Test
+    fun `rejected join requests may retry after seven days`() {
+        val pending = JoinRequest(userId = "zoe", name = "Zoe", requestedAt = now)
+        val rejected = JoinRequests.reject(pending, "alex", now)
+
+        assertFalse(JoinRequests.canRetry(rejected, now.plus(Duration.ofDays(7)).minusSeconds(1)))
+        assertTrue(JoinRequests.canRetry(rejected, now.plus(Duration.ofDays(7))))
+        assertTrue(JoinRequests.canRetry(pending, now))
+    }
+
+    @Test
+    fun `join requests require a user and display name`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            JoinRequest(userId = " ", name = "Zoe", requestedAt = now)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            JoinRequest(userId = "zoe", name = " ", requestedAt = now)
+        }
     }
 }

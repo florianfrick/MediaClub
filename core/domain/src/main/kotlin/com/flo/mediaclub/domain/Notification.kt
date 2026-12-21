@@ -35,9 +35,13 @@ enum class NotificationKind {
     MEETING_REMINDER,
     YOUR_TURN_TO_PICK,
     COMPLETION_FOLLOW_UP,
+    JOIN_REQUESTED,
+    JOIN_REQUEST_APPROVED,
+    JOIN_REQUEST_REJECTED,
+    PROPOSAL_SUBMITTED,
 }
 
-/** Important media events plus all meeting events (including reminders) default on. */
+/** Important media events, all meeting events, and actionable owner/request notices default on. */
 val DEFAULT_NOTIFICATION_KINDS: Set<NotificationKind> = setOf(
     NotificationKind.COMPLETED,
     NotificationKind.SKIPPED,
@@ -46,6 +50,10 @@ val DEFAULT_NOTIFICATION_KINDS: Set<NotificationKind> = setOf(
     NotificationKind.MEETING_CANCELLED,
     NotificationKind.MEETING_REMINDER,
     NotificationKind.YOUR_TURN_TO_PICK,
+    NotificationKind.JOIN_REQUESTED,
+    NotificationKind.JOIN_REQUEST_APPROVED,
+    NotificationKind.JOIN_REQUEST_REJECTED,
+    NotificationKind.PROPOSAL_SUBMITTED,
 )
 
 data class NotificationPreferences(

@@ -46,16 +46,19 @@ import androidx.compose.ui.unit.dp
 import com.flo.mediaclub.R
 import com.flo.mediaclub.data.ClubBook
 import com.flo.mediaclub.data.ClubProposal
-import com.flo.mediaclub.domain.ItemSharing
 import com.flo.mediaclub.data.ClubRepository
 import com.flo.mediaclub.data.InviteInfo
+import com.flo.mediaclub.domain.ActionPermission
+import com.flo.mediaclub.domain.ClubPermissions
+import com.flo.mediaclub.domain.InviteKind
+import com.flo.mediaclub.domain.ItemSharing
+import com.flo.mediaclub.domain.LinkPermission
 import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.Outcome
 import com.flo.mediaclub.domain.ProposalKind
 import com.flo.mediaclub.domain.Question
 import com.flo.mediaclub.domain.QuestionScope
 import com.flo.mediaclub.domain.Questions
-import com.flo.mediaclub.domain.Vote
 
 /**
  * Club settings: members, custom questions, proposals, leaving the club, and
@@ -79,15 +82,27 @@ fun ClubSettingsScreen(
     var showLeaveDialog by remember { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }
     var leaveError by remember { mutableStateOf<String?>(null) }
+    var leaveNewOwnerId by remember { mutableStateOf<String?>(null) }
     var showInviteDialog by remember { mutableStateOf(false) }
+    var showInviteKindDialog by remember { mutableStateOf(false) }
     var inviteLoading by remember { mutableStateOf(false) }
     var inviteInfo by remember { mutableStateOf<InviteInfo?>(null) }
     var inviteError by remember { mutableStateOf<String?>(null) }
     var privacyChanging by remember { mutableStateOf(false) }
     var privacyError by remember { mutableStateOf<String?>(null) }
+    var permissionsSaving by remember { mutableStateOf(false) }
+    var permissionsError by remember { mutableStateOf<String?>(null) }
+    var showTransferPicker by remember { mutableStateOf(false) }
+    val isOwner = repository.club.ownerId == repository.currentMemberId
+    val activeOthers = repository.members.filter {
+        it.id != repository.currentMemberId && !it.isFormer
+    }
 
     LaunchedEffect(Unit) {
         repository.loadProposals()
+        if (repository.club.ownerId == repository.currentMemberId) {
+            repository.loadJoinRequests()
+        }
     }
     LaunchedEffect(repository.clubDeleted) {
         if (repository.clubDeleted) onClubDeleted()
@@ -122,27 +137,39 @@ fun ClubSettingsScreen(
                     }
                 },
                 actions = {
-                    TextButton(
-                        onClick = {
-                            inviteInfo = null
-                            inviteError = null
-                            inviteLoading = true
-                            showInviteDialog = true
-                            repository.createInvite { result ->
-                                inviteLoading = false
-                                result.onSuccess { inviteInfo = it }
-                                    .onFailure {
-                                        inviteError = it.message ?: "Could not create an invite."
+                    val canRequestLink = isOwner ||
+                        repository.club.permissions.allowsCreatingLink(InviteKind.REQUEST)
+                    val canInviteLink = isOwner ||
+                        repository.club.permissions.allowsCreatingLink(InviteKind.INVITE)
+                    if (canRequestLink || canInviteLink) {
+                        TextButton(
+                            onClick = {
+                                if (canRequestLink && canInviteLink) {
+                                    showInviteKindDialog = true
+                                } else {
+                                    val kind = if (canInviteLink) InviteKind.INVITE else InviteKind.REQUEST
+                                    inviteInfo = null
+                                    inviteError = null
+                                    inviteLoading = true
+                                    showInviteDialog = true
+                                    repository.createInvite(kind) { result ->
+                                        inviteLoading = false
+                                        result.onSuccess { inviteInfo = it }
+                                            .onFailure {
+                                                inviteError = it.message ?: "Could not create a link."
+                                            }
                                     }
-                            }
-                        },
-                        enabled = !busy && !leaving,
-                    ) {
-                        Text("Invite")
+                                }
+                            },
+                            enabled = !busy && !leaving,
+                        ) {
+                            Text("Invite")
+                        }
                     }
                     TextButton(
                         onClick = {
                             leaveError = null
+                            leaveNewOwnerId = null
                             showLeaveDialog = true
                         },
                         enabled = !busy && !leaving,
@@ -177,14 +204,86 @@ fun ClubSettingsScreen(
                         )
                     } else {
                         repository.members.forEach { member ->
+                            val suffix = buildList {
+                                if (member.id == repository.club.ownerId) add("owner")
+                                if (member.id == repository.currentMemberId) add("you")
+                            }.joinToString(", ")
                             Text(
-                                text = if (member.id == repository.currentMemberId) {
-                                    "${member.name} (you)"
-                                } else {
-                                    member.name
-                                },
+                                text = if (suffix.isNotEmpty()) "${member.name} ($suffix)" else member.name,
                                 style = MaterialTheme.typography.bodyMedium,
                             )
+                        }
+                    }
+                    if (isOwner) {
+                        OutlinedButton(
+                            onClick = { showTransferPicker = true },
+                            enabled = !busy && activeOthers.isNotEmpty(),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Transfer ownership")
+                        }
+                    }
+                }
+            }
+            if (isOwner) {
+                item {
+                    HorizontalDivider()
+                    Column(
+                        modifier = Modifier.padding(top = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "Join requests",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(
+                            text = "Only you can see and decide join requests. One request is kept per user and club; rejected requesters can try again after 7 days.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (repository.joinRequests.isEmpty()) {
+                            Text(
+                                text = "No pending join requests.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            repository.joinRequests.forEach { request ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = request.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            runAction { done ->
+                                                repository.approveJoinRequest(request.userId, done)
+                                            }
+                                        },
+                                        enabled = !busy,
+                                    ) {
+                                        Text("Approve")
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            runAction { done ->
+                                                repository.rejectJoinRequest(request.userId, done)
+                                            }
+                                        },
+                                        enabled = !busy,
+                                    ) {
+                                        Text(
+                                            text = "Reject",
+                                            color = MaterialTheme.colorScheme.error,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -212,7 +311,11 @@ fun ClubSettingsScreen(
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Text(
-                        text = "Public clubs are read-only for anyone with an invite link; joining still requires an invite. Only active members can write.",
+                        text = if (isPublic) {
+                            "Public links show a read-only preview and allow signed-in viewers to request or join depending on the link. Only the owner can change privacy."
+                        } else {
+                            "Private links expose no club data before approval; they only allow signed-in users to request to join (or join with an auto-join invite link). Only the owner can change privacy."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -221,13 +324,13 @@ fun ClubSettingsScreen(
                             selected = !isPublic,
                             onClick = { changePrivacy("PRIVATE") },
                             label = { Text("Private") },
-                            enabled = !privacyChanging,
+                            enabled = isOwner && !privacyChanging,
                         )
                         FilterChip(
                             selected = isPublic,
                             onClick = { changePrivacy("PUBLIC") },
                             label = { Text("Public") },
-                            enabled = !privacyChanging,
+                            enabled = isOwner && !privacyChanging,
                         )
                     }
                     privacyError?.let { message ->
@@ -236,6 +339,98 @@ fun ClubSettingsScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
                         )
+                    }
+                }
+            }
+            if (isOwner) {
+                item {
+                    HorizontalDivider()
+                    val currentPermissions = repository.club.permissions
+                    fun savePermissions(next: ClubPermissions) {
+                        if (permissionsSaving || next == currentPermissions) return
+                        permissionsSaving = true
+                        permissionsError = null
+                        repository.setClubPermissions(next) { result ->
+                            permissionsSaving = false
+                            result.onFailure {
+                                permissionsError = it.message ?: "Could not update permissions."
+                            }
+                        }
+                    }
+                    Column(
+                        modifier = Modifier.padding(top = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "Member permissions",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(
+                            text = "Owners always act directly and can create both link kinds. For non-owner active members, choose whether they cannot act, can submit a proposal only you see for approval, or can act directly.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        PermissionRow(
+                            label = "Delete an item",
+                            selected = currentPermissions.deleteItem,
+                            enabled = !permissionsSaving,
+                            onSelect = { savePermissions(currentPermissions.copy(deleteItem = it)) },
+                        )
+                        PermissionRow(
+                            label = "Delete a question",
+                            selected = currentPermissions.deleteQuestion,
+                            enabled = !permissionsSaving,
+                            onSelect = { savePermissions(currentPermissions.copy(deleteQuestion = it)) },
+                        )
+                        PermissionRow(
+                            label = "Kick a member",
+                            selected = currentPermissions.kickMember,
+                            enabled = !permissionsSaving,
+                            onSelect = { savePermissions(currentPermissions.copy(kickMember = it)) },
+                        )
+                        PermissionRow(
+                            label = "Revoke member data",
+                            selected = currentPermissions.revokeMemberData,
+                            enabled = !permissionsSaving,
+                            onSelect = { savePermissions(currentPermissions.copy(revokeMemberData = it)) },
+                        )
+                        PermissionRow(
+                            label = "Delete the club",
+                            selected = currentPermissions.deleteClub,
+                            enabled = !permissionsSaving,
+                            onSelect = { savePermissions(currentPermissions.copy(deleteClub = it)) },
+                        )
+                        Text(
+                            text = "Links non-owners may create",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = currentPermissions.linkPermission == LinkPermission.NONE,
+                                onClick = { savePermissions(currentPermissions.copy(linkPermission = LinkPermission.NONE)) },
+                                label = { Text("None") },
+                                enabled = !permissionsSaving,
+                            )
+                            FilterChip(
+                                selected = currentPermissions.linkPermission == LinkPermission.REQUEST,
+                                onClick = { savePermissions(currentPermissions.copy(linkPermission = LinkPermission.REQUEST)) },
+                                label = { Text("Request") },
+                                enabled = !permissionsSaving,
+                            )
+                            FilterChip(
+                                selected = currentPermissions.linkPermission == LinkPermission.INVITE,
+                                onClick = { savePermissions(currentPermissions.copy(linkPermission = LinkPermission.INVITE)) },
+                                label = { Text("Invite") },
+                                enabled = !permissionsSaving,
+                            )
+                        }
+                        permissionsError?.let { message ->
+                            Text(
+                                text = message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
                     }
                 }
             }
@@ -285,7 +480,11 @@ fun ClubSettingsScreen(
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Text(
-                        text = "A proposal passes when every eligible member votes yes. A member who has not voted yes can cancel it.",
+                        text = if (isOwner) {
+                            "Only you can see and decide proposals submitted by members. Approve or reject pending proposals here."
+                        } else {
+                            "You can submit proposals where permitted. Only you and the owner can see your proposals."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -329,10 +528,16 @@ fun ClubSettingsScreen(
                     proposal = proposal,
                     repository = repository,
                     memberName = memberName,
+                    isOwner = isOwner,
                     busy = busy,
-                    onVote = { vote ->
+                    onApprove = {
                         runAction { done ->
-                            repository.setVote(proposal.id, vote, done)
+                            repository.approveProposal(proposal.id, done)
+                        }
+                    },
+                    onReject = {
+                        runAction { done ->
+                            repository.rejectProposal(proposal.id, done)
                         }
                     },
                     onCancel = {
@@ -344,51 +549,70 @@ fun ClubSettingsScreen(
             }
             item {
                 HorizontalDivider()
+                fun permissionFor(kind: ProposalKind): ActionPermission =
+                    if (isOwner) ActionPermission.DIRECT
+                    else repository.club.permissions.forKind(kind)
+                fun actionLabel(noun: String, kind: ProposalKind): String? =
+                    when (permissionFor(kind)) {
+                        ActionPermission.OFF -> null
+                        ActionPermission.PROPOSE -> "Propose $noun"
+                        ActionPermission.DIRECT -> noun.replaceFirstChar { it.uppercase() }
+                    }
                 Column(
                     modifier = Modifier.padding(top = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = "New proposal",
+                        text = if (isOwner) "Actions" else "New proposal",
                         style = MaterialTheme.typography.titleMedium,
                     )
-                    OutlinedButton(
-                        onClick = { pickerKind = ProposalKind.DELETE_ITEM },
-                        enabled = !busy,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Delete an item")
+                    actionLabel("delete an item", ProposalKind.DELETE_ITEM)?.let { label ->
+                        OutlinedButton(
+                            onClick = { pickerKind = ProposalKind.DELETE_ITEM },
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(label)
+                        }
                     }
-                    OutlinedButton(
-                        onClick = { pickerKind = ProposalKind.DELETE_QUESTION },
-                        enabled = !busy,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Delete a question")
+                    actionLabel("delete a question", ProposalKind.DELETE_QUESTION)?.let { label ->
+                        OutlinedButton(
+                            onClick = { pickerKind = ProposalKind.DELETE_QUESTION },
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(label)
+                        }
                     }
-                    OutlinedButton(
-                        onClick = { pickerKind = ProposalKind.KICK_MEMBER },
-                        enabled = !busy,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Kick a member")
+                    actionLabel("kick a member", ProposalKind.KICK_MEMBER)?.let { label ->
+                        OutlinedButton(
+                            onClick = { pickerKind = ProposalKind.KICK_MEMBER },
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(label)
+                        }
                     }
-                    OutlinedButton(
-                        onClick = { pickerKind = ProposalKind.REVOKE_MEMBER_DATA },
-                        enabled = !busy,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Revoke a member's data")
+                    actionLabel("revoke a member's data", ProposalKind.REVOKE_MEMBER_DATA)?.let { label ->
+                        OutlinedButton(
+                            onClick = { pickerKind = ProposalKind.REVOKE_MEMBER_DATA },
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(label)
+                        }
                     }
-                    OutlinedButton(
-                        onClick = { showDeleteClubDialog = true },
-                        enabled = !busy,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = "Delete this club",
-                            color = MaterialTheme.colorScheme.error,
-                        )
+                    actionLabel("delete this club", ProposalKind.DELETE_CLUB)?.let { label ->
+                        OutlinedButton(
+                            onClick = { showDeleteClubDialog = true },
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = label,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
                     }
                 }
             }
@@ -414,15 +638,21 @@ fun ClubSettingsScreen(
             }
             ProposalKind.KICK_MEMBER -> {
                 title = "Choose a member to kick"
-                emptyText = "There are no other members."
+                emptyText = "There are no other active members."
                 options = repository.members
-                    .filter { it.id != repository.currentMemberId }
+                    .filter {
+                        it.id != repository.currentMemberId &&
+                            it.id != repository.club.ownerId &&
+                            !it.isFormer
+                    }
                     .map { it.id to it.name }
             }
             ProposalKind.REVOKE_MEMBER_DATA -> {
                 title = "Whose data should be revoked?"
-                emptyText = "There are no members."
-                options = repository.members.map { it.id to it.name }
+                emptyText = "There are no eligible members."
+                options = repository.members
+                    .filter { it.id != repository.club.ownerId }
+                    .map { it.id to it.name }
             }
             else -> {
                 title = ""
@@ -441,7 +671,10 @@ fun ClubSettingsScreen(
                     repository.books.firstOrNull { it.id == id }?.let { book ->
                         book.participation.values.none { ItemSharing.hasSharedData(it) }
                     } == true
-                if (untouchedBook) {
+                val directDelete = untouchedBook &&
+                    (isOwner ||
+                        repository.club.permissions.deleteItem == ActionPermission.DIRECT)
+                if (directDelete) {
                     runAction { done ->
                         repository.deleteUntouchedItem(id, onResult = done)
                     }
@@ -488,7 +721,11 @@ fun ClubSettingsScreen(
             title = { Text("Delete this club?") },
             text = {
                 Text(
-                    "If every eligible member votes yes, the club library, meetings, regular meetings, proposals, and invites are permanently deleted. Members keep their own progress, ratings, and likes, and the shared catalogue stays.",
+                    if (isOwner || repository.club.permissions.deleteClub == ActionPermission.DIRECT) {
+                        "The club library, meetings, regular meetings, proposals, join requests, and links are permanently deleted immediately. Members keep their own progress, ratings, and likes, and the shared catalogue stays."
+                    } else {
+                        "The owner must approve this proposal before the club library, meetings, regular meetings, proposals, join requests, and links are permanently deleted. Members keep their own progress, ratings, and likes, and the shared catalogue stays."
+                    },
                 )
             },
             confirmButton = {
@@ -500,7 +737,14 @@ fun ClubSettingsScreen(
                         }
                     },
                 ) {
-                    Text("Delete club", color = MaterialTheme.colorScheme.error)
+                    Text(
+                        if (isOwner || repository.club.permissions.deleteClub == ActionPermission.DIRECT) {
+                            "Delete club"
+                        } else {
+                            "Submit proposal"
+                        },
+                        color = MaterialTheme.colorScheme.error,
+                    )
                 }
             },
             dismissButton = {
@@ -520,8 +764,31 @@ fun ClubSettingsScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Your progress and data stay in the club archive, and you can rejoin later with an invite.",
+                        "Your progress and data stay in the club archive, and you can request to rejoin later with a link.",
                     )
+                    if (isOwner) {
+                        Text(
+                            "As the owner, choose an active member to take over the club when you leave.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (activeOthers.isEmpty()) {
+                            Text(
+                                "You are the only active member. Add another member or delete the club instead.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        } else {
+                            activeOthers.forEach { member ->
+                                FilterChip(
+                                    selected = leaveNewOwnerId == member.id,
+                                    onClick = { leaveNewOwnerId = member.id },
+                                    label = { Text(member.name) },
+                                    enabled = !leaving,
+                                )
+                            }
+                        }
+                    }
                     leaveError?.let { message ->
                         Text(
                             text = message,
@@ -533,11 +800,11 @@ fun ClubSettingsScreen(
             },
             confirmButton = {
                 TextButton(
-                    enabled = !leaving,
+                    enabled = !leaving && (!isOwner || leaveNewOwnerId != null),
                     onClick = {
                         leaving = true
                         leaveError = null
-                        repository.leaveClub { result ->
+                        repository.leaveClub(leaveNewOwnerId) { result ->
                             leaving = false
                             result.onSuccess {
                                 showLeaveDialog = false
@@ -575,12 +842,82 @@ fun ClubSettingsScreen(
         )
     }
 
+    if (showInviteKindDialog) {
+        AlertDialog(
+            onDismissRequest = { showInviteKindDialog = false },
+            title = { Text("Choose a link kind") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Links expire after 72 hours.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            showInviteKindDialog = false
+                            inviteInfo = null
+                            inviteError = null
+                            inviteLoading = true
+                            showInviteDialog = true
+                            repository.createInvite(InviteKind.REQUEST) { result ->
+                                inviteLoading = false
+                                result.onSuccess { inviteInfo = it }
+                                    .onFailure { inviteError = it.message ?: "Could not create a link." }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Request link")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            showInviteKindDialog = false
+                            inviteInfo = null
+                            inviteError = null
+                            inviteLoading = true
+                            showInviteDialog = true
+                            repository.createInvite(InviteKind.INVITE) { result ->
+                                inviteLoading = false
+                                result.onSuccess { inviteInfo = it }
+                                    .onFailure { inviteError = it.message ?: "Could not create a link." }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Auto-join invite link")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showInviteKindDialog = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
     if (showInviteDialog) {
         InviteDialog(
             isLoading = inviteLoading,
             invite = inviteInfo,
             errorMessage = inviteError,
             onDismiss = { showInviteDialog = false },
+        )
+    }
+
+    if (showTransferPicker) {
+        ProposalPickerDialog(
+            title = "Transfer ownership to",
+            emptyText = "There are no other active members.",
+            options = activeOthers.map { it.id to it.name },
+            onDismiss = { showTransferPicker = false },
+            onSelect = { memberId ->
+                showTransferPicker = false
+                runAction { done ->
+                    repository.transferOwnership(memberId, done)
+                }
+            },
         )
     }
 }
@@ -832,8 +1169,10 @@ private fun ProposalCard(
     proposal: ClubProposal,
     repository: ClubRepository,
     memberName: (String) -> String,
+    isOwner: Boolean,
     busy: Boolean,
-    onVote: (Vote?) -> Unit,
+    onApprove: () -> Unit,
+    onReject: () -> Unit,
     onCancel: () -> Unit,
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
@@ -846,7 +1185,7 @@ private fun ProposalCard(
                 style = MaterialTheme.typography.titleSmall,
             )
             val (statusLabel, statusColor) = when (proposal.outcome) {
-                Outcome.PENDING -> "Pending" to MaterialTheme.colorScheme.onSurfaceVariant
+                Outcome.PENDING -> "Pending owner approval" to MaterialTheme.colorScheme.onSurfaceVariant
                 Outcome.APPROVED -> "Approved" to MaterialTheme.colorScheme.primary
                 Outcome.REJECTED -> "Rejected" to MaterialTheme.colorScheme.error
             }
@@ -855,11 +1194,11 @@ private fun ProposalCard(
                 style = MaterialTheme.typography.labelLarge,
                 color = statusColor,
             )
-            proposal.cancelledBy?.let { cancelledBy ->
+            proposal.decidedBy?.let { decidedBy ->
                 Text(
-                    text = "Cancelled by ${memberName(cancelledBy)}",
+                    text = "Decided by ${memberName(decidedBy)}",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             if (proposal.createdBy.isNotBlank()) {
@@ -869,50 +1208,20 @@ private fun ProposalCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (proposal.eligibleVoterIds.isNotEmpty()) {
-                val voteSummary = proposal.eligibleVoterIds.joinToString(" · ") { memberId ->
-                    val voteLabel = when (proposal.voteOf(memberId)) {
-                        Vote.YES -> "Yes"
-                        Vote.NO -> "No"
-                        null -> "Not voted"
-                    }
-                    "${memberName(memberId)}: $voteLabel"
-                }
-                Text(
-                    text = voteSummary,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                Text(
-                    text = "No eligible voters yet.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (proposal.outcome == Outcome.PENDING && proposal.isEligible(repository.currentMemberId)) {
-                val myVote = proposal.voteOf(repository.currentMemberId)
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (myVote != Vote.YES) {
-                        Button(onClick = { onVote(Vote.YES) }, enabled = !busy) {
-                            Text("Yes")
+            if (proposal.outcome == Outcome.PENDING) {
+                if (isOwner) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Button(onClick = onApprove, enabled = !busy) {
+                            Text("Approve")
+                        }
+                        OutlinedButton(onClick = onReject, enabled = !busy) {
+                            Text("Reject")
                         }
                     }
-                    if (myVote != Vote.NO) {
-                        OutlinedButton(onClick = { onVote(Vote.NO) }, enabled = !busy) {
-                            Text("No")
-                        }
-                    }
-                    if (myVote != null) {
-                        TextButton(onClick = { onVote(null) }, enabled = !busy) {
-                            Text("Withdraw")
-                        }
-                    }
-                }
-                if (proposal.isBlocking(repository.currentMemberId)) {
+                } else if (proposal.createdBy == repository.currentMemberId) {
                     TextButton(onClick = onCancel, enabled = !busy) {
                         Text(
                             text = "Cancel proposal",
@@ -922,6 +1231,39 @@ private fun ProposalCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PermissionRow(
+    label: String,
+    selected: ActionPermission,
+    enabled: Boolean,
+    onSelect: (ActionPermission) -> Unit,
+) {
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelLarge,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(
+            selected = selected == ActionPermission.OFF,
+            onClick = { onSelect(ActionPermission.OFF) },
+            label = { Text("Off") },
+            enabled = enabled,
+        )
+        FilterChip(
+            selected = selected == ActionPermission.PROPOSE,
+            onClick = { onSelect(ActionPermission.PROPOSE) },
+            label = { Text("Propose") },
+            enabled = enabled,
+        )
+        FilterChip(
+            selected = selected == ActionPermission.DIRECT,
+            onClick = { onSelect(ActionPermission.DIRECT) },
+            label = { Text("Direct") },
+            enabled = enabled,
+        )
     }
 }
 

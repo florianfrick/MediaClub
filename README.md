@@ -262,13 +262,16 @@ copy code/link and share.
 
 The Android app and deployed stack cover the core club lifecycle end to end:
 Cognito Managed Login (Google federation, direct email/password, username/email
-aliases, secure token storage, sign-out), club create/pick/leave/rejoin,
-reusable invites and `com.flo.mediaclub://join?code=...` deep links, `PRIVATE`
-clubs and read-only pre-auth previews for `PUBLIC` clubs, and member-owned data
-stored once per user + canonical item outside any club (one-copy progress,
-completion history, rating, like, hidden/skip, answers; personal library with
-self-revoke, re-share, personal delete, clear-all, and retention across
-leaving/rejoining).
+aliases, secure token storage, sign-out), club create/pick/leave/rejoin with a
+single owner (ownership transfer and owner-leave replacement owner), configurable
+non-owner action/link permissions, 72-hour request links with owner
+join-request approval and 72-hour auto-join invite links,
+`com.flo.mediaclub://join?code=...` deep links, `PRIVATE` clubs and read-only
+pre-auth previews for `PUBLIC` clubs (private links expose no club data; public
+previews omit private proposals), and member-owned data stored once per user +
+canonical item outside any club (one-copy progress, completion history, rating,
+like, hidden/skip, answers; personal library with self-revoke, re-share, personal
+delete, clear-all, and retention across leaving/rejoining).
 
 Library support covers books, movies, and TV shows: Hardcover book search/add
 with descriptions and genres plus best-effort Open Library chapter metadata,
@@ -285,24 +288,28 @@ missing-answer indicator.
 Meetings support one-off, date-only, linked-item, and weekly/monthly recurring
 "regular meetings" with logical occurrence projection, picker rotation, strict
 optional yes/no RSVP, month calendar/agenda, edit/cancel, and 7-day cleanup.
-Club settings expose unanimous voting proposals for delete item, delete
-question, kick member, revoke member data, and delete club, with vote changes,
-withdrawal, blocking-voter cancel, and atomic approved effects.
+Club settings expose owner-approved proposals for non-owner `PROPOSE`
+requests and immediately recorded `APPROVED` direct actions for delete item,
+delete question, kick member, revoke member data, and delete club; non-owner
+proposals are visible only to their creator and the owner, and effects are
+atomic.
 
 Notifications include in-app inbox/read state, per-kind preferences and defaults
-(completion, intending to skip, all meetings), atomic notification/outbox
-writes, one `ANSWERS_UPDATED` notification per item for changed answer batches,
-large-club chunked fan-out, and a scheduled FCM HTTP v1 push worker with
-retries/backoff, partial-delivery tracking, dead-letter rows, invalid-token
-cleanup, and SNS-wired alarms (`docs/ARCHITECTURE.md`).
+(completion, intending to skip, all meetings, and actionable join-request /
+proposal notices), atomic notification/outbox writes, one `ANSWERS_UPDATED`
+notification per item for changed answer batches, large-club chunked fan-out,
+and a scheduled FCM HTTP v1 push worker with retries/backoff, partial-delivery
+tracking, dead-letter rows, invalid-token cleanup, and SNS-wired alarms
+(`docs/ARCHITECTURE.md`).
 
-Not yet implemented or still open: optional goal-date-specific meeting UI,
-upcoming meeting reminders, "your turn to pick", completion/rating/question
-activity prompts, targeted invite-received notifications, Firebase Installation
-ID registration, local offline cache/sync, brand/UI polish, iOS client, Apple
-sign-in enablement, and release signing/store setup. `docs/DESIGN.md` was
-finalized and reconciled with the accepted decisions on Dec. 20, 2026; current
-technical invariants live in `docs/ARCHITECTURE.md` and remaining product
-follow-ups are tracked in `TODO.md`.
+Not yet implemented or still open: targeted invite-received notifications
+(deferred), push RSVP action buttons (deferred), Firebase Installation ID
+registration, optional goal-date-specific meeting UI, local offline cache/sync,
+brand/UI polish, iOS client, Apple sign-in enablement, and release
+signing/store setup. `docs/DESIGN.md` was finalized and reconciled with the
+accepted decisions on Dec. 20, 2026 and updated for ownership, permissions, and
+join-request links on Dec. 21, 2026; current technical invariants live in
+`docs/ARCHITECTURE.md` and remaining product follow-ups are tracked in
+`TODO.md`.
 
 Read [AGENTS.md](AGENTS.md) before touching code.

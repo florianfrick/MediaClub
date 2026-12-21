@@ -11,6 +11,7 @@ import com.flo.mediaclub.domain.MediaTypes
 import com.flo.mediaclub.domain.Membership
 import com.flo.mediaclub.domain.MembershipRules
 import com.flo.mediaclub.domain.MembershipStatus
+import com.flo.mediaclub.domain.JoinRequestStatus
 import com.flo.mediaclub.domain.NotificationKind
 import com.flo.mediaclub.domain.NotificationPreferences
 import com.flo.mediaclub.domain.Participation
@@ -45,6 +46,7 @@ class InMemoryClubStore : ClubStore {
     private val series = mutableMapOf<String, MutableMap<String, SeriesRecord>>()
     private val proposals = mutableMapOf<String, MutableMap<String, ProposalRecord>>()
     private val questions = mutableMapOf<String, MutableMap<String, Question>>()
+    private val joinRequests = mutableMapOf<String, MutableMap<String, JoinRequestRecord>>()
 
     private data class MemberItemRow(
         val participation: Participation,
@@ -119,6 +121,8 @@ class InMemoryClubStore : ClubStore {
                 .sortedWith(compareBy({ it.createdAt }, { it.id })),
             questions = questions[clubId].orEmpty().values
                 .sortedWith(compareBy({ it.createdAt }, { it.id })),
+            joinRequests = joinRequests[clubId].orEmpty().values
+                .sortedWith(compareBy({ it.request.requestedAt }, { it.request.userId })),
         )
     }
 
@@ -153,12 +157,60 @@ class InMemoryClubStore : ClubStore {
     ) {
         synchronized(lock) {
             val club = clubs[clubId] ?: throw ClubConflictException("Club $clubId not found")
+            if (club.ownerId != memberId) {
+                throw ClubConflictException("Only the club owner can update privacy")
+            }
             try {
                 recordMemberWrite(clubId, memberId, now)
             } catch (e: MeetingConflictException) {
                 throw ClubConflictException(e.message ?: "Member is not active", e)
             }
             clubs[clubId] = club.copy(privacy = privacy)
+        }
+    }
+
+    override fun updateClubPermissions(
+        clubId: String,
+        permissions: com.flo.mediaclub.domain.ClubPermissions,
+        memberId: String,
+        now: Instant,
+    ) {
+        synchronized(lock) {
+            val club = clubs[clubId] ?: throw ClubConflictException("Club $clubId not found")
+            if (club.ownerId != memberId) {
+                throw ClubConflictException("Only the club owner can update permissions")
+            }
+            try {
+                recordMemberWrite(clubId, memberId, now)
+            } catch (e: MeetingConflictException) {
+                throw ClubConflictException(e.message ?: "Member is not active", e)
+            }
+            clubs[clubId] = club.copy(permissions = permissions)
+        }
+    }
+
+    override fun transferOwner(
+        clubId: String,
+        newOwnerId: String,
+        actorId: String,
+        now: Instant,
+    ) {
+        synchronized(lock) {
+            val club = clubs[clubId] ?: throw ClubConflictException("Club $clubId not found")
+            if (club.ownerId != actorId) {
+                throw ClubConflictException("Only the club owner can transfer ownership")
+            }
+            val target = members[clubId]?.get(newOwnerId)
+                ?: throw ClubConflictException("New owner not found")
+            if (target.membership.status != MembershipStatus.ACTIVE) {
+                throw ClubConflictException("New owner must be active")
+            }
+            try {
+                recordMemberWrite(clubId, actorId, now)
+            } catch (e: MeetingConflictException) {
+                throw ClubConflictException(e.message ?: "Owner is not active", e)
+            }
+            clubs[clubId] = club.copy(ownerId = newOwnerId)
         }
     }
 
@@ -233,6 +285,7 @@ class InMemoryClubStore : ClubStore {
         member: MemberRecord,
         isNewMember: Boolean,
         notificationWrites: NotificationWrites,
+        clearPendingJoinRequest: Boolean,
     ) {
         synchronized(lock) {
             if (clubId !in clubs) throw MembershipConflictException("Club $clubId not found")
@@ -244,6 +297,15 @@ class InMemoryClubStore : ClubStore {
             if (!isNewMember && !exists) {
                 throw MembershipConflictException("Member ${member.id} does not exist")
             }
+            if (clearPendingJoinRequest) {
+                val existingRequest = joinRequests[clubId]?.get(member.id)
+                if (existingRequest == null ||
+                    existingRequest.request.status != JoinRequestStatus.PENDING
+                ) {
+                    throw MembershipConflictException("Pending join request changed concurrently")
+                }
+                joinRequests[clubId]?.remove(member.id)
+            }
             clubMembers[member.id] = member
             membershipIndex.getOrPut(member.id) { mutableMapOf() }[clubId] = member.membership
             applyNotificationWrites(notificationWrites)
@@ -254,7 +316,7 @@ class InMemoryClubStore : ClubStore {
         clubId: String,
         memberId: String,
         now: Instant,
-        proposalUpdates: List<ProposalUpdate>,
+        newOwnerId: String?,
     ) {
         synchronized(lock) {
             val clubMembers = members[clubId] ?: throw MembershipConflictException("Club $clubId not found")
@@ -263,10 +325,17 @@ class InMemoryClubStore : ClubStore {
             if (member.membership.status != MembershipStatus.ACTIVE) {
                 throw MembershipConflictException("Member $memberId is not active")
             }
-            try {
-                validateProposalUpdates(clubId, proposalUpdates)
-            } catch (e: ProposalConflictException) {
-                throw MembershipConflictException("Proposal changed concurrently", e)
+            val club = clubs[clubId] ?: throw MembershipConflictException("Club $clubId not found")
+            if (newOwnerId != null) {
+                val target = clubMembers[newOwnerId]
+                    ?: throw MembershipConflictException("New owner not found")
+                if (target.membership.status != MembershipStatus.ACTIVE) {
+                    throw MembershipConflictException("New owner must be active")
+                }
+                if (club.ownerId != memberId) {
+                    throw MembershipConflictException("Only the club owner can transfer ownership")
+                }
+                clubs[clubId] = club.copy(ownerId = newOwnerId)
             }
             val updated = member.copy(
                 membership = member.membership.copy(
@@ -276,11 +345,95 @@ class InMemoryClubStore : ClubStore {
             )
             clubMembers[memberId] = updated
             membershipIndex.getOrPut(memberId) { mutableMapOf() }[clubId] = updated.membership
-            try {
-                applyProposalUpdates(clubId, proposalUpdates, now)
-            } catch (e: ProposalConflictException) {
-                throw MembershipConflictException("Proposal changed concurrently", e)
+        }
+    }
+
+    override fun saveJoinRequest(
+        clubId: String,
+        request: JoinRequestRecord,
+        expectedVersion: Int,
+        notificationWrites: NotificationWrites,
+    ) {
+        synchronized(lock) {
+            if (clubId !in clubs) throw MembershipConflictException("Club $clubId not found")
+            val rows = joinRequests.getOrPut(clubId) { mutableMapOf() }
+            val existing = rows[request.request.userId]
+            if (expectedVersion == 0 && existing != null) {
+                throw MembershipConflictException("Join request already exists")
             }
+            if (expectedVersion > 0 && (existing == null || existing.version != expectedVersion)) {
+                throw MembershipConflictException("Join request changed concurrently")
+            }
+            rows[request.request.userId] = request.copy(version = expectedVersion + 1)
+            applyNotificationWrites(notificationWrites)
+        }
+    }
+
+    override fun approveJoinRequest(
+        clubId: String,
+        request: JoinRequestRecord,
+        expectedVersion: Int,
+        member: MemberRecord,
+        isNewMember: Boolean,
+        actorId: String,
+        now: Instant,
+        notificationWrites: NotificationWrites,
+    ) {
+        synchronized(lock) {
+            val club = clubs[clubId] ?: throw MembershipConflictException("Club $clubId not found")
+            if (club.ownerId != actorId) {
+                throw MembershipConflictException("Only the club owner can approve join requests")
+            }
+            val rows = joinRequests[clubId] ?: throw MembershipConflictException("Join request not found")
+            val existingRequest = rows[request.request.userId]
+            if (existingRequest == null || existingRequest.version != expectedVersion) {
+                throw MembershipConflictException("Join request changed concurrently")
+            }
+            val clubMembers = members.getOrPut(clubId) { mutableMapOf() }
+            val exists = member.id in clubMembers
+            if (isNewMember && exists) {
+                throw MembershipConflictException("Member ${member.id} already exists")
+            }
+            if (!isNewMember && !exists) {
+                throw MembershipConflictException("Member ${member.id} does not exist")
+            }
+            try {
+                recordMemberWrite(clubId, actorId, now)
+            } catch (e: MeetingConflictException) {
+                throw MembershipConflictException(e.message ?: "Actor is not active", e)
+            }
+            rows[request.request.userId] = request.copy(version = expectedVersion + 1)
+            clubMembers[member.id] = member
+            membershipIndex.getOrPut(member.id) { mutableMapOf() }[clubId] = member.membership
+            applyNotificationWrites(notificationWrites)
+        }
+    }
+
+    override fun rejectJoinRequest(
+        clubId: String,
+        request: JoinRequestRecord,
+        expectedVersion: Int,
+        actorId: String,
+        now: Instant,
+        notificationWrites: NotificationWrites,
+    ) {
+        synchronized(lock) {
+            val club = clubs[clubId] ?: throw MembershipConflictException("Club $clubId not found")
+            if (club.ownerId != actorId) {
+                throw MembershipConflictException("Only the club owner can reject join requests")
+            }
+            val rows = joinRequests[clubId] ?: throw MembershipConflictException("Join request not found")
+            val existing = rows[request.request.userId]
+            if (existing == null || existing.version != expectedVersion) {
+                throw MembershipConflictException("Join request changed concurrently")
+            }
+            try {
+                recordMemberWrite(clubId, actorId, now)
+            } catch (e: MeetingConflictException) {
+                throw MembershipConflictException(e.message ?: "Actor is not active", e)
+            }
+            rows[request.request.userId] = request.copy(version = expectedVersion + 1)
+            applyNotificationWrites(notificationWrites)
         }
     }
 
@@ -725,6 +878,7 @@ class InMemoryClubStore : ClubStore {
         series: List<SeriesRecord>,
         proposals: List<ProposalRecord>,
         questions: List<Question>,
+        joinRequests: List<JoinRequestRecord>,
     ) {
         synchronized(lock) {
             val clubId = club.id
@@ -737,6 +891,7 @@ class InMemoryClubStore : ClubStore {
             this.series[clubId] = series.associateBy { it.series.id }.toMutableMap()
             this.proposals[clubId] = proposals.associateBy { it.id }.toMutableMap()
             this.questions[clubId] = questions.associateBy { it.id }.toMutableMap()
+            this.joinRequests[clubId] = joinRequests.associateBy { it.request.userId }.toMutableMap()
             this.bookItems[clubId] = books.associate { book ->
                 val providerId = book.mediaId.substringAfter(':')
                 media[book.mediaId] = MediaRecord(
@@ -1023,6 +1178,8 @@ class InMemoryClubStore : ClubStore {
         proposal: ProposalRecord,
         memberId: String,
         now: Instant,
+        effects: List<ProposalEffect>,
+        notificationWrites: NotificationWrites,
     ) {
         synchronized(lock) {
             if (clubId !in clubs) throw ProposalConflictException("Club $clubId not found")
@@ -1035,8 +1192,27 @@ class InMemoryClubStore : ClubStore {
             } catch (e: MeetingConflictException) {
                 throw ProposalConflictException(e.message ?: "Member is not active", e)
             }
-            clubProposals[proposal.id] = proposal.copy(version = 1)
+            val deleteClub = effects.any { it is DeleteClubEffect }
+            effects.forEach { effect -> applyEffect(clubId, effect) }
+            if (deleteClub) {
+                cleanupDeletedClub(clubId)
+            } else {
+                clubProposals[proposal.id] = proposal.copy(version = 1)
+            }
+            applyNotificationWrites(notificationWrites)
         }
+    }
+
+    private fun cleanupDeletedClub(clubId: String) {
+        clubs.remove(clubId)
+        bookItems.remove(clubId)
+        meetings.remove(clubId)
+        rsvps.remove(clubId)
+        series.remove(clubId)
+        proposals.remove(clubId)
+        questions.remove(clubId)
+        joinRequests.remove(clubId)
+        invites.values.removeAll { it.clubId == clubId }
     }
 
     override fun updateProposals(
@@ -1044,9 +1220,14 @@ class InMemoryClubStore : ClubStore {
         updates: List<ProposalUpdate>,
         memberId: String?,
         now: Instant,
+        requireOwner: Boolean,
     ) {
         synchronized(lock) {
             try {
+                val club = clubs[clubId] ?: throw ProposalConflictException("Club $clubId not found")
+                if (requireOwner && club.ownerId != memberId) {
+                    throw ProposalConflictException("Only the club owner can decide proposals")
+                }
                 if (memberId != null) recordMemberWrite(clubId, memberId, now)
                 applyProposalUpdates(clubId, updates, now)
             } catch (e: MeetingConflictException) {
@@ -1131,13 +1312,7 @@ class InMemoryClubStore : ClubStore {
         }
         if (deleteClub) {
             // Club-owned rows are hard-deleted; member-owned rows and memberships stay.
-            clubs.remove(clubId)
-            bookItems.remove(clubId)
-            meetings.remove(clubId)
-            series.remove(clubId)
-            proposals.remove(clubId)
-            questions.remove(clubId)
-            invites.values.removeAll { it.clubId == clubId }
+            cleanupDeletedClub(clubId)
             return
         }
         updates.forEach { update ->
@@ -1150,10 +1325,18 @@ class InMemoryClubStore : ClubStore {
         when (effect) {
             is DeleteItemEffect -> applyDeleteItemEffect(clubId, effect)
             is KickMemberEffect -> {
+                val club = clubs[clubId]
+                    ?: throw ProposalConflictException("Club $clubId not found")
+                if (club.ownerId == effect.targetId) {
+                    throw ProposalConflictException("The club owner cannot be kicked")
+                }
                 val clubMembers = members[clubId]
                     ?: throw ProposalConflictException("Club $clubId not found")
                 val member = clubMembers[effect.targetId]
                     ?: throw ProposalConflictException("Member ${effect.targetId} not found")
+                if (member.membership.status != MembershipStatus.ACTIVE) {
+                    throw ProposalConflictException("Only active members can be kicked")
+                }
                 val updated = member.copy(
                     membership = MembershipRules.kick(member.membership, effect.kickedAt),
                 )
@@ -1162,6 +1345,11 @@ class InMemoryClubStore : ClubStore {
                     updated.membership
             }
             is RevokeMemberDataEffect -> {
+                val club = clubs[clubId]
+                    ?: throw ProposalConflictException("Club $clubId not found")
+                if (club.ownerId == effect.targetId) {
+                    throw ProposalConflictException("The club owner's data cannot be revoked")
+                }
                 val clubMembers = members[clubId]
                     ?: throw ProposalConflictException("Club $clubId not found")
                 val member = clubMembers[effect.targetId]

@@ -15,10 +15,12 @@ internal object ApiContractFixtures {
         """{"id":"club-created","name":"My Club","privacy":"PUBLIC"}"""
 
     const val JOINED_CLUB_JSON =
-        """{"id":"club-joined","name":"Joined Club","privacy":"PRIVATE"}"""
+        """{"status":"JOINED","club":{"id":"club-joined","name":"Joined Club","privacy":"PRIVATE"}}"""
+
+    const val REQUESTED_JOIN_JSON = """{"status":"REQUESTED"}"""
 
     const val INVITE_JSON =
-        """{"code":"ABC23456","link":"com.flo.mediaclub://join?code=ABC23456","expiresAt":"2026-03-08T18:00:00Z"}"""
+        """{"code":"ABC23456","link":"com.flo.mediaclub://join?code=ABC23456","expiresAt":"2026-03-08T18:00:00Z","kind":"REQUEST"}"""
 
     const val LIBRARY_JSON = """{
       "club":{"id":"club-1","name":"Smoke Club","privacy":"PUBLIC"},
@@ -180,9 +182,7 @@ internal object ApiContractFixtures {
           "questionId":"q-club",
           "targetId":null,
           "outcome":"PENDING",
-          "eligibleVoterIds":["alex","maya"],
-          "votes":{"alex":"YES"},
-          "cancelledBy":null,
+          "decidedBy":null,
           "createdBy":"alex",
           "createdAt":"2026-03-01T18:00:00Z",
           "updatedAt":"2026-03-01T18:00:00Z"
@@ -194,9 +194,7 @@ internal object ApiContractFixtures {
           "questionId":null,
           "targetId":null,
           "outcome":"APPROVED",
-          "eligibleVoterIds":["alex"],
-          "votes":{"alex":"YES"},
-          "cancelledBy":null,
+          "decidedBy":"alex",
           "createdBy":"alex",
           "createdAt":"2026-03-02T18:00:00Z",
           "updatedAt":"2026-03-02T18:00:00Z"
@@ -383,20 +381,6 @@ internal object ApiContractFixtures {
         "hasTime":true,
         "startDate":"2026-04-01",
         "frequency":"WEEKLY"
-      }],
-      "proposals":[{
-        "id":"proposal-1",
-        "kind":"DELETE_CLUB",
-        "bookId":null,
-        "questionId":null,
-        "targetId":null,
-        "outcome":"PENDING",
-        "eligibleVoterIds":["alex"],
-        "votes":{},
-        "cancelledBy":null,
-        "createdBy":"alex",
-        "createdAt":"2026-03-01T18:00:00Z",
-        "updatedAt":"2026-03-01T18:00:00Z"
       }]
     }"""
 }

@@ -2,19 +2,53 @@ package com.flo.mediaclub.domain
 
 import java.time.Instant
 
-/** Club visibility. Public clubs are read-only for viewers; joining needs an invite. */
+/** Club visibility. Public clubs show a read-only preview through request/invite links. */
 enum class ClubPrivacy { PRIVATE, PUBLIC }
+
+/** What non-owner active members may do for one destructive action. */
+enum class ActionPermission { OFF, PROPOSE, DIRECT }
+
+/** What link kinds non-owner active members may create. */
+enum class LinkPermission { NONE, REQUEST, INVITE }
+
+/**
+ * Club-wide permissions for non-owner active members. Owners always act
+ * directly and may create either link kind. Defaults allow proposing only and
+ * creating request links.
+ */
+data class ClubPermissions(
+    val deleteItem: ActionPermission = ActionPermission.PROPOSE,
+    val deleteQuestion: ActionPermission = ActionPermission.PROPOSE,
+    val kickMember: ActionPermission = ActionPermission.PROPOSE,
+    val revokeMemberData: ActionPermission = ActionPermission.PROPOSE,
+    val deleteClub: ActionPermission = ActionPermission.PROPOSE,
+    val linkPermission: LinkPermission = LinkPermission.REQUEST,
+) {
+    fun forKind(kind: ProposalKind): ActionPermission = when (kind) {
+        ProposalKind.DELETE_ITEM -> deleteItem
+        ProposalKind.DELETE_QUESTION -> deleteQuestion
+        ProposalKind.KICK_MEMBER -> kickMember
+        ProposalKind.REVOKE_MEMBER_DATA -> revokeMemberData
+        ProposalKind.DELETE_CLUB -> deleteClub
+    }
+
+    fun allowsCreatingLink(kind: InviteKind): Boolean = when (kind) {
+        InviteKind.REQUEST -> linkPermission != LinkPermission.NONE
+        InviteKind.INVITE -> linkPermission == LinkPermission.INVITE
+    }
+}
 
 data class Club(
     val id: String,
     val name: String,
     val privacy: ClubPrivacy,
+    val ownerId: String = "",
+    val permissions: ClubPermissions = ClubPermissions(),
 )
 
 /**
  * The result of bootstrapping a club: the club itself plus its creator's
- * membership. There is no club-owner role; the creator is simply the first
- * active member.
+ * membership. The creator becomes the club's single owner.
  */
 data class ClubBootstrap(
     val club: Club,
@@ -42,8 +76,8 @@ object ClubCreation {
     }
 
     /**
-     * Creates a club and its creator's membership. The creator becomes an
-     * active member whose last write is [now], with no access flags set.
+     * Creates a club and its creator's membership. The creator becomes the
+     * owner and an active member whose last write is [now].
      */
     fun create(
         clubId: String,
@@ -59,6 +93,7 @@ object ClubCreation {
                 id = clubId,
                 name = normalizeName(rawName),
                 privacy = privacy,
+                ownerId = creatorId,
             ),
             creatorMembership = Membership(
                 status = MembershipStatus.ACTIVE,

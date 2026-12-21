@@ -181,7 +181,7 @@ object DevSeed {
         )
 
         store.seedClub(
-            club = ClubRecord(CLUB_ID, CLUB_NAME),
+            club = ClubRecord(CLUB_ID, CLUB_NAME, ownerId = mapped.getValue("alex")),
             members = listOf(alex, maya, sam),
             books = books,
             participations = participations,

@@ -1,5 +1,6 @@
 package com.flo.mediaclub.backend
 
+import com.flo.mediaclub.domain.ClubPermissions
 import com.flo.mediaclub.domain.ClubPrivacy
 import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.ItemShare
@@ -9,6 +10,10 @@ import com.flo.mediaclub.domain.MeetingSeries
 import com.flo.mediaclub.domain.MeetingStatus
 import com.flo.mediaclub.domain.Membership
 import com.flo.mediaclub.domain.MembershipStatus
+import com.flo.mediaclub.domain.ActionPermission
+import com.flo.mediaclub.domain.JoinRequest
+import com.flo.mediaclub.domain.JoinRequestStatus
+import com.flo.mediaclub.domain.LinkPermission
 import com.flo.mediaclub.domain.NotificationKind
 import com.flo.mediaclub.domain.NotificationPreferences
 import com.flo.mediaclub.domain.Outcome
@@ -20,7 +25,6 @@ import com.flo.mediaclub.domain.ProposalKind
 import com.flo.mediaclub.domain.Question
 import com.flo.mediaclub.domain.QuestionScope
 import com.flo.mediaclub.domain.Rsvp
-import com.flo.mediaclub.domain.Vote
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -1098,17 +1102,7 @@ class DynamoClubStoreTest {
     fun `proposal rows round trip and approval archives the item cascading linked meetings`() {
         val fake = FakeDynamoClient()
         fake.putRaw(clubRow("test"))
-        fake.putRaw(
-            mapOf(
-                "PK" to s("CLUB#test"),
-                "SK" to s("MEMBER#alex"),
-                "entity" to s("MEMBER"),
-                "memberId" to s("alex"),
-                "name" to s("Alex"),
-                "membershipStatus" to s("ACTIVE"),
-                "lastWriteAt" to s(start.minusSeconds(60).toString()),
-            ),
-        )
+        fake.putRaw(memberRow("test", "alex"))
         fake.putRaw(bookRow("test", "book-1", mediaId = "hardcover:1"))
         fake.putRaw(mediaRow("hardcover:1"))
         fake.putRaw(
@@ -1165,11 +1159,7 @@ class DynamoClubStoreTest {
         )
         val store = DynamoClubStore(fake.client, tableName)
         val now = start.plusSeconds(300)
-        val proposal = Proposal.create(
-            ProposalKind.DELETE_ITEM,
-            setOf("alex"),
-            bookId = "book-1",
-        )
+        val proposal = Proposal(ProposalKind.DELETE_ITEM, bookId = "book-1")
         val record = ProposalRecord(
             id = "proposal-1",
             proposal = proposal,
@@ -1183,16 +1173,16 @@ class DynamoClubStoreTest {
         val proposalRow = fake.items["CLUB#test|PROPOSAL#proposal-1"]!!
         assertEquals("DELETE_ITEM", proposalRow["kind"]?.s())
         assertEquals("book-1", proposalRow["bookId"]?.s())
-        assertEquals(listOf("alex"), proposalRow["eligibleVoterIds"]?.l()?.map { it.s() })
+        assertNull(proposalRow["eligibleVoterIds"])
+        assertEquals("PENDING", proposalRow["outcome"]?.s())
         assertEquals("1", proposalRow["version"]?.n())
         assertEquals(now.toString(), fake.items["CLUB#test|MEMBER#alex"]!!["lastWriteAt"]?.s())
-        assertFalse(fake.items.containsKey("CLUB#test|VOTE#proposal-1#alex"))
 
         val loaded = store.loadClub("test")!!
         assertEquals(listOf("proposal-1"), loaded.proposals.map { it.id })
         assertEquals(Outcome.PENDING, loaded.proposals.single().proposal.outcome)
 
-        val approved = proposal.castVote("alex", Vote.YES)
+        val approved = proposal.approve("alex")
         val effect = DeleteItemEffect(
             bookId = "book-1",
             archivedAt = now.plusSeconds(60),
@@ -1210,7 +1200,6 @@ class DynamoClubStoreTest {
                         version = 2,
                     ),
                     expectedVersion = 1,
-                    voteChanges = listOf(VoteChange("alex", Vote.YES)),
                     effects = listOf(effect),
                 ),
             ),
@@ -1220,7 +1209,8 @@ class DynamoClubStoreTest {
 
         val updatedRow = fake.items["CLUB#test|PROPOSAL#proposal-1"]!!
         assertEquals("2", updatedRow["version"]?.n())
-        assertEquals("YES", fake.items["CLUB#test|VOTE#proposal-1#alex"]!!["vote"]?.s())
+        assertEquals("APPROVED", updatedRow["outcome"]?.s())
+        assertEquals("alex", updatedRow["decidedBy"]?.s())
         val archivedRow = fake.items["CLUB#test|BOOK#book-1"]!!
         assertEquals(now.plusSeconds(60).toString(), archivedRow["archivedAt"]?.s())
         assertFalse(fake.items.containsKey("CLUB#test|MEETING#meeting-linked"))
@@ -1233,7 +1223,7 @@ class DynamoClubStoreTest {
         val after = store.loadClub("test")!!
         assertTrue(after.books.isEmpty())
         assertEquals(Outcome.APPROVED, after.proposals.single().proposal.outcome)
-        assertEquals(mapOf("alex" to Vote.YES), after.proposals.single().proposal.votes)
+        assertEquals("alex", after.proposals.single().proposal.decidedBy)
         assertEquals(2, after.proposals.single().version)
         assertEquals(listOf("meeting-other"), after.meetings.map { it.meeting.id })
         assertTrue(after.rsvps.isEmpty())
@@ -1253,7 +1243,6 @@ class DynamoClubStoreTest {
             )
         }
     }
-
     @Test
     fun `delete question proposal round trips and archives the question row`() {
         val fake = FakeDynamoClient()
@@ -1275,11 +1264,7 @@ class DynamoClubStoreTest {
         )
         val store = DynamoClubStore(fake.client, tableName)
         val now = start.plusSeconds(120)
-        val proposal = Proposal.create(
-            ProposalKind.DELETE_QUESTION,
-            setOf("alex"),
-            questionId = "question-1",
-        )
+        val proposal = Proposal(ProposalKind.DELETE_QUESTION, questionId = "question-1")
         val record = ProposalRecord(
             id = "proposal-q",
             proposal = proposal,
@@ -1296,7 +1281,7 @@ class DynamoClubStoreTest {
         val loaded = store.loadClub("test")!!
         assertEquals("question-1", loaded.proposals.single().proposal.questionId)
 
-        val approved = proposal.castVote("alex", Vote.YES)
+        val approved = proposal.approve("alex")
         store.updateProposals(
             "test",
             listOf(
@@ -1307,7 +1292,6 @@ class DynamoClubStoreTest {
                         version = 2,
                     ),
                     expectedVersion = 1,
-                    voteChanges = listOf(VoteChange("alex", Vote.YES)),
                     effects = listOf(
                         DeleteQuestionEffect(
                             questionId = "question-1",
@@ -1332,13 +1316,13 @@ class DynamoClubStoreTest {
             after.questions.first { it.id == "question-1" }.archivedAt,
         )
     }
-
     @Test
     fun `updateProposals applies kick and revoke effects and delete club keeps member-owned rows`() {
         val fake = FakeDynamoClient()
         fake.putRaw(clubRow("test"))
         fake.putRaw(memberRow("test", "alex"))
         fake.putRaw(memberRow("test", "maya"))
+        fake.putRaw(memberRow("test", "sam"))
         val flaggedAt = start.minusSeconds(120).toString()
         fake.putRaw(
             mapOf(
@@ -1362,8 +1346,17 @@ class DynamoClubStoreTest {
                 "status" to s("ACTIVE"),
             ),
         )
+        fake.putRaw(
+            mapOf(
+                "PK" to s("USER#sam"),
+                "SK" to s("MEMBERSHIP#test"),
+                "entity" to s("MEMBERSHIP_INDEX"),
+                "clubId" to s("test"),
+                "userId" to s("sam"),
+                "status" to s("ACTIVE"),
+            ),
+        )
         fake.putRaw(proposalRow("test", "kick-1", "KICK_MEMBER", targetId = "maya"))
-        fake.putRaw(mapOf("PK" to s("CLUB#test"), "SK" to s("VOTE#kick-1#alex"), "entity" to s("VOTE")))
         fake.putRaw(mapOf("PK" to s("CLUB#test"), "SK" to s("BOOK#book-1"), "entity" to s("BOOK"), "bookId" to s("book-1")))
         fake.putRaw(mapOf("PK" to s("CLUB#test"), "SK" to s("MEETING#m1"), "entity" to s("MEETING")))
         fake.putRaw(mapOf("PK" to s("CLUB#test"), "SK" to s("RSVP#m1#alex"), "entity" to s("RSVP")))
@@ -1385,8 +1378,7 @@ class DynamoClubStoreTest {
         val store = DynamoClubStore(fake.client, tableName)
         val now = start.plusSeconds(300)
 
-        val kick = Proposal.create(ProposalKind.KICK_MEMBER, setOf("alex"), targetId = "maya")
-            .castVote("alex", Vote.YES)
+        val kick = Proposal(ProposalKind.KICK_MEMBER, targetId = "maya").approve("alex")
         val kickRecord = ProposalRecord("kick-1", kick, "alex", start, start, version = 1)
         store.updateProposals(
             "test",
@@ -1413,13 +1405,8 @@ class DynamoClubStoreTest {
         assertEquals(now.toString(), fake.items["CLUB#test|MEMBER#alex"]!!["lastWriteAt"]?.s())
         assertEquals("2", fake.items["CLUB#test|PROPOSAL#kick-1"]!!["version"]?.n())
 
-        fake.putRaw(proposalRow("test", "revoke-1", "REVOKE_MEMBER_DATA", targetId = "alex"))
-        val revoke = Proposal.create(
-            ProposalKind.REVOKE_MEMBER_DATA,
-            setOf("alex"),
-            targetId = "alex",
-            targetIsActive = true,
-        ).castVote("alex", Vote.YES)
+        fake.putRaw(proposalRow("test", "revoke-1", "REVOKE_MEMBER_DATA", targetId = "sam"))
+        val revoke = Proposal(ProposalKind.REVOKE_MEMBER_DATA, targetId = "sam").approve("alex")
         val revokeRecord = ProposalRecord("revoke-1", revoke, "alex", now, now, version = 1)
         val archive = DeleteItemEffect(
             bookId = "book-1",
@@ -1434,21 +1421,21 @@ class DynamoClubStoreTest {
                 ProposalUpdate(
                     proposal = revokeRecord.copy(updatedAt = now, version = 2),
                     expectedVersion = 1,
-                    effects = listOf(RevokeMemberDataEffect("alex", now, listOf(archive))),
+                    effects = listOf(RevokeMemberDataEffect("sam", now, listOf(archive))),
                 ),
             ),
             memberId = null,
             now = now,
         )
 
-        assertEquals(now.toString(), fake.items["CLUB#test|MEMBER#alex"]!!["clubDataHiddenAt"]?.s())
+        assertEquals(now.toString(), fake.items["CLUB#test|MEMBER#sam"]!!["clubDataHiddenAt"]?.s())
+        assertEquals(now.toString(), fake.items["USER#sam|MEMBERSHIP#test"]!!["clubDataHiddenAt"]?.s())
         assertEquals(now.toString(), fake.items["CLUB#test|BOOK#book-1"]!!["archivedAt"]?.s())
         assertFalse(fake.items.containsKey("CLUB#test|MEETING#m1"))
         assertFalse(fake.items.containsKey("CLUB#test|RSVP#m1#alex"))
         assertTrue(fake.items.containsKey("USER#alex|ITEM#hardcover:1"))
         assertEquals("ACTIVE", fake.items["CLUB#test|MEMBER#alex"]!!["membershipStatus"]?.s())
 
-        // A second revocation fails the member's not-revoked condition.
         assertThrows(ProposalConflictException::class.java) {
             store.updateProposals(
                 "test",
@@ -1456,7 +1443,7 @@ class DynamoClubStoreTest {
                     ProposalUpdate(
                         proposal = revokeRecord.copy(updatedAt = now, version = 3),
                         expectedVersion = 2,
-                        effects = listOf(RevokeMemberDataEffect("alex", now, emptyList())),
+                        effects = listOf(RevokeMemberDataEffect("sam", now, emptyList())),
                     ),
                 ),
                 memberId = null,
@@ -1464,8 +1451,6 @@ class DynamoClubStoreTest {
             )
         }
 
-        // A club can hold far more rows than DynamoDB's 100-item transaction
-        // limit: only the META gate is deleted atomically, the rest is cleaned up.
         repeat(120) { index ->
             fake.putRaw(
                 mapOf(
@@ -1477,7 +1462,7 @@ class DynamoClubStoreTest {
         }
 
         fake.putRaw(proposalRow("test", "delete-1", "DELETE_CLUB"))
-        val deleteClub = Proposal.create(ProposalKind.DELETE_CLUB, setOf("maya")).castVote("maya", Vote.YES)
+        val deleteClub = Proposal(ProposalKind.DELETE_CLUB).approve("maya")
         val deleteRecord = ProposalRecord("delete-1", deleteClub, "maya", now, now, version = 1)
         store.updateProposals(
             "test",
@@ -1499,7 +1484,6 @@ class DynamoClubStoreTest {
         assertFalse(fake.items.containsKey("CLUB#test|PROPOSAL#kick-1"))
         assertFalse(fake.items.containsKey("CLUB#test|PROPOSAL#revoke-1"))
         assertFalse(fake.items.containsKey("CLUB#test|PROPOSAL#delete-1"))
-        assertFalse(fake.items.containsKey("CLUB#test|VOTE#kick-1#alex"))
         assertFalse(fake.items.containsKey("CLUB#test|MEETING#m1"))
         assertFalse(fake.items.containsKey("CLUB#test|QUESTION#question-1"))
         assertFalse(fake.items.containsKey("INVITE#ABCD2345|META"))
@@ -1512,12 +1496,12 @@ class DynamoClubStoreTest {
         assertTrue(fake.items.containsKey("USER#maya|MEMBERSHIP#test"))
         assertTrue(fake.items.containsKey("MEDIA#hardcover:1|META"))
     }
-
     @Test
-    fun `leave combined with an approved revoke keeps the index left and revoked`() {
+    fun `leave with a new owner transfers ownership and marks the member left`() {
         val fake = FakeDynamoClient()
         fake.putRaw(clubRow("test"))
         fake.putRaw(memberRow("test", "alex"))
+        fake.putRaw(memberRow("test", "maya"))
         fake.putRaw(
             mapOf(
                 "PK" to s("USER#alex"),
@@ -1528,40 +1512,29 @@ class DynamoClubStoreTest {
                 "status" to s("ACTIVE"),
             ),
         )
-        fake.putRaw(proposalRow("test", "revoke-1", "REVOKE_MEMBER_DATA", targetId = "alex"))
-        val store = DynamoClubStore(fake.client, tableName)
-        val now = start.plusSeconds(300)
-        val proposal = Proposal.create(
-            ProposalKind.REVOKE_MEMBER_DATA,
-            setOf("alex"),
-            targetId = "alex",
-            targetIsActive = true,
-        ).castVote("alex", Vote.YES)
-        val record = ProposalRecord("revoke-1", proposal, "alex", start, start, version = 1)
-
-        store.leaveClub(
-            "test",
-            "alex",
-            now,
-            listOf(
-                ProposalUpdate(
-                    proposal = record.copy(updatedAt = now, version = 2),
-                    expectedVersion = 1,
-                    effects = listOf(RevokeMemberDataEffect("alex", now, emptyList())),
-                ),
+        fake.putRaw(
+            mapOf(
+                "PK" to s("USER#maya"),
+                "SK" to s("MEMBERSHIP#test"),
+                "entity" to s("MEMBERSHIP_INDEX"),
+                "clubId" to s("test"),
+                "userId" to s("maya"),
+                "status" to s("ACTIVE"),
             ),
         )
+        val store = DynamoClubStore(fake.client, tableName)
+        val now = start.plusSeconds(300)
 
+        store.leaveClub("test", "alex", now, newOwnerId = "maya")
+
+        assertEquals("maya", fake.items["CLUB#test|META"]!!["ownerId"]?.s())
         val member = fake.items["CLUB#test|MEMBER#alex"]!!
         assertEquals("LEFT", member["membershipStatus"]?.s())
         assertEquals(now.toString(), member["lastWriteAt"]?.s())
-        assertEquals(now.toString(), member["clubDataHiddenAt"]?.s())
         val index = fake.items["USER#alex|MEMBERSHIP#test"]!!
         assertEquals("LEFT", index["status"]?.s())
         assertEquals(now.toString(), index["lastWriteAt"]?.s())
-        assertEquals(now.toString(), index["clubDataHiddenAt"]?.s())
     }
-
     @Test
     fun `participation writes clear member deleted flags atomically across memberships`() {
         val fake = FakeDynamoClient()
@@ -2344,6 +2317,179 @@ class DynamoClubStoreTest {
         assertEquals(archivedAt.toString(), fake.items["CLUB#test|MEMBER#alex"]!!["lastWriteAt"]?.s())
     }
 
+    @Test
+    fun `updateClubPermissions and transferOwner persist meta and last writes`() {
+        val fake = FakeDynamoClient()
+        fake.putRaw(clubRow("test"))
+        fake.putRaw(memberRow("test", "alex"))
+        fake.putRaw(memberRow("test", "maya"))
+        val store = DynamoClubStore(fake.client, tableName)
+        val now = start.plusSeconds(90)
+        val permissions = ClubPermissions(
+            deleteItem = ActionPermission.DIRECT,
+            deleteQuestion = ActionPermission.OFF,
+            kickMember = ActionPermission.PROPOSE,
+            revokeMemberData = ActionPermission.PROPOSE,
+            deleteClub = ActionPermission.OFF,
+            linkPermission = LinkPermission.INVITE,
+        )
+
+        store.updateClubPermissions("test", permissions, "alex", now)
+
+        val meta = fake.items["CLUB#test|META"]!!
+        assertEquals("DIRECT", meta["permDeleteItem"]?.s())
+        assertEquals("OFF", meta["permDeleteQuestion"]?.s())
+        assertEquals("INVITE", meta["permLink"]?.s())
+        assertEquals(now.toString(), fake.items["CLUB#test|MEMBER#alex"]!!["lastWriteAt"]?.s())
+        assertEquals(permissions, store.loadClub("test")!!.club.permissions)
+
+        val later = now.plusSeconds(30)
+        store.transferOwner("test", "maya", "alex", later)
+
+        assertEquals("maya", fake.items["CLUB#test|META"]!!["ownerId"]?.s())
+        assertEquals(later.toString(), fake.items["CLUB#test|MEMBER#alex"]!!["lastWriteAt"]?.s())
+        assertEquals("maya", store.loadClub("test")!!.club.ownerId)
+    }
+
+    @Test
+    fun `saveJoinRequest writes notifications and approveJoinRequest activates the member`() {
+        val fake = FakeDynamoClient()
+        fake.putRaw(clubRow("test"))
+        fake.putRaw(memberRow("test", "alex"))
+        val store = DynamoClubStore(fake.client, tableName)
+        val now = start.plusSeconds(120)
+        val pending = JoinRequest(
+            userId = "zoe",
+            name = "Zoe",
+            status = JoinRequestStatus.PENDING,
+            requestedAt = now,
+        )
+        val ownerNotification = NotificationRecord(
+            userId = "alex",
+            id = "notification-request",
+            clubId = "test",
+            kind = NotificationKind.JOIN_REQUESTED,
+            actorId = "zoe",
+            createdAt = now,
+        )
+        val ownerOutbox = PushOutboxRecord(
+            id = "push-request",
+            notificationId = ownerNotification.id,
+            userId = "alex",
+            clubId = "test",
+            kind = NotificationKind.JOIN_REQUESTED,
+            actorId = "zoe",
+            createdAt = now,
+        )
+
+        store.saveJoinRequest(
+            clubId = "test",
+            request = JoinRequestRecord(pending, version = 0),
+            expectedVersion = 0,
+            notificationWrites = NotificationWrites(
+                notifications = listOf(ownerNotification),
+                outbox = listOf(ownerOutbox),
+            ),
+        )
+
+        val requestRow = fake.items["CLUB#test|JOIN_REQUEST#zoe"]!!
+        assertEquals("PENDING", requestRow["status"]?.s())
+        assertEquals("Zoe", requestRow["name"]?.s())
+        assertEquals("1", requestRow["version"]?.n())
+        assertEquals(listOf(ownerNotification), store.loadNotifications("alex"))
+        assertEquals(listOf(ownerOutbox), store.loadPushOutbox())
+        assertEquals(listOf(pending), store.loadClub("test")!!.joinRequests.map { it.request })
+
+        val approvedAt = now.plusSeconds(60)
+        val approved = pending.copy(
+            status = JoinRequestStatus.APPROVED,
+            decidedAt = approvedAt,
+            decidedBy = "alex",
+        )
+        val requesterNotification = NotificationRecord(
+            userId = "zoe",
+            id = "notification-approved",
+            clubId = "test",
+            kind = NotificationKind.JOIN_REQUEST_APPROVED,
+            actorId = "alex",
+            createdAt = approvedAt,
+        )
+        val requesterOutbox = PushOutboxRecord(
+            id = "push-approved",
+            notificationId = requesterNotification.id,
+            userId = "zoe",
+            clubId = "test",
+            kind = NotificationKind.JOIN_REQUEST_APPROVED,
+            actorId = "alex",
+            createdAt = approvedAt,
+        )
+        store.approveJoinRequest(
+            clubId = "test",
+            request = JoinRequestRecord(approved, version = 1),
+            expectedVersion = 1,
+            member = MemberRecord(
+                id = "zoe",
+                name = "Zoe",
+                membership = Membership(status = MembershipStatus.ACTIVE, lastWriteAt = approvedAt),
+            ),
+            isNewMember = true,
+            actorId = "alex",
+            now = approvedAt,
+            notificationWrites = NotificationWrites(
+                notifications = listOf(requesterNotification),
+                outbox = listOf(requesterOutbox),
+            ),
+        )
+
+        assertEquals("APPROVED", fake.items["CLUB#test|JOIN_REQUEST#zoe"]!!["status"]?.s())
+        assertEquals("alex", fake.items["CLUB#test|JOIN_REQUEST#zoe"]!!["decidedBy"]?.s())
+        assertEquals("2", fake.items["CLUB#test|JOIN_REQUEST#zoe"]!!["version"]?.n())
+        assertEquals("ACTIVE", fake.items["CLUB#test|MEMBER#zoe"]!!["membershipStatus"]?.s())
+        assertEquals("ACTIVE", fake.items["USER#zoe|MEMBERSHIP#test"]!!["status"]?.s())
+        assertEquals(approvedAt.toString(), fake.items["CLUB#test|MEMBER#alex"]!!["lastWriteAt"]?.s())
+        assertEquals(listOf(requesterNotification), store.loadNotifications("zoe"))
+        assertTrue(store.loadPushOutbox().any { it.id == requesterOutbox.id })
+        assertEquals(JoinRequestStatus.APPROVED, store.loadClub("test")!!.joinRequests.single().request.status)
+    }
+
+    @Test
+    fun `joinClub with clearPendingJoinRequest deletes the pending request transactionally`() {
+        val fake = FakeDynamoClient()
+        fake.putRaw(clubRow("test"))
+        fake.putRaw(memberRow("test", "alex"))
+        fake.putRaw(
+            mapOf(
+                "PK" to s("CLUB#test"),
+                "SK" to s("JOIN_REQUEST#zoe"),
+                "entity" to s("JOIN_REQUEST"),
+                "userId" to s("zoe"),
+                "name" to s("Zoe"),
+                "status" to s("PENDING"),
+                "requestedAt" to s(start.toString()),
+                "version" to n(1),
+            ),
+        )
+        val store = DynamoClubStore(fake.client, tableName)
+        val now = start.plusSeconds(120)
+
+        store.joinClub(
+            clubId = "test",
+            member = MemberRecord(
+                id = "zoe",
+                name = "Zoe",
+                membership = Membership(status = MembershipStatus.ACTIVE, lastWriteAt = now),
+            ),
+            isNewMember = true,
+            notificationWrites = NotificationWrites(),
+            clearPendingJoinRequest = true,
+        )
+
+        assertFalse(fake.items.containsKey("CLUB#test|JOIN_REQUEST#zoe"))
+        assertEquals("ACTIVE", fake.items["CLUB#test|MEMBER#zoe"]!!["membershipStatus"]?.s())
+        assertEquals("ACTIVE", fake.items["USER#zoe|MEMBERSHIP#test"]!!["status"]?.s())
+        assertTrue(store.loadClub("test")!!.joinRequests.isEmpty())
+    }
+
     private fun memberRow(clubId: String, memberId: String): Map<String, AttributeValue> = mapOf(
         "PK" to s("CLUB#$clubId"),
         "SK" to s("MEMBER#$memberId"),
@@ -2366,7 +2512,7 @@ class DynamoClubStoreTest {
         put("proposalId", s(proposalId))
         put("kind", s(kind))
         targetId?.let { put("targetId", s(it)) }
-        put("eligibleVoterIds", AttributeValue.builder().l(listOf(s("alex"))).build())
+        put("outcome", s("PENDING"))
         put("createdBy", s("alex"))
         put("createdAt", s(start.toString()))
         put("updatedAt", s(start.toString()))
@@ -2380,6 +2526,7 @@ class DynamoClubStoreTest {
         "clubId" to s(clubId),
         "name" to s("Test Club"),
         "privacy" to s("PRIVATE"),
+        "ownerId" to s("alex"),
     )
 
     private fun bookRow(
@@ -2597,6 +2744,12 @@ class DynamoClubStoreTest {
                     part.startsWith("attribute_not_exists(") -> {
                         val attr = part.removePrefix("attribute_not_exists(").removeSuffix(")")
                         existing?.containsKey(attr) != true
+                    }
+                    part.contains(" <> ") -> {
+                        val (rawName, placeholder) = part.split(" <> ").map { it.trim() }
+                        val name = names?.get(rawName) ?: rawName
+                        val forbidden = values?.get(placeholder)?.s()
+                        existing != null && forbidden != null && existing[name]?.s() != forbidden
                     }
                     part.contains(" < ") -> {
                         val (rawName, placeholder) = part.split(" < ").map { it.trim() }

@@ -89,7 +89,13 @@ fun NotificationPreferencesScreen(
             NotificationKind.MEETING_REMINDER,
             NotificationKind.YOUR_TURN_TO_PICK,
         ),
-        "Membership" to listOf(NotificationKind.MEMBER_JOINED),
+        "Membership" to listOf(
+            NotificationKind.MEMBER_JOINED,
+            NotificationKind.JOIN_REQUESTED,
+            NotificationKind.JOIN_REQUEST_APPROVED,
+            NotificationKind.JOIN_REQUEST_REJECTED,
+        ),
+        "Governance" to listOf(NotificationKind.PROPOSAL_SUBMITTED),
     )
 
     Scaffold(

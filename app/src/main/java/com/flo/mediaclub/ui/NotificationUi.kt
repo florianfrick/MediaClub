@@ -27,6 +27,10 @@ fun ClubNotification.actionPhrase(): String = when (kind) {
     NotificationKind.MEETING_REMINDER -> "has an upcoming meeting"
     NotificationKind.YOUR_TURN_TO_PICK -> "is next to pick"
     NotificationKind.COMPLETION_FOLLOW_UP -> "completed"
+    NotificationKind.JOIN_REQUESTED -> "requested to join"
+    NotificationKind.JOIN_REQUEST_APPROVED -> "approved a join request"
+    NotificationKind.JOIN_REQUEST_REJECTED -> "rejected a join request"
+    NotificationKind.PROPOSAL_SUBMITTED -> "submitted a proposal"
 }
 
 fun ClubNotification.itemDetailActionPhrase(): String = when (kind) {
@@ -53,6 +57,10 @@ fun notificationKindLabel(kind: NotificationKind): String = when (kind) {
     NotificationKind.MEETING_REMINDER -> "Meeting reminder"
     NotificationKind.YOUR_TURN_TO_PICK -> "Your turn to pick"
     NotificationKind.COMPLETION_FOLLOW_UP -> "Post-completion follow-up"
+    NotificationKind.JOIN_REQUESTED -> "Join request"
+    NotificationKind.JOIN_REQUEST_APPROVED -> "Join request approved"
+    NotificationKind.JOIN_REQUEST_REJECTED -> "Join request rejected"
+    NotificationKind.PROPOSAL_SUBMITTED -> "Proposal submitted"
 }
 
 fun ClubNotification.message(): String {
@@ -76,6 +84,17 @@ fun ClubNotification.message(): String {
             "How was $title? Add a rating or answer questions in $clubName"
         } else {
             "Add a rating or answer questions in $clubName"
+        }
+        NotificationKind.JOIN_REQUESTED ->
+            "$actorName requested to join $clubName"
+        NotificationKind.JOIN_REQUEST_APPROVED ->
+            "Your request to join $clubName was approved"
+        NotificationKind.JOIN_REQUEST_REJECTED ->
+            "Your request to join $clubName was rejected"
+        NotificationKind.PROPOSAL_SUBMITTED -> if (title != null) {
+            "$actorName submitted a proposal for $title in $clubName"
+        } else {
+            "$actorName submitted a proposal in $clubName"
         }
         NotificationKind.MEETING_SCHEDULED,
         NotificationKind.MEETING_CHANGED,

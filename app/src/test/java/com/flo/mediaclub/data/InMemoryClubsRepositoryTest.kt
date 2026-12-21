@@ -69,13 +69,14 @@ class InMemoryClubsRepositoryTest {
             initialClubs = listOf(Club("book-club", "Book Club")),
             inviteCodes = mapOf("ABCD2345" to joinedClub),
         )
-        var joined: Club? = null
+        var joined: JoinResult? = null
 
         repository.joinClub(" abcd2345 ") { result ->
             joined = result.getOrNull()
         }
 
-        assertEquals(joinedClub, joined)
+        assertEquals(JoinStatus.JOINED, joined?.status)
+        assertEquals(joinedClub, joined?.club)
         assertEquals(listOf("Book Club", "Joined Club"), repository.clubs.map { it.name })
     }
 
