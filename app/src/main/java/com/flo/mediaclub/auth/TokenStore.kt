@@ -6,7 +6,7 @@ import net.openid.appauth.AuthState
 /**
  * Persists the AppAuth [AuthState] (access, refresh, and ID tokens plus the
  * last authorization/token responses) as JSON in app-private SharedPreferences.
- * See docs/decisions/0006-android-auth-token-storage.md.
+ * See docs/ARCHITECTURE.md.
  */
 interface TokenStore {
     fun read(): AuthState?

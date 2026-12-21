@@ -75,7 +75,7 @@ export interface MediaClubStackProps extends cdk.StackProps {
   /**
    * Apple Services ID used for Sign in with Apple (not a secret; from CDK
    * context/env). Optional as a group with appleTeamId and appleKeyId: omit all
-   * three for a Google-only deployment (see docs/decisions/0009-optional-apple-idp.md).
+   * three for a Google-only deployment (see docs/ARCHITECTURE.md).
    */
   readonly appleClientId?: string;
   readonly appleTeamId?: string;
@@ -331,8 +331,7 @@ export class MediaClubStack extends cdk.Stack {
     // CloudFormation logical id so the alias-mode pool replaces the old
     // email-username pool. CloudFormation otherwise tries an in-place update,
     // which Cognito rejects for AliasAttributes. The old pool is removed from
-    // the stack and kept by RemovalPolicy.RETAIN. See
-    // docs/decisions/0012-username-and-email-signin.md.
+    // the stack and kept by RemovalPolicy.RETAIN. See docs/ARCHITECTURE.md.
     this.userPool = new cognito.UserPool(this, "UserPoolV2", {
       userPoolName: "mediaclub-users",
       // Essentials is required for managed login and OIDC federation; Lite
@@ -342,7 +341,7 @@ export class MediaClubStack extends cdk.Stack {
       // Alias mode: username stays the immutable internal id, while email and
       // preferred_username are sign-in aliases. Users sign in with either their
       // email or their chosen username. Alias attributes are immutable after
-      // pool creation. See docs/decisions/0012-username-and-email-signin.md.
+      // pool creation. See docs/ARCHITECTURE.md.
       signInAliases: { username: true, email: true, preferredUsername: true },
       // Usernames and email aliases are matched case-insensitively.
       signInCaseSensitive: false,
@@ -372,7 +371,7 @@ export class MediaClubStack extends cdk.Stack {
     // Lambda backs the IdP custom resources (Google, and Apple when configured);
     // it reads the configured SecureString parameters with decryption and calls
     // the Cognito identity provider APIs at deploy time. The template carries
-    // parameter names only. See docs/decisions/0008-deploy-time-idp-secrets.md.
+    // parameter names only. See docs/ARCHITECTURE.md.
     const idpConfigRole = new iam.Role(this, "IdpConfigRole", {
       assumedBy: new iam.ServicePrincipal("lambda.amazonaws.com"),
       description:

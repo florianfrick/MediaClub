@@ -1,0 +1,278 @@
+# Architecture and technical invariants
+
+Current technical constraints and shipped conventions for MediaClub. Product and
+domain behavior lives in `docs/DESIGN.md`; the HTTP contract lives in
+`docs/API.md`. This file replaces the former `docs/decisions/` records; git
+history preserves the historical “why” for superseded choices.
+
+## Stack and cost boundary
+
+- **AWS backend, low traffic, $0–2/month target:** DynamoDB on-demand (no SQL,
+  no provisioned capacity), API Gateway HTTP API v2, Java 21 Lambdas, Amazon
+  Cognito, SSM Parameter Store `SecureString` secrets, and SNS/CloudWatch alarms.
+- **Infrastructure as code:** AWS CDK v2 with TypeScript in `infra/`. Provision
+  AWS resources through the stack; no console/CLI drift, hand-written
+  CloudFormation/SAM, or Terraform. Secrets are never written into CDK source,
+  context, template literals, stack outputs, or logs.
+- **Clients:** Android talks only to the HTTP API and never to DynamoDB. Backend
+  and Android share pure rules from `:core:domain`.
+- **DynamoDB discipline:** one table, composite keys for uniqueness, optimistic
+  `version` attributes, conditional expressions, and `TransactWriteItems` for
+  atomic multi-item changes. No GSIs are added. Integrity and access rules live
+  in the shared Kotlin domain/API layer and tests, not database features.
+- **Current key layout:**
+  - `PK = CLUB#<clubId>`: `META`, `MEMBER#<memberId>`, `BOOK#<bookId>`,
+    `MEETING#<meetingId>`, `RSVP#<meetingId>#<memberId>`, `SERIES#<seriesId>`,
+    `PROPOSAL#<proposalId>`, `VOTE#<proposalId>#<memberId>`,
+    `QUESTION#<questionId>`.
+  - `PK = MEDIA#<provider>:<providerId>`, `SK = META`: shared catalogue row.
+  - `PK = USER#<userId>`: `MEMBERSHIP#<clubId>`, `ITEM#<mediaId>`,
+    `COMPLETION#<mediaId>#<instant>`, `NOTIFICATION#<createdAt>#<id>`,
+    `NOTIFICATION_PREFS`, `DEVICE#<token>`.
+  - `PK = INVITE#<code>`, `SK = META`.
+  - `PK = OUTBOX`, `SK = PUSH#<eligibleEpochMillisPadded>#<outboxId>`;
+    `PK = PUSH_FAILURE`, `SK = FAILED#<outboxId>`.
+  - `PK = NOTIFICATION_FANOUT`, `SK = FANOUT#<id>`;
+    `PK = DEVICE#<token>`, `SK = META` (device-token owner).
+- **Club deletion:** `DELETE_CLUB` deletes the club `META` row atomically as the
+  route gate, then best-effort removes other club-owned rows and invites. It
+  retains `MEMBER#` and `RSVP#` rows, member-owned `USER#` rows, and shared
+  `MEDIA#` rows.
+- **Pre-release data:** legacy/dev rows are disposable; no migrations are written
+  for old per-club `PARTICIPATION#`/`COMPLETION#` rows or superseded fields.
+
+## Identity, auth, and Android client
+
+- **Cognito pool:** Essentials tier with Managed Login. Alias-mode sign-in
+  (`AliasAttributes: [email, preferred_username]`), case-insensitive email and
+  username aliases, required auto-verified mutable email, optional mutable
+  `preferred_username`. Direct email/password signup/sign-in is enabled alongside
+  Google (and optional Apple) federation. Password policy: minimum 8 chars with
+  lowercase, uppercase, and digit; no required symbol, no MFA, no SES sender
+  customization, no custom password storage.
+- **User pool replacement caveat:** alias settings and required schema
+  attributes are immutable; changing them requires a new pool. The pool construct
+  id is `UserPoolV2` and pools are retained (`RemovalPolicy.RETAIN`); deploy a
+  replacement with a new `cognitoDomainPrefix` and remove the old pool manually.
+  `ManagedLoginBranding` with `UseCognitoProvidedValues: true` must be attached
+  to the app client or Managed Login says “Login pages unavailable”.
+- **Android OAuth client:** public client (no secret), authorization-code + PKCE
+  only, scopes `openid email profile aws.cognito.signin.user.admin` (admin scope
+  enables saving `preferred_username`), redirect/logout
+  `com.flo.mediaclub://callback`. Users choose a username after first sign-in if
+  `preferred_username` is missing; username is a sign-in alias and preferred
+  display name. Rules in `core/domain/Username.kt` (3–30 chars, letters/digits/
+  `. _ -`, start/end alphanumeric).
+- **IdP secrets and optional Apple:** Google is always required; Apple
+  (`appleClientId`, `appleTeamId`, `appleKeyId` + `/mediaclub/apple/private-key`)
+  is all-or-nothing and optional per deployment. A deploy-time inline Node.js
+  Lambda (`mediaclub-idp-config`) backs one
+  `Custom::CognitoIdentityProvider` per configured IdP: it reads SSM SecureString
+  parameters with decryption using the configured parameter names/versions
+  (`googleClientSecretVersion` / `applePrivateKeyVersion`, default `1`) and
+  upserts/deletes the Cognito IdP. The template carries only non-secret IDs and
+  SSM parameter names/versions; secrets never appear in responses or logs. The
+  role grants `ssm:GetParameter` only on configured parameter ARNs,
+  `kms:Decrypt` via the SSM service condition, and Cognito IdP mutations only on
+  the current user pool. Rotation requires changing the SSM parameter version
+  and updating the stack. The Android app client depends on the IdP custom
+  resources so providers exist first.
+- **Transport identity:** API Gateway HTTP API uses a Cognito JWT authorizer;
+  the Lambda resolves `sub` from
+  `requestContext.authorizer.jwt.claims.sub` and never reads `X-Dev-User-Id`.
+  Only the local JDK server resolves `X-Dev-User-Id` as a dev stub. Missing
+  identity is `401`. The local seed supports `DEV_SEED_MEMBER_IDS` remapping and
+  `DEV_SEED_TARGET=local|aws`; only the seeder reads those variables.
+- **Android AppAuth/token handling:** AppAuth + Custom Tabs; persist AppAuth
+  `AuthState` JSON (access, refresh, ID tokens and responses) in app-private
+  SharedPreferences `mediaclub_auth`. Tokens are not copied into the Keystore;
+  `mediaclub_auth.xml` is excluded from Auto Backup and device-to-device transfer.
+  Send `Authorization: Bearer <token>`; on `401` force one refresh/retry, then
+  clear state and return to sign-in. Sign-out clears local state and best-effort
+  opens the Cognito logout endpoint. `SharedPrefsTokenStore` discards a stored
+  session issued by a different app client id. Never log tokens or store them
+  world-readably.
+- **Build config:** API base URL, Cognito domain, client ID, redirect URI, club
+  ID, dev auth mode come from Gradle properties/env. Debug defaults to the local
+  dev path and can opt into Cognito; release is always Cognito, requires HTTPS,
+  disables cleartext, never sends the dev header, and has
+  `:app:verifyReleaseConfig` for missing release properties. An unconfigured
+  release build still compiles and shows a configuration error at sign-in.
+
+## Lambda packaging, deployment, and secrets
+
+- **Lambda artifact:** `:backend:buildLambdaArtifact` stages an unpacked directory
+  at `backend/build/lambda/` with runtime classes at the root and dependency jars
+  under `lib/` (including `:core:domain`) using a plain Gradle `Sync` task. CDK
+  points at the directory and asserts the layout (no nested zip, required handler
+  classes, jars under `lib/`). Do not add fat-jar/Shadow plugins or nest a zip.
+  Handlers: `com.flo.mediaclub.backend.ApiGatewayHandler` and
+  `com.flo.mediaclub.backend.PushOutboxHandler` on Java 21.
+- **Runtime config:** `TABLE_NAME` and `MEDIACLUB_REGION` are Lambda env vars.
+  `DYNAMODB_ENDPOINT` is absent in deployed Lambda and ignored by
+  `BackendConfig.fromEnv(localDefaults = false)`; only local runs override the
+  endpoint with dummy credentials.
+- **Secret handling:** API tokens are referenced by SSM parameter name
+  (`HARDCOVER_API_TOKEN_PARAMETER`, `TMDB_API_TOKEN_PARAMETER`,
+  `FIREBASE_SERVICE_ACCOUNT_PARAMETER`), never passed as values. Local dev reads
+  `HARDCOVER_API_TOKEN` / `TMDB_API_TOKEN` from env or git-ignored `.env`; the
+  deployed Lambda reads SSM SecureStrings with decryption, cached per process.
+  Provider failures map to `503` (unavailable/rate-limited/not configured) or
+  `502` (invalid response/rejected credentials).
+- **Deploy verification:** stage the artifact, synth, ask the owner before
+  deploy, build/install the cloud-configured debug APK, run scripted lambda smoke
+  (`node scripts/smoke.mjs ... --target lambda`) and check deployed-path UI/auth.
+  Local DynamoDB Local + dev header is optional and disposable; automated tests
+  use in-memory fakes.
+
+## Metadata providers and shared catalogue
+
+- **Shared catalogue:** `media` rows are written only by the backend from
+  metadata providers; members never author catalogue metadata, and there is no
+  manual/provider-less title entry. Deterministic ids:
+  `hardcover:<id>`, `tmdb_movie:<id>`, `tmdb_tv:<id>`; club item ids
+  `book-hardcover-<id>`, `movie-tmdb-<id>`, `tv-tmdb-<id>`. Store provider URLs,
+  never image files. Re-adding the same provider title to a club is idempotent
+  (`201`/`200`).
+- **Hardcover books:** Hardcover-only search and metadata fetch (title, authors,
+  cover, pages, audio duration, release year, description, genres, ISBNs).
+  Shared `MEDIA#hardcover:<id>` rows are reused directly when present without
+  calling Hardcover/Open Library; a manual `totalChapters` club-item override
+  wins over automatic metadata.
+- **Open Library chapter metadata:** best-effort, tokenless Books API lookup on
+  first shared media creation using ISBN-13 then ISBN-10. Parse chapter markers
+  and optional strictly increasing page starts, scale page starts to Hardcover
+  `totalPages` when needed; failures or missing TOC data leave metadata unset
+  and never fail the add. Offline `:backend:backfillChapters` upgrades existing
+  rows without request-path migration.
+- **TMDB movies/TV:** server-side provider for search and metadata (poster,
+  release year, overview, genres, TV season/episode counts). TMDB movie/TV ids
+  keep type prefixes because id spaces overlap. Enforce the six-month metadata
+  cache limit: fresh shared rows are reused; stale rows refetch and replace.
+  TMDB is used non-commercially with the required attribution and logo wherever
+  TMDB metadata is shown; commercial use needs a separate agreement.
+
+## Member-owned data and sharing invariants
+
+- **One copy:** progress/totals/method, completion state, `hasCompletedBefore`,
+  rating, liked, hidden/skipped, answers, and per-item share flags live in
+  `USER#<userId>/ITEM#<mediaId>`, never copied into clubs. Completion dates are
+  separate `COMPLETION#` rows. RSVPs are one per member and club-scoped meeting
+  in the club partition (member-only writes, club-readable).
+- **Access flags:** whole-member `clubDataHiddenAt` (club-vote revocation) and
+  `memberDeletedAt` (personal clear-all) live on memberships; per-item
+  `clubDeletedAt` / `personalDeletedAt` live on the member item row.
+  `Access.clubCanRead` gates every club read; the owner always sees their own
+  data unless personally deleted. A club never gets a copy; self-revoke/delete
+  affects the owner row.
+- **Sharing/archiving:** “shares data” means row exists, club can read it, and
+  it has progress/completion/history/rating/liked/answers/skipped. A private
+  hide-only row does not count. After self-revoke, personal delete, clear-all,
+  or approved `REVOKE_MEMBER_DATA`, archive items where the caller/target was the
+  only sharing member and cascade stored linked meetings/RSVPs. `share` clears
+  per-item `clubDeletedAt` and whole-member revocation flags; archived club items
+  are never unarchived. Rejoining reactivates the same membership row and
+  preserves revocation flags.
+- **Atomic writes:** club actions update the member item row, addressed club
+  activity window, membership `lastWriteAt`, and notifications/outbox in one
+  transaction where applicable. A member-data write after `clear PERSONAL`
+  clears `memberDeletedAt` on the caller's memberships atomically, so fresh data
+  becomes club-readable; deleted rows/dates are never restored. Whole-member
+  clear-all is a single transaction (bounded by DynamoDB's 100-item limit).
+
+## Notifications, push outbox, and fan-out
+
+- **Rows:** notification rows live per user (`NOTIFICATION#`), preferences per
+  user (`NOTIFICATION_PREFS`), device tokens per user (`DEVICE#`) plus a global
+  owner row (`DEVICE#<token>/META`) so a token moves to the newest signed-in
+  member. Notification rows store ids/kinds/times/optional item or meeting ids;
+  names/titles/meeting times are resolved when read, not copied.
+- **Atomic emission and fan-out:** notification rows and push outbox rows are
+  written in the primary action transaction after preference filtering. Up to 35
+  recipients are inline (or fewer to fit DynamoDB's 100-item transaction limit);
+  remaining recipients become chunked fan-out event rows (≤500 recipient ids per
+  row) expanded by the scheduled worker. Fans out with deterministic keys,
+  `BatchWriteItem` batches of 25 with `UnprocessedItems` retries, preserving
+  existing read state/outbox bookkeeping, then deletes the chunk. The worker
+  claims fan-out chunks and outbox rows with 2-minute leases; expansion/claim
+  state prevents overlapping workers from duplicating work, and expired claims
+  are retried. If the primary action rolls back, no notification/push work
+  exists.
+- **Outbox delivery:** `mediaclub-push-outbox` runs every minute (60-second
+  timeout), loads due rows from the key range, sends FCM HTTP v1 using a
+  service-account OAuth2 JWT from SSM (no Firebase Admin SDK dependency), and
+  tracks `deliveredTokens` across multiple devices to avoid re-sending after
+  partial failure. Bounded concurrency 4. Retry transient failures with
+  exponential backoff up to 5 attempts; fifth failure records a
+  `PUSH_FAILURE` dead-letter row, emits a CloudWatch EMF `PermanentFailures`
+  metric, and deletes the outbox row. Remove invalid tokens for FCM
+  404/UNREGISTERED and invalid-registration-token 400s; other payload/config 400s
+  stay retryable. Worker errors log and rethrow so Lambda errors/SNS alarms see
+  them. `alertsTopic` (`mediaclub-alerts`) wires both alarms; optional
+  `alertEmail` adds an email subscription.
+- **Push content/Android:** payload includes title/body, `mediaclub` channel, and
+  data fields (`kind`, `clubId`, `notificationId`, optional `bookId`/`meetingId`).
+  Disabled preference kinds create neither inbox nor outbox rows. The app
+  creates the notification channel, uses a dedicated white status icon, asks
+  notification permission once on Android 13+ (then shows system status/settings
+  in preferences), registers FCM tokens on launch/sign-in, hands rotations from
+  the messaging service into the active UI, shows foreground notifications
+  locally, and routes taps to the matching club/item/meetings screen while
+  marking read. Sign-out unregisters the token within a bounded wait, deletes
+  local FCM state, and retries a pending local token deletion on later signed-out
+  launches if needed. Legacy FCM token APIs remain until a server-side FID
+  migration is planned.
+
+## Client/UI conventions worth preserving
+
+- **Compose/Material3, package `com.flo.mediaclub`; test logic in JVM JUnit.**
+  The app uses a shared repository boundary with in-memory fakes for tests.
+- **Library cards:** Current member's large progress text shows own progress
+  (`N%`, `SxEy`, `0%`/skip, or `Start` for untracked books/shows); tapping opens
+  the progress dialog. Untracked books/shows **Start** immediately saves tracked
+  0% using metadata totals (pages, then chapters, then audio; TV season/episode
+  counts), falling back to the dialog if no positive total exists. Movies use
+  watch/unwatch eye, heart, and rating number; tapping heart/rating on an
+  incomplete item auto-completes it first while server routes stay
+  completed-only. Swiping an Ongoing card hides it with a snackbar Undo; hidden
+  items have a persistent “Mark as ongoing” action in item detail. Archive cards
+  are denser with one-line member summaries and no “Hidden from Ongoing” label;
+  archive has Books/Movies/TV sections, media-type/member filters, title/author
+  search, recent-activity/title sort. Own card member rows omit the current
+  member and empty members; item-detail member rows use progress-filled
+  backgrounds with the current member first and no “(you)”.
+- **Movie unwatch exception:** the movie card/detail watch controls clear stored
+  rating and liked while still completed, then set `WATCHED 0/1`; the repository
+  remembers the last rating in session state and shows it as a muted placeholder
+  while unwatched, restoring it on rewatch. Multi-route movie actions update the
+  card optimistically once before requests and roll back on failure.
+- **Item detail:** progress/eye (with Watched/Unwatched toggle), heart, rating,
+  and Answers controls are at the top and always visible; heart/rating
+  auto-complete incomplete items; incomplete `Answers` opens the completion
+  dialog, completed opens the Answers dialog. Edit FAB offers update progress,
+  add meeting, mark complete when incomplete, hide/mark as ongoing, and
+  skip/undo skip (books/shows). The completion dialog also supports optional
+  one-word-review/custom answers; the built-in default question is always first;
+  missing-answer dots appear on completed items with unanswered applicable
+  questions. Add book is a full-screen search flow with a `SearchBar` and optional
+  total-chapters override after selection; a successful add keeps the dialog open
+  with an “added” message so another can be added.
+- **Meetings UI:** month calendar (Monday-first six-week grid) with day dots,
+  selected day agenda, month navigation/Today, and a month/year jump dialog
+  (manual `YYYY-MM-DD` or year/month pickers); the app fetches the displayed
+  month range. One shared meeting editor creates/edits one-off and recurring
+  series; a Repeat dropdown derives Weekly/Monthly labels from the selected start
+  date; regular meetings called “Regular meetings” in UI; deleting/canceling
+  uses “Delete” UI wording while backend cancel is terminal; RSVP is a segmented
+  Yes/No control where tapping the selected option clears, and the selected
+  option responds optimistically. Deleting a regular meeting is labelled
+  “Delete regular meeting” (previously “Stop regular meeting”).
+- **Settings/navigation:** club settings top bar has error-colored Leave club
+  action (moved from library); Invite lives in settings; proposal wording remains
+  “Proposals” in current UI; custom club-wide/media-type/item questions can be
+  added/edited/deleted via proposals; notifications screen and preferences are
+  reachable from library; personal library and club notifications UI follow the
+  current route shapes in `docs/API.md`.
+- **Auth/account UI:** post-sign-in username chooser, device notification
+  permission prompt once per install, and sign-out flow follow the invariants
+  above.

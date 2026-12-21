@@ -198,8 +198,7 @@ data class Proposal(
 
 /**
  * Who counts as an active member and which members are engaged with an item.
- * See `docs/DESIGN.md` (*Permissions*, *Active member*) and
- * `docs/decisions/0018-proposals-and-delete-item.md`.
+ * See `docs/DESIGN.md` (*Permissions*, *Voting lifecycle*, *Active member*).
  */
 object VotingRules {
     /** A member who performed no write within this window is inactive. */

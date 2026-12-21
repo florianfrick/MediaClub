@@ -1,7 +1,8 @@
 # AGENTS.md
 
-Instructions for coding agents working in this repository. Read this file and  
-`docs/DESIGN.md` before making any change.
+Instructions for coding agents working in this repository. Read this file,
+`docs/DESIGN.md`, and `docs/ARCHITECTURE.md` before making any change; read
+`docs/API.md` when touching HTTP routes or payloads.
 
 ## Development status
 
@@ -13,14 +14,21 @@ onboarded later; re-check it when working far in the future.
 
 ## Source of truth
 
-- `docs/DESIGN.md` is the specification. Do not edit it while implementing.
+- `docs/DESIGN.md` is the product/domain specification. Do not edit it while
+  implementing unless the user explicitly asks.
 - `docs/API.md` is the HTTP API contract (routes, payloads, status codes).
   Update it with any route or payload change, alongside `ClubApi` in
   `backend/` and the route list in `infra/lib/mediaclub-stack.ts`.
-- If code and design disagree, the design wins. Stop and report the conflict  
+- `docs/ARCHITECTURE.md` records current technical invariants (stack, storage,
+  auth/token handling, providers, notifications/push, client conventions).
+  Update it alongside structural, security, deployment, or client-convention
+  changes. Do not create a parallel decision-log directory; old historical
+  decisions live only in git history.
+- If code and design disagree, the design wins. Stop and report the conflict
   instead of guessing.
-- If a decision is missing from the design, record it in `docs/decisions/` and  
-  ask before building on it. This includes choosing between tools and technologies (such as backend services).
+- If behavior or a technical choice is missing from the current docs, ask the
+  user before building on it. This includes choosing between tools and
+  technologies (such as backend services).
 
 ## Commands
 
@@ -130,8 +138,10 @@ structural or hard-to-reverse work on its own.
   verification pass, no undecided design questions mixed in, diff reviewable in
   one sitting (roughly under 600 lines). If verification needs two deploy
   cycles, split it.
-- Record any design gap the bundle depends on in `docs/decisions/` before
-  building on it; do not mix an undecided rule into a bundle.
+- Resolve any design gap with the user before building on it; after the owner
+  confirms, update the relevant doc (`DESIGN.md`, `API.md`, or
+  `ARCHITECTURE.md`) with permission and do not mix an undecided rule into a
+  bundle.
 
 ## Local vs deployed
 

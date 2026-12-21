@@ -6,8 +6,8 @@ deployed API Gateway HTTP API v2 Lambda (`ApiGatewayHandler`). `ClubApi` in
 `infra/lib/mediaclub-stack.ts` for the deployed HTTP API.
 
 This is an implementation reference, not product spec. Product and domain
-rules are in `docs/DESIGN.md`; non-obvious choices are recorded in
-`docs/decisions/`.
+rules are in `docs/DESIGN.md`; technical and deployment invariants are in
+`docs/ARCHITECTURE.md`.
 
 ## Conventions
 
@@ -325,9 +325,7 @@ occurrence (null when the rotation is empty or every rotation member responded
 `NO`). There is no meeting-level skip: RSVP `NO` is how a member declines an
 occurrence and defers their picker turn. Existing meeting routes accept a
 projected occurrence id and materialize it on write (except clearing an RSVP,
-which is a no-op on a projected occurrence). See
-`docs/decisions/0016-meeting-series-picker-rotation.md` and
-`docs/decisions/0017-meetings-calendar-and-logical-recurrence.md`.
+which is a no-op on a projected occurrence).
 
 `hasTime: false` marks a date-only meeting. A date-only one-off meeting stores
 its calendar date as 00:00 UTC in `startsAt`; a date-only regular occurrence
@@ -367,16 +365,16 @@ and `total` 1; TV shows use one combined `SEASON_EPISODE` progress with
 `currentSeason`/`currentEpisode` and per-season `seasonEpisodeCounts` (TMDB
 defaults `totalSeasons`/`totalEpisodes`; season 0/episode 0 is tracked 0%).
 Percentages are rounded; TV percent is weighted by actual episode counts;
-completion counts as 100%. There is no backend `PERCENT` progress method
-(`docs/decisions/0036-book-audio-position-progress.md`). Movie/TV completion,
-reread, and clearing rules match books; combined TV progress and metadata are
-in `docs/decisions/0042-tv-combined-season-episode-progress.md`.
+completion counts as 100%. There is no backend `PERCENT` progress method.
+Movie/TV completion, reread, and clearing rules match books except that saving
+a movie as Unwatched clears stored rating/like while completed and sets
+`WATCHED 0/1`; combined TV progress uses season/episode counts.
 `rating` is a number from `0.0` to `10.0` with at most one decimal place.
 `liked` is a binary heart flag (`true` = liked, `false` = default neutral, not a
 dislike); legacy rows read as `false`. Only completed media can be liked, and,
 like rating, it is member-owned, visible under the same access rules, kept
-across rereads, and refreshes the item activity window when set or cleared
-(`docs/decisions/0029-like-flag.md`).
+across rereads (except the movie unwatch exception), and refreshes the item
+activity window when set or cleared.
 `hidden` is present only for the caller's own participation entry (`true`/`false`)
 and is `null` for every other member, so hiding never leaks. `skipped` is
 visible to all club members.
@@ -395,8 +393,7 @@ that item, in that order); answers to another club's custom questions are
 omitted. `mediaType` is set only for `MEDIA_TYPE` questions; legacy rows omit
 it. Answers follow the same visibility rules as `rating`:
 the owner always sees their own; other members see them only while the
-member's item row is club-readable (`docs/decisions/0030-member-owned-data-model.md`).
-See `docs/decisions/0020-questions-and-answers.md`.
+member's item row is club-readable.
 
 ### Member-owned data
 
@@ -411,7 +408,7 @@ activity window, and records the caller's `lastWriteAt` in that club; other
 clubs see the new data but their item activity windows are untouched. Adding an
 item to a club only adds the club item and never copies member data. Leaving or
 being kicked retains the row and club read access; rejoining never restores
-revoked access. See `docs/decisions/0030-member-owned-data-model.md`.
+revoked access.
 
 ### POST /clubs
 
@@ -419,8 +416,7 @@ Body: `{ "name": "...", "memberName": "..."?, "privacy": "PRIVATE" | "PUBLIC"? }
 
 - `name` is trimmed and must be 1–80 characters; `privacy` defaults to
   `PRIVATE`; the server generates `club-<uuid>`.
-- Club, creator membership, and my-clubs index row are written atomically
-  (`docs/decisions/0010-club-creation.md`).
+- Club, creator membership, and my-clubs index row are written atomically.
 - `memberName` is optional, trimmed, 1–80 characters; an explicit blank or
   over-long value is `400`. Omitting it falls back to the user id.
 - `privacy` must be `PRIVATE` or `PUBLIC` (`400` otherwise).
@@ -434,7 +430,7 @@ Body: `{ "privacy": "PRIVATE" | "PUBLIC" }`
   is required. Records the caller's `lastWriteAt`. `privacy` must be `PRIVATE`
   or `PUBLIC` (`400` otherwise). Returns `200` with the updated `Club`.
 - Public clubs expose `GET /public/invites/{code}` read-only; joining always
-  requires an invite. See `docs/decisions/0037-public-clubs-preauth-preview.md`.
+  requires an invite.
 
 ### GET /notifications
 
@@ -450,8 +446,8 @@ their own action. Names, titles, and meeting times are resolved from current
 data; notifications for archived items or missing clubs are omitted.
 Notification rows are written atomically with the primary action, and each
 recipient also gets a transactional push outbox row processed by a scheduled
-worker with retries/backoff (see `docs/decisions/0040-safe-reliable-push-outbox.md`).
-`docs/decisions/0038-in-app-notifications.md`.
+worker with retries/backoff; see `docs/ARCHITECTURE.md` for outbox/fan-out
+invariants.
 
 ### GET /notifications/preferences
 
@@ -472,7 +468,6 @@ Body: `{ "enabledKinds": [NotificationKind, ...] }` (required; complete set).
   Existing inbox notifications are unchanged when a kind is disabled.
 - Push delivery uses the same emission path, so disabled kinds do not queue
   push outbox rows either.
-  See `docs/decisions/0039-notification-preferences.md`.
 
 ### POST /notifications/device-tokens
 
@@ -528,7 +523,6 @@ Body: `{ "code": "...", "memberName": "..."? }`
 - New member: `201`; reactivated `LEFT`/`KICKED` member: `200` on the same
   membership row (revocation flags preserved); already active: idempotent `200`
   with no write. Concurrent membership change: `409`.
-- See `docs/decisions/0011-invites-join-leave.md`.
 
 ### GET /clubs/{clubId}/library
 
@@ -626,14 +620,14 @@ Body: `{ "hardcoverId": "44767458", "totalChapters": 24? }`
 - `hardcoverId` is required (trimmed, non-empty). `totalChapters`, when
   present, must be positive and acts as an optional manual override; the
   Android add-book dialog offers an optional field for it alongside automatic
-  chapter metadata (`docs/decisions/0044-book-chapter-metadata-and-progress.md`).
+  chapter metadata.
 - If the shared `MEDIA#hardcover:<id>` row already exists, the server reuses it
   directly without calling Hardcover or Open Library, so repeated adds across
   clubs hit the stored catalogue. Otherwise the server fetches the book from
   Hardcover; unknown id: `404`. Metadata comes from the provider and is stored
   once in the shared `MEDIA#hardcover:<id>` row; the club item uses deterministic
-  id `book-hardcover-<hardcoverId>` and references `mediaId = hardcover:<id>`
-  (`docs/decisions/0014-hardcover-book-metadata.md`). It then performs a
+  id `book-hardcover-<hardcoverId>` and references `mediaId = hardcover:<id>`.
+  It then performs a
   best-effort Open Library `jscmd=details` lookup using the Hardcover default
   physical edition's ISBN (preferring ISBN-13) and stores `totalChapters` plus
   optional `chapterStartPages` on the shared media row. Lookup failures, missing
@@ -658,8 +652,8 @@ Body: `{ "mediaType": "MOVIE" | "TV", "tmdbId": "550" }`
   from the provider and is stored in the shared catalogue row
   (`MEDIA#tmdb_movie:<id>` or `MEDIA#tmdb_tv:<id>`); the club item uses
   deterministic id `movie-tmdb-<id>` or `tv-tmdb-<id>` and references that
-  `mediaId` (`docs/decisions/0027-tmdb-movie-tv-metadata.md`). TMDB metadata
-  older than six months is refetched and replaced when re-added.
+  `mediaId`. TMDB metadata older than six months is refetched and replaced when
+  re-added; fresh rows are reused.
 - Any `ACTIVE` member may add a title. A new item returns `201`; adding the same
   media type and TMDB id to the same club again is idempotent and returns `200`
   with the updated library snapshot, without creating a duplicate row. Adding
@@ -773,8 +767,7 @@ Body: `{ "prompt": "..." }` only.
 - The built-in default question cannot be edited or deleted (`400`); an unknown
   or archived question is `404`. Any `ACTIVE` member may edit (`403`
   otherwise); records the caller's `lastWriteAt` and does not refresh item
-  activity. Deleting a stored question requires a `DELETE_QUESTION` proposal
-  (`docs/decisions/0021-delete-question.md`).
+  activity. Deleting a stored question requires a `DELETE_QUESTION` proposal.
 - Returns `200` `LibraryResponse`. `401` missing identity; `404` unknown club;
   `409` concurrent change.
 
@@ -1039,9 +1032,7 @@ Body: `{ "vote": "YES" | "NO" | null }`
   `DELETE_CLUB` hard-deletes club-owned rows while keeping member-owned rows
   (stored outside the club partition), memberships, and the shared catalogue
   (the club `META` row is deleted in the transaction and the remaining
-  club-owned rows are cleaned up best-effort). See
-  `docs/decisions/0019-remaining-proposals-and-club-settings.md` and
-  `docs/decisions/0021-delete-question.md`. Records the caller's `lastWriteAt`.
+  club-owned rows are cleaned up best-effort). Records the caller's `lastWriteAt`.
   Returns `200` `ProposalsResponse` (an approved `DELETE_CLUB` still returns the
   updated snapshot).
 

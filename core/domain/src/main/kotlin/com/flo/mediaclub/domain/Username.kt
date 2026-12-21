@@ -10,7 +10,7 @@ sealed interface UsernameResult {
 
 /**
  * Rules for the member-chosen username stored as the Cognito
- * `preferred_username` sign-in alias. See docs/decisions/0012-username-and-email-signin.md.
+ * `preferred_username` sign-in alias. See docs/ARCHITECTURE.md.
  */
 object Usernames {
     const val MIN_LENGTH = 3

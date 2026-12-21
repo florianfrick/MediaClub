@@ -13,7 +13,7 @@ schedules meetings.
 | --- | --- |
 | `docs/DESIGN.md` | Product and domain rules; source of truth |
 | `docs/API.md` | HTTP API contract: routes, payloads, errors |
-| `docs/decisions/` | Short records for choices the design leaves open |
+| `docs/ARCHITECTURE.md` | Current technical invariants: stack, storage, auth, providers, push, client conventions |
 | `core/domain/` | Pure Kotlin rules shared by backend and app (JUnit tested) |
 | `app/` | Android app: Compose UI, Cognito sign-in (Google, Apple, email/password, username) via Custom Tabs/AppAuth |
 | `backend/` | Kotlin/JVM local API + API Gateway HTTP API v2 Lambda + DynamoDB store |
@@ -137,7 +137,7 @@ are configured by a deploy-time custom resource
 (`0008-deploy-time-idp-secrets.md`). A scheduled Java 21 Lambda
 `mediaclub-push-outbox` (EventBridge every minute) delivers FCM push via
 Firebase HTTP v1 using the Firebase service-account JSON in SSM SecureString
-(decision `0040`).
+(see `docs/ARCHITECTURE.md`).
 
 ### Prerequisites (once)
 
@@ -220,8 +220,9 @@ Firebase HTTP v1 using the Firebase service-account JSON in SSM SecureString
        --expression-attribute-values '{":pk":{"S":"USER#<sub>"}}'
      ```
      Check exactly one membership row per user/club and one index row.
-   - Record results (and any new decision in `docs/decisions/`) before
-     reporting the slice done.
+   - Record results (and update `docs/API.md` / `docs/ARCHITECTURE.md` when
+     behavior or technical invariants changed; ask the owner before editing
+     `docs/DESIGN.md`) before reporting the slice done.
 
 ### Seeding deployed data (dev-only)
 
@@ -290,17 +291,18 @@ withdrawal, blocking-voter cancel, and atomic approved effects.
 
 Notifications include in-app inbox/read state, per-kind preferences and defaults
 (completion, intending to skip, all meetings), atomic notification/outbox
-writes, one `ANSWERS_UPDATED` notification per item for changed answer batches
-(decision 0045), large-club chunked fan-out, and a scheduled FCM HTTP v1 push
-worker with retries/backoff, partial-delivery tracking, dead-letter rows,
-invalid-token cleanup, and SNS-wired alarms (decisions 0038–0045).
+writes, one `ANSWERS_UPDATED` notification per item for changed answer batches,
+large-club chunked fan-out, and a scheduled FCM HTTP v1 push worker with
+retries/backoff, partial-delivery tracking, dead-letter rows, invalid-token
+cleanup, and SNS-wired alarms (`docs/ARCHITECTURE.md`).
 
 Not yet implemented or still open: optional goal-date-specific meeting UI,
 upcoming meeting reminders, "your turn to pick", completion/rating/question
 activity prompts, targeted invite-received notifications, Firebase Installation
 ID registration, local offline cache/sync, brand/UI polish, iOS client, Apple
 sign-in enablement, and release signing/store setup. `docs/DESIGN.md` was
-finalized with the accepted decisions (0001–0045) on Dec. 20, 2026; remaining
-product follow-ups are tracked in `TODO.md`.
+finalized and reconciled with the accepted decisions on Dec. 20, 2026; current
+technical invariants live in `docs/ARCHITECTURE.md` and remaining product
+follow-ups are tracked in `TODO.md`.
 
 Read [AGENTS.md](AGENTS.md) before touching code.

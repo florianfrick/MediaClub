@@ -3,7 +3,7 @@ package com.flo.mediaclub.domain
 import java.time.Duration
 import java.time.Instant
 
-/** Rules for member display names. See `docs/decisions/0011-invites-join-leave.md`. */
+/** Rules for member display names. See `docs/API.md`. */
 object MemberNames {
     const val MAX_LENGTH = 80
 
@@ -64,8 +64,7 @@ data class Invite(
 
 /**
  * Invite code and link rules. Codes are 8 characters from an unambiguous
- * uppercase alphabet and are reusable until they expire. See
- * `docs/decisions/0011-invites-join-leave.md`.
+ * uppercase alphabet and are reusable until they expire. See `docs/API.md`.
  */
 object Invites {
     const val CODE_LENGTH = 8

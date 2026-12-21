@@ -59,11 +59,8 @@ import com.flo.mediaclub.domain.Vote
 /**
  * Club settings: members, custom questions, proposals, leaving the club, and
  * the actions to propose deleting a book or question, kicking a member,
- * revoking a member's data, or deleting the club. Voting and outcomes follow
- * `docs/decisions/0001-voting-lifecycle.md`,
- * `docs/decisions/0019-remaining-proposals-and-club-settings.md`, and
- * `docs/decisions/0021-delete-question.md`; questions follow
- * `docs/decisions/0020-questions-and-answers.md`.
+ * revoking a member's data, or deleting the club. Voting/outcomes and
+ * questions follow `docs/DESIGN.md` and `docs/API.md`.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

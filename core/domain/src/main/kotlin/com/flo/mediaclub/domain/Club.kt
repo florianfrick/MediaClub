@@ -21,7 +21,7 @@ data class ClubBootstrap(
     val creatorMembership: Membership,
 )
 
-/** Rules for creating a club. See `docs/decisions/0010-club-creation.md`. */
+/** Rules for creating a club. See `docs/DESIGN.md` and `docs/API.md`. */
 object ClubCreation {
     const val MAX_NAME_LENGTH = 80
 

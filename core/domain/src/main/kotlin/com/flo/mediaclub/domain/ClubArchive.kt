@@ -2,7 +2,7 @@ package com.flo.mediaclub.domain
 
 /**
  * Club Library browsing rules: media-type sections, member and search
- * filters, and sorting. See `docs/decisions/0034-club-archive-filters-sorts.md`.
+ * filters, and sorting. See `docs/DESIGN.md`.
  */
 enum class ArchiveSort { RECENT_ACTIVITY, TITLE }
 

@@ -11,7 +11,7 @@ enum class MediaType { BOOK, MOVIE, TV }
  *
  * TMDB movie and TV id spaces overlap, so the media type is part of every
  * provider id, shared media id, and deterministic club item id. Book ids keep
- * the existing Hardcover forms. See `docs/decisions/0027-tmdb-movie-tv-metadata.md`.
+ * the existing Hardcover forms. See `docs/ARCHITECTURE.md`.
  */
 object MediaTypes {
     const val PROVIDER_HARDCOVER = "HARDCOVER"

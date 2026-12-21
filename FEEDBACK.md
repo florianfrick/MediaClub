@@ -24,5 +24,5 @@
 - Add-book/add-media dialogs clear stale selections and chapter overrides; comma-decimal rating input works.
 - Notification preferences no longer race initial loading; empty inbox errors offer Retry.
 - No redundant rating/liked clear requests on completion/unwatch; TMDB attribution added to personal library and public preview.
-- Answer saves use one batch request and emit one `ANSWERS_UPDATED` notification per item when any answer changes (decision 0045).
+- Answer saves use one batch request and emit one `ANSWERS_UPDATED` notification per item when any answer changes.
 - Revocation/deletion scope confirmed in design finalization: keep self-revoke, personal delete, clear-all, and club-vote data revocation.

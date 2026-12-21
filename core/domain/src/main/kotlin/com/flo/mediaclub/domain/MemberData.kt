@@ -4,7 +4,7 @@ import java.time.Instant
 
 /**
  * Member actions on their own item data and per-item sharing state.
- * See `docs/decisions/0030-member-owned-data-model.md`.
+ * See `docs/ARCHITECTURE.md` and `docs/DESIGN.md`.
  */
 object ItemSharing {
     /** Revokes the item from the club view only; personal data is retained. */

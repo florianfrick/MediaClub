@@ -77,7 +77,7 @@ import java.time.ZoneId
  *   - `META` — invite code, clubId, createdBy, createdAt, expiresAt
  *
  * Legacy per-club `PARTICIPATION#` / `COMPLETION#` rows are ignored; the app is
- * in development and they are disposable (decision 0030).
+ * in development and they are disposable (see docs/ARCHITECTURE.md).
  */
 class DynamoClubStore(
     private val client: DynamoDbClient,
