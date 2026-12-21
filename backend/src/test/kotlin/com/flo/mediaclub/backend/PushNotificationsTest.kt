@@ -13,6 +13,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -81,6 +82,25 @@ class PushNotificationsTest {
         assertTrue(store.loadPushOutbox().isEmpty())
         assertEquals(1, store.loadNotifications("maya").size)
         assertTrue(store.loadNotifications("alex").isEmpty())
+    }
+
+    @Test
+    fun `push outbox claims prevent duplicate processing until the lease expires`() {
+        val (store, clock, api) = setup()
+        store.registerDeviceToken("maya", "token-maya", "ANDROID", start)
+        assertEquals(200, completeAsAlex(api))
+        val row = store.loadDuePushOutbox(start).first { it.userId == "maya" }
+
+        assertTrue(store.claimPushOutbox(row, "worker-1", start, Duration.ofMinutes(2)))
+        assertFalse(store.claimPushOutbox(row, "worker-2", start.plusSeconds(60), Duration.ofMinutes(2)))
+        assertTrue(
+            store.claimPushOutbox(
+                row,
+                "worker-2",
+                start.plusSeconds(121),
+                Duration.ofMinutes(2),
+            ),
+        )
     }
 
     @Test

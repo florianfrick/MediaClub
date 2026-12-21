@@ -265,11 +265,13 @@ class DynamoClubStore(
                 if (counts.isEmpty()) {
                     Progress.Untracked
                 } else {
-                    Progress.SeasonEpisode(
-                        currentSeason = item.int("currentSeason") ?: 0,
-                        currentEpisode = item.int("currentEpisode") ?: 0,
-                        seasonEpisodeCounts = counts,
-                    )
+                    runCatching {
+                        Progress.SeasonEpisode(
+                            currentSeason = item.int("currentSeason") ?: 0,
+                            currentEpisode = item.int("currentEpisode") ?: 0,
+                            seasonEpisodeCounts = counts,
+                        )
+                    }.getOrElse { Progress.Untracked }
                 }
             }
             else -> runCatching {
@@ -1029,10 +1031,17 @@ class DynamoClubStore(
         clubId: String,
         book: BookItemRecord,
         notificationWrites: NotificationWrites,
+        memberId: String?,
+        now: Instant?,
     ): Boolean {
         val clubPk = pk(clubId)
         val extra = notificationWriteItems(notificationWrites)
-        if (extra.isEmpty()) {
+        val memberWrite = if (memberId != null) {
+            memberLastWriteItem(clubPk, memberId, requireNotNull(now) { "now is required with memberId" })
+        } else {
+            null
+        }
+        if (extra.isEmpty() && memberWrite == null) {
             return try {
                 client.putItem(
                     PutItemRequest.builder()
@@ -1056,7 +1065,7 @@ class DynamoClubStore(
                         .build(),
                 )
                 .build(),
-        ) + extra
+        ) + listOfNotNull(memberWrite) + extra
         return try {
             client.transactWriteItems(
                 TransactWriteItemsRequest.builder().transactItems(writes).build(),
@@ -1264,7 +1273,58 @@ class DynamoClubStore(
             writes += TransactWriteItem.builder().put(completionPut).build()
         }
         if (recordWriteAt != null) {
-            writes += memberLastWriteItem(clubPk, memberId, recordWriteAt)
+            val flaggedClubIds = queryAll(userPk(memberId))
+                .filter { it.sk().startsWith("MEMBERSHIP#") && it.string("memberDeletedAt") != null }
+                .mapNotNull { item ->
+                    item.string("clubId")?.takeIf { it.isNotBlank() }
+                        ?: item.sk().removePrefix("MEMBERSHIP#").takeIf { it.isNotBlank() }
+                }
+                .distinct()
+            val currentFlagged = clubId in flaggedClubIds
+            if (currentFlagged) {
+                val clearCurrentMember = Update.builder()
+                    .tableName(tableName)
+                    .key(key(clubPk, "MEMBER#$memberId"))
+                    .updateExpression("SET lastWriteAt = :now REMOVE memberDeletedAt")
+                    .conditionExpression("attribute_exists(PK) AND membershipStatus = :active")
+                    .expressionAttributeValues(
+                        mapOf(
+                            ":now" to s(recordWriteAt.toString()),
+                            ":active" to s(MembershipStatus.ACTIVE.name),
+                        ),
+                    )
+                    .build()
+                writes += TransactWriteItem.builder().update(clearCurrentMember).build()
+            } else {
+                writes += memberLastWriteItem(clubPk, memberId, recordWriteAt)
+            }
+            flaggedClubIds.forEach { flaggedClubId ->
+                if (flaggedClubId == clubId) {
+                    val clearIndex = Update.builder()
+                        .tableName(tableName)
+                        .key(key(userPk(memberId), "MEMBERSHIP#$clubId"))
+                        .updateExpression("SET lastWriteAt = :now REMOVE memberDeletedAt")
+                        .conditionExpression("attribute_exists(PK)")
+                        .expressionAttributeValues(mapOf(":now" to s(recordWriteAt.toString())))
+                        .build()
+                    writes += TransactWriteItem.builder().update(clearIndex).build()
+                } else {
+                    val otherClubPk = pk(flaggedClubId)
+                    listOf(
+                        otherClubPk to "MEMBER#$memberId",
+                        userPk(memberId) to "MEMBERSHIP#$flaggedClubId",
+                    ).forEach { (partition, sortKey) ->
+                        val update = Update.builder()
+                            .tableName(tableName)
+                            .key(key(partition, sortKey))
+                            .updateExpression("SET lastWriteAt = :now REMOVE memberDeletedAt")
+                            .conditionExpression("attribute_exists(PK)")
+                            .expressionAttributeValues(mapOf(":now" to s(recordWriteAt.toString())))
+                            .build()
+                        writes += TransactWriteItem.builder().update(update).build()
+                    }
+                }
+            }
         }
         writes += notificationWriteItems(notificationWrites)
 
@@ -1604,7 +1664,7 @@ class DynamoClubStore(
     ) {
         private val clubPk = pk(clubId)
         private val memberSpecs = linkedMapOf<String, MemberSpec>()
-        private val indexPuts = linkedMapOf<String, TransactWriteItem>()
+        private val indexSpecs = linkedMapOf<String, IndexSpec>()
         private val proposalPuts = linkedMapOf<String, TransactWriteItem>()
         private val deletes = linkedMapOf<String, Map<String, AttributeValue>>()
         private val archiveBooks = linkedSetOf<String>()
@@ -1619,7 +1679,11 @@ class DynamoClubStore(
             spec.requireActive()
             spec.setStatus(MembershipStatus.LEFT)
             spec.setLastWriteAt(leftAt)
-            putIndex(memberId, Membership(status = MembershipStatus.LEFT, lastWriteAt = leftAt))
+            updateIndex(
+                memberId,
+                "status" to s(MembershipStatus.LEFT.name),
+                "lastWriteAt" to s(leftAt.toString()),
+            )
         }
 
         fun addCallerLastWrite(memberId: String, at: Instant) {
@@ -1663,9 +1727,10 @@ class DynamoClubStore(
                         val spec = memberSpec(effect.targetId)
                         spec.setStatus(MembershipStatus.KICKED)
                         spec.setLastWriteAt(effect.kickedAt)
-                        putIndex(
+                        updateIndex(
                             effect.targetId,
-                            Membership(status = MembershipStatus.KICKED, lastWriteAt = effect.kickedAt),
+                            "status" to s(MembershipStatus.KICKED.name),
+                            "lastWriteAt" to s(effect.kickedAt.toString()),
                         )
                     }
                     is RevokeMemberDataEffect -> {
@@ -1673,18 +1738,10 @@ class DynamoClubStore(
                         spec.requireNotRevoked()
                         spec.setClubDataHiddenAt(effect.revokedAt)
                         effect.archivedItems.forEach { addDeleteItem(it) }
-                        val indexKey = txKey(userPk(effect.targetId), "MEMBERSHIP#$clubId")
-                        val indexUpdate = Update.builder()
-                            .tableName(tableName)
-                            .key(key(userPk(effect.targetId), "MEMBERSHIP#$clubId"))
-                            .updateExpression("SET clubDataHiddenAt = :clubDataHiddenAt")
-                            .conditionExpression("attribute_exists(PK)")
-                            .expressionAttributeValues(
-                                mapOf(":clubDataHiddenAt" to s(effect.revokedAt.toString())),
-                            )
-                            .build()
-                        indexPuts[indexKey] =
-                            TransactWriteItem.builder().update(indexUpdate).build()
+                        updateIndex(
+                            effect.targetId,
+                            "clubDataHiddenAt" to s(effect.revokedAt.toString()),
+                        )
                     }
                     is DeleteQuestionEffect -> if (effect.archiveQuestion) {
                         archiveQuestions += effect.questionId
@@ -1699,7 +1756,7 @@ class DynamoClubStore(
             memberSpecs.forEach { (memberId, spec) ->
                 spec.toWrite(clubPk, memberId)?.let { writes += it }
             }
-            writes += indexPuts.values
+            writes += indexSpecs.values.map { it.toWrite() }
             writes += proposalPuts.values
             if (deleteClub) {
                 // The club META row is the atomic gate; cleanupDeletedClub
@@ -1738,11 +1795,40 @@ class DynamoClubStore(
         private fun memberSpec(memberId: String): MemberSpec =
             memberSpecs.getOrPut(memberId) { MemberSpec() }
 
-        private fun putIndex(memberId: String, membership: Membership) {
-            val item = membershipIndexItem(memberId, clubId, membership)
-            val put = Put.builder().tableName(tableName).item(item).build()
-            indexPuts[txKey(userPk(memberId), "MEMBERSHIP#$clubId")] =
-                TransactWriteItem.builder().put(put).build()
+        private fun updateIndex(memberId: String, vararg fields: Pair<String, AttributeValue>) {
+            val key = txKey(userPk(memberId), "MEMBERSHIP#$clubId")
+            val spec = indexSpecs.getOrPut(key) { IndexSpec(memberId) }
+            fields.forEach { (name, value) -> spec.set(name, value) }
+        }
+
+        private inner class IndexSpec(private val memberId: String) {
+            private val fields = linkedMapOf<String, AttributeValue>()
+
+            fun set(name: String, value: AttributeValue) {
+                fields[name] = value
+            }
+
+            fun toWrite(): TransactWriteItem {
+                val names = linkedMapOf<String, String>()
+                val values = linkedMapOf<String, AttributeValue>()
+                val setParts = mutableListOf<String>()
+                fields.entries.forEachIndexed { index, (attribute, value) ->
+                    val namePlaceholder = "#idx$index"
+                    val valuePlaceholder = ":idx$index"
+                    names[namePlaceholder] = attribute
+                    values[valuePlaceholder] = value
+                    setParts += "$namePlaceholder = $valuePlaceholder"
+                }
+                val update = Update.builder()
+                    .tableName(tableName)
+                    .key(key(userPk(memberId), "MEMBERSHIP#$clubId"))
+                    .updateExpression("SET " + setParts.joinToString(", "))
+                    .conditionExpression("attribute_exists(PK)")
+                    .expressionAttributeNames(names)
+                    .expressionAttributeValues(values)
+                    .build()
+                return TransactWriteItem.builder().update(update).build()
+            }
         }
 
         private fun addDeleteItem(effect: DeleteItemEffect) {
@@ -1843,6 +1929,7 @@ class DynamoClubStore(
         memberId: String,
         now: Instant,
         notificationWrites: NotificationWrites,
+        rsvpResponse: Rsvp?,
     ) {
         val clubPk = pk(clubId)
         val writes = mutableListOf(
@@ -1857,6 +1944,16 @@ class DynamoClubStore(
                 .build(),
             memberLastWriteItem(clubPk, memberId, now),
         )
+        if (rsvpResponse != null) {
+            writes += TransactWriteItem.builder()
+                .put(
+                    Put.builder()
+                        .tableName(tableName)
+                        .item(rsvpItem(clubPk, meeting.id, memberId, rsvpResponse, now))
+                        .build(),
+                )
+                .build()
+        }
         if (linkedBookActivity != null) {
             val bookId = meeting.bookId
                 ?: throw MeetingConflictException("Linked activity requires a book id")
@@ -2576,6 +2673,38 @@ class DynamoClubStore(
             startKey = response.lastEvaluatedKey()?.takeIf { it.isNotEmpty() }
         } while (startKey != null)
         return items.mapNotNull(::parsePushOutbox)
+    }
+
+    override fun claimPushOutbox(
+        record: PushOutboxRecord,
+        workerId: String,
+        now: Instant,
+        lease: Duration,
+    ): Boolean {
+        val rowKey = key("OUTBOX", pushOutboxSk(record))
+        val values = mapOf(
+            ":owner" to s(workerId),
+            ":until" to n(now.plus(lease).toEpochMilli().toString()),
+            ":nowMs" to n(now.toEpochMilli().toString()),
+        )
+        fun tryClaim(condition: String): Boolean = try {
+            client.updateItem(
+                UpdateItemRequest.builder()
+                    .tableName(tableName)
+                    .key(rowKey)
+                    .updateExpression("SET claimedBy = :owner, claimedUntilMs = :until")
+                    .conditionExpression(condition)
+                    .expressionAttributeValues(values)
+                    .build(),
+            )
+            true
+        } catch (e: ConditionalCheckFailedException) {
+            false
+        }
+        if (tryClaim("attribute_exists(PK) AND attribute_not_exists(claimedUntilMs)")) {
+            return true
+        }
+        return tryClaim("attribute_exists(PK) AND claimedUntilMs < :nowMs")
     }
 
     override fun savePushOutbox(record: PushOutboxRecord, previous: PushOutboxRecord?) {

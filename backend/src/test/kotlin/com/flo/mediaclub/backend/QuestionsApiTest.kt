@@ -428,6 +428,89 @@ class QuestionsApiTest {
     }
 
     @Test
+    fun `batch answers endpoint saves multiple answers atomically and validates payloads`() {
+        val saved = api.send(
+            ApiRequest(
+                "PUT",
+                "/clubs/book-club/books/book-2/answers",
+                headers("alex"),
+                """{"answers":{"default-one-word-review":"  Masterpiece  "}}""",
+            ),
+        )
+        assertEquals(200, saved.status)
+        assertEquals(
+            "Masterpiece",
+            decodeLibrary(saved).books.first { it.id == "book-2" }
+                .participation.getValue("alex").answers["default-one-word-review"],
+        )
+        val cleared = api.send(
+            ApiRequest(
+                "PUT",
+                "/clubs/book-club/books/book-2/answers",
+                headers("alex"),
+                """{"answers":{"default-one-word-review":null}}""",
+            ),
+        )
+        assertEquals(200, cleared.status)
+        assertTrue(
+            decodeLibrary(cleared).books.first { it.id == "book-2" }
+                .participation.getValue("alex").answers.isEmpty(),
+        )
+
+        val badBodies = listOf(
+            """{}""",
+            """{"answers":[]}""",
+            """{"answers":{"default-one-word-review":123}}""",
+            """{"answers":{"default-one-word-review":"X"},"extra":true}""",
+            """{"answers":{"default-one-word-review":"${"c".repeat(2001)}"}}""",
+        )
+        badBodies.forEach { body ->
+            assertEquals(
+                "body=$body",
+                400,
+                api.send(
+                    ApiRequest(
+                        "PUT",
+                        "/clubs/book-club/books/book-2/answers",
+                        headers("alex"),
+                        body,
+                    ),
+                ).status,
+            )
+        }
+        assertEquals(
+            404,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/book-club/books/book-2/answers",
+                    headers("alex"),
+                    """{"answers":{"question-missing":"X"}}""",
+                ),
+            ).status,
+        )
+        assertEquals(
+            409,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/book-club/books/book-1/answers",
+                    headers("alex"),
+                    """{"answers":{"default-one-word-review":"X"}}""",
+                ),
+            ).status,
+        )
+        assertEquals(403, api.send(
+            ApiRequest(
+                "PUT",
+                "/clubs/book-club/books/book-2/answers",
+                headers("zoe"),
+                """{"answers":{"default-one-word-review":"X"}}""",
+            ),
+        ).status)
+    }
+
+    @Test
     fun `answers survive rereads and archived questions cannot be answered`() {
         assertEquals(
             200,

@@ -25,11 +25,12 @@ so event kinds must already distinguish each action.
   titles are resolved from current data when read, not copied into rows.
 - **Event kinds.** `NotificationKind` has distinct values for sets, clears, and
   undos: `ITEM_ADDED`, `PROGRESS_UPDATED`, `PROGRESS_CLEARED`, `COMPLETED`,
-  `RATED`, `RATING_CLEARED`, `ANSWERED`, `ANSWER_CLEARED`, `LIKED`,
-  `LIKE_REMOVED`, `SKIPPED`, `SKIPPED_UNDONE`, `MEETING_SCHEDULED`,
-  `MEETING_CHANGED`, `MEETING_CANCELLED`, and `MEMBER_JOINED`. Private hiding
-  never creates a notification. A member's own action never notifies that
-  member.
+  `RATED`, `RATING_CLEARED`, `LIKED`, `LIKE_REMOVED`, `SKIPPED`,
+  `SKIPPED_UNDONE`, `MEETING_SCHEDULED`, `MEETING_CHANGED`,
+  `MEETING_CANCELLED`, and `MEMBER_JOINED`. Answer notifications were later
+  consolidated into one `ANSWERS_UPDATED` kind per item by decision `0045`.
+  Private hiding never creates a notification. A member's own action never
+  notifies that member.
 - **Emission (superseded by 0040).** This slice originally wrote notification
   rows best-effort after the primary action committed and ignored failures.
   Decision `0040` and the Notifications section of `docs/DESIGN.md` replace

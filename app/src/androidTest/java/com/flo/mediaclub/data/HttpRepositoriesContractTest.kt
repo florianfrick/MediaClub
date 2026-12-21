@@ -222,18 +222,42 @@ class HttpRepositoriesContractTest {
                 }.bodyJson().getDouble("rating"),
                 0.0,
             )
-            assertFalse(
-                waitForRequest(server) {
-                    it.method == "PUT" && it.path == "/clubs/club-1/books/book-hardcover-101/liked" &&
-                        !JSONObject(it.body).getBoolean("liked")
-                }.bodyJson().getBoolean("liked"),
+            // The fixture's saved liked value is already false, so the matching
+            // completeBook favorite does not send a redundant liked request.
+            assertEquals(
+                1,
+                server.requests.count {
+                    it.method == "PUT" && it.path == "/clubs/club-1/books/book-hardcover-101/liked"
+                },
             )
-            val clearAnswer = waitForRequest(server) {
+            val savedAnswers = waitForRequest(server) {
                 it.method == "PUT" &&
-                    it.path == "/clubs/club-1/books/book-hardcover-101/answers/q-media" &&
-                    JSONObject(it.body).isNull("answer")
+                    it.path == "/clubs/club-1/books/book-hardcover-101/answers" &&
+                    JSONObject(it.body).getJSONObject("answers").let { answers ->
+                        answers.getString("q-club") == "Great" && answers.isNull("q-media")
+                    }
             }.bodyJson()
-            assertTrue(clearAnswer.isNull("answer"))
+            assertEquals("Great", savedAnswers.getJSONObject("answers").getString("q-club"))
+            assertTrue(savedAnswers.getJSONObject("answers").isNull("q-media"))
+
+            assertTrue(
+                awaitCallback { callback ->
+                    repository.saveAnswers(
+                        bookId = "book-hardcover-101",
+                        answers = mapOf("q-club" to "Changed", "q-media" to null),
+                        onResult = callback,
+                    )
+                }.isSuccess,
+            )
+            val savedAnswerEdit = waitForRequest(server) {
+                it.method == "PUT" &&
+                    it.path == "/clubs/club-1/books/book-hardcover-101/answers" &&
+                    JSONObject(it.body).getJSONObject("answers").let { answers ->
+                        answers.getString("q-club") == "Changed" && answers.isNull("q-media")
+                    }
+            }.bodyJson()
+            assertEquals("Changed", savedAnswerEdit.getJSONObject("answers").getString("q-club"))
+            assertTrue(savedAnswerEdit.getJSONObject("answers").isNull("q-media"))
 
             assertTrue(
                 awaitCallback { callback ->

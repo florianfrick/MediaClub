@@ -206,6 +206,10 @@ fun Progress.rawLabel(): String? = when (this) {
 fun Participation.isStartState(): Boolean =
     progress is Progress.Untracked && !completed && !skipped
 
+/** True when the member has tracked progress (including TV) or a completion to clear. */
+fun Participation.canResetProgress(): Boolean =
+    progress !is Progress.Untracked || completed
+
 /**
  * The default real 0% progress saved when an untracked book/show taps Start.
  * Books use metadata pages, then chapters, then audio; shows use combined
@@ -251,4 +255,8 @@ fun formatMeetingDateTime(instant: Instant): String =
         .format(instant)
 
 fun formatRating(rating: Rating): String =
-    String.format(Locale.getDefault(), "%.1f", rating.value)
+    String.format(Locale.US, "%.1f", rating.value)
+
+/** Accepts both dot and comma decimal separators while editing a rating. */
+fun sanitizeRatingInput(input: CharSequence): String =
+    input.toString().replace(',', '.').filter { it.isDigit() || it == '.' }

@@ -177,6 +177,16 @@ class DynamoClubStoreTest {
         )
         store.savePushOutbox(outbox)
         assertEquals(listOf(outbox), store.loadPushOutbox())
+        assertTrue(store.claimPushOutbox(outbox, "worker-1", start, Duration.ofMinutes(2)))
+        assertFalse(store.claimPushOutbox(outbox, "worker-2", start.plusSeconds(60), Duration.ofMinutes(2)))
+        assertTrue(
+            store.claimPushOutbox(
+                outbox,
+                "worker-2",
+                start.plusSeconds(121),
+                Duration.ofMinutes(2),
+            ),
+        )
 
         store.savePushOutbox(
             outbox.copy(
@@ -1287,6 +1297,7 @@ class DynamoClubStoreTest {
         fake.putRaw(clubRow("test"))
         fake.putRaw(memberRow("test", "alex"))
         fake.putRaw(memberRow("test", "maya"))
+        val flaggedAt = start.minusSeconds(120).toString()
         fake.putRaw(
             mapOf(
                 "PK" to s("USER#maya"),
@@ -1295,6 +1306,8 @@ class DynamoClubStoreTest {
                 "clubId" to s("test"),
                 "userId" to s("maya"),
                 "status" to s("ACTIVE"),
+                "clubDataHiddenAt" to s(flaggedAt),
+                "memberDeletedAt" to s(flaggedAt),
             ),
         )
         fake.putRaw(
@@ -1350,7 +1363,11 @@ class DynamoClubStoreTest {
         assertEquals("KICKED", mayaRow["membershipStatus"]?.s())
         assertEquals(now.toString(), mayaRow["lastWriteAt"]?.s())
         assertNull(mayaRow["clubDataHiddenAt"])
-        assertEquals("KICKED", fake.items["USER#maya|MEMBERSHIP#test"]!!["status"]?.s())
+        val mayaIndex = fake.items["USER#maya|MEMBERSHIP#test"]!!
+        assertEquals("KICKED", mayaIndex["status"]?.s())
+        assertEquals(now.toString(), mayaIndex["lastWriteAt"]?.s())
+        assertEquals(flaggedAt, mayaIndex["clubDataHiddenAt"]?.s())
+        assertEquals(flaggedAt, mayaIndex["memberDeletedAt"]?.s())
         assertEquals(now.toString(), fake.items["CLUB#test|MEMBER#alex"]!!["lastWriteAt"]?.s())
         assertEquals("2", fake.items["CLUB#test|PROPOSAL#kick-1"]!!["version"]?.n())
 
@@ -1452,6 +1469,157 @@ class DynamoClubStoreTest {
         assertTrue(fake.items.containsKey("CLUB#test|RSVP#m2#maya"))
         assertTrue(fake.items.containsKey("USER#maya|MEMBERSHIP#test"))
         assertTrue(fake.items.containsKey("MEDIA#hardcover:1|META"))
+    }
+
+    @Test
+    fun `leave combined with an approved revoke keeps the index left and revoked`() {
+        val fake = FakeDynamoClient()
+        fake.putRaw(clubRow("test"))
+        fake.putRaw(memberRow("test", "alex"))
+        fake.putRaw(
+            mapOf(
+                "PK" to s("USER#alex"),
+                "SK" to s("MEMBERSHIP#test"),
+                "entity" to s("MEMBERSHIP_INDEX"),
+                "clubId" to s("test"),
+                "userId" to s("alex"),
+                "status" to s("ACTIVE"),
+            ),
+        )
+        fake.putRaw(proposalRow("test", "revoke-1", "REVOKE_MEMBER_DATA", targetId = "alex"))
+        val store = DynamoClubStore(fake.client, tableName)
+        val now = start.plusSeconds(300)
+        val proposal = Proposal.create(
+            ProposalKind.REVOKE_MEMBER_DATA,
+            setOf("alex"),
+            targetId = "alex",
+            targetIsActive = true,
+        ).castVote("alex", Vote.YES)
+        val record = ProposalRecord("revoke-1", proposal, "alex", start, start, version = 1)
+
+        store.leaveClub(
+            "test",
+            "alex",
+            now,
+            listOf(
+                ProposalUpdate(
+                    proposal = record.copy(updatedAt = now, version = 2),
+                    expectedVersion = 1,
+                    effects = listOf(RevokeMemberDataEffect("alex", now, emptyList())),
+                ),
+            ),
+        )
+
+        val member = fake.items["CLUB#test|MEMBER#alex"]!!
+        assertEquals("LEFT", member["membershipStatus"]?.s())
+        assertEquals(now.toString(), member["lastWriteAt"]?.s())
+        assertEquals(now.toString(), member["clubDataHiddenAt"]?.s())
+        val index = fake.items["USER#alex|MEMBERSHIP#test"]!!
+        assertEquals("LEFT", index["status"]?.s())
+        assertEquals(now.toString(), index["lastWriteAt"]?.s())
+        assertEquals(now.toString(), index["clubDataHiddenAt"]?.s())
+    }
+
+    @Test
+    fun `participation writes clear member deleted flags atomically across memberships`() {
+        val fake = FakeDynamoClient()
+        fake.putRaw(clubRow("test"))
+        fake.putRaw(clubRow("other"))
+        val flaggedAt = start.minusSeconds(60).toString()
+        listOf("test", "other").forEach { clubId ->
+            fake.putRaw(
+                memberRow(clubId, "alex") + mapOf(
+                    "clubDataHiddenAt" to s(flaggedAt),
+                    "memberDeletedAt" to s(flaggedAt),
+                ),
+            )
+            fake.putRaw(
+                mapOf(
+                    "PK" to s("USER#alex"),
+                    "SK" to s("MEMBERSHIP#$clubId"),
+                    "entity" to s("MEMBERSHIP_INDEX"),
+                    "clubId" to s(clubId),
+                    "userId" to s("alex"),
+                    "status" to s("ACTIVE"),
+                    "lastWriteAt" to s(flaggedAt),
+                    "clubDataHiddenAt" to s(flaggedAt),
+                    "memberDeletedAt" to s(flaggedAt),
+                ),
+            )
+        }
+        fake.putRaw(bookRow("test", "book-1", mediaId = "hardcover:1"))
+        fake.putRaw(mediaRow("hardcover:1"))
+        val store = DynamoClubStore(fake.client, tableName)
+        val now = start.plusSeconds(300)
+
+        store.updateParticipation(
+            clubId = "test",
+            bookId = "book-1",
+            mediaId = "hardcover:1",
+            memberId = "alex",
+            expectedVersion = 0,
+            participation = Participation(progress = Progress.Tracked(ProgressMethod.PAGES, 10, 100)),
+            share = ItemShare(),
+            activity = null,
+            newCompletionDate = null,
+            recordWriteAt = now,
+        )
+
+        val membershipRows = listOf(
+            "CLUB#test|MEMBER#alex",
+            "CLUB#other|MEMBER#alex",
+            "USER#alex|MEMBERSHIP#test",
+            "USER#alex|MEMBERSHIP#other",
+        )
+        membershipRows.forEach { key ->
+            val row = fake.items.getValue(key)
+            assertNull(row["memberDeletedAt"])
+            assertEquals(flaggedAt, row["clubDataHiddenAt"]?.s())
+            assertEquals(now.toString(), row["lastWriteAt"]?.s())
+        }
+    }
+
+    @Test
+    fun `failed participation write keeps member deleted flags`() {
+        val fake = FakeDynamoClient()
+        fake.putRaw(clubRow("test"))
+        val flaggedAt = start.minusSeconds(60).toString()
+        fake.putRaw(
+            memberRow("test", "alex") + mapOf("memberDeletedAt" to s(flaggedAt)),
+        )
+        fake.putRaw(
+            mapOf(
+                "PK" to s("USER#alex"),
+                "SK" to s("MEMBERSHIP#test"),
+                "entity" to s("MEMBERSHIP_INDEX"),
+                "clubId" to s("test"),
+                "userId" to s("alex"),
+                "status" to s("ACTIVE"),
+                "memberDeletedAt" to s(flaggedAt),
+            ),
+        )
+        fake.putRaw(bookRow("test", "book-1", mediaId = "hardcover:1"))
+        fake.putRaw(mediaRow("hardcover:1"))
+        val store = DynamoClubStore(fake.client, tableName)
+        fake.forcedTransactCancelCode = "TransactionConflict"
+
+        assertThrows(VersionConflictException::class.java) {
+            store.updateParticipation(
+                clubId = "test",
+                bookId = "book-1",
+                mediaId = "hardcover:1",
+                memberId = "alex",
+                expectedVersion = 0,
+                participation = Participation(progress = Progress.Tracked(ProgressMethod.PAGES, 10, 100)),
+                share = ItemShare(),
+                activity = null,
+                newCompletionDate = null,
+                recordWriteAt = start.plusSeconds(300),
+            )
+        }
+
+        assertEquals(flaggedAt, fake.items["CLUB#test|MEMBER#alex"]!!["memberDeletedAt"]?.s())
+        assertEquals(flaggedAt, fake.items["USER#alex|MEMBERSHIP#test"]!!["memberDeletedAt"]?.s())
     }
 
     @Test
@@ -1700,6 +1868,43 @@ class DynamoClubStoreTest {
         assertEquals(counts, show.seasonEpisodeCounts)
         assertEquals(listOf("Drama", "Crime"), show.genres)
         assertEquals(progress, club.participations.single().participation.progress)
+    }
+
+    @Test
+    fun `malformed stored season episode progress loads as untracked`() {
+        val fake = FakeDynamoClient()
+        fake.putRaw(clubRow("test"))
+        fake.putRaw(bookRow("test", "tv-tmdb-1396", mediaId = "tmdb_tv:1396"))
+        fake.putRaw(
+            mediaRow(
+                "tmdb_tv:1396",
+                title = "Breaking Bad",
+                mediaType = "TV",
+                provider = "TMDB_TV",
+                authors = emptyList(),
+            ),
+        )
+        fake.putRaw(
+            mapOf(
+                "PK" to s("USER#alex"),
+                "SK" to s("ITEM#tmdb_tv:1396"),
+                "entity" to s("MEMBER_ITEM"),
+                "userId" to s("alex"),
+                "mediaId" to s("tmdb_tv:1396"),
+                "progressMethod" to s(ProgressMethod.SEASON_EPISODE.name),
+                "currentSeason" to n(9),
+                "currentEpisode" to n(1),
+                "seasonEpisodeCounts" to AttributeValue.builder().l(listOf(n(5))).build(),
+                "completed" to AttributeValue.builder().bool(false).build(),
+                "hasCompletedBefore" to AttributeValue.builder().bool(false).build(),
+                "version" to n(1),
+            ),
+        )
+        val store = DynamoClubStore(fake.client, tableName)
+
+        val item = store.loadMemberItems("alex").single()
+
+        assertEquals(Progress.Untracked, item.participation.progress)
     }
 
     @Test
@@ -2164,14 +2369,16 @@ class DynamoClubStoreTest {
                         .trim()
                     if (setExpression.isNotEmpty()) {
                         setExpression.split(", ").forEach { assignment ->
-                            val (name, placeholder) = assignment.split(" = ").map { it.trim() }
+                            val (rawName, placeholder) = assignment.split(" = ").map { it.trim() }
+                            val name = update.expressionAttributeNames()[rawName] ?: rawName
                             val value = values[placeholder]
                                 ?: throw IllegalStateException("Missing value $placeholder")
                             existing[name] = value
                         }
                     }
-                    removePart?.split(", ")?.forEach { name ->
-                        existing.remove(name.trim())
+                    removePart?.split(", ")?.forEach { rawName ->
+                        val name = update.expressionAttributeNames()[rawName.trim()] ?: rawName.trim()
+                        existing.remove(name)
                     }
                     staged += { items[key] = existing }
                 }
@@ -2304,7 +2511,8 @@ class DynamoClubStoreTest {
             val values = request.expressionAttributeValues().orEmpty()
             val expression = request.updateExpression().orEmpty().removePrefix("SET ").trim()
             expression.split(", ").forEach { assignment ->
-                val (name, placeholder) = assignment.split(" = ").map { it.trim() }
+                val (rawName, placeholder) = assignment.split(" = ").map { it.trim() }
+                val name = request.expressionAttributeNames()[rawName] ?: rawName
                 existing[name] = values[placeholder]
                     ?: throw IllegalStateException("Missing value $placeholder")
             }

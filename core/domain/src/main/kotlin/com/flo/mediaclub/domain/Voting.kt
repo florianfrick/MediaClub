@@ -216,7 +216,7 @@ object VotingRules {
      */
     fun isRelevantParticipation(participation: Participation?): Boolean =
         participation != null && (
-            participation.progress is Progress.Tracked ||
+            participation.progress !is Progress.Untracked ||
                 participation.completed ||
                 participation.rating != null
             )
@@ -260,7 +260,10 @@ object VotingRules {
     /**
      * Items that [targetId] shared and that have no other club-readable
      * participant after the club's access to [targetId] is revoked. These
-     * items become inactive/removed from the Club Library.
+     * items become inactive/removed from the Club Library. [participantIdsByBook]
+     * must contain only members whose data the club can read and who actually
+     * share item data (progress, completion, rating, like, answers, or skip);
+     * a private hide-only row is not a participant.
      */
     fun itemsToArchiveOnRevocation(
         targetId: String,

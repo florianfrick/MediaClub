@@ -35,6 +35,9 @@ class HttpNotificationsRepository(
     override var preferences by mutableStateOf(NotificationPreferences())
         private set
 
+    override var preferencesLoaded by mutableStateOf(false)
+        private set
+
     override var isLoadingPreferences by mutableStateOf(false)
         private set
 
@@ -50,6 +53,7 @@ class HttpNotificationsRepository(
             isLoadingPreferences = true
             try {
                 applyPreferences(parsePreferences(api.request("GET", "/notifications/preferences")))
+                preferencesLoaded = true
                 preferencesError = null
             } catch (e: Exception) {
                 preferencesError = e.message ?: "Could not load notification preferences."
@@ -96,7 +100,7 @@ class HttpNotificationsRepository(
     }
 
     override fun setNotificationKindEnabled(kind: NotificationKind, enabled: Boolean) {
-        if (isSavingPreferences) return
+        if (!preferencesLoaded || isLoadingPreferences || isSavingPreferences) return
         val next = preferences.enabledKinds.toMutableSet().apply {
             if (enabled) add(kind) else remove(kind)
         }
@@ -220,6 +224,12 @@ class HttpNotificationsRepository(
                 meetingId = item.optNullableString("meetingId"),
                 meetingStartsAt = item.optNullableString("meetingStartsAt")
                     ?.let { runCatching { Instant.parse(it) }.getOrNull() },
+                meetingHasTime = if (!item.has("meetingHasTime") || item.isNull("meetingHasTime")) {
+                    null
+                } else {
+                    item.getBoolean("meetingHasTime")
+                },
+                meetingTimeZone = item.optNullableString("meetingTimeZone"),
                 createdAt = Instant.parse(item.getString("createdAt")),
                 read = item.optBoolean("read", false),
             )

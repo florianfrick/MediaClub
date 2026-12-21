@@ -56,8 +56,8 @@ class NotificationUiTest {
             notification(NotificationKind.LIKE_REMOVED, "Dune").message(),
         )
         assertEquals(
-            "Alex cleared an answer on \"Dune\" in Book Club",
-            notification(NotificationKind.ANSWER_CLEARED, "Dune").message(),
+            "Alex updated answers on \"Dune\" in Book Club",
+            notification(NotificationKind.ANSWERS_UPDATED, "Dune").message(),
         )
         assertEquals(
             "Alex is no longer intending to skip \"Dune\" in Book Club",
@@ -79,5 +79,22 @@ class NotificationUiTest {
             "Alex joined Book Club",
             notification(NotificationKind.MEMBER_JOINED).message(),
         )
+    }
+
+    @Test
+    fun `date-only meeting notifications keep their calendar date`() {
+        val dateOnlySeriesOccurrence = notification(NotificationKind.MEETING_SCHEDULED).copy(
+            meetingStartsAt = Instant.parse("2026-03-31T15:00:00Z"),
+            meetingHasTime = false,
+            meetingTimeZone = "Asia/Tokyo",
+        )
+        assertEquals("Wed, Apr 1, 2026", formatNotificationMeetingTime(dateOnlySeriesOccurrence))
+
+        val dateOnlyOneOff = notification(NotificationKind.MEETING_CHANGED).copy(
+            meetingStartsAt = Instant.parse("2026-04-01T00:00:00Z"),
+            meetingHasTime = false,
+            meetingTimeZone = null,
+        )
+        assertEquals("Wed, Apr 1, 2026", formatNotificationMeetingTime(dateOnlyOneOff))
     }
 }

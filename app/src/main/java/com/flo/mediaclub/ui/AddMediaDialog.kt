@@ -89,6 +89,9 @@ internal fun AddMediaDialog(
                 searchError = null
                 addError = null
                 addedMessage = null
+                selected = null
+                results = emptyList()
+                hasSearched = false
                 if (searching) {
                     requestGate.cancel()
                     searching = false

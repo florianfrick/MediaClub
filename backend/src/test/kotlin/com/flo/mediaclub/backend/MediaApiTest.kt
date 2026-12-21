@@ -246,6 +246,35 @@ class MediaApiTest {
     }
 
     @Test
+    fun `fresh shared tmdb metadata is reused without contacting tmdb`() {
+        store.putMediaIfAbsent(
+            MediaRecord(
+                provider = "TMDB_MOVIE",
+                providerId = "550",
+                title = "Cached Title",
+                authors = emptyList(),
+                totalPages = null,
+                audioSeconds = null,
+                coverUrl = null,
+                releaseYear = 1999,
+                fetchedAt = start,
+                mediaType = MediaType.MOVIE,
+                overview = "Cached overview",
+                genres = listOf("Drama"),
+            ),
+        )
+        tmdb.failure = MetadataUnavailableException("TMDB should not be called for fresh cache")
+
+        val response = api.send(addMedia("alex", """{"mediaType":"MOVIE","tmdbId":"550"}"""))
+
+        assertEquals(201, response.status)
+        assertEquals(0, tmdb.fetchCalls)
+        val added = decodeLibrary(response).books.single { it.id == "movie-tmdb-550" }
+        assertEquals("Cached Title", added.title)
+        assertEquals("Cached overview", added.overview)
+    }
+
+    @Test
     fun `tv shows can be skipped but movies are rejected`() {
         api.send(addMedia("alex", """{"mediaType":"MOVIE","tmdbId":"550"}"""))
         api.send(addMedia("alex", """{"mediaType":"TV","tmdbId":"1396"}"""))

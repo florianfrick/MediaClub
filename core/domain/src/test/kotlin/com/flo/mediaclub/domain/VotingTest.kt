@@ -425,6 +425,13 @@ class VotingTest {
                 Participation(progress = Progress.Tracked(ProgressMethod.PAGES, 10, 100)),
             ),
         )
+        assertTrue(
+            VotingRules.isRelevantParticipation(
+                Participation(
+                    progress = Progress.SeasonEpisode(1, 2, listOf(10, 10)),
+                ),
+            ),
+        )
         assertTrue(VotingRules.isRelevantParticipation(Participation(completed = true)))
         assertTrue(
             VotingRules.isRelevantParticipation(

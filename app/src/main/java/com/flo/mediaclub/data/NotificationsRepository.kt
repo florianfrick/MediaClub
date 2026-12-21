@@ -16,6 +16,8 @@ data class ClubNotification(
     val bookTitle: String? = null,
     val meetingId: String? = null,
     val meetingStartsAt: Instant? = null,
+    val meetingHasTime: Boolean? = null,
+    val meetingTimeZone: String? = null,
     val createdAt: Instant,
     val read: Boolean,
 )
@@ -28,6 +30,8 @@ interface NotificationsRepository {
     val isLoading: Boolean
     val errorMessage: String?
     val preferences: NotificationPreferences
+    val preferencesLoaded: Boolean
+        get() = true
     val isLoadingPreferences: Boolean
         get() = false
     val isSavingPreferences: Boolean

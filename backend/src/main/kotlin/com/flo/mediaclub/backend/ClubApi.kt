@@ -56,6 +56,7 @@ import java.security.SecureRandom
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalTime
 import java.time.format.DateTimeParseException
 import java.util.UUID
 
@@ -145,26 +146,29 @@ class ClubApi(
             }
             is Route.SearchBooks -> searchBooks(request)
             is Route.SearchMedia -> searchMedia(request)
-            is Route.AddBook -> withClub(route.clubId, userId) { records ->
+            is Route.AddBook -> withActiveMember(route.clubId, userId) { records ->
                 addBook(request, records, userId)
             }
-            is Route.AddMedia -> withClub(route.clubId, userId) { records ->
+            is Route.AddMedia -> withActiveMember(route.clubId, userId) { records ->
                 addMedia(request, records, userId)
             }
-            is Route.UpdateProgress -> withClub(route.clubId, userId) { records ->
+            is Route.UpdateProgress -> withActiveMember(route.clubId, userId) { records ->
                 updateProgress(request, records, route.bookId, userId)
             }
-            is Route.Complete -> withClub(route.clubId, userId) { records ->
+            is Route.Complete -> withActiveMember(route.clubId, userId) { records ->
                 complete(records, route.bookId, userId)
             }
-            is Route.UpdateRating -> withClub(route.clubId, userId) { records ->
+            is Route.UpdateRating -> withActiveMember(route.clubId, userId) { records ->
                 updateRating(request, records, route.bookId, userId)
             }
-            is Route.SetLiked -> withClub(route.clubId, userId) { records ->
+            is Route.SetLiked -> withActiveMember(route.clubId, userId) { records ->
                 setLiked(request, records, route.bookId, userId)
             }
             is Route.SetAnswer -> withActiveMember(route.clubId, userId) { records ->
                 setAnswer(request, records, route.bookId, route.questionId, userId)
+            }
+            is Route.SetAnswers -> withActiveMember(route.clubId, userId) { records ->
+                setAnswers(request, records, route.bookId, userId)
             }
             is Route.CreateQuestion -> withActiveMember(route.clubId, userId) { records ->
                 createQuestion(request, records, userId)
@@ -172,10 +176,10 @@ class ClubApi(
             is Route.UpdateQuestion -> withActiveMember(route.clubId, userId) { records ->
                 updateQuestion(request, records, route.questionId, userId)
             }
-            is Route.SetHidden -> withClub(route.clubId, userId) { records ->
+            is Route.SetHidden -> withActiveMember(route.clubId, userId) { records ->
                 setHidden(request, records, route.bookId, userId)
             }
-            is Route.SetSkipped -> withClub(route.clubId, userId) { records ->
+            is Route.SetSkipped -> withActiveMember(route.clubId, userId) { records ->
                 setSkipped(request, records, route.bookId, userId)
             }
             is Route.CreateInvite -> createInvite(request, route.clubId, userId)
@@ -641,6 +645,9 @@ class ClubApi(
             val meeting = row.meetingId?.let { meetingId ->
                 records.meetings.firstOrNull { it.meeting.id == meetingId }?.meeting
             }
+            val meetingSeries = meeting?.seriesId?.let { seriesId ->
+                records.series.firstOrNull { it.series.id == seriesId }?.series
+            }
             NotificationDto(
                 id = row.id,
                 clubId = row.clubId,
@@ -652,6 +659,8 @@ class ClubApi(
                 bookTitle = book?.title,
                 meetingId = row.meetingId,
                 meetingStartsAt = meeting?.startsAt?.toString(),
+                meetingHasTime = meeting?.hasTime,
+                meetingTimeZone = meetingSeries?.timeZone?.id,
                 createdAt = row.createdAt.toString(),
                 read = row.readAt != null,
             )
@@ -1001,6 +1010,17 @@ class ClubApi(
         data class Invalid(val message: String) : MeetingRangeResult
     }
 
+    private fun seriesOccurrenceDateOnlyError(meeting: Meeting, records: ClubRecords): String? {
+        if (meeting.hasTime || meeting.seriesId == null) return null
+        val series = records.series.firstOrNull { it.series.id == meeting.seriesId }?.series
+            ?: return "Series not found"
+        return if (meeting.startsAt.atZone(series.timeZone).toLocalTime() == LocalTime.MIDNIGHT) {
+            null
+        } else {
+            "startsAt for a date-only series occurrence must be midnight in the series timezone"
+        }
+    }
+
     private data class MeetingRange(val from: Instant, val to: Instant)
 
     /** Parses optional `from`/`to` calendar-window query parameters for meeting listings. */
@@ -1105,6 +1125,8 @@ class ClubApi(
                 createdAt = now,
             ),
             notificationWrites = writes,
+            memberId = userId,
+            now = now,
         )
         return ok(
             encodeSnapshot(loadClubOrThrow(records.club.id), userId),
@@ -1135,39 +1157,44 @@ class ClubApi(
             return ok(encodeSnapshot(records, userId))
         }
 
-        val metadata = try {
-            tmdbMetadataProvider.fetch(mediaType, tmdbId)
-        } catch (e: MetadataUnavailableException) {
-            return error(503, e.message ?: "TMDB metadata is unavailable")
-        } catch (e: MetadataUpstreamException) {
-            return error(502, e.message ?: "TMDB metadata provider returned an error")
-        } ?: return error(404, "Title not found")
-
         val now = Instant.now(clock)
-        val fetched = MediaRecord(
-            provider = metadata.provider,
-            providerId = metadata.providerId,
-            title = metadata.title,
-            authors = emptyList(),
-            totalPages = null,
-            audioSeconds = null,
-            coverUrl = metadata.coverUrl,
-            releaseYear = metadata.releaseYear,
-            fetchedAt = now,
-            mediaType = metadata.mediaType,
-            overview = metadata.overview,
-            genres = metadata.genres,
-            totalSeasons = metadata.totalSeasons,
-            totalEpisodes = metadata.totalEpisodes,
-            seasonEpisodeCounts = metadata.seasonEpisodeCounts,
-        )
-        val stored = store.putMediaIfAbsent(fetched)
-        val media = if (MediaCache.isStale(stored.fetchedAt, now)) {
-            // TMDB metadata may be cached for at most six months; refresh stale rows.
-            store.replaceMedia(fetched)
-            fetched
+        val existingMedia = store.findMedia(MediaTypes.mediaId(mediaType, tmdbId))
+        val media = if (existingMedia != null && !MediaCache.isStale(existingMedia.fetchedAt, now)) {
+            existingMedia
         } else {
-            stored
+            val metadata = try {
+                tmdbMetadataProvider.fetch(mediaType, tmdbId)
+            } catch (e: MetadataUnavailableException) {
+                return error(503, e.message ?: "TMDB metadata is unavailable")
+            } catch (e: MetadataUpstreamException) {
+                return error(502, e.message ?: "TMDB metadata provider returned an error")
+            } ?: return error(404, "Title not found")
+
+            val fetched = MediaRecord(
+                provider = metadata.provider,
+                providerId = metadata.providerId,
+                title = metadata.title,
+                authors = emptyList(),
+                totalPages = null,
+                audioSeconds = null,
+                coverUrl = metadata.coverUrl,
+                releaseYear = metadata.releaseYear,
+                fetchedAt = now,
+                mediaType = metadata.mediaType,
+                overview = metadata.overview,
+                genres = metadata.genres,
+                totalSeasons = metadata.totalSeasons,
+                totalEpisodes = metadata.totalEpisodes,
+                seasonEpisodeCounts = metadata.seasonEpisodeCounts,
+            )
+            val stored = store.putMediaIfAbsent(fetched)
+            if (MediaCache.isStale(stored.fetchedAt, now)) {
+                // TMDB metadata may be cached for at most six months; refresh stale rows.
+                store.replaceMedia(fetched)
+                fetched
+            } else {
+                stored
+            }
         }
         val writes = notificationWrites(records, userId, NotificationKind.ITEM_ADDED, bookId = itemId)
         val created = store.addBook(
@@ -1180,6 +1207,8 @@ class ClubApi(
                 createdAt = now,
             ),
             notificationWrites = writes,
+            memberId = userId,
+            now = now,
         )
         return ok(
             encodeSnapshot(loadClubOrThrow(records.club.id), userId),
@@ -1606,6 +1635,7 @@ class ClubApi(
         if (!current.completed) return error(409, "Only completed books can be answered")
 
         val updated = Questions.withAnswer(current, question.id, answer)
+        val answerChanged = current.answers[question.id] != answer
         val now = Instant.now(clock)
         return writeParticipation(
             records = records,
@@ -1620,11 +1650,75 @@ class ClubApi(
             newCompletionDate = null,
             userId = userId,
             recordWriteAt = now,
-            notificationKind = if (answer == null) {
-                NotificationKind.ANSWER_CLEARED
+            notificationKind = if (answerChanged) NotificationKind.ANSWERS_UPDATED else null,
+        )
+    }
+
+    private fun setAnswers(
+        request: ApiRequest,
+        records: ClubRecords,
+        bookId: String,
+        userId: String,
+    ): ApiResponse {
+        val body = request.body?.takeIf { it.isNotBlank() } ?: return error(400, "Request body is required")
+        val element = try {
+            json.parseToJsonElement(body)
+        } catch (e: SerializationException) {
+            return error(400, "Invalid answers payload")
+        }
+        val obj = element as? JsonObject ?: return error(400, "Invalid answers payload")
+        if (obj.keys != setOf("answers")) return error(400, "Invalid answers payload")
+        val answersObj = obj["answers"] as? JsonObject
+            ?: return error(400, "answers must be an object")
+        val requested = linkedMapOf<String, String?>()
+        for ((questionId, value) in answersObj) {
+            val rawAnswer: String? = when {
+                value is JsonNull -> null
+                value is JsonPrimitive && value.isString -> value.content
+                else -> return error(400, "Answer must be a string or null")
+            }
+            val normalized = try {
+                Questions.normalizeAnswer(rawAnswer)
+            } catch (e: IllegalArgumentException) {
+                return error(400, e.message ?: "Invalid answer")
+            }
+            requested[questionId] = normalized
+        }
+        val book = records.books.firstOrNull { it.id == bookId } ?: return error(404, "Book not found")
+        val existing = records.participationRecord(bookId, userId)
+        val current = existing?.participation ?: Participation()
+        if (!current.completed) return error(409, "Only completed books can be answered")
+        var updated = current
+        var anyChanged = false
+        for ((questionId, answer) in requested) {
+            val question = if (questionId == Questions.DEFAULT_QUESTION_ID) {
+                Questions.defaultQuestion
             } else {
-                NotificationKind.ANSWERED
-            },
+                records.questions.firstOrNull { it.id == questionId && it.archivedAt == null }
+                    ?: return error(404, "Question not found")
+            }
+            if (!Questions.appliesTo(question, book.id, book.mediaType)) {
+                return error(400, "Question does not apply to this item")
+            }
+            if (current.answers[question.id] != answer) anyChanged = true
+            updated = Questions.withAnswer(updated, question.id, answer)
+        }
+        if (requested.isEmpty()) return ok(encodeSnapshot(records, userId))
+        val now = Instant.now(clock)
+        return writeParticipation(
+            records = records,
+            clubId = records.club.id,
+            bookId = bookId,
+            mediaId = book.mediaId,
+            memberId = userId,
+            expectedVersion = existing?.version ?: 0,
+            share = existing?.share ?: ItemShare(),
+            participation = updated,
+            activity = book.activity.refreshed(now),
+            newCompletionDate = null,
+            userId = userId,
+            recordWriteAt = now,
+            notificationKind = if (anyChanged) NotificationKind.ANSWERS_UPDATED else null,
         )
     }
 
@@ -1789,6 +1883,7 @@ class ClubApi(
             } catch (e: IllegalArgumentException) {
                 return error(400, e.message ?: "Invalid meeting")
             }
+            seriesOccurrenceDateOnlyError(updated, records)?.let { return error(400, it) }
             if (updated.bookId != null && records.books.none { it.id == updated.bookId }) {
                 return error(404, "Book not found")
             }
@@ -1827,6 +1922,7 @@ class ClubApi(
         } catch (e: IllegalArgumentException) {
             return error(400, e.message ?: "Invalid meeting")
         }
+        seriesOccurrenceDateOnlyError(updated, records)?.let { return error(400, it) }
         if (updated.bookId != null && records.books.none { it.id == updated.bookId }) {
             return error(404, "Book not found")
         }
@@ -1873,6 +1969,9 @@ class ClubApi(
             } catch (e: MeetingConflictException) {
                 error(409, "Meeting changed concurrently; reload and retry")
             }
+        }
+        if (record.meeting.status == MeetingStatus.CANCELED) {
+            return ok(encodeMeetings(records, userId))
         }
         val updated = withCurrentOccurrenceState(records, Meetings.cancel(record.meeting, now), now)
         return writeMeeting(
@@ -1994,8 +2093,14 @@ class ClubApi(
             }
             val template = Recurrence.materialize(occurrence, series, now)
             return try {
-                store.createMeeting(records.club.id, template, linkedBookActivity = null, userId, now)
-                store.setRsvp(records.club.id, meetingId, userId, response, now)
+                store.createMeeting(
+                    records.club.id,
+                    template,
+                    linkedBookActivity = null,
+                    memberId = userId,
+                    now = now,
+                    rsvpResponse = response,
+                )
                 ok(encodeMeetings(loadClubOrThrow(records.club.id), userId))
             } catch (e: MeetingConflictException) {
                 error(409, "Meeting or membership changed concurrently; reload and retry")
@@ -2693,6 +2798,13 @@ class ClubApi(
             val targetId = proposal.targetId!!
             val memberships = records.members.associate { it.id to it.membership }
             val participantIdsByBook = records.participations
+                .filter { record ->
+                    ItemSharing.sharesWithClub(
+                        memberships[record.memberId] ?: Membership(),
+                        record.share,
+                        record.participation,
+                    )
+                }
                 .groupBy({ it.bookId }, { it.memberId })
                 .mapValues { (_, ids) -> ids.toSet() }
             val archiveIds = VotingRules.itemsToArchiveOnRevocation(
@@ -2942,8 +3054,6 @@ class ClubApi(
         notificationKind: NotificationKind? = null,
     ): ApiResponse = try {
         val writeAt = recordWriteAt ?: Instant.now(clock)
-        // Fresh member data after a personal clear-all re-enables club reads.
-        store.clearMemberDeleted(memberId, writeAt)
         val notificationExtras = if (notificationKind != null) {
             notificationWrites(records, memberId, notificationKind, bookId = bookId)
         } else {
@@ -3138,6 +3248,10 @@ class ClubApi(
             val bookId: String,
             val questionId: String,
         ) : Route
+        data class SetAnswers(
+            val clubId: String,
+            val bookId: String,
+        ) : Route
         data class CreateQuestion(val clubId: String) : Route
         data class UpdateQuestion(val clubId: String, val questionId: String) : Route
         data class SetHidden(val clubId: String, val bookId: String) : Route
@@ -3215,6 +3329,8 @@ class ClubApi(
                     segments[4] == "rating" -> UpdateRating(segments[1], segments[3])
                 method == "PUT" && segments.size == 5 && segments[0] == "clubs" && segments[2] == "books" &&
                     segments[4] == "liked" -> SetLiked(segments[1], segments[3])
+                method == "PUT" && segments.size == 5 && segments[0] == "clubs" && segments[2] == "books" &&
+                    segments[4] == "answers" -> SetAnswers(segments[1], segments[3])
                 method == "PUT" && segments.size == 6 && segments[0] == "clubs" && segments[2] == "books" &&
                     segments[4] == "answers" -> SetAnswer(segments[1], segments[3], segments[5])
                 method == "POST" && segments.size == 3 && segments[0] == "clubs" && segments[2] == "questions" ->

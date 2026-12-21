@@ -164,9 +164,12 @@ Firebase HTTP v1 using the Firebase service-account JSON in SSM SecureString
    ```
    Add `-c appleClientId=... -c appleTeamId=... -c appleKeyId=...` only to
    enable Apple. Optional keys: `region`, `callbackUrl`, `logoutUrl`,
-   `tableName`, `alertEmail` / `ALERT_EMAIL` (subscribes an email to the
-   push-outbox alarms; stack output `AlertsTopicArn` can also be subscribed
-   later), SSM param name overrides, and Firebase overrides
+   `googleClientSecretVersion` / `GOOGLE_CLIENT_SECRET_VERSION` and
+   `applePrivateKeyVersion` / `APPLE_PRIVATE_KEY_VERSION` (SSM SecureString
+   versions for IdP secret rotation, default `1`), `tableName`,
+   `alertEmail` / `ALERT_EMAIL` (subscribes an email to the push-outbox alarms;
+   stack output `AlertsTopicArn` can also be subscribed later), SSM param name
+   overrides, and Firebase overrides
    (`firebaseServiceAccountParam` / `FIREBASE_SERVICE_ACCOUNT_PARAM`,
    `firebaseServiceAccountKmsKeyArn` / `FIREBASE_SERVICE_ACCOUNT_KMS_KEY_ARN`).
    The pool's sign-in aliases and required schema attributes are immutable, so

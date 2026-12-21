@@ -390,6 +390,10 @@ data class NotificationDto(
     val bookTitle: String? = null,
     val meetingId: String? = null,
     val meetingStartsAt: String? = null,
+    /** False when the linked meeting is date-only; null when unknown/no meeting. */
+    val meetingHasTime: Boolean? = null,
+    /** Series timezone for a date-only regular occurrence, else null. */
+    val meetingTimeZone: String? = null,
     val createdAt: String,
     val read: Boolean,
 )

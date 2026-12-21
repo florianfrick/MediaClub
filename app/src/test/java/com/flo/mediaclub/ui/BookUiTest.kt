@@ -6,6 +6,8 @@ import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
+import com.flo.mediaclub.domain.Rating
+import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -100,5 +102,32 @@ class BookUiTest {
         val skipped = Participation(skipped = true)
         assertFalse(skipped.isStartState())
         assertEquals("Intending to skip", skipped.detailProgressLabel())
+    }
+
+    @Test
+    fun `reset progress is available for tracked book and tv progress or completion`() {
+        assertFalse(Participation().canResetProgress())
+        assertTrue(Participation(progress = Progress.Tracked(ProgressMethod.PAGES, 0, 300)).canResetProgress())
+        assertTrue(
+            Participation(
+                progress = Progress.SeasonEpisode(0, 0, listOf(10)),
+            ).canResetProgress(),
+        )
+        assertTrue(Participation(completed = true).canResetProgress())
+    }
+
+    @Test
+    fun `formatted ratings parse in every default locale`() {
+        val previous = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.GERMANY)
+            val formatted = formatRating(Rating.of(8.5))
+            assertEquals("8.5", formatted)
+            assertEquals(Rating.of(8.5), Rating.parse(formatted))
+            assertEquals("8.5", sanitizeRatingInput("8,5"))
+            assertEquals(Rating.of(8.5), Rating.parse(sanitizeRatingInput("8,5")))
+        } finally {
+            Locale.setDefault(previous)
+        }
     }
 }

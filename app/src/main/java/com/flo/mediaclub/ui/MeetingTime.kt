@@ -79,9 +79,9 @@ internal fun meetingStartsAt(
         LocalDateTime.of(date, time).atZone(deviceZone).toInstant()
     }
 
-/** Timezone used for a date-only meeting's calendar date. */
+/** Timezone used when saving a date-only meeting's calendar date. */
 internal fun ClubMeeting.dateOnlyZone(series: List<ClubSeries>): ZoneId =
-    if (!hasTime && seriesId != null) {
+    if (seriesId != null) {
         series.firstOrNull { it.id == seriesId }
             ?.let { runCatching { ZoneId.of(it.timeZone) }.getOrNull() }
             ?: ZoneOffset.UTC

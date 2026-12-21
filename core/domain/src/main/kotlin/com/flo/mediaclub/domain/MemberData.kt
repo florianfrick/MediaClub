@@ -25,7 +25,7 @@ object ItemSharing {
      * sharing with the club and does not keep an item alive in the library.
      */
     fun hasSharedData(participation: Participation): Boolean =
-        participation.progress is Progress.Tracked ||
+        participation.progress !is Progress.Untracked ||
             participation.completed ||
             participation.hasCompletedBefore ||
             participation.completionDates.isNotEmpty() ||
@@ -46,7 +46,7 @@ object ItemSharing {
 object PersonalLibrary {
     /** True when a member item row has anything worth showing in the personal view. */
     fun hasData(participation: Participation): Boolean =
-        participation.progress is Progress.Tracked ||
+        participation.progress !is Progress.Untracked ||
             participation.completed ||
             participation.hasCompletedBefore ||
             participation.completionDates.isNotEmpty() ||

@@ -628,6 +628,22 @@ class SeriesApiTest {
         assertEquals("book-1", editedOccRow.bookId)
         assertEquals("2026-03-06T07:00:00Z", editedOccRow.startsAt)
 
+        // A date-only series occurrence must be midnight in the series timezone.
+        val invalidDateOnly = api.send(
+            ApiRequest(
+                "PUT",
+                "/clubs/book-club/meetings/$timedOcc1",
+                headers("maya"),
+                """{"startsAt":"2026-03-07T18:00:00Z","hasTime":false}""",
+            ),
+        )
+        assertEquals(400, invalidDateOnly.status)
+        assertEquals(
+            "2026-03-06T07:00:00Z",
+            decodeMeetings(api.send(ApiRequest("GET", "/clubs/book-club/meetings", headers("alex"))))
+                .meetings.first { it.id == timedOcc1 }.startsAt,
+        )
+
         // Switching back to timed with a time restores timed occurrences.
         val timedAgain = api.send(
             ApiRequest(

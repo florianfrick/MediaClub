@@ -254,6 +254,7 @@ class PushOutboxProcessor(
             }
         }
         val dueRows = store.loadDuePushOutbox(now)
+            .filter { row -> store.claimPushOutbox(row, workerId, now, PUSH_CLAIM_LEASE) }
         val clubCache = mutableMapOf<String, ClubRecords?>()
         val tokenCache = mutableMapOf<String, List<DeviceTokenRecord>>()
         if (maxConcurrency <= 1 || dueRows.size <= 1) {
@@ -411,8 +412,7 @@ class PushOutboxProcessor(
             NotificationKind.COMPLETED -> "completed"
             NotificationKind.RATED -> "rated"
             NotificationKind.RATING_CLEARED -> "cleared the rating"
-            NotificationKind.ANSWERED -> "answered a question"
-            NotificationKind.ANSWER_CLEARED -> "cleared an answer"
+            NotificationKind.ANSWERS_UPDATED -> "updated answers"
             NotificationKind.LIKED -> "liked"
             NotificationKind.LIKE_REMOVED -> "removed the like"
             NotificationKind.SKIPPED -> "is intending to skip"
@@ -425,6 +425,11 @@ class PushOutboxProcessor(
         return when (row.kind) {
             NotificationKind.ITEM_ADDED -> "$actorName added ${title ?: "an item"} to $clubName"
             NotificationKind.MEMBER_JOINED -> "$actorName joined $clubName"
+            NotificationKind.ANSWERS_UPDATED -> if (title != null) {
+                "$actorName updated answers on $title in $clubName"
+            } else {
+                "$actorName updated answers in $clubName"
+            }
             NotificationKind.MEETING_SCHEDULED,
             NotificationKind.MEETING_CHANGED,
             NotificationKind.MEETING_CANCELLED,
@@ -437,7 +442,6 @@ class PushOutboxProcessor(
                 val connector = when (row.kind) {
                     NotificationKind.PROGRESS_CLEARED,
                     NotificationKind.RATING_CLEARED,
-                    NotificationKind.ANSWER_CLEARED,
                     NotificationKind.LIKE_REMOVED,
                     -> " on "
                     else -> " "
@@ -452,6 +456,7 @@ class PushOutboxProcessor(
     companion object {
         const val MAX_ATTEMPTS = 5
         val FANOUT_CLAIM_LEASE: Duration = Duration.ofMinutes(2)
+        val PUSH_CLAIM_LEASE: Duration = Duration.ofMinutes(2)
     }
 }
 

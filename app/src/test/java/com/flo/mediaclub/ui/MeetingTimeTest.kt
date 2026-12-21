@@ -1,6 +1,13 @@
 package com.flo.mediaclub.ui
 
+import com.flo.mediaclub.data.ClubMeeting
+import com.flo.mediaclub.data.ClubSeries
+import java.time.DayOfWeek
+import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZoneOffset
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -40,6 +47,37 @@ class MeetingTimeTest {
         assertEquals(
             "Monthly on the first monday",
             recurrenceOptionLabel(MeetingRecurrence.MONTHLY, monday),
+        )
+    }
+
+    @Test
+    fun `editing a timed series occurrence to date-only uses the series timezone`() {
+        val denver = ZoneId.of("America/Denver")
+        val series = ClubSeries(
+            id = "series-1",
+            dayOfWeek = DayOfWeek.THURSDAY,
+            localTime = LocalTime.of(19, 30),
+            timeZone = denver.id,
+            rotation = emptyList(),
+            hasTime = true,
+            startDate = LocalDate.of(2026, 4, 2),
+        )
+        val timedOccurrence = ClubMeeting(
+            id = "meeting-series-1-20260402",
+            startsAt = Instant.parse("2026-04-03T01:30:00Z"),
+            seriesId = "series-1",
+            hasTime = true,
+        )
+        val zone = timedOccurrence.dateOnlyZone(listOf(series))
+        assertEquals(denver, zone)
+        assertEquals(
+            Instant.parse("2026-04-02T06:00:00Z"),
+            meetingStartsAt(
+                date = LocalDate.of(2026, 4, 2),
+                time = null,
+                deviceZone = ZoneOffset.UTC,
+                dateOnlyZone = zone,
+            ),
         )
     }
 }

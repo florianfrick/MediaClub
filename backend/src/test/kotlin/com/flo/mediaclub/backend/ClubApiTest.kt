@@ -205,6 +205,58 @@ class ClubApiTest {
     }
 
     @Test
+    fun `item write routes require active membership and adding a book records last write`() {
+        val writeAt = start.plus(Duration.ofDays(30))
+        clock.now = writeAt
+        val added = api.send(
+            ApiRequest(
+                method = "POST",
+                path = "/clubs/book-club/books",
+                headers = headers("maya"),
+                body = """{"hardcoverId":"101"}""",
+            ),
+        )
+        assertEquals(201, added.status)
+        assertEquals(
+            writeAt,
+            store.loadClub("book-club")!!.members.first { it.id == "maya" }.membership.lastWriteAt,
+        )
+
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    method = "POST",
+                    path = "/clubs/book-club/leave",
+                    headers = headers("maya"),
+                ),
+            ).status,
+        )
+        assertEquals(
+            403,
+            api.send(
+                ApiRequest(
+                    method = "POST",
+                    path = "/clubs/book-club/books",
+                    headers = headers("maya"),
+                    body = """{"hardcoverId":"102"}""",
+                ),
+            ).status,
+        )
+        assertEquals(
+            403,
+            api.send(
+                ApiRequest(
+                    method = "PUT",
+                    path = "/clubs/book-club/books/book-1/progress",
+                    headers = headers("maya"),
+                    body = """{"method":"PAGES","current":10,"total":100}""",
+                ),
+            ).status,
+        )
+    }
+
+    @Test
     fun `adding a book fills chapter metadata automatically and manual totals override it`() {
         chapterMetadata.result = ChapterMetadata(
             totalChapters = 2,
@@ -2247,7 +2299,7 @@ class ClubApiTest {
             .notifications.map { it.kind }.toSet()
         assertTrue(NotificationKind.RATED.name in kinds)
         assertTrue(NotificationKind.LIKED.name in kinds)
-        assertTrue(NotificationKind.ANSWERED.name in kinds)
+        assertTrue(NotificationKind.ANSWERS_UPDATED.name in kinds)
 
         val meeting = api.send(
             ApiRequest(
@@ -2450,7 +2502,7 @@ class ClubApiTest {
                 ),
             ).status,
         )
-        assertTrue(NotificationKind.ANSWER_CLEARED.name in kindsForMaya())
+        assertTrue(NotificationKind.ANSWERS_UPDATED.name in kindsForMaya())
 
         assertEquals(
             200,
@@ -2475,6 +2527,68 @@ class ClubApiTest {
             ).status,
         )
         assertTrue(NotificationKind.SKIPPED_UNDONE.name in kindsForMaya())
+    }
+
+    @Test
+    fun `saving multiple answers emits one item notification and unchanged answers emit none`() {
+        enableAllNotifications("maya")
+        val created = api.send(
+            ApiRequest(
+                "POST",
+                "/clubs/book-club/questions",
+                headers("alex"),
+                """{"prompt":"Second question","scope":"CLUB"}""",
+            ),
+        )
+        assertEquals(201, created.status)
+        val second = decodeLibrary(created).questions.first { it.prompt == "Second question" }
+        var body = """{"answers":{"default-one-word-review":"Masterpiece","${second.id}":"Second"}}"""
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/book-club/books/book-2/answers",
+                    headers("alex"),
+                    body,
+                ),
+            ).status,
+        )
+        fun answerNotifications() = decodeNotifications(
+            api.send(ApiRequest("GET", "/notifications", headers("maya"))),
+        ).notifications.filter { it.kind == NotificationKind.ANSWERS_UPDATED.name }
+        val first = answerNotifications()
+        assertEquals(1, first.size)
+        assertEquals("book-2", first.single().bookId)
+
+        // Re-saving the same answers does not create another notification.
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/book-club/books/book-2/answers",
+                    headers("alex"),
+                    body,
+                ),
+            ).status,
+        )
+        assertEquals(1, answerNotifications().size)
+
+        // Clearing one answer while changing another still creates one notification.
+        body = """{"answers":{"default-one-word-review":null,"${second.id}":"Changed"}}"""
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/book-club/books/book-2/answers",
+                    headers("alex"),
+                    body,
+                ),
+            ).status,
+        )
+        assertEquals(2, answerNotifications().size)
     }
 
     /** Mimics the local HTTP transport: resolves the dev-only identity header. */

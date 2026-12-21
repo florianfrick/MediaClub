@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import com.flo.mediaclub.data.ClubBook
 import com.flo.mediaclub.data.ClubMeeting
 import com.flo.mediaclub.data.ClubProposal
+import com.flo.mediaclub.data.ClubSeries
 import com.flo.mediaclub.data.Member
 import com.flo.mediaclub.data.PublicClub
 import com.flo.mediaclub.domain.MediaType
@@ -38,6 +39,7 @@ import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
 import com.flo.mediaclub.domain.Question
+import java.time.ZoneId
 
 /**
  * Read-only public club preview shown from an invite link before sign-in.
@@ -186,6 +188,7 @@ fun PublicClubScreen(
                 items(preview.meetings, key = { "public-meeting-${it.id}" }) { meeting ->
                     PublicMeetingCard(
                         meeting = meeting,
+                        series = preview.series,
                         seriesFrequency = preview.series
                             .firstOrNull { it.id == meeting.seriesId }
                             ?.frequency
@@ -233,6 +236,11 @@ fun PublicClubScreen(
             } else {
                 items(preview.proposals, key = { "public-proposal-${it.id}" }) { proposal ->
                     PublicProposalCard(proposal = proposal, memberName = memberName)
+                }
+            }
+            if (preview.books.any { it.mediaType != MediaType.BOOK }) {
+                item(key = "public-tmdb-attribution") {
+                    TmdbAttribution(modifier = Modifier.padding(top = 8.dp))
                 }
             }
         }
@@ -355,41 +363,42 @@ private fun PublicParticipationDetails(
                 text = "Intending to skip",
                 style = MaterialTheme.typography.bodySmall,
             )
-        }
-        when (val progress = participation.progress) {
-            Progress.Untracked -> Text(
-                text = "No progress tracked",
-                style = MaterialTheme.typography.bodySmall,
-            )
-            is Progress.Tracked -> {
-                Text(
-                    text = progress.rawLabel() ?: "${progress.current} / ${progress.total}",
+        } else {
+            when (val progress = participation.progress) {
+                Progress.Untracked -> Text(
+                    text = "No progress tracked",
                     style = MaterialTheme.typography.bodySmall,
                 )
+                is Progress.Tracked -> {
+                    Text(
+                        text = progress.rawLabel() ?: "${progress.current} / ${progress.total}",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text(
+                        text = "Method: ${methodLabel(progress.method)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                is Progress.SeasonEpisode -> {
+                    Text(
+                        text = progress.rawLabel() ?: "${progress.percent}%",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text(
+                        text = "Method: ${methodLabel(ProgressMethod.SEASON_EPISODE)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (participation.completed) {
+                val last = participation.completionDates.lastOrNull()
                 Text(
-                    text = "Method: ${methodLabel(progress.method)}",
+                    text = if (last != null) "Completed ${formatDate(last)}" else "Completed",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            is Progress.SeasonEpisode -> {
-                Text(
-                    text = progress.rawLabel() ?: "${progress.percent}%",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                Text(
-                    text = "Method: ${methodLabel(ProgressMethod.SEASON_EPISODE)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-        if (participation.completed) {
-            val last = participation.completionDates.lastOrNull()
-            Text(
-                text = if (last != null) "Completed ${formatDate(last)}" else "Completed",
-                style = MaterialTheme.typography.bodySmall,
-            )
         }
         participation.rating?.let { rating ->
             Text(
@@ -414,6 +423,7 @@ private fun PublicParticipationDetails(
 @Composable
 private fun PublicMeetingCard(
     meeting: ClubMeeting,
+    series: List<ClubSeries>,
     seriesFrequency: String?,
     bookTitle: String?,
     memberName: (String) -> String,
@@ -423,11 +433,7 @@ private fun PublicMeetingCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            val dateText = if (meeting.hasTime) {
-                formatMeetingDateTime(meeting.startsAt)
-            } else {
-                formatDate(meeting.startsAt)
-            }
+            val dateText = formatMeetingDate(meeting, series, ZoneId.systemDefault())
             Text(text = dateText, style = MaterialTheme.typography.titleSmall)
             if (meeting.status != com.flo.mediaclub.domain.MeetingStatus.ACTIVE) {
                 Text(

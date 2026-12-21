@@ -64,7 +64,13 @@ new MediaClubStack(app, "MediaClubStack", {
   googleClientSecretParamName: contextOrEnv("googleClientSecretParam", [
     "GOOGLE_CLIENT_SECRET_PARAM",
   ]),
+  googleClientSecretVersion: contextOrEnv("googleClientSecretVersion", [
+    "GOOGLE_CLIENT_SECRET_VERSION",
+  ]),
   applePrivateKeyParamName: contextOrEnv("applePrivateKeyParam", ["APPLE_PRIVATE_KEY_PARAM"]),
+  applePrivateKeyVersion: contextOrEnv("applePrivateKeyVersion", [
+    "APPLE_PRIVATE_KEY_VERSION",
+  ]),
   hardcoverApiTokenParamName: contextOrEnv("hardcoverApiTokenParam", [
     "HARDCOVER_API_TOKEN_PARAM",
   ]),

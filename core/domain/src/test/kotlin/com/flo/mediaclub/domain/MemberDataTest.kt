@@ -61,6 +61,13 @@ class MemberDataTest {
             ),
         )
         assertTrue(
+            ItemSharing.hasSharedData(
+                Participation(
+                    progress = Progress.SeasonEpisode(0, 0, listOf(10)),
+                ),
+            ),
+        )
+        assertTrue(
             ItemSharing.hasSharedData(Participation(answers = mapOf("q" to "a"))),
         )
         assertFalse(
@@ -77,6 +84,11 @@ class MemberDataTest {
         assertFalse(PersonalLibrary.hasData(Participation()))
         assertTrue(PersonalLibrary.hasData(Participation(hidden = true)))
         assertTrue(PersonalLibrary.hasData(Participation(liked = true)))
+        assertTrue(
+            PersonalLibrary.hasData(
+                Participation(progress = Progress.SeasonEpisode(1, 1, listOf(10))),
+            ),
+        )
 
         val history = PersonalLibrary.history(
             Participation(completionDates = listOf(later, now)),

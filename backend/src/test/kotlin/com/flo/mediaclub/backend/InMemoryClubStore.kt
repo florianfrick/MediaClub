@@ -38,6 +38,7 @@ class InMemoryClubStore : ClubStore {
     private val deviceTokens = mutableMapOf<String, MutableMap<String, DeviceTokenRecord>>()
     private val deviceOwners = mutableMapOf<String, String>()
     private val pushOutbox = mutableMapOf<String, PushOutboxRecord>()
+    private val pushOutboxClaims = mutableMapOf<String, Pair<String, Long>>()
     private val failedPushes = mutableMapOf<String, FailedPushRecord>()
     private val meetings = mutableMapOf<String, MutableMap<String, MeetingRecord>>()
     private val rsvps = mutableMapOf<String, MutableMap<Pair<String, String>, Rsvp>>()
@@ -189,11 +190,16 @@ class InMemoryClubStore : ClubStore {
         clubId: String,
         book: BookItemRecord,
         notificationWrites: NotificationWrites,
+        memberId: String?,
+        now: Instant?,
     ): Boolean = synchronized(lock) {
         val clubBooks = bookItems.getOrPut(clubId) { mutableMapOf() }
         if (book.id in clubBooks) {
             false
         } else {
+            if (memberId != null) {
+                recordMemberWrite(clubId, memberId, requireNotNull(now) { "now is required with memberId" })
+            }
             clubBooks[book.id] = book
             applyNotificationWrites(notificationWrites)
             true
@@ -253,6 +259,11 @@ class InMemoryClubStore : ClubStore {
             if (member.membership.status != MembershipStatus.ACTIVE) {
                 throw MembershipConflictException("Member $memberId is not active")
             }
+            try {
+                validateProposalUpdates(clubId, proposalUpdates)
+            } catch (e: ProposalConflictException) {
+                throw MembershipConflictException("Proposal changed concurrently", e)
+            }
             val updated = member.copy(
                 membership = member.membership.copy(
                     status = MembershipStatus.LEFT,
@@ -299,6 +310,7 @@ class InMemoryClubStore : ClubStore {
                 } catch (e: MeetingConflictException) {
                     throw VersionConflictException("Member write conflict", e)
                 }
+                clearMemberDeletedFlags(memberId, recordWriteAt)
             }
             memberItems[key] = MemberItemRow(
                 participation = participation.copy(completionDates = emptyList()),
@@ -395,12 +407,34 @@ class InMemoryClubStore : ClubStore {
             )
     }
 
+    override fun claimPushOutbox(
+        record: PushOutboxRecord,
+        workerId: String,
+        now: Instant,
+        lease: Duration,
+    ): Boolean = synchronized(lock) {
+        val nowMs = now.toEpochMilli()
+        val current = pushOutboxClaims[record.id]
+        if (current == null || current.second < nowMs) {
+            pushOutboxClaims[record.id] = workerId to now.plus(lease).toEpochMilli()
+            true
+        } else {
+            false
+        }
+    }
+
     override fun savePushOutbox(record: PushOutboxRecord, previous: PushOutboxRecord?) {
-        synchronized(lock) { pushOutbox[record.id] = record }
+        synchronized(lock) {
+            pushOutbox[record.id] = record
+            pushOutboxClaims.remove(record.id)
+        }
     }
 
     override fun deletePushOutbox(record: PushOutboxRecord) {
-        synchronized(lock) { pushOutbox.remove(record.id) }
+        synchronized(lock) {
+            pushOutbox.remove(record.id)
+            pushOutboxClaims.remove(record.id)
+        }
     }
 
     override fun recordFailedPush(record: FailedPushRecord) {
@@ -560,21 +594,28 @@ class InMemoryClubStore : ClubStore {
 
     override fun clearMemberDeleted(userId: String, now: Instant) {
         synchronized(lock) {
-            val index = membershipIndex[userId] ?: return
-            index.keys.toList().forEach { clubId ->
-                val clubMembers = members[clubId] ?: return@forEach
-                val member = clubMembers[userId] ?: return@forEach
-                val cleared = member.membership.copy(
-                    memberDeletedAt = null,
-                    lastWriteAt = if (member.membership.status == MembershipStatus.ACTIVE) {
-                        now
-                    } else {
-                        member.membership.lastWriteAt
-                    },
-                )
-                clubMembers[userId] = member.copy(membership = cleared)
-                index[clubId] = cleared
+            clearMemberDeletedFlags(userId, now)
+        }
+    }
+
+    private fun clearMemberDeletedFlags(userId: String, now: Instant) {
+        val index = membershipIndex[userId] ?: return
+        index.keys.toList().forEach { clubId ->
+            val clubMembers = members[clubId] ?: return@forEach
+            val member = clubMembers[userId] ?: return@forEach
+            if (member.membership.memberDeletedAt == null && index[clubId]?.memberDeletedAt == null) {
+                return@forEach
             }
+            val cleared = member.membership.copy(
+                memberDeletedAt = null,
+                lastWriteAt = if (member.membership.status == MembershipStatus.ACTIVE) {
+                    now
+                } else {
+                    member.membership.lastWriteAt
+                },
+            )
+            clubMembers[userId] = member.copy(membership = cleared)
+            index[clubId] = cleared
         }
     }
 
@@ -731,6 +772,7 @@ class InMemoryClubStore : ClubStore {
         memberId: String,
         now: Instant,
         notificationWrites: NotificationWrites,
+        rsvpResponse: Rsvp?,
     ) {
         synchronized(lock) {
             if (clubId !in clubs) throw MeetingConflictException("Club $clubId not found")
@@ -749,6 +791,9 @@ class InMemoryClubStore : ClubStore {
             }
             recordMemberWrite(clubId, memberId, now)
             clubMeetings[meeting.id] = MeetingRecord(meeting = meeting, version = 1)
+            if (rsvpResponse != null) {
+                rsvps.getOrPut(clubId) { mutableMapOf() }[meeting.id to memberId] = rsvpResponse
+            }
             applyNotificationWrites(notificationWrites)
         }
     }
@@ -1005,11 +1050,7 @@ class InMemoryClubStore : ClubStore {
         }
     }
 
-    private fun applyProposalUpdates(
-        clubId: String,
-        updates: List<ProposalUpdate>,
-        now: Instant,
-    ) {
+    private fun validateProposalUpdates(clubId: String, updates: List<ProposalUpdate>) {
         if (updates.isEmpty()) return
         val clubProposals = proposals[clubId]
             ?: throw ProposalConflictException("Club $clubId not found")
@@ -1022,6 +1063,17 @@ class InMemoryClubStore : ClubStore {
                 )
             }
         }
+    }
+
+    private fun applyProposalUpdates(
+        clubId: String,
+        updates: List<ProposalUpdate>,
+        now: Instant,
+    ) {
+        if (updates.isEmpty()) return
+        validateProposalUpdates(clubId, updates)
+        val clubProposals = proposals[clubId]
+            ?: throw ProposalConflictException("Club $clubId not found")
         val deleteClub = updates.any { update ->
             update.effects.any { it is DeleteClubEffect }
         }

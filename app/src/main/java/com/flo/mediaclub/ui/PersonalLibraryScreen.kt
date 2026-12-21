@@ -169,6 +169,11 @@ fun PersonalLibraryScreen(
                     onShare = { repository.shareItem(item.mediaId) },
                 )
             }
+            if (repository.items.any { it.mediaType != MediaType.BOOK }) {
+                item(key = "personal-tmdb-attribution") {
+                    TmdbAttribution()
+                }
+            }
             item {
                 Text(
                     text = "Deleting an item removes it permanently, including completion history. Rejoining a club never restores deleted data.",

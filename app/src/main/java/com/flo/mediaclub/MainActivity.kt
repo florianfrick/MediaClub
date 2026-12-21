@@ -78,7 +78,11 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         createNotificationsChannel()
-        pendingInviteCode = inviteCodeFromIntent(intent)
+        pendingInviteCode = if (savedInstanceState != null) {
+            savedInstanceState.getString(KEY_PENDING_INVITE)
+        } else {
+            inviteCodeFromIntent(intent)
+        }
         pendingNotificationTarget = NotificationTarget.fromIntent(intent)
         // Debug builds default to the local dev stub; release is always Cognito.
         // Gate on DEBUG as well so a release build can never use the dev header.
@@ -121,7 +125,7 @@ class MainActivity : ComponentActivity() {
                                 )
                             },
                             pendingInviteCode = pendingInviteCode,
-                            onInviteCodeConsumed = { pendingInviteCode = null },
+                            onInviteCodeConsumed = { clearPendingInvite() },
                             pendingNotificationTarget = pendingNotificationTarget,
                             onNotificationConsumed = { clearPendingNotification() },
                         )
@@ -131,7 +135,7 @@ class MainActivity : ComponentActivity() {
                                 authManager = manager,
                                 activity = this@MainActivity,
                                 pendingInviteCode = pendingInviteCode,
-                                onInviteCodeConsumed = { pendingInviteCode = null },
+                                onInviteCodeConsumed = { clearPendingInvite() },
                                 pendingNotificationTarget = pendingNotificationTarget,
                                 onNotificationConsumed = { clearPendingNotification() },
                             )
@@ -152,6 +156,16 @@ class MainActivity : ComponentActivity() {
     private fun clearPendingNotification() {
         pendingNotificationTarget = null
         NotificationTarget.clearExtras(intent)
+    }
+
+    private fun clearPendingInvite() {
+        pendingInviteCode = null
+        intent?.let { current -> current.data = null }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(KEY_PENDING_INVITE, pendingInviteCode)
     }
 
     private fun inviteCodeFromIntent(intent: Intent?): String? {
@@ -177,6 +191,10 @@ class MainActivity : ComponentActivity() {
         authManager?.dispose()
         authManager = null
         super.onDestroy()
+    }
+
+    private companion object {
+        const val KEY_PENDING_INVITE = "pending_invite_code"
     }
 }
 

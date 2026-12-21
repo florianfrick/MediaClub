@@ -4,6 +4,7 @@ import com.flo.mediaclub.data.ClubNotification
 import com.flo.mediaclub.domain.NotificationKind
 import java.time.Instant
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -14,8 +15,7 @@ fun ClubNotification.actionPhrase(): String = when (kind) {
     NotificationKind.COMPLETED -> "completed"
     NotificationKind.RATED -> "rated"
     NotificationKind.RATING_CLEARED -> "cleared the rating"
-    NotificationKind.ANSWERED -> "answered a question"
-    NotificationKind.ANSWER_CLEARED -> "cleared an answer"
+    NotificationKind.ANSWERS_UPDATED -> "updated answers"
     NotificationKind.LIKED -> "liked"
     NotificationKind.LIKE_REMOVED -> "removed the like"
     NotificationKind.SKIPPED -> "is intending to skip"
@@ -38,8 +38,7 @@ fun notificationKindLabel(kind: NotificationKind): String = when (kind) {
     NotificationKind.COMPLETED -> "Completed"
     NotificationKind.RATED -> "Rated"
     NotificationKind.RATING_CLEARED -> "Rating cleared"
-    NotificationKind.ANSWERED -> "Question answered"
-    NotificationKind.ANSWER_CLEARED -> "Answer cleared"
+    NotificationKind.ANSWERS_UPDATED -> "Answers updated"
     NotificationKind.LIKED -> "Liked"
     NotificationKind.LIKE_REMOVED -> "Like removed"
     NotificationKind.SKIPPED -> "Intending to skip"
@@ -69,7 +68,7 @@ fun ClubNotification.message(): String {
             val connector = when (kind) {
                 NotificationKind.PROGRESS_CLEARED,
                 NotificationKind.RATING_CLEARED,
-                NotificationKind.ANSWER_CLEARED,
+                NotificationKind.ANSWERS_UPDATED,
                 NotificationKind.LIKE_REMOVED,
                 -> " on "
                 else -> " "
@@ -85,3 +84,12 @@ fun formatNotificationTime(instant: Instant): String =
     DateTimeFormatter.ofPattern("MMM d, h:mm a", Locale.getDefault())
         .withZone(ZoneId.systemDefault())
         .format(instant)
+
+fun formatNotificationMeetingTime(notification: ClubNotification): String? {
+    val startsAt = notification.meetingStartsAt ?: return null
+    if (notification.meetingHasTime != false) return formatMeetingDateTime(startsAt)
+    val zone = notification.meetingTimeZone
+        ?.let { runCatching { ZoneId.of(it) }.getOrNull() }
+        ?: ZoneOffset.UTC
+    return startsAt.atZone(zone).toLocalDate().format(MEETING_DAY_FORMAT)
+}

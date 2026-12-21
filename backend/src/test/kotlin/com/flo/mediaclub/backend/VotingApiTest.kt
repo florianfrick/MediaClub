@@ -372,6 +372,56 @@ class VotingApiTest {
     }
 
     @Test
+    fun `revoking member data archives items kept alive only by another member's private hide`() {
+        val records = store.loadClub("book-club")!!
+        store.seedClub(
+            club = records.club,
+            members = records.members,
+            books = records.books + BookRecord(
+                id = "book-hide-only",
+                mediaId = "hardcover:seed-hide-only",
+                title = "Maya Only Hide",
+                authors = listOf("Someone"),
+                totalPages = 100,
+                totalChapters = 10,
+                releaseYear = 2000,
+                activity = ItemActivity(lastActivityAt = start.minus(Duration.ofDays(1))),
+                createdAt = start,
+            ),
+            participations = records.participations + listOf(
+                ParticipationRecord(
+                    bookId = "book-hide-only",
+                    memberId = "maya",
+                    participation = Participation(
+                        progress = Progress.Tracked(ProgressMethod.PAGES, 10, 100),
+                    ),
+                    version = 1,
+                ),
+                ParticipationRecord(
+                    bookId = "book-hide-only",
+                    memberId = "alex",
+                    participation = Participation(hidden = true),
+                    version = 1,
+                ),
+            ),
+        )
+
+        val created = decodeProposals(
+            api.send(
+                createProposalRequest("alex", """{"kind":"REVOKE_MEMBER_DATA","targetId":"maya"}"""),
+            ),
+        ).proposals.single()
+        assertEquals(200, vote("alex", created.id, """"YES"""").status)
+        assertEquals(200, vote("sam", created.id, """"YES"""").status)
+        val approved = decodeProposals(vote("maya", created.id, """"YES""""))
+            .proposals.single()
+        assertEquals("APPROVED", approved.outcome)
+
+        val library = decodeLibrary(api.send(ApiRequest("GET", "/clubs/book-club/library", headers("alex"))))
+        assertFalse(library.books.any { it.id == "book-hide-only" })
+    }
+
+    @Test
     fun `revoking a member who left does not need their vote and archives items only they shared`() {
         assertEquals(200, api.send(ApiRequest("POST", "/clubs/book-club/leave", headers("sam"))).status)
 

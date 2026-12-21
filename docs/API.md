@@ -23,6 +23,9 @@ rules are in `docs/DESIGN.md`; non-obvious choices are recorded in
   and simply leave chapter metadata unset.
 - Every route requires an authenticated identity; a missing identity is `401`,
   except the read-only public invite preview `GET /public/invites/{code}`.
+- Routes that write club data require an `ACTIVE` membership (`403` otherwise);
+  former (`LEFT`/`KICKED`) members with a membership row can still read the
+  library, meetings, and proposals.
   - Deployed path: API Gateway JWT authorizer validates the Cognito access
     token (`Authorization: Bearer <token>`); the Lambda reads the `sub` claim.
     `X-Dev-User-Id` is never read by the Lambda.
@@ -62,6 +65,7 @@ rules are in `docs/DESIGN.md`; non-obvious choices are recorded in
 | PUT | `/clubs/{clubId}/books/{bookId}/skipped` | 200 | Updated `LibraryResponse` |
 | POST | `/clubs/{clubId}/questions` | 201 | Updated `LibraryResponse` |
 | PUT | `/clubs/{clubId}/questions/{questionId}` | 200 | Updated `LibraryResponse` |
+| PUT | `/clubs/{clubId}/books/{bookId}/answers` | 200 | Updated `LibraryResponse` (batch answers) |
 | PUT | `/clubs/{clubId}/books/{bookId}/answers/{questionId}` | 200 | Updated `LibraryResponse` |
 | POST | `/clubs/{clubId}/invites` | 201 | `InviteResponse` |
 | POST | `/clubs/{clubId}/leave` | 200 | `LeaveResponse` |
@@ -283,8 +287,8 @@ Notification = {
   "clubId": "club-<uuid>",
   "clubName": "...",
   "kind": "ITEM_ADDED" | "PROGRESS_UPDATED" | "PROGRESS_CLEARED" |
-          "COMPLETED" | "RATED" | "RATING_CLEARED" | "ANSWERED" |
-          "ANSWER_CLEARED" | "LIKED" | "LIKE_REMOVED" | "SKIPPED" |
+          "COMPLETED" | "RATED" | "RATING_CLEARED" | "ANSWERS_UPDATED" |
+          "LIKED" | "LIKE_REMOVED" | "SKIPPED" |
           "SKIPPED_UNDONE" | "MEETING_SCHEDULED" | "MEETING_CHANGED" |
           "MEETING_CANCELLED" | "MEMBER_JOINED",
   "actorId": "<userId>",
@@ -293,6 +297,8 @@ Notification = {
   "bookTitle": "..." | null,
   "meetingId": "meeting-<uuid>" | null,
   "meetingStartsAt": "<instant>" | null,
+  "meetingHasTime": true | false | null,
+  "meetingTimeZone": "America/Denver" | null,
   "createdAt": "<instant>",
   "read": true | false
 }
@@ -435,8 +441,10 @@ Body: `{ "privacy": "PRIVATE" | "PUBLIC" }`
 Requires an authenticated identity. Returns `NotificationsResponse` for the
 caller across all clubs, newest first. Each entry is one club-visible action by
 another `ACTIVE` member: item added, progress updated/cleared, completed, rated
-or rating cleared, answered or answer cleared, liked or like removed, skipped
+or rating cleared, answers updated, liked or like removed, skipped
 or skip undone, meeting/series scheduled/changed/cancelled, or member joined.
+Answer updates emit at most one `ANSWERS_UPDATED` notification per item when any
+answer in the request changes; unchanged answers emit no notification.
 Private hiding creates no notification and a member is never notified about
 their own action. Names, titles, and meeting times are resolved from current
 data; notifications for archived items or missing clubs are omitted.
@@ -633,7 +641,7 @@ Body: `{ "hardcoverId": "44767458", "totalChapters": 24? }`
   failing the add. A manual `totalChapters` override is stored on the club item
   and wins; start pages remain exposed only when their count matches the resolved
   chapter total.
-- Any club member may add a book. A new item returns `201`; adding the same
+- Any `ACTIVE` member may add a book. A new item returns `201`; adding the same
   book to the same club again is idempotent and returns `200` with the updated
   library snapshot, without creating a duplicate row. Adding an item only adds
   the club item; it never copies or creates member-owned data.
@@ -652,7 +660,7 @@ Body: `{ "mediaType": "MOVIE" | "TV", "tmdbId": "550" }`
   deterministic id `movie-tmdb-<id>` or `tv-tmdb-<id>` and references that
   `mediaId` (`docs/decisions/0027-tmdb-movie-tv-metadata.md`). TMDB metadata
   older than six months is refetched and replaced when re-added.
-- Any club member may add a title. A new item returns `201`; adding the same
+- Any `ACTIVE` member may add a title. A new item returns `201`; adding the same
   media type and TMDB id to the same club again is idempotent and returns `200`
   with the updated library snapshot, without creating a duplicate row. Adding
   an item only adds the club item; it never copies or creates member-owned data.
@@ -770,6 +778,23 @@ Body: `{ "prompt": "..." }` only.
 - Returns `200` `LibraryResponse`. `401` missing identity; `404` unknown club;
   `409` concurrent change.
 
+### PUT /clubs/{clubId}/books/{bookId}/answers
+
+Body: `{ "answers": { "<questionId>": "..." | null, ... } }`
+
+- Saves multiple answer changes in one participation write. Each value must be
+  a JSON string or `null`; answers are trimmed and blank/`null` clears them.
+  Unknown outer keys or malformed values are `400`.
+- The book must be currently completed (`409` otherwise). Every question id
+  must be the built-in default question or a non-archived stored question
+  applicable to the item (`404` unknown; `400` not applicable). An empty
+  `answers` object returns the current snapshot without writing.
+- Setting or clearing an answer refreshes the book's 7-day activity window and
+  records the caller's `lastWriteAt`. If any answer actually changes, emits one
+  `ANSWERS_UPDATED` notification per item; unchanged answers emit none.
+- Returns `200` `LibraryResponse`. `401` missing identity; `403` non-`ACTIVE`
+  membership; `409` concurrent participation change.
+
 ### PUT /clubs/{clubId}/books/{bookId}/answers/{questionId}
 
 Body: `{ "answer": "..." }` or `{ "answer": null }` to clear.
@@ -784,7 +809,8 @@ Body: `{ "answer": "..." }` or `{ "answer": null }` to clear.
   media type is `400`. Unknown book is `404`.
 - Setting or clearing an answer refreshes the book's 7-day activity window and
   records the caller's `lastWriteAt`. Answers are optional, editable,
-  clearable, and survive rereads.
+  clearable, and survive rereads. Emits `ANSWERS_UPDATED` when the answer value
+  changes.
 - Returns `200` `LibraryResponse`. `401` missing identity; `403` non-`ACTIVE`
   membership; `409` concurrent participation change.
 

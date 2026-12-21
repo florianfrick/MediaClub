@@ -171,11 +171,12 @@ async function main() {
         console.log(`  Cleaned up ${removed} smoke row(s).`);
       } else {
         console.log(`  Kept smoke data for run ${runId}`);
+        console.log(`  Run identifiers: ${JSON.stringify(harness.summary())}`);
       }
     } catch (error) {
       failed = true;
       console.error(`Cleanup failed: ${error?.message ?? String(error)}`);
-      if (options.keep) console.error(`Run identifiers: ${JSON.stringify(harness.summary())}`);
+      console.error(`Run identifiers: ${JSON.stringify(harness.summary())}`);
     } finally {
       harness.dispose();
     }

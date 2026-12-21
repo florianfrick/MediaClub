@@ -499,21 +499,19 @@ class HttpClubRepository(
                     rememberedMovieRatings.remove(bookId)
                 } else {
                     val remembered = current.rating ?: previousRemembered
-                    val needsClear = current.completed ||
-                        current.rating != null ||
-                        current.liked
+                    val hadRating = current.rating != null
+                    val hadLiked = current.liked
+                    val needsCompleteBeforeClear = !current.completed && (hadRating || hadLiked)
                     var optimistic = current
-                    if (needsClear) {
-                        if (!optimistic.completed) {
-                            // Legacy rows can keep a stored rating/like after a
-                            // progress drop. Clear routes need completion first.
-                            optimistic = Completion.markComplete(optimistic, now)
-                        }
-                        // Clear member data while the movie is still complete:
-                        // the rating and liked routes reject incomplete items.
-                        optimistic = Ratings.clear(optimistic)
-                        optimistic = Likes.set(optimistic, false)
+                    if (needsCompleteBeforeClear) {
+                        // Legacy rows can keep a stored rating/like after a
+                        // progress drop. Clear routes need completion first.
+                        optimistic = Completion.markComplete(optimistic, now)
                     }
+                    // Clear member data while the movie is still complete:
+                    // the rating and liked routes reject incomplete items.
+                    if (hadRating) optimistic = Ratings.clear(optimistic)
+                    if (hadLiked) optimistic = Likes.set(optimistic, false)
                     optimistic = Completion.editProgress(
                         optimistic,
                         Progress.Tracked(ProgressMethod.WATCHED, current = 0, total = 1),
@@ -525,13 +523,13 @@ class HttpClubRepository(
                     }
                     setLocalParticipation(bookId, optimistic, now)
 
-                    if (needsClear) {
-                        if (!current.completed) {
-                            lastSnapshot = api.request(
-                                "POST",
-                                "/clubs/$clubId/books/$bookId/complete",
-                            )
-                        }
+                    if (needsCompleteBeforeClear) {
+                        lastSnapshot = api.request(
+                            "POST",
+                            "/clubs/$clubId/books/$bookId/complete",
+                        )
+                    }
+                    if (hadRating) {
                         val clearRating = JSONObject()
                             .put("rating", JSONObject.NULL)
                             .toString()
@@ -540,6 +538,8 @@ class HttpClubRepository(
                             "/clubs/$clubId/books/$bookId/rating",
                             clearRating,
                         )
+                    }
+                    if (hadLiked) {
                         val clearLiked = JSONObject().put("liked", false).toString()
                         lastSnapshot = api.request(
                             "PUT",
@@ -684,15 +684,19 @@ class HttpClubRepository(
                         parseLibrarySnapshot(api.request("POST", "/clubs/$clubId/books/$bookId/complete")),
                     )
                 }
-                val ratingBody = JSONObject()
-                    .put("rating", rating?.value ?: JSONObject.NULL)
-                    .toString()
-                applySnapshot(
-                    parseLibrarySnapshot(
-                        api.request("PUT", "/clubs/$clubId/books/$bookId/rating", ratingBody),
-                    ),
-                )
-                if (liked != null) {
+                val current = books.firstOrNull { it.id == bookId }
+                    ?.participationOf(currentMemberId)
+                if (current == null || rating != current.rating) {
+                    val ratingBody = JSONObject()
+                        .put("rating", rating?.value ?: JSONObject.NULL)
+                        .toString()
+                    applySnapshot(
+                        parseLibrarySnapshot(
+                            api.request("PUT", "/clubs/$clubId/books/$bookId/rating", ratingBody),
+                        ),
+                    )
+                }
+                if (liked != null && (current == null || liked != current.liked)) {
                     val likedBody = JSONObject()
                         .put("liked", liked)
                         .toString()
@@ -702,15 +706,17 @@ class HttpClubRepository(
                         ),
                     )
                 }
-                answers.forEach { (questionId, answer) ->
-                    val body = JSONObject()
-                        .put("answer", answer ?: JSONObject.NULL)
-                        .toString()
+                if (answers.isNotEmpty()) {
+                    val answerFields = JSONObject()
+                    answers.forEach { (questionId, answer) ->
+                        answerFields.put(questionId, answer ?: JSONObject.NULL)
+                    }
+                    val body = JSONObject().put("answers", answerFields).toString()
                     applySnapshot(
                         parseLibrarySnapshot(
                             api.request(
                                 "PUT",
-                                "/clubs/$clubId/books/$bookId/answers/$questionId",
+                                "/clubs/$clubId/books/$bookId/answers",
                                 body,
                             ),
                         ),
@@ -816,20 +822,20 @@ class HttpClubRepository(
         }
         scope.launch {
             try {
+                val answerFields = JSONObject()
                 answers.forEach { (questionId, answer) ->
-                    val body = JSONObject()
-                        .put("answer", answer ?: JSONObject.NULL)
-                        .toString()
-                    applySnapshot(
-                        parseLibrarySnapshot(
-                            api.request(
-                                "PUT",
-                                "/clubs/$clubId/books/$bookId/answers/$questionId",
-                                body,
-                            ),
-                        ),
-                    )
+                    answerFields.put(questionId, answer ?: JSONObject.NULL)
                 }
+                val body = JSONObject().put("answers", answerFields).toString()
+                applySnapshot(
+                    parseLibrarySnapshot(
+                        api.request(
+                            "PUT",
+                            "/clubs/$clubId/books/$bookId/answers",
+                            body,
+                        ),
+                    ),
+                )
                 errorMessage = null
                 onResult(Result.success(Unit))
             } catch (e: Exception) {

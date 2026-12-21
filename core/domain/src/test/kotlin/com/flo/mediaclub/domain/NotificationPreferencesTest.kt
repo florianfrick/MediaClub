@@ -18,7 +18,7 @@ class NotificationPreferencesTest {
         assertFalse(defaults.allows(NotificationKind.ITEM_ADDED))
         assertFalse(defaults.allows(NotificationKind.PROGRESS_UPDATED))
         assertFalse(defaults.allows(NotificationKind.RATED))
-        assertFalse(defaults.allows(NotificationKind.ANSWERED))
+        assertFalse(defaults.allows(NotificationKind.ANSWERS_UPDATED))
         assertFalse(defaults.allows(NotificationKind.LIKED))
         assertFalse(defaults.allows(NotificationKind.SKIPPED_UNDONE))
         assertFalse(defaults.allows(NotificationKind.MEMBER_JOINED))

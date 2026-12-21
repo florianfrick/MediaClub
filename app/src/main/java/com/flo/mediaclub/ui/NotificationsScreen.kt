@@ -87,18 +87,28 @@ fun NotificationsScreen(
                     CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
                 }
                 repository.notifications.isEmpty() -> {
-                    Text(
-                        text = repository.errorMessage ?: "No notifications yet.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (repository.errorMessage != null) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
+                    Column(
                         modifier = Modifier
                             .align(Alignment.Center)
                             .padding(24.dp),
-                    )
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = repository.errorMessage ?: "No notifications yet.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (repository.errorMessage != null) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                        if (repository.errorMessage != null) {
+                            TextButton(onClick = { repository.refresh() }) {
+                                Text("Retry")
+                            }
+                        }
+                    }
                 }
                 else -> {
                     LazyColumn(
@@ -181,9 +191,9 @@ private fun NotificationCard(
                     modifier = Modifier.weight(1f),
                 )
             }
-            notification.meetingStartsAt?.let { startsAt ->
+            formatNotificationMeetingTime(notification)?.let { meetingText ->
                 Text(
-                    text = "Meeting: ${formatMeetingDateTime(startsAt)}",
+                    text = "Meeting: $meetingText",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

@@ -388,6 +388,8 @@ interface ClubStore {
         clubId: String,
         book: BookItemRecord,
         notificationWrites: NotificationWrites = NotificationWrites(),
+        memberId: String? = null,
+        now: Instant? = null,
     ): Boolean
 
     /**
@@ -436,7 +438,9 @@ interface ClubStore {
      * row when [newCompletionDate] is not null. When [activity] is non-null the
      * addressed club item's activity window is refreshed too; hide/skip pass
      * null so they do not count as activity. When [recordWriteAt] is non-null
-     * the caller's club membership lastWriteAt is recorded atomically too.
+     * the caller's club membership lastWriteAt is recorded atomically too, and
+     * the whole-member `memberDeletedAt` flag is cleared on all of the caller's
+     * memberships in the same transaction.
      */
     fun updateParticipation(
         clubId: String,
@@ -484,6 +488,17 @@ interface ClubStore {
 
     /** Push outbox rows eligible for delivery at or before [now]. */
     fun loadDuePushOutbox(now: Instant): List<PushOutboxRecord>
+
+    /**
+     * Claims [record] for delivery by [workerId] until `now + lease`; returns
+     * false when another unexpired worker already owns the row.
+     */
+    fun claimPushOutbox(
+        record: PushOutboxRecord,
+        workerId: String,
+        now: Instant,
+        lease: Duration,
+    ): Boolean
 
     /** Updates an existing push outbox row (retry bookkeeping), moving its due-time key if needed. */
     fun savePushOutbox(record: PushOutboxRecord, previous: PushOutboxRecord? = null)
@@ -573,6 +588,7 @@ interface ClubStore {
         memberId: String,
         now: Instant,
         notificationWrites: NotificationWrites = NotificationWrites(),
+        rsvpResponse: Rsvp? = null,
     )
 
     /**

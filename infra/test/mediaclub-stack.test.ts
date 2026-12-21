@@ -35,6 +35,8 @@ function synthStack(
     tmdbApiTokenKmsKeyArn?: string;
     firebaseServiceAccountParamName?: string;
     firebaseServiceAccountKmsKeyArn?: string;
+    googleClientSecretVersion?: string;
+    applePrivateKeyVersion?: string;
     alertEmail?: string;
   } = {},
 ): { stack: MediaClubStack; template: Template } {
@@ -59,6 +61,8 @@ function synthStack(
     tmdbApiTokenKmsKeyArn: options.tmdbApiTokenKmsKeyArn,
     firebaseServiceAccountParamName: options.firebaseServiceAccountParamName,
     firebaseServiceAccountKmsKeyArn: options.firebaseServiceAccountKmsKeyArn,
+    googleClientSecretVersion: options.googleClientSecretVersion,
+    applePrivateKeyVersion: options.applePrivateKeyVersion,
     alertEmail: options.alertEmail,
   });
   return { stack, template: Template.fromStack(stack) };
@@ -234,7 +238,7 @@ describe("MediaClubStack", () => {
     expect(JSON.stringify(kms.Condition)).not.toContain("kms:ResourceAliases");
   });
 
-  test("HTTP API has forty-four JWT-authorized routes, one public route, and a 2.0 Lambda integration", () => {
+  test("HTTP API has forty-five JWT-authorized routes, one public route, and a 2.0 Lambda integration", () => {
     const { template } = synthStack();
     template.hasResourceProperties("AWS::ApiGatewayV2::Api", {
       ProtocolType: "HTTP",
@@ -290,6 +294,7 @@ describe("MediaClubStack", () => {
         "PUT /clubs/{clubId}/books/{bookId}/skipped",
         "POST /clubs/{clubId}/questions",
         "PUT /clubs/{clubId}/questions/{questionId}",
+        "PUT /clubs/{clubId}/books/{bookId}/answers",
         "PUT /clubs/{clubId}/books/{bookId}/answers/{questionId}",
         "POST /clubs/{clubId}/invites",
         "POST /clubs/{clubId}/leave",
@@ -317,7 +322,7 @@ describe("MediaClubStack", () => {
         expect(props.AuthorizerId).toBeDefined();
       }
     }
-    template.resourceCountIs("AWS::ApiGatewayV2::Route", 45);
+    template.resourceCountIs("AWS::ApiGatewayV2::Route", 46);
   });
 
   test("Cognito user pool is Essentials with managed login and deploy-time IdP custom resources", () => {
@@ -400,6 +405,19 @@ describe("MediaClubStack", () => {
     const templateJson = JSON.stringify(template.toJSON());
     expect(templateJson).not.toContain("resolve:ssm-secure");
     expect(templateJson).not.toContain("{{resolve:");
+  });
+
+  test("IdP secret parameter versions flow through to the custom resources", () => {
+    const { template } = synthStack({
+      googleClientSecretVersion: "2",
+      applePrivateKeyVersion: "7",
+    });
+    const providers = template.findResources("Custom::CognitoIdentityProvider");
+    const resources = Object.values(providers) as any[];
+    const google = resources.find((r) => r.Properties.ProviderType === "Google")!.Properties;
+    const apple = resources.find((r) => r.Properties.ProviderType === "SignInWithApple")!.Properties;
+    expect(google.SecretParameterVersion).toBe("2");
+    expect(apple.SecretParameterVersion).toBe("7");
   });
 
   test("IdP custom resources share one inline Node Lambda with a scoped IAM role", () => {

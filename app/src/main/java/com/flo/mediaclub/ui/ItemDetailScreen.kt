@@ -1229,7 +1229,7 @@ private fun SelectedMemberDetails(
         }
 
         if (isCurrentMember) {
-            if (participation.progress is Progress.Tracked || participation.completed) {
+            if (participation.canResetProgress()) {
                 TextButton(onClick = onClearProgress) {
                     Text("Reset progress")
                 }
@@ -1727,7 +1727,7 @@ internal fun RatingDialog(
                 OutlinedTextField(
                     value = ratingText,
                     onValueChange = { input ->
-                        ratingText = input.filter { it.isDigit() || it == '.' }
+                        ratingText = sanitizeRatingInput(input)
                     },
                     label = { Text("Rating (0.0–10.0)") },
                     singleLine = true,
@@ -1805,7 +1805,7 @@ internal fun CompleteBookDialog(
                 OutlinedTextField(
                     value = ratingText,
                     onValueChange = { input ->
-                        ratingText = input.filter { it.isDigit() || it == '.' }
+                        ratingText = sanitizeRatingInput(input)
                         error = null
                     },
                     label = { Text("Rating (0.0–10.0, optional)") },

@@ -24,7 +24,7 @@ export const DEFAULT_HARDCOVER_API_TOKEN_PARAM = "/mediaclub/hardcover-api-token
 export const DEFAULT_TMDB_API_TOKEN_PARAM = "/mediaclub/tmdb-api-token";
 export const DEFAULT_FIREBASE_SERVICE_ACCOUNT_PARAM =
   "/mediaclub/firebase/service-account";
-export const DEFAULT_COGNITO_DOMAIN_PREFIX = "mediaclub-auth";
+export const DEFAULT_COGNITO_DOMAIN_PREFIX = "flo-mediaclub";
 export const LAMBDA_HANDLER = "com.flo.mediaclub.backend.ApiGatewayHandler";
 
 /**
@@ -260,7 +260,7 @@ export class MediaClubStack extends cdk.Stack {
       handler: "com.flo.mediaclub.backend.PushOutboxHandler",
       code: lambda.Code.fromAsset(lambdaAssetPath),
       memorySize: 256,
-      timeout: cdk.Duration.seconds(30),
+      timeout: cdk.Duration.seconds(60),
       environment: {
         TABLE_NAME: this.table.tableName,
         MEDIACLUB_REGION: this.region,
@@ -630,6 +630,11 @@ export class MediaClubStack extends cdk.Stack {
         method: apigwv2.HttpMethod.PUT,
         path: "/clubs/{clubId}/questions/{questionId}",
         id: "UpdateQuestion",
+      },
+      {
+        method: apigwv2.HttpMethod.PUT,
+        path: "/clubs/{clubId}/books/{bookId}/answers",
+        id: "SetAnswers",
       },
       {
         method: apigwv2.HttpMethod.PUT,

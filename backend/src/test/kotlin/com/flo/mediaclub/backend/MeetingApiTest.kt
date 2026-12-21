@@ -1,6 +1,7 @@
 package com.flo.mediaclub.backend
 
 import com.flo.mediaclub.domain.Meeting
+import com.flo.mediaclub.domain.NotificationKind
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -288,12 +289,19 @@ class MeetingApiTest {
             store.loadClub("book-club")!!.members.first { it.id == "sam" }.membership.lastWriteAt,
         )
 
-        // Cancel is idempotent and the meeting stays visible.
+        // Cancel is idempotent and the meeting stays visible without side effects.
+        clock.now = start.plus(Duration.ofHours(4))
         val canceledAgain = api.send(
             ApiRequest("POST", "/clubs/book-club/meetings/${created.id}/cancel", headers("sam")),
         )
         assertEquals(200, canceledAgain.status)
-        assertEquals("CANCELED", decodeMeetings(canceledAgain).meetings.single().status)
+        val canceledAgainMeeting = decodeMeetings(canceledAgain).meetings.single()
+        assertEquals("CANCELED", canceledAgainMeeting.status)
+        assertEquals(start.plus(Duration.ofHours(3)).toString(), canceledAgainMeeting.updatedAt)
+        assertEquals(
+            1,
+            store.loadNotifications("alex").count { it.kind == NotificationKind.MEETING_CANCELLED },
+        )
 
         assertEquals(
             409,

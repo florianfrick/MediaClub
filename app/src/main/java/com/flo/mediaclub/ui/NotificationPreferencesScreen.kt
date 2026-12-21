@@ -75,8 +75,7 @@ fun NotificationPreferencesScreen(
             NotificationKind.COMPLETED,
             NotificationKind.RATED,
             NotificationKind.RATING_CLEARED,
-            NotificationKind.ANSWERED,
-            NotificationKind.ANSWER_CLEARED,
+            NotificationKind.ANSWERS_UPDATED,
             NotificationKind.LIKED,
             NotificationKind.LIKE_REMOVED,
             NotificationKind.SKIPPED,
@@ -110,7 +109,7 @@ fun NotificationPreferencesScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            if (repository.isLoadingPreferences && repository.preferencesError == null) {
+            if (!repository.preferencesLoaded && repository.preferencesError == null) {
                 CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
             }
             LazyColumn(
@@ -204,9 +203,13 @@ fun NotificationPreferencesScreen(
                         NotificationPreferenceRow(
                             kind = kind,
                             enabled = kind in repository.preferences.enabledKinds,
-                            saving = repository.isSavingPreferences,
+                            saving = !repository.preferencesLoaded ||
+                                repository.isLoadingPreferences ||
+                                repository.isSavingPreferences,
                             onToggle = { checked ->
-                                repository.setNotificationKindEnabled(kind, checked)
+                                if (repository.preferencesLoaded && !repository.isLoadingPreferences) {
+                                    repository.setNotificationKindEnabled(kind, checked)
+                                }
                             },
                         )
                     }

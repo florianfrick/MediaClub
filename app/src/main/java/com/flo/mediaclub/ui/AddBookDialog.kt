@@ -89,6 +89,10 @@ internal fun AddBookDialog(
                 searchError = null
                 addError = null
                 addedMessage = null
+                selected = null
+                chapters = ""
+                results = emptyList()
+                hasSearched = false
                 if (searching) {
                     requestGate.cancel()
                     searching = false
@@ -111,6 +115,7 @@ internal fun AddBookDialog(
                 addError = null
                 addedMessage = null
                 selected = null
+                chapters = ""
                 results = emptyList()
                 onSearch(trimmed) { result ->
                     if (!requestGate.isCurrent(token)) return@onSearch
@@ -248,7 +253,10 @@ internal fun AddBookDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable(enabled = !adding) {
-                                    selected = candidate
+                                    if (selected?.hardcoverId != candidate.hardcoverId) {
+                                        selected = candidate
+                                        chapters = ""
+                                    }
                                     addError = null
                                     addedMessage = null
                                 },
