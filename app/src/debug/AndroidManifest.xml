@@ -4,6 +4,12 @@
     <!-- Android 17+ gates local-network traffic (10.0.2.2) behind this runtime permission. -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
 
-    <application android:networkSecurityConfig="@xml/network_security_config" />
+    <application android:networkSecurityConfig="@xml/network_security_config">
+        <activity
+            android:name=".stylelab.StyleLabActivity"
+            android:exported="true"
+            android:label="Style Lab"
+            android:theme="@style/Theme.MediaClub" />
+    </application>
 
 </manifest>

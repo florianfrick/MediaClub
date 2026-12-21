@@ -7,6 +7,12 @@
 - Movies should show runtime/length; replace or extend the summary/bio text.
 - FAB menu feels ugly, especially on the item view.
 - Brainstorm Club Archive layouts and what information each card should show.
+- Heart should be next to rating on movies, to match books and show. Heart and rating are too easy to accidentally press for book and show which don't have an easy undo.
+- Don't see chapters on (m)any books?
+- How might you show searches as user types without being expensive
+- Make media description minimizable (and default minimized)
+- Media item fab and overall ui super messy. Heart, rating and progress should probably be similar to ongoing card.
+- No way to delete specific completion events?
 
 ## Acknowledged / needs design or implementation work
 
