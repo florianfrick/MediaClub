@@ -39,6 +39,25 @@ class VisibilityTest {
     }
 
     @Test
+    fun `a completed item cannot be marked as intending to skip`() {
+        val completed = Participation(
+            progress = Progress.Tracked(ProgressMethod.PAGES, 300, 300),
+            completed = true,
+            completedAt = now,
+        )
+
+        val attempted = ItemVisibility.setSkipped(completed, true)
+        assertFalse(attempted.skipped)
+        assertEquals(completed, attempted)
+        assertEquals(100, attempted.displayPercent)
+        assertFalse(OngoingView.showsIntendingToSkip(attempted))
+
+        val legacy = completed.copy(skipped = true)
+        assertEquals(100, legacy.displayPercent)
+        assertFalse(OngoingView.showsIntendingToSkip(legacy))
+    }
+
+    @Test
     fun `skip is allowed for books and shows but not movies`() {
         assertTrue(ItemVisibility.allowsSkip(MediaType.BOOK))
         assertTrue(ItemVisibility.allowsSkip(MediaType.TV))

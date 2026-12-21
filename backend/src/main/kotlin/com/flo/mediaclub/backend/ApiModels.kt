@@ -83,13 +83,13 @@ data class ProgressDto(
 data class ParticipationDto(
     val progress: ProgressDto? = null,
     val completed: Boolean,
-    val hasCompletedBefore: Boolean,
+    /** ISO-8601 instant of the single current completion; null when incomplete or completed before joining. */
+    val completedAt: String? = null,
     val rating: Double? = null,
     /** Binary heart flag: true = liked, false = default neutral. */
     val liked: Boolean = false,
     /** Answers keyed by question id; legacy participation rows have an empty map. */
     val answers: Map<String, String> = emptyMap(),
-    val completionDates: List<String>,
     /** Present only for the caller's own participation; null for other members. */
     val hidden: Boolean? = null,
     val skipped: Boolean = false,

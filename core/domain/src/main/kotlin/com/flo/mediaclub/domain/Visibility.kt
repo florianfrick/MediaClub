@@ -17,8 +17,13 @@ object ItemVisibility {
     fun allowsSkip(mediaType: MediaType): Boolean =
         mediaType == MediaType.BOOK || mediaType == MediaType.TV
 
+    /** Completed items cannot be marked as intending to skip. */
     fun setSkipped(participation: Participation, skipped: Boolean): Participation =
-        participation.copy(skipped = skipped)
+        if (skipped && participation.completed) {
+            participation
+        } else {
+            participation.copy(skipped = skipped)
+        }
 
     /**
      * The hidden flag is private to its owner. Other viewers get null so an API
@@ -57,7 +62,7 @@ object OngoingView {
         )
     }
 
-    /** Skipped items stay in Ongoing but display "Intending to skip". */
+    /** Skipped incomplete items stay in Ongoing but display "Intending to skip". */
     fun showsIntendingToSkip(participation: Participation?): Boolean =
-        participation?.skipped == true
+        participation?.let { it.skipped && !it.completed } == true
 }

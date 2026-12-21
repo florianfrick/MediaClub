@@ -249,7 +249,7 @@ describe("MediaClubStack", () => {
     expect(JSON.stringify(kms.Condition)).not.toContain("kms:ResourceAliases");
   });
 
-  test("HTTP API has fifty-four JWT-authorized routes, one public route, and a 2.0 Lambda integration", () => {
+  test("HTTP API has fifty-three JWT-authorized routes, one public route, and a 2.0 Lambda integration", () => {
     const { template } = synthStack();
     template.hasResourceProperties("AWS::ApiGatewayV2::Api", {
       ProtocolType: "HTTP",
@@ -305,7 +305,6 @@ describe("MediaClubStack", () => {
         "PUT /clubs/{clubId}/books/{bookId}/progress",
         "POST /clubs/{clubId}/books/{bookId}/complete",
         "POST /clubs/{clubId}/books/{bookId}/complete-before-joining",
-        "DELETE /clubs/{clubId}/books/{bookId}/completions",
         "DELETE /clubs/{clubId}/books/{bookId}",
         "PUT /clubs/{clubId}/books/{bookId}/rating",
         "PUT /clubs/{clubId}/books/{bookId}/liked",
@@ -342,7 +341,7 @@ describe("MediaClubStack", () => {
         expect(props.AuthorizerId).toBeDefined();
       }
     }
-    template.resourceCountIs("AWS::ApiGatewayV2::Route", 55);
+    template.resourceCountIs("AWS::ApiGatewayV2::Route", 54);
 
     const apiPermissions = Object.values(template.findResources("AWS::Lambda::Permission"))
       .map((permission: any) => permission.Properties)

@@ -13,8 +13,7 @@ class RatingTest {
     private val completed = Participation(
         progress = Progress.Tracked(ProgressMethod.PAGES, 304, 304),
         completed = true,
-        hasCompletedBefore = true,
-        completionDates = listOf(completedAt),
+        completedAt = completedAt,
     )
     private val inProgress = Participation(
         progress = Progress.Tracked(ProgressMethod.PAGES, 152, 304),
@@ -47,12 +46,12 @@ class RatingTest {
         val rated = Ratings.set(completed, Rating.of(8.5))
 
         assertEquals(Rating.of(8.5), rated.rating)
-        assertEquals(completed.completionDates, rated.completionDates)
+        assertEquals(completedAt, rated.completedAt)
         assertTrue(rated.completed)
 
         val cleared = Ratings.clear(rated)
         assertNull(cleared.rating)
-        assertEquals(completed.completionDates, cleared.completionDates)
+        assertEquals(completedAt, cleared.completedAt)
         assertTrue(cleared.completed)
     }
 
@@ -68,25 +67,30 @@ class RatingTest {
     }
 
     @Test
-    fun `starting a new read keeps the rating and history`() {
+    fun `starting a new read clears the rating`() {
         val rated = Ratings.set(completed, Rating.of(9.0))
 
         val reread = Completion.editProgress(rated, Progress.Tracked(ProgressMethod.PAGES, 10, 304))
 
         assertFalse(reread.completed)
-        assertEquals(Rating.of(9.0), reread.rating)
-        assertEquals(completed.completionDates, reread.completionDates)
+        assertNull(reread.completedAt)
+        assertNull(reread.rating)
         assertEquals(3, reread.displayPercent)
     }
 
     @Test
-    fun `marking complete again after a reread keeps the previous rating`() {
+    fun `marking complete again after a reread does not restore the previous rating`() {
         val rated = Ratings.set(completed, Rating.of(9.0))
         val reread = Completion.editProgress(rated, Progress.Tracked(ProgressMethod.PAGES, 10, 304))
 
-        val finishedAgain = Completion.markComplete(reread, completedAt.plusSeconds(3600))
+        val finishedAgain = Completion.markComplete(
+            reread,
+            completedAt.plusSeconds(3600),
+            rating = Rating.of(7.0),
+        )
 
-        assertEquals(Rating.of(9.0), finishedAgain.rating)
-        assertEquals(2, finishedAgain.completionDates.size)
+        assertEquals(Rating.of(7.0), finishedAgain.rating)
+        assertEquals(completedAt.plusSeconds(3600), finishedAgain.completedAt)
+        assertEquals(100, finishedAgain.displayPercent)
     }
 }

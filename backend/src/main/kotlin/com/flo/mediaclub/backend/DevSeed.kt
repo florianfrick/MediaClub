@@ -149,8 +149,7 @@ object DevSeed {
                 participation = Participation(
                     progress = Progress.Tracked(ProgressMethod.PAGES, 272, 272),
                     completed = true,
-                    hasCompletedBefore = true,
-                    completionDates = listOf(now.minus(Duration.ofDays(12))),
+                    completedAt = now.minus(Duration.ofDays(12)),
                 ),
                 version = 1,
             ),

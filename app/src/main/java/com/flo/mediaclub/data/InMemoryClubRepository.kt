@@ -52,8 +52,6 @@ class InMemoryClubRepository(
     initialMeetings: List<ClubMeeting> = emptyList(),
     initialClub: Club = Club("book-club", "Book Club"),
 ) : ClubRepository {
-    private val rememberedMovieRatings = mutableMapOf<String, Rating>()
-
     override var club by mutableStateOf(
         initialClub.copy(ownerId = initialClub.ownerId.ifBlank { currentMemberId }),
     )
@@ -386,32 +384,6 @@ class InMemoryClubRepository(
         onResult(Result.success(Unit))
     }
 
-    override fun removeCompletion(
-        bookId: String,
-        completedAt: Instant,
-        onResult: (Result<Unit>) -> Unit,
-    ) {
-        val book = books.firstOrNull { it.id == bookId }
-        if (book == null) {
-            onResult(Result.failure(IllegalArgumentException("Book not found")))
-            return
-        }
-        val current = book.participationOf(currentMemberId)
-        if (completedAt !in current.completionDates) {
-            onResult(Result.failure(IllegalArgumentException("Completion date not found")))
-            return
-        }
-        val updated = Completion.removeCompletion(current, completedAt)
-        books = books.map { item ->
-            if (item.id != bookId) {
-                item
-            } else {
-                item.copy(participation = item.participation + (currentMemberId to updated))
-            }
-        }
-        onResult(Result.success(Unit))
-    }
-
     override fun deleteUntouchedItem(bookId: String, onResult: (Result<Unit>) -> Unit) {
         if (club.ownerId != currentMemberId &&
             club.permissions.deleteItem != ActionPermission.DIRECT
@@ -505,9 +477,6 @@ class InMemoryClubRepository(
         onResult(Result.success(Unit))
     }
 
-    override fun rememberedMovieRating(bookId: String): Rating? =
-        rememberedMovieRatings[bookId]
-
     override fun setMovieWatched(
         bookId: String,
         watched: Boolean,
@@ -521,35 +490,17 @@ class InMemoryClubRepository(
         val now = Instant.now()
         var participation = book.participationOf(currentMemberId)
         try {
-            if (watched) {
-                if (!participation.completed) {
-                    participation = Completion.markComplete(participation, now)
+            participation = if (watched) {
+                if (participation.completed) {
+                    participation
+                } else {
+                    Completion.markComplete(participation, now)
                 }
-                rememberedMovieRatings[bookId]?.let { remembered ->
-                    participation = Ratings.set(participation, remembered)
-                }
-                rememberedMovieRatings.remove(bookId)
             } else {
-                val remembered = participation.rating ?: rememberedMovieRatings[bookId]
-                val needsClear = participation.completed ||
-                    participation.rating != null ||
-                    participation.liked
-                if (needsClear) {
-                    if (!participation.completed) {
-                        participation = Completion.markComplete(participation, now)
-                    }
-                    participation = Ratings.clear(participation)
-                    participation = Likes.set(participation, false)
-                }
-                participation = Completion.editProgress(
+                Completion.editProgress(
                     participation,
                     Progress.Tracked(ProgressMethod.WATCHED, current = 0, total = 1),
                 )
-                if (remembered != null) {
-                    rememberedMovieRatings[bookId] = remembered
-                } else {
-                    rememberedMovieRatings.remove(bookId)
-                }
             }
         } catch (e: IllegalArgumentException) {
             onResult(Result.failure(e))
@@ -583,10 +534,6 @@ class InMemoryClubRepository(
         try {
             if (!participation.completed) {
                 participation = Completion.markComplete(participation, now)
-                rememberedMovieRatings[bookId]?.let { remembered ->
-                    participation = Ratings.set(participation, remembered)
-                }
-                rememberedMovieRatings.remove(bookId)
             }
             participation = Likes.set(participation, liked)
         } catch (e: IllegalArgumentException) {
@@ -1744,8 +1691,7 @@ class InMemoryClubRepository(
                         alex.id to Participation(
                             progress = Progress.Tracked(ProgressMethod.PAGES, 272, 272),
                             completed = true,
-                            hasCompletedBefore = true,
-                            completionDates = listOf(now.minus(Duration.ofDays(12))),
+                            completedAt = now.minus(Duration.ofDays(12)),
                         ),
                         maya.id to Participation(
                             progress = Progress.Tracked(ProgressMethod.PAGES, 204, 272),

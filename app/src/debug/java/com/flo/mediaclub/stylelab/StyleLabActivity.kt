@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 
 internal enum class LabScreen(val label: String) {
+    ONGOING("Ongoing"),
     LIBRARY("Library"),
     ITEM("Item detail"),
     MEETINGS("Meetings"),
@@ -53,17 +54,17 @@ internal enum class LabScreen(val label: String) {
  *
  * Optional extras for screenshots:
  * `-e direction FOREST -e screen ITEM -e dark true`.
- * `direction` accepts `BRICK` / `FOREST` (and `CARBON` for `BRICK`).
+ * `direction` accepts `FOREST` / `BRICK` (and `CARBON` for `FOREST`).
  */
 class StyleLabActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val initialDirection = parseDirection(intent.getStringExtra("direction"))
-            ?: StyleDirection.EDITORIAL_BRICK
+            ?: StyleDirection.EDITORIAL_FOREST
         val initialScreen = intent.getStringExtra("screen")
             ?.let { raw -> LabScreen.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } }
-            ?: LabScreen.LIBRARY
+            ?: LabScreen.ONGOING
         val initialDark = intent.getBooleanExtra("dark", false) ||
             intent.getStringExtra("dark")?.equals("true", ignoreCase = true) == true
         setContent {
@@ -75,8 +76,8 @@ class StyleLabActivity : ComponentActivity() {
 private fun parseDirection(raw: String?): StyleDirection? {
     val normalized = raw?.trim()?.replace('-', '_')?.uppercase() ?: return null
     return when (normalized) {
-        "BRICK", "RED", "CARBON", "CARBON_BRICK", "A" -> StyleDirection.EDITORIAL_BRICK
-        "FOREST", "GREEN", "CARBON_FOREST", "B" -> StyleDirection.EDITORIAL_FOREST
+        "FOREST", "GREEN", "CARBON", "CARBON_FOREST", "A" -> StyleDirection.EDITORIAL_FOREST
+        "BRICK", "RED", "CARBON_BRICK", "B" -> StyleDirection.EDITORIAL_BRICK
         else -> StyleDirection.entries.firstOrNull { it.name == normalized }
     }
 }
@@ -122,6 +123,7 @@ internal fun StyleLab(
                 )
                 Box(modifier = Modifier.weight(1f)) {
                     when (screen) {
+                        LabScreen.ONGOING -> OngoingLabPrototype()
                         LabScreen.LIBRARY -> LibraryPrototype()
                         LabScreen.ITEM -> ItemDetailPrototype()
                         LabScreen.MEETINGS -> MeetingsPrototype()

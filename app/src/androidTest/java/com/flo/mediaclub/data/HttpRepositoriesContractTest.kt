@@ -42,8 +42,6 @@ class HttpRepositoriesContractTest {
                 TestResponse(200, ApiContractFixtures.LIBRARY_JSON)
             "POST" to "/clubs/club-1/books/book-hardcover-101/complete-before-joining" ->
                 TestResponse(200, ApiContractFixtures.LIBRARY_JSON)
-            "DELETE" to "/clubs/club-1/books/book-hardcover-101/completions" ->
-                TestResponse(200, ApiContractFixtures.LIBRARY_JSON)
             "DELETE" to "/clubs/club-1/books/book-hardcover-101" ->
                 TestResponse(200, ApiContractFixtures.LIBRARY_JSON)
             "POST" to "/clubs/club-1/questions" -> TestResponse(201, ApiContractFixtures.LIBRARY_JSON)
@@ -192,20 +190,6 @@ class HttpRepositoriesContractTest {
                 it.method == "POST" &&
                     it.path == "/clubs/club-1/books/book-hardcover-101/complete-before-joining"
             }.let { assertTrue(it.body.isEmpty()) }
-
-            val removedCompletionAt = Instant.parse("2026-02-20T12:00:00Z")
-            assertTrue(
-                awaitCallback { callback ->
-                    repository.removeCompletion("book-hardcover-101", removedCompletionAt, callback)
-                }.isSuccess,
-            )
-            assertEquals(
-                removedCompletionAt.toString(),
-                waitForRequest(server) {
-                    it.method == "DELETE" &&
-                        it.path == "/clubs/club-1/books/book-hardcover-101/completions"
-                }.bodyJson().getString("completedAt"),
-            )
 
             assertTrue(
                 awaitCallback { callback ->

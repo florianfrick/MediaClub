@@ -115,11 +115,10 @@ class InMemoryPersonalLibraryRepository(
                         participation = Participation(
                             progress = Progress.Tracked(ProgressMethod.PAGES, 272, 272),
                             completed = true,
-                            hasCompletedBefore = true,
+                            completedAt = now.minus(Duration.ofDays(12)),
                             rating = Rating.of(8.5),
                             liked = true,
                             answers = mapOf(Questions.DEFAULT_QUESTION_ID to "Beautiful and strange."),
-                            completionDates = listOf(now.minus(Duration.ofDays(12))),
                         ),
                     ),
                     PersonalItem(
@@ -131,9 +130,8 @@ class InMemoryPersonalLibraryRepository(
                         mediaType = MediaType.BOOK,
                         participation = Participation(
                             completed = true,
-                            hasCompletedBefore = true,
+                            completedAt = now.minus(Duration.ofDays(60)),
                             rating = Rating.of(9.0),
-                            completionDates = listOf(now.minus(Duration.ofDays(60))),
                         ),
                         clubRevokedAt = now.minus(Duration.ofDays(1)),
                     ),

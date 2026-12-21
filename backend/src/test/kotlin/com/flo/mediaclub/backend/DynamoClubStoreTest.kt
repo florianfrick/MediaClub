@@ -1119,7 +1119,6 @@ class DynamoClubStoreTest {
                 "current" to n(10),
                 "total" to n(100),
                 "completed" to AttributeValue.builder().bool(false).build(),
-                "hasCompletedBefore" to AttributeValue.builder().bool(false).build(),
                 "version" to n(1),
             ),
         )
@@ -1369,14 +1368,6 @@ class DynamoClubStoreTest {
         fake.putRaw(mapOf("PK" to s("CLUB#test"), "SK" to s("RSVP#m2#maya"), "entity" to s("RSVP")))
         fake.putRaw(mapOf("PK" to s("USER#alex"), "SK" to s("ITEM#hardcover:1"), "entity" to s("MEMBER_ITEM"), "mediaId" to s("hardcover:1")))
         fake.putRaw(mapOf("PK" to s("CLUB#test"), "SK" to s("QUESTION#question-1"), "entity" to s("QUESTION")))
-        fake.putRaw(
-            mapOf(
-                "PK" to s("USER#alex"),
-                "SK" to s("COMPLETION#hardcover:1#2026-01-01T00:00:00Z"),
-                "entity" to s("COMPLETION"),
-                "mediaId" to s("hardcover:1"),
-            ),
-        )
         fake.putRaw(mapOf("PK" to s("INVITE#ABCD2345"), "SK" to s("META"), "entity" to s("INVITE"), "clubId" to s("test")))
         fake.putRaw(mapOf("PK" to s("INVITE#WXYZ2345"), "SK" to s("META"), "entity" to s("INVITE"), "clubId" to s("other")))
         fake.putRaw(mediaRow("hardcover:1"))
@@ -1500,7 +1491,6 @@ class DynamoClubStoreTest {
         assertTrue(fake.items.containsKey("CLUB#test|MEMBER#alex"))
         assertTrue(fake.items.containsKey("CLUB#test|MEMBER#maya"))
         assertTrue(fake.items.containsKey("USER#alex|ITEM#hardcover:1"))
-        assertTrue(fake.items.containsKey("USER#alex|COMPLETION#hardcover:1#2026-01-01T00:00:00Z"))
         assertTrue(fake.items.containsKey("CLUB#test|RSVP#m2#maya"))
         assertTrue(fake.items.containsKey("USER#maya|MEMBERSHIP#test"))
         assertTrue(fake.items.containsKey("MEDIA#hardcover:1|META"))
@@ -1585,7 +1575,6 @@ class DynamoClubStoreTest {
             participation = Participation(progress = Progress.Tracked(ProgressMethod.PAGES, 10, 100)),
             share = ItemShare(),
             activity = null,
-            newCompletionDate = null,
             recordWriteAt = now,
         )
 
@@ -1637,7 +1626,6 @@ class DynamoClubStoreTest {
                 participation = Participation(progress = Progress.Tracked(ProgressMethod.PAGES, 10, 100)),
                 share = ItemShare(),
                 activity = null,
-                newCompletionDate = null,
                 recordWriteAt = start.plusSeconds(300),
             )
         }
@@ -1780,7 +1768,7 @@ class DynamoClubStoreTest {
         val answered = Participation(
             progress = Progress.Tracked(ProgressMethod.PAGES, 100, 100),
             completed = true,
-            hasCompletedBefore = true,
+            completedAt = start,
             answers = mapOf("default-one-word-review" to "Great"),
         )
 
@@ -1792,7 +1780,6 @@ class DynamoClubStoreTest {
             expectedVersion = 0,
             participation = answered,
             activity = ItemActivity(now, Duration.ofDays(7)),
-            newCompletionDate = null,
             recordWriteAt = now,
         )
 
@@ -1816,7 +1803,6 @@ class DynamoClubStoreTest {
             expectedVersion = 1,
             participation = answered.copy(answers = emptyMap()),
             activity = null,
-            newCompletionDate = null,
         )
         assertNull(fake.items["USER#alex|ITEM#hardcover:1"]!!["answers"])
         assertTrue(store.loadClub("test")!!.participations.single().participation.answers.isEmpty())
@@ -1873,7 +1859,6 @@ class DynamoClubStoreTest {
             expectedVersion = 0,
             participation = Participation(progress = progress),
             activity = ItemActivity(start, Duration.ofDays(7)),
-            newCompletionDate = null,
             recordWriteAt = start,
         )
 
@@ -1920,7 +1905,6 @@ class DynamoClubStoreTest {
                 "currentEpisode" to n(1),
                 "seasonEpisodeCounts" to AttributeValue.builder().l(listOf(n(5))).build(),
                 "completed" to AttributeValue.builder().bool(false).build(),
-                "hasCompletedBefore" to AttributeValue.builder().bool(false).build(),
                 "version" to n(1),
             ),
         )
@@ -1944,7 +1928,7 @@ class DynamoClubStoreTest {
         val liked = Participation(
             progress = Progress.Tracked(ProgressMethod.WATCHED, 1, 1),
             completed = true,
-            hasCompletedBefore = true,
+            completedAt = start,
             liked = true,
         )
 
@@ -1956,7 +1940,6 @@ class DynamoClubStoreTest {
             expectedVersion = 0,
             participation = liked,
             activity = ItemActivity(now, Duration.ofDays(7)),
-            newCompletionDate = null,
             recordWriteAt = now,
         )
 
@@ -1973,7 +1956,6 @@ class DynamoClubStoreTest {
             expectedVersion = 1,
             participation = liked.copy(liked = false),
             activity = null,
-            newCompletionDate = null,
         )
         assertNull(fake.items["USER#alex|ITEM#hardcover:1"]!!["liked"])
         assertFalse(store.loadClub("test")!!.participations.single().participation.liked)
@@ -2071,7 +2053,6 @@ class DynamoClubStoreTest {
             ),
             share = ItemShare(),
             activity = ItemActivity(t1, Duration.ofDays(7)),
-            newCompletionDate = null,
             recordWriteAt = t1,
         )
         assertEquals("1", fake.items["USER#alex|ITEM#hardcover:1"]!!["version"]?.n())
@@ -2095,18 +2076,17 @@ class DynamoClubStoreTest {
             participation = Participation(
                 progress = Progress.Tracked(ProgressMethod.PAGES, 100, 100),
                 completed = true,
-                hasCompletedBefore = true,
+                completedAt = t2,
             ),
             share = ItemShare(),
             activity = ItemActivity(t2, Duration.ofDays(7)),
-            newCompletionDate = t2,
             recordWriteAt = t2,
         )
         assertEquals("2", fake.items["USER#alex|ITEM#hardcover:1"]!!["version"]?.n())
-        assertTrue(fake.items.containsKey("USER#alex|COMPLETION#hardcover:1#$t2"))
+        assertEquals(t2.toString(), fake.items["USER#alex|ITEM#hardcover:1"]!!["completedAt"]?.s())
         val testParticipation = store.loadClub("test")!!.participations.single()
         assertTrue(testParticipation.participation.completed)
-        assertEquals(listOf(t2), testParticipation.participation.completionDates)
+        assertEquals(t2, testParticipation.participation.completedAt)
         val memberItems = store.loadMemberItems("alex")
         assertEquals(1, memberItems.size)
         assertEquals("hardcover:1", memberItems.single().media.mediaId)
@@ -2174,7 +2154,6 @@ class DynamoClubStoreTest {
             archives = emptyList(),
         )
         assertFalse(fake.items.containsKey("USER#alex|ITEM#hardcover:1"))
-        assertFalse(fake.items.containsKey("USER#alex|COMPLETION#hardcover:1#$t2"))
         assertTrue(store.loadMemberItems("alex").isEmpty())
         assertTrue(store.loadClub("other")!!.participations.isEmpty())
         assertEquals(t5.toString(), fake.items["CLUB#other|MEMBER#alex"]!!["lastWriteAt"]?.s())
@@ -2190,7 +2169,6 @@ class DynamoClubStoreTest {
             ),
             share = ItemShare(),
             activity = null,
-            newCompletionDate = null,
         )
         val t7 = start.plusSeconds(420)
         store.clearMemberData("alex", deletePersonally = false, now = t7, archives = emptyList())
@@ -2217,7 +2195,7 @@ class DynamoClubStoreTest {
     }
 
     @Test
-    fun `completion date deletion and direct untouched item deletion update rows transactionally`() {
+    fun `direct untouched item deletion updates rows transactionally`() {
         val fake = FakeDynamoClient()
         fake.putRaw(clubRow("test"))
         fake.putRaw(memberRow("test", "alex"))
@@ -2249,8 +2227,7 @@ class DynamoClubStoreTest {
             ),
         )
         val store = DynamoClubStore(fake.client, tableName)
-        val firstRead = start.plusSeconds(60)
-        val secondRead = start.plusSeconds(120)
+        val completedAt = start.plusSeconds(60)
 
         store.updateParticipation(
             clubId = "test",
@@ -2261,51 +2238,14 @@ class DynamoClubStoreTest {
             participation = Participation(
                 progress = Progress.Tracked(ProgressMethod.PAGES, 100, 100),
                 completed = true,
-                hasCompletedBefore = true,
-                completionDates = listOf(firstRead, secondRead),
+                completedAt = completedAt,
             ),
             share = ItemShare(),
-            activity = ItemActivity(secondRead, Duration.ofDays(7)),
-            newCompletionDate = firstRead,
-            recordWriteAt = firstRead,
+            activity = ItemActivity(completedAt, Duration.ofDays(7)),
+            recordWriteAt = completedAt,
         )
-        store.updateParticipation(
-            clubId = "test",
-            bookId = "book-1",
-            mediaId = "hardcover:1",
-            memberId = "alex",
-            expectedVersion = 1,
-            participation = Participation(
-                progress = Progress.Tracked(ProgressMethod.PAGES, 100, 100),
-                completed = true,
-                hasCompletedBefore = true,
-                completionDates = listOf(firstRead, secondRead),
-            ),
-            share = ItemShare(),
-            activity = ItemActivity(secondRead, Duration.ofDays(7)),
-            newCompletionDate = secondRead,
-            recordWriteAt = secondRead,
-        )
-        store.updateParticipation(
-            clubId = "test",
-            bookId = "book-1",
-            mediaId = "hardcover:1",
-            memberId = "alex",
-            expectedVersion = 2,
-            participation = Participation(
-                progress = Progress.Tracked(ProgressMethod.PAGES, 100, 100),
-                completed = true,
-                hasCompletedBefore = true,
-                completionDates = listOf(secondRead),
-            ),
-            share = ItemShare(),
-            activity = null,
-            newCompletionDate = null,
-            recordWriteAt = secondRead,
-            deletedCompletionDate = firstRead,
-        )
-        assertFalse(fake.items.containsKey("USER#alex|COMPLETION#hardcover:1#$firstRead"))
-        assertTrue(fake.items.containsKey("USER#alex|COMPLETION#hardcover:1#$secondRead"))
+        assertEquals(completedAt.toString(), fake.items["USER#alex|ITEM#hardcover:1"]!!["completedAt"]?.s())
+        assertFalse(fake.items.keys.any { it.startsWith("USER#alex|COMPLETION#") })
 
         val archivedAt = start.plusSeconds(180)
         store.deleteUntouchedItem(

@@ -270,7 +270,7 @@ join-request approval and 72-hour auto-join invite links,
 `com.flo.mediaclub://join?code=...` deep links, `PRIVATE` clubs and read-only
 pre-auth previews for `PUBLIC` clubs (private links expose no club data; public
 previews omit private proposals), and member-owned data stored once per user +
-canonical item outside any club (one-copy progress, completion history, rating,
+canonical item outside any club (one-copy progress, single completion state and date, rating,
 like, hidden/skip, answers; personal library with self-revoke, re-share, personal
 delete, clear-all, and retention across leaving/rejoining).
 
@@ -279,7 +279,7 @@ with descriptions and genres plus best-effort Open Library chapter metadata,
 TMDB movie/TV search/add with attribution, overviews, genres, and TV season
 metadata; progress by pages/chapters (combined, translatable), audio position
 (seconds stored, hours/minutes shown), movie watched/unwatched, and combined
-TV season/episode with weighted percentages; completion/reread history,
+TV season/episode with weighted percentages; completion state and date,
 ratings (0.0–10.0), binary like/heart, built-in one-word-review plus
 club-wide/media-type/item custom questions with optional editable answers,
 private hide and club-visible skip (books/shows), Ongoing vs full Club Archive

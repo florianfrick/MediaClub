@@ -34,6 +34,7 @@ import com.flo.mediaclub.data.ClubSeries
 import com.flo.mediaclub.data.Member
 import com.flo.mediaclub.data.PublicClub
 import com.flo.mediaclub.domain.MediaType
+import com.flo.mediaclub.domain.OngoingView
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
@@ -308,7 +309,7 @@ private fun PublicBookCard(
                     entries.forEach { (memberId, participation) ->
                         val label = participation.let { p ->
                             when {
-                                p.skipped -> "Intending to skip"
+                                OngoingView.showsIntendingToSkip(p) -> "Intending to skip"
                                 p.displayPercent != null -> "${p.displayPercent}%"
                                 p.completed -> "Completed"
                                 else -> "No progress"
@@ -337,7 +338,7 @@ private fun PublicParticipationDetails(
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.SemiBold,
         )
-        if (participation.skipped) {
+        if (OngoingView.showsIntendingToSkip(participation)) {
             Text(
                 text = "Intending to skip",
                 style = MaterialTheme.typography.bodySmall,
@@ -372,9 +373,13 @@ private fun PublicParticipationDetails(
                 }
             }
             if (participation.completed) {
-                val last = participation.completionDates.lastOrNull()
+                val completedAt = participation.completedAt
                 Text(
-                    text = if (last != null) "Completed ${formatDate(last)}" else "Completed",
+                    text = if (completedAt != null) {
+                        "Completed ${formatDate(completedAt)}"
+                    } else {
+                        "Completed"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                 )
             }

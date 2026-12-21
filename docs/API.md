@@ -66,7 +66,6 @@ rules are in `docs/DESIGN.md`; technical and deployment invariants are in
 | PUT | `/clubs/{clubId}/books/{bookId}/progress` | 200 | Updated `LibraryResponse` |
 | POST | `/clubs/{clubId}/books/{bookId}/complete` | 200 | Updated `LibraryResponse` |
 | POST | `/clubs/{clubId}/books/{bookId}/complete-before-joining` | 200 | Updated `LibraryResponse` |
-| DELETE | `/clubs/{clubId}/books/{bookId}/completions` | 200 | Updated `LibraryResponse` (body `{"completedAt":"<instant>"}`) |
 | DELETE | `/clubs/{clubId}/books/{bookId}` | 200 | Updated `LibraryResponse` (direct delete for untouched items by owner or `DIRECT` permission) |
 | PUT | `/clubs/{clubId}/books/{bookId}/rating` | 200 | Updated `LibraryResponse` |
 | PUT | `/clubs/{clubId}/books/{bookId}/liked` | 200 | Updated `LibraryResponse` |
@@ -170,11 +169,10 @@ LibraryResponse = {
             "seasonEpisodeCounts": null
           },
           "completed": false,
-          "hasCompletedBefore": false,
+          "completedAt": null,
           "rating": null,
           "liked": false,
           "answers": {},
-          "completionDates": [],
           "hidden": false,
           "skipped": false
         }
@@ -225,11 +223,10 @@ PersonalLibraryResponse = {
 Participation = {
   "progress": Progress | null,
   "completed": false,
-  "hasCompletedBefore": false,
+  "completedAt": null | "<instant>",
   "rating": null,
   "liked": false,
   "answers": {},
-  "completionDates": [],
   "hidden": false | null,
   "skipped": false
 }
@@ -417,18 +414,24 @@ and `total` 1; TV shows use one combined `SEASON_EPISODE` progress with
 defaults `totalSeasons`/`totalEpisodes`; season 0/episode 0 is tracked 0%).
 Percentages are rounded; TV percent is weighted by actual episode counts;
 completion counts as 100%. There is no backend `PERCENT` progress method.
-Movie/TV completion, reread, and clearing rules match books except that saving
-a movie as Unwatched clears stored rating/like while completed and sets
-`WATCHED 0/1`; combined TV progress uses season/episode counts.
+Movie/TV completion and clearing rules match books: saving a movie as Unwatched
+clears the current completion and its rating, like, and answers, then sets
+`WATCHED 0/1`; combined TV progress uses season/episode counts. There is one
+current completion per member + item (`completed` + `completedAt`); tracking
+below 100%, clearing progress, or unwatching a movie clears the current
+completion along with its rating, like, and answers. `completedAt` is null when
+incomplete or completed before joining.
 `rating` is a number from `0.0` to `10.0` with at most one decimal place.
 `liked` is a binary heart flag (`true` = liked, `false` = default neutral, not a
-dislike); legacy rows read as `false`. Only completed media can be liked, and,
-like rating, it is member-owned, visible under the same access rules, kept
-across rereads (except the movie unwatch exception), and refreshes the item
-activity window when set or cleared.
+dislike); legacy rows read as `false`. Only completed media can be liked or
+rated, and both are member-owned, visible under the same access rules, and
+refresh the item activity window when set or cleared. Rating, like, and answers
+belong to the current completion and are cleared when the completion is cleared.
 `hidden` is present only for the caller's own participation entry (`true`/`false`)
 and is `null` for every other member, so hiding never leaks. `skipped` is
-visible to all club members.
+visible to all club members; completed items cannot be marked as intending to
+skip, completion and tracked progress clear `skipped`, and an item can never be
+both completed and skipped.
 
 `questions` always starts with the built-in default question
 (`default-one-word-review`, prompt "Give a one word review", scope `CLUB`,
@@ -448,7 +451,7 @@ member's item row is club-readable.
 
 ### Member-owned data
 
-Member-owned data (progress, completion dates, `hasCompletedBefore`, rating,
+Member-owned data (progress, current completion state and `completedAt`, rating,
 `liked`, `hidden`, `skipped`, answers, and the per-item `clubRevokedAt` flag)
 is stored once per user + canonical media id, outside any club. Membership is
 the permission edge: a club reads a member's row only while access is granted
@@ -671,7 +674,8 @@ questions.
 
 Returns `PersonalLibraryResponse`: the caller's own tracked, completed, rated,
 liked, answered, hidden, or skipped items across all clubs (and items no longer
-in any club), including completion history in `participation.completionDates`.
+in any club), including the current completion date in
+`participation.completedAt`.
 Items are sorted by title (case-insensitive) then `mediaId`. `clubRevokedAt` is
 set when the item is currently revoked from the club view only. Requires an
 authenticated identity (`401` otherwise); operates on the caller only.
@@ -685,11 +689,10 @@ URL-encoded colon is accepted). Unknown item for the caller is `404`.
 - `CLUB`: revokes the item from every club view (`clubRevokedAt` set) while
   keeping the data in the caller's personal library. Clubs that contain the
   same canonical item no longer include the caller's participation.
-- `PERSONAL`: permanently deletes the caller's item row and completion history
-  everywhere.
+- `PERSONAL`: permanently deletes the caller's item row everywhere.
 - After either scope, any club item for which the caller was the only member
   whose club-readable data counted as sharing (tracked progress, completion
-  state/history, rating, liked, answers, or skipped; a private hide-only row
+  state, rating, liked, answers, or skipped; a private hide-only row
   does not count) is archived, and its linked stored meetings and RSVPs are
   removed. Items with another sharing member remain.
 - Returns `200` with the updated `PersonalLibraryResponse`. `409` on a
@@ -816,45 +819,36 @@ built).
   (`400` otherwise). For TV, counts must be positive, `currentSeason` 0 means
   `currentEpisode` 0, otherwise `currentEpisode` must be within that season's
   episode count; `currentSeason` cannot exceed total seasons.
-- Clearing resets progress to untracked (`progress: null`) and clears the
-  current `completed` flag while preserving completion-date history,
-  `hasCompletedBefore`, rating, and answers. It works for all media types.
+- Clearing resets progress to untracked (`progress: null`), ends the current
+  `completed` state, and clears `completedAt`, rating, like, and answers. It
+  works for all media types. Editing progress below 100% clears the same
+  completion data; tracking progress clears `skipped`.
 - `400` invalid method/progress/mismatched media type; `404` unknown
   club/book; `409` concurrent participation change (reload and retry).
 
 ### POST /clubs/{clubId}/books/{bookId}/complete
 
 No body. Marks the caller's participation complete for any media type (fills
-tracked progress to 100% and appends a completion date; untracked progress
-stays untracked and displays 100%). Records the caller's `lastWriteAt`. `409`
-if already completed; `404` unknown club/book; `409` concurrent change.
+tracked progress to 100%, sets the single `completedAt` to now, and clears
+`skipped`). Untracked progress stays untracked and displays 100%. Records the
+caller's `lastWriteAt`. `409` if already completed; `404` unknown club/book;
+`409` concurrent change.
 
 ### POST /clubs/{clubId}/books/{bookId}/complete-before-joining
 
 No body. Marks the caller's participation complete when they finished the item
 before joining, for any media type: fills tracked progress to 100%, sets
-`completed` and `hasCompletedBefore`, and does not invent or append a completion
-date. Refreshes the item activity window to 7 days, records the caller's
-`lastWriteAt`, and emits the normal completion notification. `409` if already
-completed; `404` unknown club/book; `409` concurrent change; `403` non-member or
-former member.
-
-### DELETE /clubs/{clubId}/books/{bookId}/completions
-
-Body: `{ "completedAt": "<ISO-8601 UTC instant>" }` (required; unknown keys or
-malformed timestamps are `400`). Deletes that completion-date row from the
-caller's own history. Removing the most recent read also clears the current
-`completed` flag; removing an older date leaves it set. `hasCompletedBefore`,
-progress, rating, like, and answers are unchanged. Does not refresh the item
-activity window; records the caller's `lastWriteAt`. `404` unknown club/book or
-when the caller has no completion on that instant; `409` concurrent change;
-`403` non-member or former member.
+`completed`, leaves `completedAt` null (does not invent a completion date), and
+clears `skipped`. Refreshes the item activity window to 7 days, records the
+caller's `lastWriteAt`, and emits the normal completion notification. `409` if
+already completed; `404` unknown club/book; `409` concurrent change; `403`
+non-member or former member.
 
 ### DELETE /clubs/{clubId}/books/{bookId}
 
 No body. Directly archives an untouched item only when it has no member
 club-readable data: no participation passing `ItemSharing.sharesWithClub`
-(tracked progress, completion state/history, rating, liked, answers, or skipped
+(tracked progress, completion state, rating, liked, answers, or skipped
 for a membership and share the club can read; private hide-only rows do not
 count). Only the club owner or a non-owner with `DELETE_ITEM == DIRECT` may call
 it (`403` otherwise); it records the caller's `lastWriteAt` and removes stored
@@ -886,7 +880,8 @@ Body: `{ "liked": true }` or `{ "liked": false }` (false returns to neutral).
   books, movies, and TV shows through the item id.
 - `liked` must be a JSON boolean; missing, null, non-boolean, or unknown keys
   are `400`. `404` unknown club/item; `409` concurrent participation change.
-  `liked` is visible to the club like `rating` and survives rereads.
+  `liked` is visible to the club like `rating` and is cleared with the current
+  completion.
 
 ### PUT /clubs/{clubId}/books/{bookId}/hidden
 
@@ -902,10 +897,11 @@ Body: `{ "hidden": true }` or `{ "hidden": false }`.
 Body: `{ "skipped": true }` or `{ "skipped": false }` (undo).
 
 - Visible to the club; keeps the item in Ongoing and replaces progress display
-  with "Intending to skip". Books and TV shows only; movies return `400`. Does
-  not refresh the item activity window; records the caller's `lastWriteAt`.
-  `400` missing/non-boolean flag; `404` unknown club/book; `409` concurrent
-  change.
+  with "Intending to skip". Books and TV shows only; movies return `400`;
+  completed items return `409` for `skipped: true`. Completion and tracked
+  progress updates clear `skipped`. Does not refresh the item activity window;
+  records the caller's `lastWriteAt`. `400` missing/non-boolean flag; `404`
+  unknown club/book; `409` concurrent change.
 
 ### POST /clubs/{clubId}/questions
 
@@ -968,9 +964,9 @@ Body: `{ "answer": "..." }` or `{ "answer": null }` to clear.
   question that belongs to another item or a `MEDIA_TYPE` question for another
   media type is `400`. Unknown book is `404`.
 - Setting or clearing an answer refreshes the book's 7-day activity window and
-  records the caller's `lastWriteAt`. Answers are optional, editable,
-  clearable, and survive rereads. Emits `ANSWERS_UPDATED` when the answer value
-  changes.
+  records the caller's `lastWriteAt`. Answers are optional, editable, clearable,
+  and are cleared when the current completion is cleared. Emits
+  `ANSWERS_UPDATED` when the answer value changes.
 - Returns `200` `LibraryResponse`. `401` missing identity; `403` non-`ACTIVE`
   membership; `409` concurrent participation change.
 

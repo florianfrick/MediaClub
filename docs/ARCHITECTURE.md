@@ -29,7 +29,7 @@ history preserves the historical “why” for superseded choices.
     `PENDING`/`APPROVED`/`REJECTED`, requested/decided timestamps, decider).
   - `PK = MEDIA#<provider>:<providerId>`, `SK = META`: shared catalogue row.
   - `PK = USER#<userId>`: `MEMBERSHIP#<clubId>`, `ITEM#<mediaId>`,
-    `COMPLETION#<mediaId>#<instant>`, `NOTIFICATION#<createdAt>#<id>` (or
+    `NOTIFICATION#<createdAt>#<id>` (or
     `NOTIFICATION#SCHEDULED#<dedupeKey>` for scheduled system notifications),
     `NOTIFICATION_PREFS`, `DEVICE#<token>`.
   - `PK = INVITE#<code>`, `SK = META`.
@@ -51,7 +51,8 @@ history preserves the historical “why” for superseded choices.
   `lastWriteAt`. An auto-join invite clears the user's pending join request in
   the same transaction.
 - **Pre-release data:** legacy/dev rows are disposable; no migrations are written
-  for old per-club `PARTICIPATION#`/`COMPLETION#` rows or superseded fields.
+  for old per-club `PARTICIPATION#` rows, legacy `COMPLETION#` rows, or
+  superseded fields.
 
 ## Identity, auth, and Android client
 
@@ -170,13 +171,16 @@ history preserves the historical “why” for superseded choices.
 
 ## Member-owned data and sharing invariants
 
-- **One copy:** progress/totals/method, completion state, `hasCompletedBefore`,
-  rating, liked, hidden/skipped, answers, and per-item share flags live in
-  `USER#<userId>/ITEM#<mediaId>`, never copied into clubs. Completion dates are
-  separate `COMPLETION#` rows; "completed before joining" sets the completion
-  flags without appending a date, and removing a completion date deletes its
-  row. RSVPs are one per member and club-scoped meeting in the club partition
-  (member-only writes, club-readable).
+- **One copy:** progress/totals/method, single completion state and optional
+  `completedAt`, rating, liked, hidden/skipped, answers, and per-item share
+  flags live in `USER#<userId>/ITEM#<mediaId>`, never copied into clubs. There
+  is one current completion per member + item and no completion-history rows;
+  "completed before joining" sets `completed` with a null `completedAt`.
+  Clearing a completion (reset progress, lowering below 100%, movie unwatch)
+  clears rating, liked, and answers; the app confirms first when that data
+  exists. Completed items cannot be skipped, and completion/tracked progress
+  clears `skipped`. RSVPs are one per member and club-scoped meeting in the club
+  partition (member-only writes, club-readable).
 - **Access flags:** whole-member `clubDataHiddenAt` (owner-approved or direct
   `REVOKE_MEMBER_DATA` revocation) and `memberDeletedAt` (personal clear-all)
   live on memberships; per-item `clubDeletedAt` / `personalDeletedAt` live on
@@ -185,9 +189,9 @@ history preserves the historical “why” for superseded choices.
   data unless personally deleted. A club never gets a copy; self-revoke/delete
   affects the owner row.
 - **Sharing/archiving:** “shares data” means row exists, club can read it, and
-  it has progress/completion/history/rating/liked/answers/skipped. A private
-  hide-only row does not count. After self-revoke, personal delete, clear-all,
-  or an owner-approved/direct `REVOKE_MEMBER_DATA`, archive items where the caller/target was the
+  it has progress/completion/rating/liked/answers/skipped. A private hide-only
+  row does not count. After self-revoke, personal delete, clear-all, or an
+  owner-approved/direct `REVOKE_MEMBER_DATA`, archive items where the caller/target was the
   only sharing member and cascade stored linked meetings/RSVPs. `share` clears
   per-item `clubDeletedAt` and whole-member revocation flags; archived club items
   are never unarchived. Rejoining reactivates the same membership row and
@@ -196,7 +200,7 @@ history preserves the historical “why” for superseded choices.
   activity window, membership `lastWriteAt`, and notifications/outbox in one
   transaction where applicable. A member-data write after `clear PERSONAL`
   clears `memberDeletedAt` on the caller's memberships atomically, so fresh data
-  becomes club-readable; deleted rows/dates are never restored. Whole-member
+  becomes club-readable; deleted rows are never restored. Whole-member
   clear-all is a single transaction (bounded by DynamoDB's 100-item limit).
 
 ## Notifications, push outbox, and fan-out
@@ -263,50 +267,57 @@ history preserves the historical “why” for superseded choices.
 
 ## Client/UI conventions worth preserving
 
-- **Visual system (Editorial Carbon · Brick):** `MediaClubTheme` uses fixed
-  brand palettes instead of Material dynamic color or template purple: warm
-  Editorial paper light and neutral carbon dark chosen by system dark theme.
-  Brick red leads (`#9E3B2C` light / `#E87A67` dark), sage green supports
-  (`#3F5F53` light / `#8DC2AA` dark), and clay/ochre is the tertiary accent;
-  headings are serif with sans body/label text and compact editorial shapes
-  (3/5/9/14/20 dp). Prefer flat surface cards with a 1 dp `outlineVariant`
-  border and no elevation, and inline progress without an inner progress
-  container. Status/navigation bar icon appearance follows the active theme.
-  Shared production primitives live in `ui/components/`. The debug-only Style
-  Lab stays in the debug source set (excluded from release) for visual
-  experiments; interaction changes prototyped there (top-bar/inline actions,
-  collapsible descriptions) are not part of the visual system until documented
-  in `DESIGN.md`/`ARCHITECTURE.md`.
+- **Visual system (Editorial paper light · Carbon Forest dark):**
+  `MediaClubTheme` uses fixed brand palettes instead of Material dynamic color
+  or template purple, chosen by system dark theme. Light mode is warm Editorial
+  paper with brick red leading (`#9E3B2C`) and sage green supporting
+  (`#3F5F53`); dark mode is neutral carbon with the red/green roles inverted:
+  sage green leads (`#8DC2AA`) and brick red supports (`#E87A67`). Clay/ochre
+  is the tertiary accent; headings are serif with sans body/label text and
+  compact editorial shapes (3/5/9/14/20 dp). Prefer flat surface cards with a
+  1 dp `outlineVariant` border and no elevation, and inline progress without an
+  inner progress container. Status/navigation bar icon appearance follows the
+  active theme. Shared production primitives live in `ui/components/`. The
+  debug-only Style Lab stays in the debug source set (excluded from release)
+  for visual experiments.
 - **Compose/Material3, package `com.flo.mediaclub`; test logic in JVM JUnit.**
   The app uses a shared repository boundary with in-memory fakes for tests.
-- **Library cards:** Current member's large progress text shows own progress
-  (`N%`, `SxEy`, `0%`/skip, or `Start` for untracked books/shows); tapping opens
-  the progress dialog. Untracked books/shows **Start** immediately saves tracked
-  0% using metadata totals (pages, then chapters, then audio; TV season/episode
-  counts), falling back to the dialog if no positive total exists. Movies use
-  watch/unwatch eye, heart, and rating number; tapping heart/rating on an
-  incomplete item auto-completes it first while server routes stay
-  completed-only. Swiping an Ongoing card hides it with a snackbar Undo; hidden
-  items have a persistent “Mark as ongoing” action in item detail. Archive cards
-  are denser with one-line member summaries and no “Hidden from Ongoing” label;
-  archive has Books/Movies/TV sections, media-type/member filters, title/author
-  search, recent-activity/title sort. Own card member rows omit the current
-  member and empty members; Ongoing also omits former (`LEFT`/`KICKED`)
-  members while Club Archive retains them. Item-detail member rows use
-  progress-filled backgrounds with the current member first and no “(you)”.
-- **Movie unwatch exception:** the movie card/detail watch controls clear stored
-  rating and liked while still completed, then set `WATCHED 0/1`; the repository
-  remembers the last rating in session state and shows it as a muted placeholder
-  while unwatched, restoring it on rewatch. Multi-route movie actions update the
-  card optimistically once before requests and roll back on failure.
+- **Library cards:** Ongoing cards are flat outlined surfaces with cover and
+  title/meta on top and a footer cluster: current member's large progress text
+  (`N%`, `SxEy`, `0%`/skip, or `Start` for untracked books/shows) with a small
+  raw/totals detail label, heart next to rating, and the movie watch/unwatch
+  eye before them (`eye · heart · rating`); tapping progress opens the progress
+  dialog. Untracked books/shows **Start** immediately saves tracked 0% using
+  metadata totals (pages, then chapters, then audio; TV season/episode counts),
+  falling back to the dialog if no positive total exists. On Ongoing cards,
+  tapping heart or rating on an incomplete item opens a confirmation step
+  instead of completing immediately; the rating dialog takes the rating in the
+  same step, and confirming completes the item and applies the like or rating
+  (server routes stay completed-only). Swiping an Ongoing card hides it with a
+  snackbar Undo; hidden items have a persistent “Mark as ongoing” action in item
+  detail. Archive cards are denser with one-line member summaries and no
+  “Hidden from Ongoing” label; archive has Books/Movies/TV sections,
+  media-type/member filters, title/author search, recent-activity/title sort.
+  Own card member rows omit the current member and empty members; Ongoing also
+  omits former (`LEFT`/`KICKED`) members while Club Archive retains them.
+  Item-detail member rows use progress-filled backgrounds with the current
+  member first and no “(you)”.
+- **Movie unwatch:** the movie card/detail watch controls clear the current
+  completion along with its rating, liked, and answers, then set `WATCHED 0/1`;
+  there is no remembered-rating placeholder or restore on rewatch. The app asks
+  for confirmation before unwatching when completion data would be removed.
+  Multi-route movie actions update the card optimistically once before requests
+  and roll back on failure.
 - **Item detail:** progress/eye (with Watched/Unwatched toggle), heart, rating,
   and Answers controls are at the top and always visible; heart/rating
   auto-complete incomplete items; incomplete `Answers` opens the completion
   dialog, completed opens the Answers dialog. Edit FAB offers update progress,
   add meeting, mark complete and "Completed before joining" when incomplete,
-  hide/mark as ongoing, and skip/undo skip (books/shows). The current member's
-  detail section lists completion history with a remove action per date. The
-  completion dialog also supports optional
+  hide/mark as ongoing, and skip/undo skip (books/shows; skip is hidden when
+  completed). The current member's detail section shows the completion state
+  and single completion date (no history list). Clearing completion via reset,
+  progress below 100%, or unwatch confirms first when rating/like/answers exist.
+  The completion dialog also supports optional
   one-word-review/custom answers; the built-in default question is always first;
   missing-answer dots appear on completed items with unanswered applicable
   questions. Add book is a full-screen search flow with a `SearchBar` and optional

@@ -500,14 +500,12 @@ interface ClubStore {
     /**
      * Atomically writes [participation] to the member-owned row for
      * [memberId] + [mediaId] (expecting [expectedVersion], zero when the member
-     * has no row yet), preserving [share] flags, and appends a completion-date
-     * row when [newCompletionDate] is not null. When [activity] is non-null the
+     * has no row yet), preserving [share] flags. When [activity] is non-null the
      * addressed club item's activity window is refreshed too; hide/skip pass
      * null so they do not count as activity. When [recordWriteAt] is non-null
      * the caller's club membership lastWriteAt is recorded atomically too, and
      * the whole-member `memberDeletedAt` flag is cleared on all of the caller's
-     * memberships in the same transaction. When [deletedCompletionDate] is
-     * non-null, that completion-date row is deleted in the same transaction.
+     * memberships in the same transaction.
      */
     fun updateParticipation(
         clubId: String,
@@ -518,10 +516,8 @@ interface ClubStore {
         participation: Participation,
         share: ItemShare = ItemShare(),
         activity: ItemActivity?,
-        newCompletionDate: Instant?,
         recordWriteAt: Instant? = null,
         notificationWrites: NotificationWrites = NotificationWrites(),
-        deletedCompletionDate: Instant? = null,
     )
 
     /** All member-owned item rows for [userId], including revoked-from-club rows. */
@@ -616,9 +612,8 @@ interface ClubStore {
     /**
      * Atomically applies a self-revoke to [userId]'s item row for [mediaId]:
      * sets the club revocation flag when [deletePersonally] is false, or
-     * permanently removes the item and its completion rows when true. Also
-     * archives the club items in [archives] and records the caller's last write
-     * on active memberships.
+     * permanently removes the item row when true. Also archives the club items
+     * in [archives] and records the caller's last write on active memberships.
      */
     fun revokeItem(
         userId: String,
@@ -643,7 +638,7 @@ interface ClubStore {
     /**
      * Atomically clears all member-owned data for [userId]. When
      * [deletePersonally] is false every item gets the club revocation flag;
-     * when true every item/completion row is removed and all memberships get
+     * when true every item row is removed and all memberships get
      * `memberDeletedAt`. Also archives the club items in [archives].
      */
     fun clearMemberData(

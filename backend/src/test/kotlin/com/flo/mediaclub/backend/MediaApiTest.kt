@@ -342,7 +342,7 @@ class MediaApiTest {
         val alex = movie.participation.getValue("alex")
         assertEquals(ProgressDto("WATCHED", 1, 1), alex.progress)
         assertFalse(alex.completed)
-        assertTrue(alex.completionDates.isEmpty())
+        assertNull(alex.completedAt)
 
         val unwatched = api.send(
             putProgress("alex", "movie-tmdb-550", """{"method":"WATCHED","current":0,"total":1}"""),
@@ -410,8 +410,7 @@ class MediaApiTest {
         val afterComplete = completedMovie.participation.getValue("alex")
         assertEquals(ProgressDto("WATCHED", 1, 1), afterComplete.progress)
         assertTrue(afterComplete.completed)
-        assertTrue(afterComplete.hasCompletedBefore)
-        assertEquals(listOf(clock.now.toString()), afterComplete.completionDates)
+        assertEquals(clock.now.toString(), afterComplete.completedAt)
         assertEquals(
             clock.now,
             store.loadClub("book-club")!!.members.first { it.id == "alex" }.membership.lastWriteAt,
@@ -439,9 +438,10 @@ class MediaApiTest {
         val afterClear = movie.participation.getValue("alex")
         assertNull(afterClear.progress)
         assertFalse(afterClear.completed)
-        assertTrue(afterClear.hasCompletedBefore)
-        assertEquals(listOf(start.plus(Duration.ofDays(1)).toString()), afterClear.completionDates)
-        assertEquals(8.0, afterClear.rating!!, 0.0)
+        assertNull(afterClear.completedAt)
+        assertNull(afterClear.rating)
+        assertFalse(afterClear.liked)
+        assertTrue(afterClear.answers.isEmpty())
         assertEquals(
             clearAt,
             store.loadClub("book-club")!!.members.first { it.id == "alex" }.membership.lastWriteAt,
@@ -465,8 +465,7 @@ class MediaApiTest {
             .participation.getValue("alex")
         assertNull(alex.progress)
         assertTrue(alex.completed)
-        assertTrue(alex.hasCompletedBefore)
-        assertEquals(1, alex.completionDates.size)
+        assertEquals(clock.now.toString(), alex.completedAt)
     }
 
     @Test
@@ -549,7 +548,7 @@ class MediaApiTest {
             .participation.getValue("alex")
         assertNull(afterClear.progress)
         assertFalse(afterClear.completed)
-        assertTrue(afterClear.completionDates.isNotEmpty())
+        assertNull(afterClear.completedAt)
     }
 
     @Test

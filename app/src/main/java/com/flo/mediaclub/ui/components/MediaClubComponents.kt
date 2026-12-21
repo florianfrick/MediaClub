@@ -209,6 +209,44 @@ fun MediaClubRatingBadge(
     }
 }
 
+/** Explicit watch/unwatch control used next to heart and rating on movie cards. */
+@Composable
+fun MediaClubWatchButton(
+    watched: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val shape = CircleShape
+    Box(
+        modifier = modifier
+            .size(48.dp)
+            .clip(shape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .alpha(if (enabled) 1f else 0.38f),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(shape)
+                .background(scheme.surfaceContainerHigh)
+                .border(1.dp, scheme.outlineVariant, shape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = ImageVector.vectorResource(
+                    if (watched) R.drawable.visibility else R.drawable.visibility_off,
+                ),
+                contentDescription = if (watched) "Watched" else "Unwatched",
+                tint = if (watched) scheme.primary else scheme.onSurfaceVariant,
+                modifier = Modifier.size(19.dp),
+            )
+        }
+    }
+}
+
 /** Thin rounded progress track in the brand primary colour. */
 @Composable
 fun MediaClubProgressBar(

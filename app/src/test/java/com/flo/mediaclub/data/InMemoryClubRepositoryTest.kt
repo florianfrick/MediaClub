@@ -83,7 +83,7 @@ class InMemoryClubRepositoryTest {
         assertTrue(likedMine.completed)
         assertTrue(likedMine.liked)
         assertEquals(304, (likedMine.progress as Progress.Tracked).current)
-        assertEquals(1, likedMine.completionDates.size)
+        assertNotNull(likedMine.completedAt)
         assertEquals(ActivityWindow.AFTER_ACTIVITY, liked.activity.window)
         assertTrue(liked.activity.lastActivityAt > before.activity.lastActivityAt)
 
@@ -104,7 +104,7 @@ class InMemoryClubRepositoryTest {
             .participationOf(repository.currentMemberId)
         assertTrue(show.completed)
         assertEquals(Rating.of(9.0), show.rating)
-        assertEquals(1, show.completionDates.size)
+        assertNotNull(show.completedAt)
 
         repository.setItemRating("book-1", null) { assertTrue(it.isSuccess) }
         assertNull(
@@ -114,7 +114,7 @@ class InMemoryClubRepositoryTest {
     }
 
     @Test
-    fun `completed before joining fills progress without adding completion history`() {
+    fun `completed before joining fills progress without inventing a completion date`() {
         val repository = InMemoryClubRepository.seeded(Instant.now())
         val before = repository.books.first { it.id == "book-1" }
 
@@ -124,9 +124,8 @@ class InMemoryClubRepositoryTest {
         val after = repository.books.first { it.id == "book-1" }
         val mine = after.participationOf(repository.currentMemberId)
         assertTrue(mine.completed)
-        assertTrue(mine.hasCompletedBefore)
+        assertNull(mine.completedAt)
         assertEquals(Progress.Tracked(ProgressMethod.PAGES, 304, 304), mine.progress)
-        assertTrue(mine.completionDates.isEmpty())
         assertEquals(ActivityWindow.AFTER_ACTIVITY, after.activity.window)
         assertTrue(after.activity.lastActivityAt > before.activity.lastActivityAt)
 
@@ -138,26 +137,35 @@ class InMemoryClubRepositoryTest {
     }
 
     @Test
-    fun `removing a completion date updates completion state without refreshing activity`() {
-        val repository = InMemoryClubRepository.seeded(Instant.now())
-        val before = repository.books.first { it.id == "book-2" }
-        val dates = before.participationOf(repository.currentMemberId).completionDates
-        assertEquals(1, dates.size)
+    fun `clearing completion removes rating like and answers and refreshes activity`() {
+        val now = Instant.now()
+        val repository = InMemoryClubRepository.seeded(now)
+        var completeFailure: Throwable? = null
+        repository.completeBook(
+            "book-1",
+            Rating.of(8.0),
+            mapOf(Questions.DEFAULT_QUESTION_ID to "Great"),
+            liked = true,
+        ) { completeFailure = it.exceptionOrNull() }
+        assertNull(completeFailure)
+        val before = repository.books.first { it.id == "book-1" }
+        val completed = before.participationOf(repository.currentMemberId)
+        assertTrue(completed.completed)
+        assertEquals(Rating.of(8.0), completed.rating)
+        assertTrue(completed.liked)
+        assertEquals("Great", completed.answers[Questions.DEFAULT_QUESTION_ID])
 
-        var failure: Throwable? = null
-        repository.removeCompletion("book-2", dates.single()) { failure = it.exceptionOrNull() }
-        assertNull(failure)
-        val after = repository.books.first { it.id == "book-2" }
-        val mine = after.participationOf(repository.currentMemberId)
-        assertFalse(mine.completed)
-        assertTrue(mine.hasCompletedBefore)
-        assertTrue(mine.completionDates.isEmpty())
-        assertEquals(Progress.Tracked(ProgressMethod.PAGES, 272, 272), mine.progress)
-        assertEquals(before.activity, after.activity)
-
-        var missing: Throwable? = null
-        repository.removeCompletion("book-2", dates.single()) { missing = it.exceptionOrNull() }
-        assertTrue(missing is IllegalArgumentException)
+        repository.updateProgress("book-1", Progress.Tracked(ProgressMethod.PAGES, 10, 304))
+        val after = repository.books.first { it.id == "book-1" }
+        val cleared = after.participationOf(repository.currentMemberId)
+        assertFalse(cleared.completed)
+        assertNull(cleared.completedAt)
+        assertNull(cleared.rating)
+        assertFalse(cleared.liked)
+        assertTrue(cleared.answers.isEmpty())
+        assertEquals(Progress.Tracked(ProgressMethod.PAGES, 10, 304), cleared.progress)
+        assertEquals(ActivityWindow.AFTER_ACTIVITY, after.activity.window)
+        assertTrue(after.activity.lastActivityAt >= before.activity.lastActivityAt)
     }
 
     @Test
@@ -568,12 +576,14 @@ class InMemoryClubRepositoryTest {
         val cleared = repository.books.single { it.id == "movie-tmdb-550" }
             .participationOf(repository.currentMemberId)
         assertFalse(cleared.completed)
-        assertTrue(cleared.liked)
-        assertEquals(Rating.of(8.0), cleared.rating)
+        assertNull(cleared.completedAt)
+        assertNull(cleared.rating)
+        assertFalse(cleared.liked)
+        assertTrue(cleared.answers.isEmpty())
     }
 
     @Test
-    fun `movie and tv progress normalize percentages and clear keeps history`() {
+    fun `movie and tv progress normalize percentages and clearing removes completion data`() {
         val repository = InMemoryClubRepository.seeded(Instant.now())
         repository.addMedia(MediaType.MOVIE, "550") { assertTrue(it.isSuccess) }
         repository.addMedia(MediaType.TV, "1396") { assertTrue(it.isSuccess) }
@@ -592,16 +602,15 @@ class InMemoryClubRepositoryTest {
         val completed = repository.books.single { it.id == "movie-tmdb-550" }
             .participationOf(repository.currentMemberId)
         assertTrue(completed.completed)
-        assertTrue(completed.completionDates.isNotEmpty())
+        assertNotNull(completed.completedAt)
 
         repository.updateProgress("movie-tmdb-550", Progress.Untracked)
         val cleared = repository.books.single { it.id == "movie-tmdb-550" }
             .participationOf(repository.currentMemberId)
         assertEquals(Progress.Untracked, cleared.progress)
         assertFalse(cleared.completed)
+        assertNull(cleared.completedAt)
         assertNull(cleared.displayPercent)
-        assertTrue(cleared.hasCompletedBefore)
-        assertTrue(cleared.completionDates.isNotEmpty())
 
         val counts = listOf(7, 13, 13, 13, 16)
         repository.updateProgress(
@@ -1242,7 +1251,7 @@ class InMemoryClubRepositoryTest {
     }
 
     @Test
-    fun `unwatching a movie clears rating and like then rewatching restores the rating`() {
+    fun `unwatching a movie clears completion rating like and answers and rewatching does not restore rating`() {
         val now = Instant.now()
         val movie = ClubBook(
             id = "movie-tmdb-550",
@@ -1256,10 +1265,10 @@ class InMemoryClubRepositoryTest {
                 "alex" to Participation(
                     progress = Progress.Tracked(ProgressMethod.WATCHED, 1, 1),
                     completed = true,
-                    hasCompletedBefore = true,
+                    completedAt = now.minus(Duration.ofHours(2)),
                     rating = Rating.of(8.5),
                     liked = true,
-                    completionDates = listOf(now.minus(Duration.ofHours(2))),
+                    answers = mapOf(Questions.DEFAULT_QUESTION_ID to "Twisty"),
                 ),
             ),
             mediaType = MediaType.MOVIE,
@@ -1277,13 +1286,14 @@ class InMemoryClubRepositoryTest {
         assertNull(unwatchFailure)
         val unwatched = repository.books.single().participationOf("alex")
         assertFalse(unwatched.completed)
+        assertNull(unwatched.completedAt)
         assertNull(unwatched.rating)
         assertFalse(unwatched.liked)
+        assertTrue(unwatched.answers.isEmpty())
         assertEquals(
             Progress.Tracked(ProgressMethod.WATCHED, 0, 1),
             unwatched.progress,
         )
-        assertEquals(Rating.of(8.5), repository.rememberedMovieRating(movie.id))
         assertTrue(repository.books.single().activity.lastActivityAt >= now)
 
         var rewatchFailure: Throwable? = null
@@ -1293,18 +1303,17 @@ class InMemoryClubRepositoryTest {
         assertNull(rewatchFailure)
         val rewatched = repository.books.single().participationOf("alex")
         assertTrue(rewatched.completed)
-        assertEquals(Rating.of(8.5), rewatched.rating)
+        assertNotNull(rewatched.completedAt)
+        assertNull(rewatched.rating)
         assertFalse(rewatched.liked)
         assertEquals(
             Progress.Tracked(ProgressMethod.WATCHED, 1, 1),
             rewatched.progress,
         )
-        assertNull(repository.rememberedMovieRating(movie.id))
-        assertEquals(unwatched.completionDates.size + 1, rewatched.completionDates.size)
     }
 
     @Test
-    fun `unwatching a legacy incomplete movie still clears stored rating and like`() {
+    fun `unwatching an incomplete movie with legacy stored data clears rating like and answers`() {
         val now = Instant.now()
         val movie = ClubBook(
             id = "movie-tmdb-603",
@@ -1318,9 +1327,9 @@ class InMemoryClubRepositoryTest {
                 "alex" to Participation(
                     progress = Progress.Tracked(ProgressMethod.WATCHED, 1, 1),
                     completed = false,
-                    hasCompletedBefore = true,
                     rating = Rating.of(9.0),
                     liked = true,
+                    answers = mapOf(Questions.DEFAULT_QUESTION_ID to "Classic"),
                 ),
             ),
             mediaType = MediaType.MOVIE,
@@ -1335,13 +1344,14 @@ class InMemoryClubRepositoryTest {
         val cleared = repository.books.single().participationOf("alex")
         assertNull(cleared.rating)
         assertFalse(cleared.liked)
+        assertTrue(cleared.answers.isEmpty())
         assertFalse(cleared.completed)
+        assertNull(cleared.completedAt)
         assertEquals(Progress.Tracked(ProgressMethod.WATCHED, 0, 1), cleared.progress)
-        assertEquals(Rating.of(9.0), repository.rememberedMovieRating(movie.id))
     }
 
     @Test
-    fun `liking an unwatched movie watches it and restores the remembered rating`() {
+    fun `liking an unwatched movie watches it without restoring a cleared rating`() {
         val now = Instant.now()
         val movie = ClubBook(
             id = "movie-tmdb-550",
@@ -1355,10 +1365,9 @@ class InMemoryClubRepositoryTest {
                 "alex" to Participation(
                     progress = Progress.Tracked(ProgressMethod.WATCHED, 1, 1),
                     completed = true,
-                    hasCompletedBefore = true,
+                    completedAt = now.minus(Duration.ofHours(2)),
                     rating = Rating.of(8.5),
                     liked = false,
-                    completionDates = listOf(now.minus(Duration.ofHours(2))),
                 ),
             ),
             mediaType = MediaType.MOVIE,
@@ -1369,23 +1378,20 @@ class InMemoryClubRepositoryTest {
             currentMemberId = "alex",
         )
         repository.setMovieWatched(movie.id, false) { assertTrue(it.isSuccess) }
-        val unwatched = repository.books.single().participationOf("alex")
-        assertEquals(Rating.of(8.5), repository.rememberedMovieRating(movie.id))
 
         var failure: Throwable? = null
         repository.setMovieLiked(movie.id, true) { result -> failure = result.exceptionOrNull() }
         assertNull(failure)
         val liked = repository.books.single().participationOf("alex")
         assertTrue(liked.completed)
+        assertNotNull(liked.completedAt)
         assertTrue(liked.liked)
-        assertEquals(Rating.of(8.5), liked.rating)
+        assertNull(liked.rating)
         assertEquals(Progress.Tracked(ProgressMethod.WATCHED, 1, 1), liked.progress)
-        assertNull(repository.rememberedMovieRating(movie.id))
-        assertEquals(unwatched.completionDates.size + 1, liked.completionDates.size)
     }
 
     @Test
-    fun `liking a watched movie toggles the like without changing rating or history`() {
+    fun `liking a watched movie toggles the like without changing rating or completion date`() {
         val now = Instant.now()
         val completedAt = now.minus(Duration.ofHours(2))
         val movie = ClubBook(
@@ -1400,10 +1406,9 @@ class InMemoryClubRepositoryTest {
                 "alex" to Participation(
                     progress = Progress.Tracked(ProgressMethod.WATCHED, 1, 1),
                     completed = true,
-                    hasCompletedBefore = true,
+                    completedAt = completedAt,
                     rating = Rating.of(7.0),
                     liked = false,
-                    completionDates = listOf(completedAt),
                 ),
             ),
             mediaType = MediaType.MOVIE,
@@ -1418,17 +1423,17 @@ class InMemoryClubRepositoryTest {
         val liked = repository.books.single().participationOf("alex")
         assertTrue(liked.liked)
         assertEquals(Rating.of(7.0), liked.rating)
-        assertEquals(listOf(completedAt), liked.completionDates)
+        assertEquals(completedAt, liked.completedAt)
 
         repository.setMovieLiked(movie.id, false) { assertTrue(it.isSuccess) }
         val unliked = repository.books.single().participationOf("alex")
         assertFalse(unliked.liked)
         assertEquals(Rating.of(7.0), unliked.rating)
-        assertEquals(listOf(completedAt), unliked.completionDates)
+        assertEquals(completedAt, unliked.completedAt)
     }
 
     @Test
-    fun `liking a full-progress incomplete movie completes it and keeps its rating`() {
+    fun `liking a full-progress incomplete movie completes it and preserves its rating`() {
         val now = Instant.now()
         val movie = ClubBook(
             id = "movie-tmdb-603",
@@ -1442,7 +1447,6 @@ class InMemoryClubRepositoryTest {
                 "alex" to Participation(
                     progress = Progress.Tracked(ProgressMethod.WATCHED, 1, 1),
                     completed = false,
-                    hasCompletedBefore = true,
                     rating = Rating.of(9.0),
                     liked = false,
                 ),
@@ -1458,8 +1462,8 @@ class InMemoryClubRepositoryTest {
         repository.setMovieLiked(movie.id, true) { assertTrue(it.isSuccess) }
         val liked = repository.books.single().participationOf("alex")
         assertTrue(liked.completed)
+        assertNotNull(liked.completedAt)
         assertTrue(liked.liked)
         assertEquals(Rating.of(9.0), liked.rating)
-        assertEquals(1, liked.completionDates.size)
     }
 }

@@ -76,17 +76,17 @@ import java.time.ZoneId
  *   - `JOIN_REQUEST#<userId>` — one join request row per user and club with status, name, requested/decided timestamps, decider, `version`
  *   - `QUESTION#<questionId>` — club-owned custom question: `prompt`, `scope`, optional `bookId`, `createdBy`, timestamps, optional `archivedAt`, `default`
  * - Under `PK = USER#<userId>`:
- *   - `MEMBERSHIP#<clubId>` — my-clubs index row mirroring membership status
- *   - `ITEM#<mediaId>` — member-owned item row shared by every club containing that canonical title: progress/flags plus `clubDeletedAt`/`personalDeletedAt`, `version`
- *   - `COMPLETION#<mediaId>#<instant>` — one member-owned row per finished read
+ *   - `MEMBERSHIP#<clubId>` - my-clubs index row mirroring membership status
+ *   - `ITEM#<mediaId>` - member-owned item row shared by every club containing that canonical title: progress/current completion/rating/like/answers/flags, `clubDeletedAt`/`personalDeletedAt`, and `version`
  * - Under `PK = INVITE#<code>`:
  *   - `META` — invite code, clubId, createdBy, createdAt, expiresAt
  * - Under `PK = CLUB_INDEX`:
  *   - `CLUB#<clubId>` — club registry row written with the club META row so the
  *     scheduled sweep can list every club with one query instead of a table scan
  *
- * Legacy per-club `PARTICIPATION#` / `COMPLETION#` rows are ignored; the app is
- * in development and they are disposable (see docs/ARCHITECTURE.md).
+ * Legacy per-club `PARTICIPATION#` rows and old `COMPLETION#` rows are
+ * ignored; the app is in pre-release and they are disposable (see
+ * docs/ARCHITECTURE.md).
  */
 class DynamoClubStore(
     private val client: DynamoDbClient,
@@ -223,11 +223,10 @@ class DynamoClubStore(
             val userRows = queryAll(userPk(member.id))
             val items = userRows.filter { it.sk().startsWith("ITEM#") }
             if (items.isEmpty()) return@forEach
-            val datesByMedia = parseCompletionRows(userRows)
             items.forEach { item ->
                 val mediaId = mediaIdOf(item)
                 val matchingBooks = booksByMediaId[mediaId] ?: return@forEach
-                val parsed = parseMemberItem(item, datesByMedia[mediaId].orEmpty())
+                val parsed = parseMemberItem(item)
                 matchingBooks.forEach { book ->
                     records += ParticipationRecord(
                         bookId = book.id,
@@ -242,23 +241,6 @@ class DynamoClubStore(
         return records
     }
 
-    private fun parseCompletionRows(
-        rows: List<Map<String, AttributeValue>>,
-    ): Map<String, List<Instant>> =
-        rows.filter { it.sk().startsWith("COMPLETION#") }
-            .groupBy { item ->
-                item.string("mediaId")?.takeIf { it.isNotBlank() }
-                    ?: item.sk().removePrefix("COMPLETION#").substringBefore("#")
-            }
-            .mapValues { (_, list) ->
-                list.mapNotNull { item ->
-                    item.string("completedAt")?.let(Instant::parse)
-                        ?: item.sk().removePrefix("COMPLETION#").substringAfter("#")
-                            .takeIf { it.isNotBlank() }
-                            ?.let(Instant::parse)
-                }.sorted()
-            }
-
     private fun mediaIdOf(item: Map<String, AttributeValue>): String =
         item.string("mediaId")?.takeIf { it.isNotBlank() }
             ?: item.sk().removePrefix("ITEM#")
@@ -271,7 +253,6 @@ class DynamoClubStore(
 
     private fun parseMemberItem(
         item: Map<String, AttributeValue>,
-        completionDates: List<Instant>,
     ): ParsedMemberItem {
         val row = "MEMBER_ITEM row ${item.sk()}"
         val progress = when (val method = item.string("progressMethod")) {
@@ -307,11 +288,12 @@ class DynamoClubStore(
             participation = Participation(
                 progress = progress,
                 completed = item.bool("completed") ?: false,
-                hasCompletedBefore = item.bool("hasCompletedBefore") ?: false,
+                completedAt = item.string("completedAt")?.let {
+                    parseInstantOrThrow("$row completedAt", it)
+                },
                 rating = item.int("ratingTenths")?.let { Rating.fromTenths(it) },
                 liked = item.bool("liked") ?: false,
                 answers = answers,
-                completionDates = completionDates.sorted(),
                 hidden = item.bool("hidden") ?: false,
                 skipped = item.bool("skipped") ?: false,
             ),
@@ -331,12 +313,11 @@ class DynamoClubStore(
         val rows = queryAll(userPk(userId))
         val items = rows.filter { it.sk().startsWith("ITEM#") }
         if (items.isEmpty()) return emptyList()
-        val datesByMedia = parseCompletionRows(rows)
         val mediaById = loadMedia(items.map { mediaIdOf(it) }.distinct())
         return items.mapNotNull { item ->
             val mediaId = mediaIdOf(item)
             val media = mediaById[mediaId] ?: return@mapNotNull null
-            val parsed = parseMemberItem(item, datesByMedia[mediaId].orEmpty())
+            val parsed = parseMemberItem(item)
             MemberItemRecord(
                 media = media,
                 participation = parsed.participation,
@@ -465,11 +446,8 @@ class DynamoClubStore(
         if (item != null) {
             if (deletePersonally) {
                 writes += deleteItem(userPk(userId), "ITEM#$mediaId")
-                userRows.filter { it.sk().startsWith("COMPLETION#$mediaId#") }.forEach { row ->
-                    writes += deleteItem(userPk(userId), row.sk())
-                }
             } else {
-                val parsed = parseMemberItem(item, emptyList())
+                val parsed = parseMemberItem(item)
                 val updatedShare = ItemSharing.revokeFromClub(parsed.share, now)
                 writes += versionedMemberItemPut(
                     userId = userId,
@@ -494,7 +472,7 @@ class DynamoClubStore(
     override fun shareItem(userId: String, mediaId: String, now: Instant) {
         val userRows = queryAll(userPk(userId))
         val item = userRows.firstOrNull { it.sk() == "ITEM#$mediaId" } ?: return
-        val parsed = parseMemberItem(item, emptyList())
+        val parsed = parseMemberItem(item)
         val writes = mutableListOf<TransactWriteItem>()
         val seen = mutableSetOf<String>()
         writes += versionedMemberItemPut(
@@ -588,9 +566,6 @@ class DynamoClubStore(
         val seen = mutableSetOf<String>()
         if (deletePersonally) {
             items.forEach { item -> writes += deleteItem(userPk(userId), item.sk()) }
-            userRows.filter { it.sk().startsWith("COMPLETION#") }.forEach { row ->
-                writes += deleteItem(userPk(userId), row.sk())
-            }
             membershipClubIds(userRows).forEach { clubId ->
                 val clubPk = pk(clubId)
                 val sk = "MEMBER#$userId"
@@ -617,7 +592,7 @@ class DynamoClubStore(
             }
         } else {
             items.forEach { item ->
-                val parsed = parseMemberItem(item, emptyList())
+                val parsed = parseMemberItem(item)
                 writes += versionedMemberItemPut(
                     userId = userId,
                     mediaId = mediaIdOf(item),
@@ -1577,10 +1552,8 @@ class DynamoClubStore(
         participation: Participation,
         share: ItemShare,
         activity: ItemActivity?,
-        newCompletionDate: Instant?,
         recordWriteAt: Instant?,
         notificationWrites: NotificationWrites,
-        deletedCompletionDate: Instant?,
     ) {
         val clubPk = pk(clubId)
         val userPartition = userPk(memberId)
@@ -1626,30 +1599,6 @@ class DynamoClubStore(
                 )
                 .build()
             writes += TransactWriteItem.builder().update(bookUpdate).build()
-        }
-        if (newCompletionDate != null) {
-            val completionPut = Put.builder()
-                .tableName(tableName)
-                .item(
-                    mapOf(
-                        "PK" to s(userPartition),
-                        "SK" to s("COMPLETION#$mediaId#$newCompletionDate"),
-                        "entity" to s("COMPLETION"),
-                        "mediaId" to s(mediaId),
-                        "userId" to s(memberId),
-                        "completedAt" to s(newCompletionDate.toString()),
-                    ),
-                )
-                .conditionExpression("attribute_not_exists(PK)")
-                .build()
-            writes += TransactWriteItem.builder().put(completionPut).build()
-        }
-        if (deletedCompletionDate != null) {
-            writes += deleteItem(
-                userPartition,
-                "COMPLETION#$mediaId#$deletedCompletionDate",
-                condition = "attribute_exists(PK)",
-            )
         }
         if (recordWriteAt != null) {
             val flaggedClubIds = queryAll(userPk(memberId))
@@ -1834,23 +1783,6 @@ class DynamoClubStore(
                     )
                     .build(),
             )
-            record.participation.completionDates.forEach { completedAt ->
-                client.putItem(
-                    PutItemRequest.builder()
-                        .tableName(tableName)
-                        .item(
-                            mapOf(
-                                "PK" to s(userPartition),
-                                "SK" to s("COMPLETION#$mediaId#$completedAt"),
-                                "entity" to s("COMPLETION"),
-                                "mediaId" to s(mediaId),
-                                "userId" to s(record.memberId),
-                                "completedAt" to s(completedAt.toString()),
-                            ),
-                        )
-                        .build(),
-                )
-            }
         }
         meetings.forEach { record ->
             client.putItem(
@@ -3704,7 +3636,7 @@ class DynamoClubStore(
         put("userId", s(userId))
         put("mediaId", s(mediaId))
         put("completed", AttributeValue.builder().bool(participation.completed).build())
-        put("hasCompletedBefore", AttributeValue.builder().bool(participation.hasCompletedBefore).build())
+        participation.completedAt?.let { put("completedAt", s(it.toString())) }
         participation.rating?.let { put("ratingTenths", n(it.tenths.toString())) }
         if (participation.liked) {
             put("liked", AttributeValue.builder().bool(true).build())

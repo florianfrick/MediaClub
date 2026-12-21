@@ -182,10 +182,7 @@ internal fun parseProgressJson(progressJson: JSONObject?): Progress {
 /** Parses the shared `Participation` payload used by club and personal libraries. */
 internal fun JSONObject.toParticipation(): Participation {
     val progress = parseProgressJson(optJSONObject("progress"))
-    val datesJson = optJSONArray("completionDates") ?: JSONArray()
-    val completionDates = (0 until datesJson.length()).map { index ->
-        Instant.parse(datesJson.getString(index))
-    }
+    val completedAt = optNullableString("completedAt")?.let(Instant::parse)
     val rating = if (isNull("rating")) null else Rating.of(getDouble("rating"))
     val answersJson = optJSONObject("answers")
     val answers = if (answersJson == null) {
@@ -199,11 +196,10 @@ internal fun JSONObject.toParticipation(): Participation {
     return Participation(
         progress = progress,
         completed = optBoolean("completed"),
-        hasCompletedBefore = optBoolean("hasCompletedBefore"),
+        completedAt = completedAt,
         rating = rating,
         liked = optBoolean("liked"),
         answers = answers,
-        completionDates = completionDates,
         hidden = optBoolean("hidden"),
         skipped = optBoolean("skipped"),
     )

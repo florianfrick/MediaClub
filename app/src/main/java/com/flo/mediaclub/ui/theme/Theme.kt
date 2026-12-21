@@ -19,7 +19,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 
-/** True while the Carbon Brick dark palette is active. */
+/** True while the Carbon Forest dark palette is active. */
 internal val LocalMediaClubDarkTheme = staticCompositionLocalOf { false }
 
 private val EditorialPaperColorScheme: ColorScheme = with(EditorialPaperPalette) {
@@ -62,7 +62,7 @@ private val EditorialPaperColorScheme: ColorScheme = with(EditorialPaperPalette)
     )
 }
 
-private val CarbonBrickDarkColorScheme: ColorScheme = with(CarbonBrickDarkPalette) {
+private val CarbonForestDarkColorScheme: ColorScheme = with(CarbonForestPalette) {
     darkColorScheme(
         primary = primary,
         onPrimary = onPrimary,
@@ -115,7 +115,7 @@ fun MediaClubTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit,
 ) {
-    val colorScheme = if (darkTheme) CarbonBrickDarkColorScheme else EditorialPaperColorScheme
+    val colorScheme = if (darkTheme) CarbonForestDarkColorScheme else EditorialPaperColorScheme
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {

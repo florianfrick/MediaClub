@@ -511,7 +511,7 @@ class QuestionsApiTest {
     }
 
     @Test
-    fun `answers survive rereads and archived questions cannot be answered`() {
+    fun `clearing completion clears answers and archived questions cannot be answered`() {
         assertEquals(
             200,
             setAnswer("alex", "book-2", "default-one-word-review", """{"answer":"Keep me"}""").status,
@@ -528,10 +528,17 @@ class QuestionsApiTest {
         val afterReread = decodeLibrary(api.send(getLibrary("alex")))
         val alexBook2 = afterReread.books.first { it.id == "book-2" }.participation.getValue("alex")
         assertFalse(alexBook2.completed)
-        assertEquals(mapOf("default-one-word-review" to "Keep me"), alexBook2.answers)
+        assertNull(alexBook2.completedAt)
+        assertNull(alexBook2.rating)
+        assertFalse(alexBook2.liked)
+        assertTrue(alexBook2.answers.isEmpty())
 
-        // Re-complete and ensure the answer is still there; then archive a question.
+        // Re-complete without restoring old answers; then archive a question.
         assertEquals(200, api.send(ApiRequest("POST", "/clubs/book-club/books/book-2/complete", headers("alex"))).status)
+        val afterRecomplete = decodeLibrary(api.send(getLibrary("alex")))
+            .books.first { it.id == "book-2" }.participation.getValue("alex")
+        assertTrue(afterRecomplete.completed)
+        assertTrue(afterRecomplete.answers.isEmpty())
         val archived = Question(
             id = "question-archived",
             prompt = "Old",
@@ -563,7 +570,6 @@ class QuestionsApiTest {
                     participation = Participation(
                         progress = Progress.Tracked(ProgressMethod.PAGES, 100, 100),
                         completed = true,
-                        hasCompletedBefore = true,
                     ),
                     version = 1,
                 ),
@@ -613,7 +619,6 @@ class QuestionsApiTest {
                     participation = Participation(
                         progress = Progress.Tracked(ProgressMethod.PAGES, 100, 100),
                         completed = true,
-                        hasCompletedBefore = true,
                         answers = mapOf("default-one-word-review" to "Hidden from club"),
                     ),
                     version = 1,

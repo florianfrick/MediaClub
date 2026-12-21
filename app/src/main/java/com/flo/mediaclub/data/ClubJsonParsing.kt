@@ -109,9 +109,10 @@ internal fun parseLibrarySnapshot(text: String): LibrarySnapshot {
         val participation = participationJson.keys().asSequence().associateWith { memberId ->
             val p = participationJson.getJSONObject(memberId)
             val progress = parseProgressJson(p.optJSONObject("progress"))
-            val datesJson = p.getJSONArray("completionDates")
-            val completionDates = (0 until datesJson.length()).map { dateIndex ->
-                Instant.parse(datesJson.getString(dateIndex))
+            val completedAt = if (p.isNull("completedAt")) {
+                null
+            } else {
+                p.optString("completedAt").takeIf { it.isNotBlank() }?.let(Instant::parse)
             }
             val rating = if (p.isNull("rating")) {
                 null
@@ -130,11 +131,10 @@ internal fun parseLibrarySnapshot(text: String): LibrarySnapshot {
             Participation(
                 progress = progress,
                 completed = p.getBoolean("completed"),
-                hasCompletedBefore = p.getBoolean("hasCompletedBefore"),
+                completedAt = completedAt,
                 rating = rating,
                 liked = p.optBoolean("liked", false),
                 answers = answers,
-                completionDates = completionDates,
                 hidden = p.optBoolean("hidden", false),
                 skipped = p.optBoolean("skipped", false),
             )

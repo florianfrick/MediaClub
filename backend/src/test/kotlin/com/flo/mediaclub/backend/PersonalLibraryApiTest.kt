@@ -43,7 +43,7 @@ class PersonalLibraryApiTest {
     }
 
     @Test
-    fun `personal library lists own items across clubs and completion history`() {
+    fun `personal library lists own items across clubs with completion date`() {
         val alex = decodePersonalLibrary(api.send(ApiRequest("GET", "/me/library", headers("alex"))))
         assertEquals("alex", alex.currentMemberId)
         assertEquals(listOf("hardcover:seed-2", "hardcover:seed-1"), alex.items.map { it.mediaId })
@@ -51,8 +51,8 @@ class PersonalLibraryApiTest {
         assertEquals("Piranesi", piranesi.title)
         assertTrue(piranesi.participation.completed)
         assertEquals(
-            listOf(start.minus(Duration.ofDays(12)).toString()),
-            piranesi.participation.completionDates,
+            start.minus(Duration.ofDays(12)).toString(),
+            piranesi.participation.completedAt,
         )
         assertNull(piranesi.clubRevokedAt)
         val leftHand = alex.items[1]

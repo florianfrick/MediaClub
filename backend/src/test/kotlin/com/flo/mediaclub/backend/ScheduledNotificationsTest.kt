@@ -45,7 +45,7 @@ class ScheduledNotificationsTest {
     }
 
     private fun seedCompletionStore(
-        completionDates: List<Instant>,
+        completedAt: Instant?,
         completed: Boolean = true,
         rating: Double? = null,
         answers: Map<String, String> = emptyMap(),
@@ -79,10 +79,9 @@ class ScheduledNotificationsTest {
                     participation = Participation(
                         progress = Progress.Tracked(ProgressMethod.PAGES, 100, 100),
                         completed = completed,
-                        hasCompletedBefore = true,
+                        completedAt = completedAt,
                         rating = rating?.let { Rating.of(it) },
                         answers = answers,
-                        completionDates = completionDates,
                     ),
                     version = 1,
                 ),
@@ -228,7 +227,7 @@ class ScheduledNotificationsTest {
     @Test
     fun `completion follow-up fires once after 24 hours only when opted in and data is missing`() {
         val (store, clock) = seedCompletionStore(
-            completionDates = listOf(start.minus(Duration.ofHours(25))),
+            completedAt = start.minus(Duration.ofHours(25)),
         )
         store.saveNotificationPreferences(
             "alex",
@@ -254,7 +253,7 @@ class ScheduledNotificationsTest {
     @Test
     fun `completion follow-up waits 24 hours and is off by default`() {
         val (recentStore, recentClock) = seedCompletionStore(
-            completionDates = listOf(start.minus(Duration.ofHours(23))),
+            completedAt = start.minus(Duration.ofHours(23)),
         )
         recentStore.saveNotificationPreferences(
             "alex",
@@ -265,7 +264,7 @@ class ScheduledNotificationsTest {
         assertEquals(1, ScheduledNotificationsProcessor(recentStore, recentClock).process())
 
         val (defaultStore, defaultClock) = seedCompletionStore(
-            completionDates = listOf(start.minus(Duration.ofHours(25))),
+            completedAt = start.minus(Duration.ofHours(25)),
         )
         assertEquals(0, ScheduledNotificationsProcessor(defaultStore, defaultClock).process())
         assertTrue(defaultStore.loadNotifications("alex").isEmpty())
@@ -274,7 +273,7 @@ class ScheduledNotificationsTest {
     @Test
     fun `completion follow-up skips rated and fully answered items`() {
         val (store, clock) = seedCompletionStore(
-            completionDates = listOf(start.minus(Duration.ofHours(25))),
+            completedAt = start.minus(Duration.ofHours(25)),
             rating = 8.5,
             answers = mapOf("default-one-word-review" to "Great"),
         )

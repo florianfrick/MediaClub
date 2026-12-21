@@ -26,7 +26,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -61,6 +60,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.flo.mediaclub.R
+import com.flo.mediaclub.ui.components.MediaClubCard
+import com.flo.mediaclub.ui.components.MediaClubFilterPill
+import com.flo.mediaclub.ui.components.MediaClubHeartButton
+import com.flo.mediaclub.ui.components.MediaClubProgressBar
+import com.flo.mediaclub.ui.components.MediaClubRatingBadge
+import com.flo.mediaclub.ui.components.MediaClubWatchButton
 import com.flo.mediaclub.data.ClubBook
 import com.flo.mediaclub.data.ClubNotification
 import com.flo.mediaclub.data.ClubRepository
@@ -121,6 +126,8 @@ fun LibraryScreen(
     var progressBookId by remember { mutableStateOf<String?>(null) }
     var completeBookId by remember { mutableStateOf<String?>(null) }
     var ratingBookId by remember { mutableStateOf<String?>(null) }
+    var pendingLikeBookId by remember { mutableStateOf<String?>(null) }
+    var pendingClearAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     var showMeetingEditor by remember { mutableStateOf(false) }
     var fabExpanded by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
@@ -182,59 +189,98 @@ fun LibraryScreen(
         val watched = participation.completed ||
             (participation.progress as? Progress.Tracked)
                 ?.let { it.current >= it.total } == true
-        ItemCard(
-            book = book,
-            members = repository.members,
-            currentMemberId = repository.currentMemberId,
-            questions = repository.questions,
-            dense = dense,
-            onClick = { onBookClick(book.id) },
-            onEditProgress = {
-                if (participation.isStartState()) {
-                    val started = book.startProgress()
-                    if (started != null) {
-                        repository.updateProgress(book.id, started)
-                    } else {
-                        progressBookId = book.id
-                    }
+        val editProgress: () -> Unit = {
+            if (participation.isStartState()) {
+                val started = book.startProgress()
+                if (started != null) {
+                    repository.updateProgress(book.id, started)
                 } else {
                     progressBookId = book.id
                 }
-            },
-            onToggleMovieWatched = { onResult ->
+            } else {
+                progressBookId = book.id
+            }
+        }
+        val toggleMovieWatched: ((Result<Unit>) -> Unit) -> Unit = { onResult ->
+            if (watched && participation.hasCompletionDataToClear()) {
+                pendingClearAction = { repository.setMovieWatched(book.id, false) }
+                onResult(Result.success(Unit))
+            } else {
                 repository.setMovieWatched(book.id, !watched, onResult)
-            },
-            onToggleMovieLiked = { liked, onResult ->
-                repository.setMovieLiked(book.id, liked, onResult)
-            },
-            onEditMovieRating = { onDone ->
-                if (watched) {
-                    ratingBookId = book.id
-                    onDone(Result.success(Unit))
-                } else {
-                    repository.setMovieWatched(book.id, true) { result ->
-                        if (result.isSuccess) ratingBookId = book.id
-                        onDone(result)
+            }
+        }
+        if (dense) {
+            ItemCard(
+                book = book,
+                members = repository.members,
+                currentMemberId = repository.currentMemberId,
+                questions = repository.questions,
+                dense = true,
+                onClick = { onBookClick(book.id) },
+                onEditProgress = editProgress,
+                onToggleMovieWatched = toggleMovieWatched,
+                onToggleMovieLiked = { liked, onResult ->
+                    repository.setMovieLiked(book.id, liked, onResult)
+                },
+                onEditMovieRating = { onDone ->
+                    if (watched) {
+                        ratingBookId = book.id
+                        onDone(Result.success(Unit))
+                    } else {
+                        repository.setMovieWatched(book.id, true) { result ->
+                            if (result.isSuccess) ratingBookId = book.id
+                            onDone(result)
+                        }
                     }
-                }
-            },
-            onToggleLiked = { liked, onResult ->
-                repository.setItemLiked(book.id, liked, onResult)
-            },
-            onEditRating = { onDone ->
-                if (participation.completed) {
-                    ratingBookId = book.id
-                    onDone(Result.success(Unit))
-                } else {
-                    repository.markComplete(book.id) { result ->
-                        if (result.isSuccess) ratingBookId = book.id
-                        onDone(result)
+                },
+                onToggleLiked = { liked, onResult ->
+                    repository.setItemLiked(book.id, liked, onResult)
+                },
+                onEditRating = { onDone ->
+                    if (participation.completed) {
+                        ratingBookId = book.id
+                        onDone(Result.success(Unit))
+                    } else {
+                        repository.markComplete(book.id) { result ->
+                            if (result.isSuccess) ratingBookId = book.id
+                            onDone(result)
+                        }
                     }
-                }
-            },
-            rememberedMovieRating = repository.rememberedMovieRating(book.id),
-            newActivityNames = unreadActivityByBook[book.id].orEmpty(),
-        )
+                },
+                newActivityNames = unreadActivityByBook[book.id].orEmpty(),
+            )
+        } else {
+            OngoingItemCard(
+                book = book,
+                participation = participation,
+                members = repository.members,
+                currentMemberId = repository.currentMemberId,
+                questions = repository.questions,
+                watched = watched,
+                newActivityNames = unreadActivityByBook[book.id].orEmpty(),
+                onClick = { onBookClick(book.id) },
+                onProgressClick = editProgress,
+                onMovieWatchedClick = toggleMovieWatched,
+                onHeartClick = { onResult ->
+                    val completed = if (book.mediaType == MediaType.MOVIE) {
+                        watched
+                    } else {
+                        participation.completed
+                    }
+                    if (completed) {
+                        if (book.mediaType == MediaType.MOVIE) {
+                            repository.setMovieLiked(book.id, !participation.liked, onResult)
+                        } else {
+                            repository.setItemLiked(book.id, !participation.liked, onResult)
+                        }
+                    } else {
+                        pendingLikeBookId = book.id
+                        onResult(Result.success(Unit))
+                    }
+                },
+                onRatingClick = { ratingBookId = book.id },
+            )
+        }
     }
 
     if (showMeetingEditor) {
@@ -350,15 +396,15 @@ fun LibraryScreen(
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
+                        MediaClubFilterPill(
+                            label = "Ongoing",
                             selected = libraryView == LibraryView.ONGOING,
                             onClick = { libraryView = LibraryView.ONGOING },
-                            label = { Text("Ongoing") },
                         )
-                        FilterChip(
+                        MediaClubFilterPill(
+                            label = "Club Archive",
                             selected = libraryView == LibraryView.CLUB_LIBRARY,
                             onClick = { libraryView = LibraryView.CLUB_LIBRARY },
-                            label = { Text("Club Archive") },
                         )
                     }
                     if (repository.currentMemberId.isNotBlank()) {
@@ -381,16 +427,16 @@ fun LibraryScreen(
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            FilterChip(
+                            MediaClubFilterPill(
+                                label = "All types",
                                 selected = archiveMediaType == null,
                                 onClick = { archiveMediaType = null },
-                                label = { Text("All types") },
                             )
                             ClubArchive.sectionOrder.forEach { type ->
-                                FilterChip(
+                                MediaClubFilterPill(
+                                    label = archiveSectionLabel(type),
                                     selected = archiveMediaType == type,
                                     onClick = { archiveMediaType = type },
-                                    label = { Text(archiveSectionLabel(type)) },
                                 )
                             }
                         }
@@ -401,12 +447,10 @@ fun LibraryScreen(
                                 val selectedMemberName = repository.members
                                     .firstOrNull { it.id == archiveMemberId }
                                     ?.name
-                                FilterChip(
+                                MediaClubFilterPill(
+                                    label = "Member: ${selectedMemberName ?: "All"}",
                                     selected = archiveMemberId != null,
                                     onClick = { showArchiveMemberMenu = true },
-                                    label = {
-                                        Text("Member: ${selectedMemberName ?: "All"}")
-                                    },
                                 )
                                 DropdownMenu(
                                     expanded = showArchiveMemberMenu,
@@ -430,15 +474,15 @@ fun LibraryScreen(
                                     }
                                 }
                             }
-                            FilterChip(
+                            MediaClubFilterPill(
+                                label = "Recent activity",
                                 selected = archiveSort == ArchiveSort.RECENT_ACTIVITY,
                                 onClick = { archiveSort = ArchiveSort.RECENT_ACTIVITY },
-                                label = { Text("Recent activity") },
                             )
-                            FilterChip(
+                            MediaClubFilterPill(
+                                label = "Title",
                                 selected = archiveSort == ArchiveSort.TITLE,
                                 onClick = { archiveSort = ArchiveSort.TITLE },
-                                label = { Text("Title") },
                             )
                         }
                         if (!archiveQuery.isDefault) {
@@ -624,24 +668,32 @@ fun LibraryScreen(
 
     val progressBook = progressBookId?.let { id -> repository.books.firstOrNull { it.id == id } }
     if (progressBook != null) {
+        val progressParticipation = progressBook.participationOf(repository.currentMemberId)
         ItemProgressDialog(
             book = progressBook,
-            participation = progressBook.participationOf(repository.currentMemberId),
+            participation = progressParticipation,
             onDismiss = { progressBookId = null },
             onSave = { progress ->
-                if (progressBook.mediaType == MediaType.MOVIE &&
-                    progress is Progress.Tracked &&
-                    progress.method == ProgressMethod.WATCHED
+                val applyProgress: () -> Unit = {
+                    if (progressBook.mediaType == MediaType.MOVIE &&
+                        progress is Progress.Tracked &&
+                        progress.method == ProgressMethod.WATCHED
+                    ) {
+                        repository.setMovieWatched(progressBook.id, progress.current >= progress.total)
+                    } else {
+                        repository.updateProgress(progressBook.id, progress)
+                    }
+                }
+                if (progressParticipation.hasCompletionDataToClear() &&
+                    progressParticipation.wouldClearCompletion(progress)
                 ) {
-                    repository.setMovieWatched(progressBook.id, progress.current >= progress.total)
+                    pendingClearAction = applyProgress
                 } else {
-                    repository.updateProgress(progressBook.id, progress)
+                    applyProgress()
                 }
                 progressBookId = null
             },
-            onMarkComplete = if (
-                progressBook.participationOf(repository.currentMemberId).completed
-            ) {
+            onMarkComplete = if (progressParticipation.completed) {
                 null
             } else {
                 {
@@ -649,12 +701,13 @@ fun LibraryScreen(
                     completeBookId = progressBook.id
                 }
             },
-            onToggleSkip = if (progressBook.mediaType == MediaType.MOVIE) {
+            onToggleSkip = if (progressBook.mediaType == MediaType.MOVIE ||
+                progressParticipation.completed
+            ) {
                 null
             } else {
                 {
-                    val skipped = progressBook
-                        .participationOf(repository.currentMemberId).skipped
+                    val skipped = progressParticipation.skipped
                     repository.setSkipped(progressBook.id, !skipped)
                     progressBookId = null
                 }
@@ -683,17 +736,99 @@ fun LibraryScreen(
     val ratingBook = ratingBookId?.let { id -> repository.books.firstOrNull { it.id == id } }
     if (ratingBook != null) {
         val participation = ratingBook.participationOf(repository.currentMemberId)
+        val isMovie = ratingBook.mediaType == MediaType.MOVIE
+        val watched = participation.completed ||
+            (participation.progress as? Progress.Tracked)
+                ?.let { it.current >= it.total } == true
+        val completed = if (isMovie) watched else participation.completed
         RatingDialog(
             existing = participation.rating,
+            title = if (completed) "Rate this item" else "Complete & rate",
+            note = if (completed) {
+                null
+            } else if (isMovie) {
+                "Rating \"${ratingBook.title}\" marks it watched."
+            } else {
+                "Rating \"${ratingBook.title}\" marks it complete."
+            },
+            confirmLabel = if (completed) "Save" else "Complete & rate",
             onDismiss = { ratingBookId = null },
             onSave = { rating ->
-                if (ratingBook.mediaType == MediaType.MOVIE) {
-                    repository.completeBook(ratingBook.id, rating, emptyMap(), liked = null) { }
-                } else {
-                    repository.setItemRating(ratingBook.id, rating)
+                when {
+                    isMovie && !completed -> {
+                        repository.setMovieWatched(ratingBook.id, true) { result ->
+                            if (result.isSuccess) {
+                                repository.completeBook(
+                                    ratingBook.id,
+                                    rating,
+                                    emptyMap(),
+                                    liked = null,
+                                ) { }
+                            }
+                        }
+                    }
+                    isMovie -> {
+                        repository.completeBook(
+                            ratingBook.id,
+                            rating,
+                            emptyMap(),
+                            liked = null,
+                        ) { }
+                    }
+                    else -> repository.setItemRating(ratingBook.id, rating)
                 }
                 ratingBookId = null
             },
+        )
+    }
+
+    val pendingLikeBook = pendingLikeBookId?.let { id ->
+        repository.books.firstOrNull { it.id == id }
+    }
+    if (pendingLikeBook != null) {
+        val isMovie = pendingLikeBook.mediaType == MediaType.MOVIE
+        AlertDialog(
+            onDismissRequest = { pendingLikeBookId = null },
+            title = { Text("Complete to like?") },
+            text = {
+                Text(
+                    if (isMovie) {
+                        "\"${pendingLikeBook.title}\" is not watched yet. Liking it marks it watched."
+                    } else {
+                        "\"${pendingLikeBook.title}\" is not finished yet. Liking it marks it complete."
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingLikeBookId = null
+                        if (isMovie) {
+                            repository.setMovieLiked(pendingLikeBook.id, true)
+                        } else {
+                            repository.setItemLiked(pendingLikeBook.id, true)
+                        }
+                    },
+                ) {
+                    Text("Complete & like")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingLikeBookId = null }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
+    val clearAction = pendingClearAction
+    if (clearAction != null) {
+        ClearCompletionDialog(
+            onConfirm = {
+                pendingClearAction = null
+                clearAction()
+            },
+            onDismiss = { pendingClearAction = null },
         )
     }
 }
@@ -707,20 +842,20 @@ private fun OwnProgressText(
         .clip(RoundedCornerShape(8.dp))
         .clickable(onClick = onClick)
         .padding(horizontal = 4.dp, vertical = 2.dp)
-    if (OngoingView.showsIntendingToSkip(participation)) {
-        Text(
-            text = "Intending to skip",
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.primary,
-            textAlign = TextAlign.End,
-            maxLines = 2,
-            modifier = clickModifier,
-        )
-        return
-    }
+    Text(
+        text = ownProgressLabel(participation),
+        style = MaterialTheme.typography.titleLarge,
+        color = MaterialTheme.colorScheme.primary,
+        textAlign = TextAlign.End,
+        maxLines = 2,
+        modifier = clickModifier,
+    )
+}
 
+private fun ownProgressLabel(participation: Participation): String {
+    if (OngoingView.showsIntendingToSkip(participation)) return "Intending to skip"
     val progress = participation.progress
-    val label = when {
+    return when {
         progress is Progress.Tracked -> "${progress.percent}%"
         progress is Progress.SeasonEpisode -> if (progress.currentSeason == 0) {
             "0%"
@@ -730,20 +865,38 @@ private fun OwnProgressText(
         participation.displayPercent != null -> "${participation.displayPercent}%"
         else -> "Start"
     }
-    Text(
-        text = label,
-        style = MaterialTheme.typography.titleLarge,
-        color = MaterialTheme.colorScheme.primary,
-        textAlign = TextAlign.End,
-        maxLines = 2,
-        modifier = clickModifier,
-    )
+}
+
+private fun cardProgressFraction(
+    mediaType: MediaType,
+    participation: Participation,
+    watched: Boolean,
+): Float? {
+    if (mediaType == MediaType.MOVIE) return if (watched) 1f else 0f
+    if (OngoingView.showsIntendingToSkip(participation)) return null
+    if (participation.completed) return 1f
+    return when (val progress = participation.progress) {
+        Progress.Untracked -> null
+        is Progress.Tracked -> progress.current.toFloat() / progress.total
+        is Progress.SeasonEpisode -> progress.completedEpisodes.toFloat() / progress.totalEpisodes
+    }
+}
+
+private fun cardProgressDetail(
+    book: ClubBook,
+    participation: Participation,
+    progressLabel: String,
+): String? {
+    if (book.mediaType == MediaType.MOVIE) return null
+    val raw = participation.progress.rawLabel()
+    if (raw != null && raw != progressLabel) return raw
+    return book.totalsLabel().takeIf { it.isNotEmpty() }
+        ?: book.tvMetadataLabel().takeIf { it.isNotEmpty() }
 }
 
 @Composable
 private fun MovieActions(
     participation: Participation,
-    rememberedRating: Rating?,
     onToggleWatched: ((Result<Unit>) -> Unit) -> Unit,
     onToggleLiked: (Boolean, (Result<Unit>) -> Unit) -> Unit,
     onEditRating: ((Result<Unit>) -> Unit) -> Unit,
@@ -751,12 +904,8 @@ private fun MovieActions(
     val watched = participation.completed ||
         (participation.progress as? Progress.Tracked)?.let { it.current >= it.total } == true
     var saving by remember { mutableStateOf(false) }
-    val shownRating = if (watched) {
-        participation.rating
-    } else {
-        rememberedRating ?: participation.rating
-    }
-    val placeholderLook = !watched || shownRating == null
+    val shownRating = participation.rating
+    val placeholderLook = shownRating == null
     val ratingLabel = shownRating?.let(::formatRating) ?: "0.0"
 
     Column(
@@ -1017,7 +1166,6 @@ private fun ItemCard(
     onEditMovieRating: ((Result<Unit>) -> Unit) -> Unit,
     onToggleLiked: (Boolean, (Result<Unit>) -> Unit) -> Unit,
     onEditRating: ((Result<Unit>) -> Unit) -> Unit,
-    rememberedMovieRating: Rating?,
     newActivityNames: List<String> = emptyList(),
 ) {
     val ownParticipation = book.participationOf(currentMemberId)
@@ -1096,7 +1244,6 @@ private fun ItemCard(
                     if (book.mediaType == MediaType.MOVIE) {
                         MovieActions(
                             participation = ownParticipation,
-                            rememberedRating = rememberedMovieRating,
                             onToggleWatched = onToggleMovieWatched,
                             onToggleLiked = onToggleMovieLiked,
                             onEditRating = onEditMovieRating,
@@ -1190,6 +1337,216 @@ private fun ItemCard(
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OngoingItemCard(
+    book: ClubBook,
+    participation: Participation,
+    members: List<Member>,
+    currentMemberId: String,
+    questions: List<Question>,
+    watched: Boolean,
+    newActivityNames: List<String>,
+    onClick: () -> Unit,
+    onProgressClick: () -> Unit,
+    onMovieWatchedClick: ((Result<Unit>) -> Unit) -> Unit,
+    onHeartClick: (((Result<Unit>) -> Unit) -> Unit),
+    onRatingClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val isBook = book.mediaType == MediaType.BOOK
+    val isMovie = book.mediaType == MediaType.MOVIE
+    val completed = if (isMovie) watched else participation.completed
+    val liked = if (isMovie) watched && participation.liked else participation.liked
+    val progressLabel = if (isMovie) {
+        if (watched) "Watched" else "Unwatched"
+    } else {
+        ownProgressLabel(participation)
+    }
+    val progressFraction = cardProgressFraction(book.mediaType, participation, watched)
+    val progressDetail = cardProgressDetail(book, participation, progressLabel)
+    val shownRating = participation.rating
+    val ratingMuted = if (isMovie && !watched) true else shownRating == null && completed
+    var saving by remember(book.id) { mutableStateOf(false) }
+
+    MediaClubCard(
+        contentPadding = 14.dp,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        onClick = onClick,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            BookCover(
+                coverUrl = book.coverUrl,
+                title = book.title,
+                width = if (isBook) 48.dp else 56.dp,
+                height = if (isBook) 72.dp else 84.dp,
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text(
+                    text = book.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (isBook) {
+                    Text(
+                        text = book.authorsLabel(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                } else {
+                    val meta = listOfNotNull(
+                        mediaTypeLabel(book.mediaType),
+                        book.releaseYear?.toString(),
+                    ).joinToString(" · ")
+                    Text(
+                        text = meta,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (newActivityNames.isNotEmpty()) {
+                    Text(
+                        text = "New activity: ${newActivityNames.joinToString(", ")}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier.size(8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (book.needsAnswer(questions, currentMemberId)) {
+                    MissingAnswerDot()
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onProgressClick)
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
+                Text(
+                    text = progressLabel,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = scheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                progressDetail?.let { detail ->
+                    Text(
+                        text = detail,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                if (isMovie) {
+                    MediaClubWatchButton(
+                        watched = watched,
+                        enabled = !saving,
+                        onClick = {
+                            if (!saving) {
+                                saving = true
+                                onMovieWatchedClick { saving = false }
+                            }
+                        },
+                    )
+                }
+                MediaClubHeartButton(
+                    liked = liked,
+                    enabled = !saving,
+                    onClick = {
+                        if (!saving) {
+                            saving = true
+                            onHeartClick { saving = false }
+                        }
+                    },
+                )
+                MediaClubRatingBadge(
+                    text = shownRating?.let { "★ ${formatRating(it)}" } ?: "★ —",
+                    muted = ratingMuted,
+                    enabled = !saving,
+                    onClick = onRatingClick,
+                )
+            }
+        }
+
+        progressFraction?.let { fraction ->
+            MediaClubProgressBar(progress = fraction, height = 5.dp)
+        }
+
+        val shownMembers = members.filter { member ->
+            if (member.id == currentMemberId) return@filter false
+            if (member.isFormer) return@filter false
+            val memberParticipation = book.participationOf(member.id)
+            OngoingView.showsIntendingToSkip(memberParticipation) ||
+                memberParticipation.displayPercent != null ||
+                memberParticipation.rating != null ||
+                memberParticipation.liked
+        }
+        if (shownMembers.isNotEmpty()) {
+            val memberSummary: (String) -> String = { memberId ->
+                val memberParticipation = book.participationOf(memberId)
+                if (OngoingView.showsIntendingToSkip(memberParticipation)) {
+                    "Intending to skip"
+                } else {
+                    listOfNotNull(
+                        memberParticipation.displayPercent?.let { "$it%" },
+                        memberParticipation.rating?.let { "★ ${formatRating(it)}" },
+                        if (memberParticipation.liked) "♥" else null,
+                    ).joinToString(" · ")
+                }
+            }
+            HorizontalDivider()
+            shownMembers.forEach { member ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = member.name,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        text = memberSummary(member.id),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
                 }
             }
         }

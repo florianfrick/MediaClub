@@ -82,22 +82,15 @@ interface ClubRepository {
 
     fun markComplete(bookId: String, onResult: (Result<Unit>) -> Unit = {})
 
-    /** Marks an incomplete item completed before joining (no completion date appended). */
+    /** Marks an incomplete item completed before joining (no completion date is recorded). */
     fun markCompletedBeforeJoining(bookId: String, onResult: (Result<Unit>) -> Unit = {})
-
-    /** Removes one completion date from the caller's history for [bookId]. */
-    fun removeCompletion(
-        bookId: String,
-        completedAt: Instant,
-        onResult: (Result<Unit>) -> Unit = {},
-    )
 
     /** Directly archives an untouched item with no club-readable member data. */
     fun deleteUntouchedItem(bookId: String, onResult: (Result<Unit>) -> Unit)
 
     /**
      * Sets the caller's like on any media type. Liking an incomplete item
-     * auto-completes it first, mirroring the movie card's auto-complete flow.
+     * completes it first; the UI asks for confirmation before calling this.
      */
     fun setItemLiked(
         bookId: String,
@@ -107,7 +100,8 @@ interface ClubRepository {
 
     /**
      * Sets or clears the caller's rating on any media type. Rating an
-     * incomplete item auto-completes it first.
+     * incomplete item completes it first; the UI asks for confirmation before
+     * calling this.
      */
     fun setItemRating(
         bookId: String,
@@ -117,9 +111,8 @@ interface ClubRepository {
 
     /**
      * Sets the caller's own watched state for a movie. Watched completes the
-     * movie when needed and restores the rating remembered from the last
-     * unwatch; unwatched clears the stored rating and like while the movie is
-     * still complete, then sets `WATCHED` progress to `0/1`.
+     * movie when needed. Unwatched clears the completion along with its rating,
+     * like, and answers, then sets `WATCHED` progress to `0/1`.
      */
     fun setMovieWatched(
         bookId: String,
@@ -128,20 +121,14 @@ interface ClubRepository {
     )
 
     /**
-     * Sets the caller's like on a movie. An unwatched movie is watched first
-     * (restoring its remembered rating), because liking auto-triggers the eye.
+     * Sets the caller's like on a movie. An unwatched movie is watched first,
+     * because liking auto-triggers the eye.
      */
     fun setMovieLiked(
         bookId: String,
         liked: Boolean,
         onResult: (Result<Unit>) -> Unit = {},
     )
-
-    /**
-     * Rating cleared client-side when the caller last unwatched [bookId], for
-     * placeholder display until the movie is watched again and it is restored.
-     */
-    fun rememberedMovieRating(bookId: String): Rating?
 
     /**
      * Marks [bookId] complete, then applies [rating] (null clears it),

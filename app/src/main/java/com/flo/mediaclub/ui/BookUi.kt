@@ -28,6 +28,7 @@ import com.flo.mediaclub.data.ClubBook
 import com.flo.mediaclub.data.ClubRepository
 import com.flo.mediaclub.data.MediaCandidate
 import com.flo.mediaclub.domain.MediaType
+import com.flo.mediaclub.domain.OngoingView
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
@@ -234,7 +235,7 @@ fun ClubBook.startProgress(): Progress? = when (mediaType) {
 fun Participation.detailProgressLabel(): String {
     val progress = progress
     return when {
-        skipped -> "Intending to skip"
+        OngoingView.showsIntendingToSkip(this) -> "Intending to skip"
         progress is Progress.Tracked -> progress.rawLabel() ?: "${progress.percent}%"
         progress is Progress.SeasonEpisode ->
             progress.rawLabel() ?: "${progress.percent}%"

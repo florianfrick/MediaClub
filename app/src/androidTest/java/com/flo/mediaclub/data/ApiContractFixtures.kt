@@ -45,24 +45,22 @@ internal object ApiContractFixtures {
             "alex":{
               "progress":{"method":"PAGES","current":10,"total":320},
               "completed":false,
-              "hasCompletedBefore":false,
               "rating":null,
               "liked":false,
               "answers":{},
-              "completionDates":[],
+              "completedAt":null,
               "hidden":false,
               "skipped":false
             },
             "maya":{
               "progress":null,
               "completed":true,
-              "hasCompletedBefore":true,
               "rating":8.5,
               "liked":true,
               "answers":{"q-club":"  Loved it  ","default-one-word-review":"Triumph"},
-              "completionDates":["2026-02-20T12:00:00Z"],
+              "completedAt":"2026-02-20T12:00:00Z",
               "hidden":null,
-              "skipped":true
+              "skipped":false
             }
           }
         },
@@ -221,11 +219,10 @@ internal object ApiContractFixtures {
           "participation":{
             "progress":{"method":"AUDIO_POSITION","current":600,"total":3600},
             "completed":false,
-            "hasCompletedBefore":false,
             "rating":null,
             "liked":false,
             "answers":{"q-club":"Loved it"},
-            "completionDates":[],
+            "completedAt":null,
             "hidden":false,
             "skipped":false
           },
@@ -334,11 +331,10 @@ internal object ApiContractFixtures {
             "alex":{
               "progress":{"method":"PAGES","current":10,"total":320},
               "completed":false,
-              "hasCompletedBefore":false,
               "rating":null,
               "liked":false,
               "answers":{},
-              "completionDates":[],
+              "completedAt":null,
               "hidden":null,
               "skipped":false
             }

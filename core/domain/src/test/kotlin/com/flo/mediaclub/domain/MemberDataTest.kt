@@ -80,7 +80,7 @@ class MemberDataTest {
     }
 
     @Test
-    fun `personal library shows data rows and keeps history ordered`() {
+    fun `personal library shows data rows`() {
         assertFalse(PersonalLibrary.hasData(Participation()))
         assertTrue(PersonalLibrary.hasData(Participation(hidden = true)))
         assertTrue(PersonalLibrary.hasData(Participation(liked = true)))
@@ -90,11 +90,6 @@ class MemberDataTest {
             ),
         )
 
-        val history = PersonalLibrary.history(
-            Participation(completionDates = listOf(later, now)),
-        )
-
-        assertEquals(listOf(now, later), history)
         val visible = PersonalLibrary.visible(
             listOf(Participation(), Participation(rating = Rating.of(8.0))),
         ) { it }

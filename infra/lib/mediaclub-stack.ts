@@ -675,11 +675,6 @@ export class MediaClubStack extends cdk.Stack {
       },
       {
         method: apigwv2.HttpMethod.DELETE,
-        path: "/clubs/{clubId}/books/{bookId}/completions",
-        id: "RemoveCompletion",
-      },
-      {
-        method: apigwv2.HttpMethod.DELETE,
         path: "/clubs/{clubId}/books/{bookId}",
         id: "DeleteUntouchedItem",
       },

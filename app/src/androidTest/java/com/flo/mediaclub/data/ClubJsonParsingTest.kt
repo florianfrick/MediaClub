@@ -51,27 +51,25 @@ class ClubJsonParsingTest {
         val alex = dune.participation.getValue("alex")
         assertEquals(Progress.Tracked(ProgressMethod.PAGES, 10, 320), alex.progress)
         assertFalse(alex.completed)
-        assertFalse(alex.hasCompletedBefore)
+        assertNull(alex.completedAt)
         assertNull(alex.rating)
         assertFalse(alex.liked)
         assertTrue(alex.answers.isEmpty())
-        assertTrue(alex.completionDates.isEmpty())
         assertFalse(alex.hidden)
         assertFalse(alex.skipped)
 
         val maya = dune.participation.getValue("maya")
         assertEquals(Progress.Untracked, maya.progress)
         assertTrue(maya.completed)
-        assertTrue(maya.hasCompletedBefore)
+        assertEquals(Instant.parse("2026-02-20T12:00:00Z"), maya.completedAt)
         assertEquals(Rating.of(8.5), maya.rating)
         assertTrue(maya.liked)
         assertEquals(
             mapOf("q-club" to "Loved it", "default-one-word-review" to "Triumph"),
             maya.answers,
         )
-        assertEquals(listOf(Instant.parse("2026-02-20T12:00:00Z")), maya.completionDates)
         assertFalse(maya.hidden)
-        assertTrue(maya.skipped)
+        assertFalse(maya.skipped)
 
         val movie = snapshot.books[1]
         assertEquals("tmdb_movie:550", movie.mediaId)
@@ -132,11 +130,10 @@ class ClubJsonParsingTest {
                         "seasonEpisodeCounts":[7,13,13,13,16]
                       },
                       "completed":false,
-                      "hasCompletedBefore":false,
                       "rating":null,
                       "liked":false,
                       "answers":{},
-                      "completionDates":[],
+                      "completedAt":null,
                       "hidden":false,
                       "skipped":false
                     }
@@ -302,20 +299,18 @@ class ClubJsonParsingTest {
             """{
               "progress":null,
               "completed":true,
-              "hasCompletedBefore":true,
               "rating":null,
               "answers":{"q1":"  good  ","q2":"   "},
-              "completionDates":["2026-03-01T18:00:00Z"]
+              "completedAt":"2026-03-01T18:00:00Z"
             }""",
         ).toParticipation()
 
         assertEquals(Progress.Untracked, participation.progress)
         assertTrue(participation.completed)
-        assertTrue(participation.hasCompletedBefore)
+        assertEquals(Instant.parse("2026-03-01T18:00:00Z"), participation.completedAt)
         assertNull(participation.rating)
         assertFalse(participation.liked)
         assertEquals(mapOf("q1" to "good"), participation.answers)
-        assertEquals(1, participation.completionDates.size)
         assertFalse(participation.hidden)
         assertFalse(participation.skipped)
     }

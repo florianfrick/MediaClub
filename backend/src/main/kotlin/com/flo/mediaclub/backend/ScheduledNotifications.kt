@@ -108,7 +108,7 @@ class ScheduledNotificationsProcessor(
             val participation = record.participation
             if (!participation.completed) return@forEach
             val book = booksById[record.bookId] ?: return@forEach
-            val completedAt = participation.completionDates.maxOrNull() ?: return@forEach
+            val completedAt = participation.completedAt ?: return@forEach
             if (completedAt.isAfter(followUpCutoff)) return@forEach
             if (!ItemSharing.sharesWithClub(member.membership, record.share, participation)) {
                 return@forEach

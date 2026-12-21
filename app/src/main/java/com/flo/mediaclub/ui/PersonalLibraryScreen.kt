@@ -41,6 +41,7 @@ import com.flo.mediaclub.data.DataScope
 import com.flo.mediaclub.data.PersonalItem
 import com.flo.mediaclub.data.PersonalLibraryRepository
 import com.flo.mediaclub.domain.MediaType
+import com.flo.mediaclub.domain.OngoingView
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.PersonalLibrary
 import com.flo.mediaclub.domain.Questions
@@ -97,7 +98,7 @@ fun PersonalLibraryScreen(
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Text(
-                        text = "Your progress, ratings, answers and history are stored once for each title, outside clubs. Only you can change them.",
+                        text = "Your progress, completion date, ratings, and answers are stored once for each title, outside clubs. Only you can change them.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -176,7 +177,7 @@ fun PersonalLibraryScreen(
             }
             item {
                 Text(
-                    text = "Deleting an item removes it permanently, including completion history. Rejoining a club never restores deleted data.",
+                    text = "Deleting an item removes it permanently. Rejoining a club never restores deleted data.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -220,7 +221,7 @@ private fun ConfirmationDialog(
         is PersonalConfirmation.Revoke ->
             "Hide ${action.item.title} from every club. Your data stays in your personal library."
         is PersonalConfirmation.Delete ->
-            "Permanently delete ${action.item.title} and its completion history everywhere."
+            "Permanently delete ${action.item.title} everywhere."
         PersonalConfirmation.ClearClubs ->
             "Hide all of your items from clubs. Your personal library is kept."
         PersonalConfirmation.ClearAll ->
@@ -349,7 +350,7 @@ private fun PersonalDataSummary(participation: Participation) {
     if (participation.completed) labels += "Completed"
     participation.rating?.let { labels += "★ ${formatRating(it)}" }
     if (participation.liked) labels += "Liked"
-    if (participation.skipped) labels += "Intending to skip"
+    if (OngoingView.showsIntendingToSkip(participation)) labels += "Intending to skip"
     if (participation.hidden) labels += "Hidden from Ongoing"
     if (labels.isNotEmpty()) {
         Text(
@@ -357,17 +358,9 @@ private fun PersonalDataSummary(participation: Participation) {
             style = MaterialTheme.typography.bodyMedium,
         )
     }
-    if (participation.hasCompletedBefore) {
+    if (participation.completed) {
         Text(
-            text = "Completed before",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-    if (participation.completionDates.isNotEmpty()) {
-        Text(
-            text = "Finished: " + PersonalLibrary.history(participation)
-                .joinToString(", ") { formatDate(it) },
+            text = participation.completedAt?.let { "Completed ${formatDate(it)}" } ?: "Completed",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

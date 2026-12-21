@@ -47,7 +47,7 @@ internal data class StyleProfile(
 )
 
 internal val LocalStyleProfile = staticCompositionLocalOf {
-    StyleProfile(StyleDirection.EDITORIAL_BRICK, darkTheme = false)
+    StyleProfile(StyleDirection.EDITORIAL_FOREST, darkTheme = false)
 }
 
 @Composable

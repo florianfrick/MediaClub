@@ -27,8 +27,6 @@ object ItemSharing {
     fun hasSharedData(participation: Participation): Boolean =
         participation.progress !is Progress.Untracked ||
             participation.completed ||
-            participation.hasCompletedBefore ||
-            participation.completionDates.isNotEmpty() ||
             participation.rating != null ||
             participation.liked ||
             participation.answers.isNotEmpty() ||
@@ -48,17 +46,11 @@ object PersonalLibrary {
     fun hasData(participation: Participation): Boolean =
         participation.progress !is Progress.Untracked ||
             participation.completed ||
-            participation.hasCompletedBefore ||
-            participation.completionDates.isNotEmpty() ||
             participation.rating != null ||
             participation.liked ||
             participation.answers.isNotEmpty() ||
             participation.hidden ||
             participation.skipped
-
-    /** Completion history, oldest first. */
-    fun history(participation: Participation): List<Instant> =
-        participation.completionDates.sorted()
 
     /** Filters personal-library rows to those that carry member data. */
     fun <T> visible(items: List<T>, participationOf: (T) -> Participation): List<T> =

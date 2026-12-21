@@ -41,16 +41,19 @@ internal object EditorialPaperPalette {
     val surfaceContainerHighest = Color(0xFFEBE3D5)
 }
 
-/** Carbon Brick dark palette: neutral carbon surfaces, brick red leads, sage green supports. */
-internal object CarbonBrickDarkPalette {
-    val primary = Color(0xFFE87A67)
-    val onPrimary = Color(0xFF3E0B05)
-    val primaryContainer = Color(0xFF5F2017)
-    val onPrimaryContainer = Color(0xFFFFDAD4)
-    val secondary = Color(0xFF8DC2AA)
-    val onSecondary = Color(0xFF0E2A21)
-    val secondaryContainer = Color(0xFF24483B)
-    val onSecondaryContainer = Color(0xFFD3ECDF)
+/**
+ * Carbon Forest dark palette: neutral carbon surfaces with sage green leading
+ * and brick red supporting, inverting light mode's brick/forest primary roles.
+ */
+internal object CarbonForestPalette {
+    val primary = Color(0xFF8DC2AA)
+    val onPrimary = Color(0xFF0E2A21)
+    val primaryContainer = Color(0xFF24483B)
+    val onPrimaryContainer = Color(0xFFD3ECDF)
+    val secondary = Color(0xFFE87A67)
+    val onSecondary = Color(0xFF3E0B05)
+    val secondaryContainer = Color(0xFF5F2017)
+    val onSecondaryContainer = Color(0xFFFFDAD4)
     val tertiary = Color(0xFFD3A07C)
     val onTertiary = Color(0xFF3A1E0C)
     val tertiaryContainer = Color(0xFF5A3620)
@@ -69,8 +72,8 @@ internal object CarbonBrickDarkPalette {
     val onErrorContainer = Color(0xFFFFDAD6)
     val inverseSurface = Color(0xFFF2EEE5)
     val inverseOnSurface = Color(0xFF2B2B2F)
-    val inversePrimary = Color(0xFF9E3B2C)
-    val surfaceTint = Color(0xFFE87A67)
+    val inversePrimary = Color(0xFF3F5F53)
+    val surfaceTint = Color(0xFF8DC2AA)
     val surfaceBright = Color(0xFF3A3A40)
     val surfaceDim = Color(0xFF0A0A0B)
     val surfaceContainerLowest = Color(0xFF070708)

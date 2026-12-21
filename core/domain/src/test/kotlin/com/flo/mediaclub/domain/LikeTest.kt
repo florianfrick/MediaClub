@@ -12,8 +12,7 @@ class LikeTest {
     private val completed = Participation(
         progress = Progress.Tracked(ProgressMethod.WATCHED, 1, 1),
         completed = true,
-        hasCompletedBefore = true,
-        completionDates = listOf(completedAt),
+        completedAt = completedAt,
     )
     private val inProgress = Participation(
         progress = Progress.Tracked(ProgressMethod.WATCHED, 0, 1),
@@ -29,7 +28,7 @@ class LikeTest {
     fun `a completed item can be liked and returned to neutral`() {
         val liked = Likes.set(completed, true)
         assertTrue(liked.liked)
-        assertEquals(completed.completionDates, liked.completionDates)
+        assertEquals(completedAt, liked.completedAt)
         assertTrue(liked.completed)
 
         val neutral = Likes.set(liked, false)
@@ -46,7 +45,7 @@ class LikeTest {
     }
 
     @Test
-    fun `liked survives a reread and clearing progress`() {
+    fun `clearing completion data removes liked`() {
         val liked = Likes.set(completed, true)
 
         val reread = Completion.editProgress(
@@ -54,14 +53,14 @@ class LikeTest {
             Progress.Tracked(ProgressMethod.WATCHED, 0, 1),
         )
         assertFalse(reread.completed)
-        assertTrue(reread.liked)
+        assertFalse(reread.liked)
 
         val cleared = Completion.clearProgress(liked)
         assertFalse(cleared.completed)
-        assertTrue(cleared.liked)
+        assertFalse(cleared.liked)
 
         val restarted = Completion.startReread(liked)
         assertFalse(restarted.completed)
-        assertTrue(restarted.liked)
+        assertFalse(restarted.liked)
     }
 }

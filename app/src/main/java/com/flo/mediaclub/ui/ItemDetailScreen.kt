@@ -105,6 +105,7 @@ fun ItemDetailScreen(
     var meetingEditorTarget by remember { mutableStateOf<MeetingEditorTarget?>(null) }
     var fabExpanded by remember { mutableStateOf(false) }
     var revokeScope by remember { mutableStateOf<DataScope?>(null) }
+    var pendingClearAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     val zone = remember { ZoneId.systemDefault() }
     val currentParticipation = book.participationOf(repository.currentMemberId)
     val watched = currentParticipation.completed ||
@@ -178,7 +179,9 @@ fun ItemDetailScreen(
                     repository.setHidden(book.id, !currentParticipation.hidden)
                 },
                 hidden = currentParticipation.hidden,
-                onToggleSkipped = if (ItemVisibility.allowsSkip(book.mediaType)) {
+                onToggleSkipped = if (ItemVisibility.allowsSkip(book.mediaType) &&
+                    !currentParticipation.completed
+                ) {
                     { repository.setSkipped(book.id, !currentParticipation.skipped) }
                 } else {
                     null
@@ -291,7 +294,12 @@ fun ItemDetailScreen(
                     }
                 },
                 onToggleMovieWatched = { onResult ->
-                    repository.setMovieWatched(book.id, !watched, onResult)
+                    if (watched && currentParticipation.hasCompletionDataToClear()) {
+                        pendingClearAction = { repository.setMovieWatched(book.id, false) }
+                        onResult(Result.success(Unit))
+                    } else {
+                        repository.setMovieWatched(book.id, !watched, onResult)
+                    }
                 },
                 onToggleLiked = { liked, onResult ->
                     if (book.mediaType == MediaType.MOVIE) {
@@ -443,9 +451,13 @@ fun ItemDetailScreen(
                 participation = book.participationOf(selectedMember.id),
                 questions = applicableQuestions,
                 onClearRating = { repository.setItemRating(book.id, null) },
-                onClearProgress = { repository.updateProgress(book.id, Progress.Untracked) },
-                onRemoveCompletion = { completedAt ->
-                    repository.removeCompletion(book.id, completedAt)
+                onClearProgress = {
+                    val clear = { repository.updateProgress(book.id, Progress.Untracked) }
+                    if (currentParticipation.hasCompletionDataToClear()) {
+                        pendingClearAction = clear
+                    } else {
+                        clear()
+                    }
                 },
             )
             if (personalLibrary != null &&
@@ -488,16 +500,25 @@ fun ItemDetailScreen(
     if (showProgressDialog) {
         ItemProgressDialog(
             book = book,
-            participation = book.participationOf(repository.currentMemberId),
+            participation = currentParticipation,
             onDismiss = { showProgressDialog = false },
             onSave = { progress ->
-                if (book.mediaType == MediaType.MOVIE &&
-                    progress is Progress.Tracked &&
-                    progress.method == ProgressMethod.WATCHED
+                val applyProgress: () -> Unit = {
+                    if (book.mediaType == MediaType.MOVIE &&
+                        progress is Progress.Tracked &&
+                        progress.method == ProgressMethod.WATCHED
+                    ) {
+                        repository.setMovieWatched(book.id, progress.current >= progress.total)
+                    } else {
+                        repository.updateProgress(book.id, progress)
+                    }
+                }
+                if (currentParticipation.hasCompletionDataToClear() &&
+                    currentParticipation.wouldClearCompletion(progress)
                 ) {
-                    repository.setMovieWatched(book.id, progress.current >= progress.total)
+                    pendingClearAction = applyProgress
                 } else {
-                    repository.updateProgress(book.id, progress)
+                    applyProgress()
                 }
                 showProgressDialog = false
             },
@@ -509,7 +530,9 @@ fun ItemDetailScreen(
                     showCompleteDialog = true
                 }
             },
-            onToggleSkip = if (book.mediaType == MediaType.MOVIE) {
+            onToggleSkip = if (book.mediaType == MediaType.MOVIE ||
+                currentParticipation.completed
+            ) {
                 null
             } else {
                 {
@@ -579,7 +602,7 @@ fun ItemDetailScreen(
                     if (pendingRevokeScope == DataScope.CLUB) {
                         "Your data stays in My Library, but no club can read it."
                     } else {
-                        "This permanently removes your data and completion history everywhere."
+                        "This permanently removes your data everywhere."
                     },
                 )
             },
@@ -601,6 +624,16 @@ fun ItemDetailScreen(
         )
     }
 
+    val clearAction = pendingClearAction
+    if (clearAction != null) {
+        ClearCompletionDialog(
+            onConfirm = {
+                pendingClearAction = null
+                clearAction()
+            },
+            onDismiss = { pendingClearAction = null },
+        )
+    }
 }
 
 @Composable
@@ -759,7 +792,7 @@ private fun MovieProgressDialog(
                 }
                 if (participation.completed && !watched) {
                     Text(
-                        text = "Saving Unwatched clears your rating and like; your rating returns when you watch it again. History stays.",
+                        text = "Saving Unwatched clears this completion along with your rating, like, and answers.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -883,7 +916,7 @@ private fun TvProgressDialog(
                 }
                 if (participation.completed) {
                     Text(
-                        text = "Saving below the final episode starts a new watch. Your rating and watch history stay.",
+                        text = "Saving below the final episode clears this completion along with your rating, like, and answers.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1113,7 +1146,6 @@ private fun SelectedMemberDetails(
     questions: List<Question>,
     onClearRating: () -> Unit,
     onClearProgress: () -> Unit,
-    onRemoveCompletion: (Instant) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
@@ -1177,10 +1209,10 @@ private fun SelectedMemberDetails(
             }
 
             if (participation.completed) {
-                val lastCompletion = participation.completionDates.lastOrNull()
+                val completedAt = participation.completedAt
                 Text(
-                    text = if (lastCompletion != null) {
-                        "Completed ${formatDate(lastCompletion)}"
+                    text = if (completedAt != null) {
+                        "Completed ${formatDate(completedAt)}"
                     } else {
                         "Completed"
                     },
@@ -1252,28 +1284,6 @@ private fun SelectedMemberDetails(
             if (participation.completed && participation.rating != null) {
                 TextButton(onClick = onClearRating) {
                     Text("Clear rating")
-                }
-            }
-            if (participation.completionDates.isNotEmpty()) {
-                Text(
-                    text = "Completion history",
-                    style = MaterialTheme.typography.titleSmall,
-                )
-                participation.completionDates.forEach { completedAt ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = formatMeetingDateTime(completedAt),
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(onClick = { onRemoveCompletion(completedAt) }) {
-                            Text("Remove")
-                        }
-                    }
                 }
             }
             if (participation.hidden) {
@@ -1629,7 +1639,7 @@ internal fun ProgressDialog(
                 }
                 if (participation.completed) {
                     Text(
-                        text = "Saving below 100% starts a new read. Your rating and read history stay.",
+                        text = "Saving below 100% clears this completion along with your rating, like, and answers.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1747,15 +1757,25 @@ internal fun RatingDialog(
     existing: Rating?,
     onDismiss: () -> Unit,
     onSave: (Rating) -> Unit,
+    title: String = "Rate this item",
+    note: String? = null,
+    confirmLabel: String = "Save",
 ) {
     var ratingText by remember { mutableStateOf(existing?.let(::formatRating).orEmpty()) }
     var error by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Rate this item") },
+        title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                note?.let { message ->
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
                 Text(
                     text = "Rate from 0.0 to 10.0, with one decimal place.",
                     style = MaterialTheme.typography.bodySmall,
@@ -1792,7 +1812,7 @@ internal fun RatingDialog(
                     }
                 },
             ) {
-                Text("Save")
+                Text(confirmLabel)
             }
         },
         dismissButton = {

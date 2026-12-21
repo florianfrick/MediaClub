@@ -119,7 +119,7 @@ class ClubApiTest {
         val alexFirst = first.participation.getValue("alex")
         assertEquals(ProgressDto("PAGES", 152, 304), alexFirst.progress)
         assertFalse(alexFirst.completed)
-        assertTrue(alexFirst.completionDates.isEmpty())
+        assertNull(alexFirst.completedAt)
         assertEquals(ProgressDto("CHAPTERS", 5, 20), first.participation.getValue("maya").progress)
         assertNull(first.participation["sam"])
 
@@ -129,11 +129,7 @@ class ClubApiTest {
         val alexSecond = second.participation.getValue("alex")
         assertEquals(ProgressDto("PAGES", 272, 272), alexSecond.progress)
         assertTrue(alexSecond.completed)
-        assertTrue(alexSecond.hasCompletedBefore)
-        assertEquals(
-            listOf(start.minus(Duration.ofDays(12)).toString()),
-            alexSecond.completionDates,
-        )
+        assertEquals(start.minus(Duration.ofDays(12)).toString(), alexSecond.completedAt)
         assertEquals(ProgressDto("PAGES", 204, 272), second.participation.getValue("maya").progress)
         assertEquals(
             ProgressDto("CHAPTERS", 40, 44),
@@ -556,7 +552,7 @@ class ClubApiTest {
         val alex = book.participation.getValue("alex")
         assertEquals(ProgressDto("PAGES", 200, 304), alex.progress)
         assertFalse(alex.completed)
-        assertTrue(alex.completionDates.isEmpty())
+        assertNull(alex.completedAt)
         assertEquals(ProgressDto("CHAPTERS", 5, 20), book.participation.getValue("maya").progress)
     }
 
@@ -646,7 +642,7 @@ class ClubApiTest {
             api.send(
                 ApiRequest(
                     "PUT",
-                    "/clubs/book-club/books/book-1/skipped",
+                    "/clubs/book-club/books/book-3/skipped",
                     headers("alex"),
                     """{"skipped":true}""",
                 ),
@@ -656,8 +652,33 @@ class ClubApiTest {
     }
 
     @Test
-    fun `marking complete fills progress appends a date and refreshes the window`() {
+    fun `completed items cannot be marked as intending to skip`() {
+        val response = api.send(
+            ApiRequest(
+                "PUT",
+                "/clubs/book-club/books/book-2/skipped",
+                headers("alex"),
+                """{"skipped":true}""",
+            ),
+        )
+        assertEquals(409, response.status)
+        val alex = decodeLibrary(api.send(getLibrary("alex"))).books.first { it.id == "book-2" }
+            .participation.getValue("alex")
+        assertFalse(alex.skipped)
+        assertTrue(alex.completed)
+    }
+
+    @Test
+    fun `marking complete fills progress sets the completion date and clears skip intent`() {
         clock.now = start.plus(Duration.ofDays(5))
+        api.send(
+            ApiRequest(
+                method = "PUT",
+                path = "/clubs/book-club/books/book-1/skipped",
+                headers = headers("alex"),
+                body = """{"skipped":true}""",
+            ),
+        )
         val response = api.send(
             ApiRequest(
                 method = "POST",
@@ -674,19 +695,19 @@ class ClubApiTest {
         val alex = book.participation.getValue("alex")
         assertEquals(ProgressDto("PAGES", 304, 304), alex.progress)
         assertTrue(alex.completed)
-        assertTrue(alex.hasCompletedBefore)
-        assertEquals(listOf(clock.now.toString()), alex.completionDates)
+        assertEquals(clock.now.toString(), alex.completedAt)
+        assertFalse(alex.skipped)
 
         val persisted = store.loadClub("book-club")!!
         val record = persisted.participations.first {
             it.bookId == "book-1" && it.memberId == "alex"
         }
-        assertEquals(listOf(clock.now), record.participation.completionDates)
-        assertEquals(2, record.version)
+        assertEquals(clock.now, record.participation.completedAt)
+        assertEquals(3, record.version)
     }
 
     @Test
-    fun `editing below one hundred percent clears completion and keeps read history`() {
+    fun `editing below one hundred percent clears completion rating like and answers`() {
         val completedAt = start.plus(Duration.ofDays(1))
         clock.now = completedAt
         api.send(
@@ -695,6 +716,39 @@ class ClubApiTest {
                 path = "/clubs/book-club/books/book-1/complete",
                 headers = headers("alex"),
             ),
+        )
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    method = "PUT",
+                    path = "/clubs/book-club/books/book-1/rating",
+                    headers = headers("alex"),
+                    body = """{"rating":8.0}""",
+                ),
+            ).status,
+        )
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    method = "PUT",
+                    path = "/clubs/book-club/books/book-1/liked",
+                    headers = headers("alex"),
+                    body = """{"liked":true}""",
+                ),
+            ).status,
+        )
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    method = "PUT",
+                    path = "/clubs/book-club/books/book-1/answers",
+                    headers = headers("alex"),
+                    body = """{"answers":{"default-one-word-review":"Great"}}""",
+                ),
+            ).status,
         )
 
         val editAt = completedAt.plus(Duration.ofDays(1))
@@ -716,13 +770,16 @@ class ClubApiTest {
         val alex = book.participation.getValue("alex")
         assertEquals(ProgressDto("PAGES", 100, 304), alex.progress)
         assertFalse(alex.completed)
-        assertTrue(alex.hasCompletedBefore)
-        assertEquals(listOf(completedAt.toString()), alex.completionDates)
+        assertNull(alex.completedAt)
+        assertNull(alex.rating)
+        assertFalse(alex.liked)
+        assertTrue(alex.answers.isEmpty())
     }
 
     @Test
     fun `editing to full after completion keeps it complete`() {
-        clock.now = start.plus(Duration.ofDays(1))
+        val completedAt = start.plus(Duration.ofDays(1))
+        clock.now = completedAt
         api.send(
             ApiRequest(
                 method = "POST",
@@ -745,7 +802,7 @@ class ClubApiTest {
             .participation.getValue("alex")
         assertTrue(alex.completed)
         assertEquals(ProgressDto("PAGES", 304, 304), alex.progress)
-        assertEquals(1, alex.completionDates.size)
+        assertEquals(completedAt.toString(), alex.completedAt)
     }
 
     @Test
@@ -774,12 +831,11 @@ class ClubApiTest {
         val alex = book.participation.getValue("alex")
         assertEquals(ProgressDto("PAGES", 304, 304), alex.progress)
         assertTrue(alex.completed)
-        assertTrue(alex.hasCompletedBefore)
-        assertTrue(alex.completionDates.isEmpty())
+        assertNull(alex.completedAt)
         val record = store.loadClub("book-club")!!.participations.first {
             it.bookId == "book-1" && it.memberId == "alex"
         }
-        assertTrue(record.participation.completionDates.isEmpty())
+        assertNull(record.participation.completedAt)
         assertEquals(clock.now, store.loadClub("book-club")!!.members.first { it.id == "alex" }.membership.lastWriteAt)
 
         assertEquals(409, api.send(ApiRequest("POST", path, headers("alex"))).status)
@@ -797,110 +853,16 @@ class ClubApiTest {
     }
 
     @Test
-    fun `removing a completion date deletes its row and clears only the latest completion`() {
-        val firstRead = start.plus(Duration.ofDays(1))
-        clock.now = firstRead
-        assertEquals(
-            200,
-            api.send(
-                ApiRequest("POST", "/clubs/book-club/books/book-1/complete", headers("alex")),
-            ).status,
-        )
-        val secondRead = start.plus(Duration.ofDays(2))
-        clock.now = secondRead
-        assertEquals(
-            200,
-            api.send(
-                ApiRequest(
-                    "PUT",
-                    "/clubs/book-club/books/book-1/progress",
-                    headers("alex"),
-                    """{"method":"PAGES","current":100,"total":304}""",
-                ),
-            ).status,
-        )
-        assertEquals(
-            200,
-            api.send(
-                ApiRequest("POST", "/clubs/book-club/books/book-1/complete", headers("alex")),
-            ).status,
-        )
-        val path = "/clubs/book-club/books/book-1/completions"
-
-        val removedOlder = api.send(
+    fun `removed completion history route is no longer available`() {
+        val response = api.send(
             ApiRequest(
                 "DELETE",
-                path,
+                "/clubs/book-club/books/book-1/completions",
                 headers("alex"),
-                """{"completedAt":"$firstRead"}""",
+                """{"completedAt":"2026-03-01T18:00:00Z"}""",
             ),
         )
-        assertEquals(200, removedOlder.status)
-        val afterOlder = decodeLibrary(removedOlder).books.first { it.id == "book-1" }
-            .participation.getValue("alex")
-        assertEquals(listOf(secondRead.toString()), afterOlder.completionDates)
-        assertTrue(afterOlder.completed)
-        assertTrue(afterOlder.hasCompletedBefore)
-        assertEquals(
-            listOf(secondRead),
-            store.loadClub("book-club")!!.participations.first {
-                it.bookId == "book-1" && it.memberId == "alex"
-            }.participation.completionDates,
-        )
-
-        assertEquals(400, api.send(ApiRequest("DELETE", path, headers("alex"))).status)
-        assertEquals(400, api.send(ApiRequest("DELETE", path, headers("alex"), "{}")).status)
-        assertEquals(
-            400,
-            api.send(ApiRequest("DELETE", path, headers("alex"), """{"completedAt":123}""")).status,
-        )
-        assertEquals(
-            400,
-            api.send(
-                ApiRequest("DELETE", path, headers("alex"), """{"completedAt":"$firstRead","extra":true}"""),
-            ).status,
-        )
-        assertEquals(
-            400,
-            api.send(ApiRequest("DELETE", path, headers("alex"), """{"completedAt":"yesterday"}""")).status,
-        )
-        assertEquals(
-            404,
-            api.send(ApiRequest("DELETE", path, headers("alex"), """{"completedAt":"$firstRead"}""")).status,
-        )
-        assertEquals(
-            404,
-            api.send(
-                ApiRequest(
-                    "DELETE",
-                    "/clubs/book-club/books/nope/completions",
-                    headers("alex"),
-                    """{"completedAt":"$secondRead"}""",
-                ),
-            ).status,
-        )
-
-        val removedLatest = api.send(
-            ApiRequest(
-                "DELETE",
-                path,
-                headers("alex"),
-                """{"completedAt":"$secondRead"}""",
-            ),
-        )
-        assertEquals(200, removedLatest.status)
-        val afterLatest = decodeLibrary(removedLatest).books.first { it.id == "book-1" }
-            .participation.getValue("alex")
-        assertTrue(afterLatest.completionDates.isEmpty())
-        assertFalse(afterLatest.completed)
-        assertTrue(afterLatest.hasCompletedBefore)
-        assertEquals(ProgressDto("PAGES", 304, 304), afterLatest.progress)
-        assertEquals(
-            emptyList<Instant>(),
-            store.loadClub("book-club")!!.participations.first {
-                it.bookId == "book-1" && it.memberId == "alex"
-            }.participation.completionDates,
-        )
+        assertEquals(404, response.status)
     }
 
     @Test
@@ -922,10 +884,7 @@ class ClubApiTest {
         val alex = book.participation.getValue("alex")
         assertEquals(8.5, alex.rating!!, 0.0)
         assertTrue(alex.completed)
-        assertEquals(
-            listOf(start.minus(Duration.ofDays(12)).toString()),
-            alex.completionDates,
-        )
+        assertEquals(start.minus(Duration.ofDays(12)).toString(), alex.completedAt)
         assertNull(book.participation.getValue("maya").rating)
         val stored = store.loadClub("book-club")!!.participations.first {
             it.bookId == "book-2" && it.memberId == "alex"
@@ -1096,8 +1055,12 @@ class ClubApiTest {
         )
         assertEquals(200, cleared.status)
         val afterClear = decodeLibrary(cleared).books.first { it.id == "book-2" }
-        assertFalse(afterClear.participation.getValue("alex").completed)
-        assertTrue(afterClear.participation.getValue("alex").liked)
+            .participation.getValue("alex")
+        assertFalse(afterClear.completed)
+        assertNull(afterClear.completedAt)
+        assertFalse(afterClear.liked)
+        assertNull(afterClear.rating)
+        assertTrue(afterClear.answers.isEmpty())
 
         val unfinished = api.send(
             ApiRequest(
@@ -1624,10 +1587,8 @@ class ClubApiTest {
                 participation: Participation,
                 share: ItemShare,
                 activity: ItemActivity?,
-                newCompletionDate: Instant?,
                 recordWriteAt: Instant?,
                 notificationWrites: NotificationWrites,
-                deletedCompletionDate: Instant?,
             ) {
                 val current = store.loadClub(clubId)!!
                     .participations.first { it.bookId == bookId && it.memberId == memberId }
@@ -1641,7 +1602,6 @@ class ClubApiTest {
                     participation = current.participation,
                     share = current.share,
                     activity = activity,
-                    newCompletionDate = null,
                     recordWriteAt = recordWriteAt,
                 )
                 store.updateParticipation(
@@ -1653,10 +1613,8 @@ class ClubApiTest {
                     participation = participation,
                     share = share,
                     activity = activity,
-                    newCompletionDate = newCompletionDate,
                     recordWriteAt = recordWriteAt,
                     notificationWrites = notificationWrites,
-                    deletedCompletionDate = deletedCompletionDate,
                 )
             }
         }

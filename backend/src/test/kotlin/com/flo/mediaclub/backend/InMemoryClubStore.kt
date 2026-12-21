@@ -29,7 +29,6 @@ class InMemoryClubStore : ClubStore {
     private val bookItems = mutableMapOf<String, MutableMap<String, BookItemRecord>>()
     /** Member-owned item rows keyed by (userId, canonical mediaId), outside any club. */
     private val memberItems = mutableMapOf<Pair<String, String>, MemberItemRow>()
-    private val completionDates = mutableMapOf<Pair<String, String>, MutableList<Instant>>()
     private val invites = mutableMapOf<String, Invite>()
     private val membershipIndex = mutableMapOf<String, MutableMap<String, Membership>>()
     private val notifications = mutableMapOf<String, MutableMap<String, NotificationRecord>>()
@@ -93,9 +92,7 @@ class InMemoryClubStore : ClubStore {
                 ParticipationRecord(
                     bookId = book.id,
                     memberId = member.id,
-                    participation = row.participation.copy(
-                        completionDates = completionDates[key].orEmpty().sorted(),
-                    ),
+                    participation = row.participation,
                     version = row.version,
                     share = row.share,
                 )
@@ -446,10 +443,8 @@ class InMemoryClubStore : ClubStore {
         participation: Participation,
         share: ItemShare,
         activity: ItemActivity?,
-        newCompletionDate: Instant?,
         recordWriteAt: Instant?,
         notificationWrites: NotificationWrites,
-        deletedCompletionDate: Instant?,
     ) {
         synchronized(lock) {
             val clubBooks = bookItems[clubId] ?: error("Club $clubId not found")
@@ -471,16 +466,10 @@ class InMemoryClubStore : ClubStore {
                 clearMemberDeletedFlags(memberId, recordWriteAt)
             }
             memberItems[key] = MemberItemRow(
-                participation = participation.copy(completionDates = emptyList()),
+                participation = participation,
                 share = share,
                 version = expectedVersion + 1,
             )
-            if (newCompletionDate != null) {
-                completionDates.getOrPut(key) { mutableListOf() }.add(newCompletionDate)
-            }
-            if (deletedCompletionDate != null) {
-                completionDates[key]?.remove(deletedCompletionDate)
-            }
             if (activity != null) {
                 clubBooks[bookId] = book.copy(activity = activity)
             }
@@ -495,9 +484,7 @@ class InMemoryClubStore : ClubStore {
                 val found = media[key.second] ?: return@mapNotNull null
                 MemberItemRecord(
                     media = found,
-                    participation = row.participation.copy(
-                        completionDates = completionDates[key].orEmpty().sorted(),
-                    ),
+                    participation = row.participation,
                     share = row.share,
                     version = row.version,
                 )
@@ -727,7 +714,6 @@ class InMemoryClubStore : ClubStore {
             val key = userId to mediaId
             if (deletePersonally) {
                 memberItems.remove(key)
-                completionDates.remove(key)
             } else {
                 memberItems[key]?.let { row ->
                     memberItems[key] = row.copy(
@@ -807,7 +793,6 @@ class InMemoryClubStore : ClubStore {
             if (deletePersonally) {
                 keys.forEach { key ->
                     memberItems.remove(key)
-                    completionDates.remove(key)
                 }
                 val index = membershipIndex.getOrPut(userId) { mutableMapOf() }
                 index.keys.toList().forEach { clubId ->
@@ -927,15 +912,10 @@ class InMemoryClubStore : ClubStore {
                     ?: throw IllegalArgumentException("Unknown book ${record.bookId} in seed")
                 val key = record.memberId to mediaId
                 memberItems[key] = MemberItemRow(
-                    participation = record.participation.copy(completionDates = emptyList()),
+                    participation = record.participation,
                     share = record.share,
                     version = record.version,
                 )
-                if (record.participation.completionDates.isNotEmpty()) {
-                    completionDates[key] = record.participation.completionDates.toMutableList()
-                } else {
-                    completionDates.remove(key)
-                }
             }
             membershipIndex.values.forEach { entries -> entries.remove(clubId) }
             members.forEach { member ->

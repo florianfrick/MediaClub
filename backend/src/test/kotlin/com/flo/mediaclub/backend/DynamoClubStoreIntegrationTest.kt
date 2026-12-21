@@ -202,7 +202,7 @@ class DynamoClubStoreIntegrationTest {
         val maya = library.books.single().participation.getValue("maya")
         assertTrue(maya.completed)
         assertEquals(8.5, maya.rating)
-        assertEquals(1, maya.completionDates.size)
+        assertNotNull(maya.completedAt)
         assertEquals(12, library.books.single().totalChapters)
     }
 
@@ -290,7 +290,6 @@ class DynamoClubStoreIntegrationTest {
             expectedVersion = 0,
             participation = participation,
             activity = null,
-            newCompletionDate = null,
         )
         store.updateParticipation(
             clubId = "conditional-club",
@@ -302,7 +301,6 @@ class DynamoClubStoreIntegrationTest {
                 progress = Progress.Tracked(ProgressMethod.PAGES, 20, 100),
             ),
             activity = null,
-            newCompletionDate = null,
         )
         assertThrows(VersionConflictException::class.java) {
             store.updateParticipation(
@@ -313,7 +311,6 @@ class DynamoClubStoreIntegrationTest {
                 expectedVersion = 1,
                 participation = participation,
                 activity = null,
-                newCompletionDate = null,
             )
         }
         val item = rawGet("USER#alex", "ITEM#hardcover:101")
