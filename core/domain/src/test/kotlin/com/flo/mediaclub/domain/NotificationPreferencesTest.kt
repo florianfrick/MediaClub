@@ -14,6 +14,8 @@ class NotificationPreferencesTest {
         assertTrue(defaults.allows(NotificationKind.MEETING_SCHEDULED))
         assertTrue(defaults.allows(NotificationKind.MEETING_CHANGED))
         assertTrue(defaults.allows(NotificationKind.MEETING_CANCELLED))
+        assertTrue(defaults.allows(NotificationKind.MEETING_REMINDER))
+        assertTrue(defaults.allows(NotificationKind.YOUR_TURN_TO_PICK))
 
         assertFalse(defaults.allows(NotificationKind.ITEM_ADDED))
         assertFalse(defaults.allows(NotificationKind.PROGRESS_UPDATED))
@@ -22,6 +24,7 @@ class NotificationPreferencesTest {
         assertFalse(defaults.allows(NotificationKind.LIKED))
         assertFalse(defaults.allows(NotificationKind.SKIPPED_UNDONE))
         assertFalse(defaults.allows(NotificationKind.MEMBER_JOINED))
+        assertFalse(defaults.allows(NotificationKind.COMPLETION_FOLLOW_UP))
     }
 
     @Test

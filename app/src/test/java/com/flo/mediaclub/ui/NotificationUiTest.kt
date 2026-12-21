@@ -2,6 +2,7 @@ package com.flo.mediaclub.ui
 
 import com.flo.mediaclub.data.ClubNotification
 import com.flo.mediaclub.domain.NotificationKind
+import com.flo.mediaclub.domain.SYSTEM_ACTOR_ID
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.time.Instant
@@ -78,6 +79,55 @@ class NotificationUiTest {
         assertEquals(
             "Alex joined Book Club",
             notification(NotificationKind.MEMBER_JOINED).message(),
+        )
+    }
+
+    @Test
+    fun `scheduled reminders picker turns and follow-up prompts use personal wording`() {
+        assertEquals(
+            "Upcoming meeting for \"Dune\" in Book Club",
+            notification(NotificationKind.MEETING_REMINDER, "Dune").message(),
+        )
+        assertEquals(
+            "Upcoming meeting in Book Club",
+            notification(NotificationKind.MEETING_REMINDER).message(),
+        )
+        assertEquals(
+            "Your turn to pick in Book Club",
+            notification(NotificationKind.YOUR_TURN_TO_PICK).message(),
+        )
+        assertEquals(
+            "How was \"Dune\"? Add a rating or answer questions in Book Club",
+            notification(NotificationKind.COMPLETION_FOLLOW_UP, "Dune").message(),
+        )
+        assertEquals("Meeting reminder", notificationKindLabel(NotificationKind.MEETING_REMINDER))
+        assertEquals(
+            "Your turn to pick",
+            notificationKindLabel(NotificationKind.YOUR_TURN_TO_PICK),
+        )
+        assertEquals(
+            "Post-completion follow-up",
+            notificationKindLabel(NotificationKind.COMPLETION_FOLLOW_UP),
+        )
+    }
+
+    @Test
+    fun `unread item activity excludes system notifications`() {
+        val member = notification(NotificationKind.COMPLETED, "Dune")
+        val system = notification(NotificationKind.COMPLETION_FOLLOW_UP, "Dune").copy(
+            id = "notification-2",
+            actorId = SYSTEM_ACTOR_ID,
+            actorName = SYSTEM_ACTOR_ID,
+        )
+        val read = notification(NotificationKind.RATED, "Dune").copy(read = true)
+
+        assertEquals(
+            mapOf("book-1" to listOf("Alex")),
+            unreadItemActivityByBook(
+                notifications = listOf(member, system, read),
+                clubId = "club-1",
+                currentMemberId = "maya",
+            ),
         )
     }
 

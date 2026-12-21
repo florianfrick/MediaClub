@@ -27,7 +27,8 @@ history preserves the historical “why” for superseded choices.
     `QUESTION#<questionId>`.
   - `PK = MEDIA#<provider>:<providerId>`, `SK = META`: shared catalogue row.
   - `PK = USER#<userId>`: `MEMBERSHIP#<clubId>`, `ITEM#<mediaId>`,
-    `COMPLETION#<mediaId>#<instant>`, `NOTIFICATION#<createdAt>#<id>`,
+    `COMPLETION#<mediaId>#<instant>`, `NOTIFICATION#<createdAt>#<id>` (or
+    `NOTIFICATION#SCHEDULED#<dedupeKey>` for scheduled system notifications),
     `NOTIFICATION_PREFS`, `DEVICE#<token>`.
   - `PK = INVITE#<code>`, `SK = META`.
   - `PK = OUTBOX`, `SK = PUSH#<eligibleEpochMillisPadded>#<outboxId>`;
@@ -188,7 +189,19 @@ history preserves the historical “why” for superseded choices.
   user (`NOTIFICATION_PREFS`), device tokens per user (`DEVICE#`) plus a global
   owner row (`DEVICE#<token>/META`) so a token moves to the newest signed-in
   member. Notification rows store ids/kinds/times/optional item or meeting ids;
-  names/titles/meeting times are resolved when read, not copied.
+  names/titles/meeting times are resolved when read, not copied. Scheduled
+  system rows use `actorId = "system"` and a deterministic
+  `NOTIFICATION#SCHEDULED#<dedupeKey>` sort key; projected series occurrence
+  times resolve from the deterministic occurrence id without materializing a
+  meeting row.
+- **Scheduled sweep:** before delivering push rows, the minute worker scans club
+  meta rows and runs the scheduled notification processor: 24-hour meeting
+  reminders for active members without an RSVP, 24-hour picker notifications for
+  the assigned picker of recurring occurrences, and 24-hour post-completion
+  follow-ups for opted-in active members with missing rating or unanswered
+  applicable questions. Each notification and its push outbox row are written
+  atomically under the dedupe key, so repeated or overlapping sweeps cannot
+  duplicate them.
 - **Atomic emission and fan-out:** notification rows and push outbox rows are
   written in the primary action transaction after preference filtering. Up to 35
   recipients are inline (or fewer to fit DynamoDB's 100-item transaction limit);
@@ -220,7 +233,8 @@ history preserves the historical “why” for superseded choices.
   in preferences), registers FCM tokens on launch/sign-in, hands rotations from
   the messaging service into the active UI, shows foreground notifications
   locally, and routes taps to the matching club/item/meetings screen while
-  marking read. Sign-out unregisters the token within a bounded wait, deletes
+  marking read. Meeting reminders, picker-turn notifications, and post-completion
+  follow-ups are personal inbox/push messages with their own preference kinds. Sign-out unregisters the token within a bounded wait, deletes
   local FCM state, and retries a pending local token deletion on later signed-out
   launches if needed. Legacy FCM token APIs remain until a server-side FID
   migration is planned.

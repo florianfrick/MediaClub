@@ -126,6 +126,8 @@ data class NotificationRecord(
     val meetingId: String? = null,
     val createdAt: Instant,
     val readAt: Instant? = null,
+    /** Stable idempotency key for scheduled system notifications; null for member-action rows. */
+    val dedupeKey: String? = null,
 )
 
 /** One registered push device token for a member. */
@@ -373,6 +375,9 @@ interface ClubStore {
     /** All shared media rows in the catalogue (used by offline maintenance tools). */
     fun loadAllMedia(): List<MediaRecord>
 
+    /** Every existing club meta row (used by the scheduled notification sweep). */
+    fun loadAllClubs(): List<ClubRecord>
+
     /**
      * Inserts [media] when absent and returns the stored row. Concurrent writers
      * racing on the same provider id all receive the same canonical row.
@@ -478,6 +483,16 @@ interface ClubStore {
 
     /** Writes new per-recipient notification rows (tests/migrations only). */
     fun addNotifications(notifications: List<NotificationRecord>)
+
+    /**
+     * Atomically writes a scheduled system [notification] and its push [outbox]
+     * row once per non-null [NotificationRecord.dedupeKey]. Returns false when
+     * the same dedupe key was already written.
+     */
+    fun createScheduledNotification(
+        notification: NotificationRecord,
+        outbox: PushOutboxRecord,
+    ): Boolean
 
     /** Registered push tokens for [userId]. */
     fun loadDeviceTokens(userId: String): List<DeviceTokenRecord>

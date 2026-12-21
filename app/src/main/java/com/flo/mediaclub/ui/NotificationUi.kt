@@ -24,6 +24,9 @@ fun ClubNotification.actionPhrase(): String = when (kind) {
     NotificationKind.MEETING_CHANGED -> "changed a meeting"
     NotificationKind.MEETING_CANCELLED -> "cancelled a meeting"
     NotificationKind.MEMBER_JOINED -> "joined the club"
+    NotificationKind.MEETING_REMINDER -> "has an upcoming meeting"
+    NotificationKind.YOUR_TURN_TO_PICK -> "is next to pick"
+    NotificationKind.COMPLETION_FOLLOW_UP -> "completed"
 }
 
 fun ClubNotification.itemDetailActionPhrase(): String = when (kind) {
@@ -47,6 +50,9 @@ fun notificationKindLabel(kind: NotificationKind): String = when (kind) {
     NotificationKind.MEETING_CHANGED -> "Meeting changed"
     NotificationKind.MEETING_CANCELLED -> "Meeting cancelled"
     NotificationKind.MEMBER_JOINED -> "New member joined"
+    NotificationKind.MEETING_REMINDER -> "Meeting reminder"
+    NotificationKind.YOUR_TURN_TO_PICK -> "Your turn to pick"
+    NotificationKind.COMPLETION_FOLLOW_UP -> "Post-completion follow-up"
 }
 
 fun ClubNotification.message(): String {
@@ -56,6 +62,21 @@ fun ClubNotification.message(): String {
             "$actorName added ${title ?: "an item"} to $clubName"
         NotificationKind.MEMBER_JOINED ->
             "$actorName joined $clubName"
+        NotificationKind.MEETING_REMINDER -> if (title != null) {
+            "Upcoming meeting for $title in $clubName"
+        } else {
+            "Upcoming meeting in $clubName"
+        }
+        NotificationKind.YOUR_TURN_TO_PICK -> if (title != null) {
+            "Your turn to pick for $title in $clubName"
+        } else {
+            "Your turn to pick in $clubName"
+        }
+        NotificationKind.COMPLETION_FOLLOW_UP -> if (title != null) {
+            "How was $title? Add a rating or answer questions in $clubName"
+        } else {
+            "Add a rating or answer questions in $clubName"
+        }
         NotificationKind.MEETING_SCHEDULED,
         NotificationKind.MEETING_CHANGED,
         NotificationKind.MEETING_CANCELLED,

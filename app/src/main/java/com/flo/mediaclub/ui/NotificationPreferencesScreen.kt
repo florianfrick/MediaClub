@@ -80,11 +80,14 @@ fun NotificationPreferencesScreen(
             NotificationKind.LIKE_REMOVED,
             NotificationKind.SKIPPED,
             NotificationKind.SKIPPED_UNDONE,
+            NotificationKind.COMPLETION_FOLLOW_UP,
         ),
         "Meetings" to listOf(
             NotificationKind.MEETING_SCHEDULED,
             NotificationKind.MEETING_CHANGED,
             NotificationKind.MEETING_CANCELLED,
+            NotificationKind.MEETING_REMINDER,
+            NotificationKind.YOUR_TURN_TO_PICK,
         ),
         "Membership" to listOf(NotificationKind.MEMBER_JOINED),
     )

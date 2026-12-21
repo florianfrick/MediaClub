@@ -651,12 +651,11 @@ class ClubApi(
             val records = clubsById[row.clubId] ?: return@mapNotNull null
             val book = row.bookId?.let { bookId -> records.books.firstOrNull { it.id == bookId } }
             if (row.bookId != null && book == null) return@mapNotNull null
-            val meeting = row.meetingId?.let { meetingId ->
-                records.meetings.firstOrNull { it.meeting.id == meetingId }?.meeting
+            val meetingInfo = row.meetingId?.let { meetingId ->
+                resolveNotificationMeeting(records, meetingId)
             }
-            val meetingSeries = meeting?.seriesId?.let { seriesId ->
-                records.series.firstOrNull { it.series.id == seriesId }?.series
-            }
+            val meeting = meetingInfo?.first
+            val meetingSeries = meetingInfo?.second
             NotificationDto(
                 id = row.id,
                 clubId = row.clubId,
@@ -678,6 +677,37 @@ class ClubApi(
             notifications = notifications,
             unreadCount = notifications.count { !it.read },
         )
+    }
+
+    /**
+     * Resolves a stored meeting or a projected (unmaterialized) series occurrence
+     * for notification rendering. Virtual occurrence times come from their
+     * deterministic id slot; rescheduled/stored overrides are found as rows first.
+     */
+    private fun resolveNotificationMeeting(
+        records: ClubRecords,
+        meetingId: String,
+    ): Pair<Meeting, MeetingSeries?>? {
+        records.meetings.firstOrNull { it.meeting.id == meetingId }?.let { record ->
+            val series = record.meeting.seriesId?.let { seriesId ->
+                records.series.firstOrNull { it.series.id == seriesId }?.series
+            }
+            return record.meeting to series
+        }
+        records.series.forEach { seriesRecord ->
+            val series = seriesRecord.series
+            val slot = Recurrence.occurrenceSlotForId(series, meetingId) ?: return@forEach
+            val virtual = Meeting(
+                id = meetingId,
+                startsAt = slot,
+                createdAt = series.createdAt,
+                seriesId = series.id,
+                occurrenceSlot = slot,
+                hasTime = series.hasTime,
+            )
+            return virtual to series
+        }
+        return null
     }
 
     private fun notificationWrites(

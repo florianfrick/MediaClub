@@ -994,6 +994,36 @@ class DynamoClubStore(
         return items.mapNotNull(::parseMedia)
     }
 
+    override fun loadAllClubs(): List<ClubRecord> {
+        val items = mutableListOf<Map<String, AttributeValue>>()
+        var startKey: Map<String, AttributeValue>? = null
+        do {
+            val builder = ScanRequest.builder()
+                .tableName(tableName)
+                .filterExpression("SK = :meta AND begins_with(PK, :clubPrefix)")
+                .expressionAttributeValues(
+                    mapOf(
+                        ":meta" to s("META"),
+                        ":clubPrefix" to s("CLUB#"),
+                    ),
+                )
+            if (startKey != null) builder.exclusiveStartKey(startKey)
+            val response = client.scan(builder.build())
+            items += response.items()
+            startKey = response.lastEvaluatedKey()?.takeIf { it.isNotEmpty() }
+        } while (startKey != null)
+        return items.mapNotNull { item ->
+            val pk = item.string("PK")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val id = item.string("clubId")?.takeIf { it.isNotBlank() } ?: pk.removePrefix("CLUB#")
+            if (id.isBlank()) return@mapNotNull null
+            ClubRecord(
+                id = id,
+                name = item.string("name") ?: id,
+                privacy = parsePrivacy(item.string("privacy")),
+            )
+        }.distinctBy { it.id }.sortedWith(compareBy({ it.name }, { it.id }))
+    }
+
     override fun putMediaIfAbsent(media: MediaRecord): MediaRecord {
         val mediaKey = key(mediaPk(media.mediaId), "META")
         try {
@@ -2724,19 +2754,21 @@ class DynamoClubStore(
         lease: Duration,
     ): Boolean {
         val rowKey = key("OUTBOX", pushOutboxSk(record))
-        val values = mapOf(
+        val baseValues = mapOf(
             ":owner" to s(workerId),
             ":until" to n(now.plus(lease).toEpochMilli().toString()),
-            ":nowMs" to n(now.toEpochMilli().toString()),
         )
-        fun tryClaim(condition: String): Boolean = try {
+        fun tryClaim(
+            condition: String,
+            extraValues: Map<String, AttributeValue> = emptyMap(),
+        ): Boolean = try {
             client.updateItem(
                 UpdateItemRequest.builder()
                     .tableName(tableName)
                     .key(rowKey)
                     .updateExpression("SET claimedBy = :owner, claimedUntilMs = :until")
                     .conditionExpression(condition)
-                    .expressionAttributeValues(values)
+                    .expressionAttributeValues(baseValues + extraValues)
                     .build(),
             )
             true
@@ -2746,7 +2778,10 @@ class DynamoClubStore(
         if (tryClaim("attribute_exists(PK) AND attribute_not_exists(claimedUntilMs)")) {
             return true
         }
-        return tryClaim("attribute_exists(PK) AND claimedUntilMs < :nowMs")
+        return tryClaim(
+            "attribute_exists(PK) AND claimedUntilMs < :nowMs",
+            mapOf(":nowMs" to n(now.toEpochMilli().toString())),
+        )
     }
 
     override fun savePushOutbox(record: PushOutboxRecord, previous: PushOutboxRecord?) {
@@ -3121,8 +3156,45 @@ class DynamoClubStore(
         )
     }
 
+    override fun createScheduledNotification(
+        notification: NotificationRecord,
+        outbox: PushOutboxRecord,
+    ): Boolean {
+        notification.dedupeKey?.takeIf { it.isNotBlank() }
+            ?: throw IllegalArgumentException("Scheduled notification requires a dedupe key")
+        val notificationPut = Put.builder()
+            .tableName(tableName)
+            .item(notificationItem(notification))
+            .conditionExpression("attribute_not_exists(PK)")
+            .build()
+        val outboxPut = Put.builder()
+            .tableName(tableName)
+            .item(pushOutboxItem(outbox))
+            .conditionExpression("attribute_not_exists(PK)")
+            .build()
+        return try {
+            client.transactWriteItems(
+                TransactWriteItemsRequest.builder()
+                    .transactItems(
+                        listOf(
+                            TransactWriteItem.builder().put(notificationPut).build(),
+                            TransactWriteItem.builder().put(outboxPut).build(),
+                        ),
+                    )
+                    .build(),
+            )
+            true
+        } catch (e: TransactionCanceledException) {
+            // The same scheduled notification (or its outbox row) already exists.
+            false
+        }
+    }
+
     private fun notificationSk(notification: NotificationRecord): String =
-        "NOTIFICATION#${notification.createdAt}#${notification.id}"
+        notification.dedupeKey
+            ?.takeIf { it.isNotBlank() }
+            ?.let { "NOTIFICATION#SCHEDULED#$it" }
+            ?: "NOTIFICATION#${notification.createdAt}#${notification.id}"
 
     private fun notificationItem(notification: NotificationRecord): Map<String, AttributeValue> = buildMap {
         put("PK", s(userPk(notification.userId)))
@@ -3136,6 +3208,7 @@ class DynamoClubStore(
         notification.bookId?.let { put("bookId", s(it)) }
         notification.meetingId?.let { put("meetingId", s(it)) }
         put("createdAt", s(notification.createdAt.toString()))
+        notification.dedupeKey?.takeIf { it.isNotBlank() }?.let { put("dedupeKey", s(it)) }
         notification.readAt?.let { put("readAt", s(it.toString())) }
     }
 
@@ -3161,6 +3234,7 @@ class DynamoClubStore(
             meetingId = item.string("meetingId")?.takeIf { it.isNotBlank() },
             createdAt = createdAt,
             readAt = item.string("readAt")?.let { runCatching { Instant.parse(it) }.getOrNull() },
+            dedupeKey = item.string("dedupeKey")?.takeIf { it.isNotBlank() },
         )
     }
 

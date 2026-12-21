@@ -299,9 +299,10 @@ Notification = {
           "COMPLETED" | "RATED" | "RATING_CLEARED" | "ANSWERS_UPDATED" |
           "LIKED" | "LIKE_REMOVED" | "SKIPPED" |
           "SKIPPED_UNDONE" | "MEETING_SCHEDULED" | "MEETING_CHANGED" |
-          "MEETING_CANCELLED" | "MEMBER_JOINED",
-  "actorId": "<userId>",
-  "actorName": "...",
+          "MEETING_CANCELLED" | "MEMBER_JOINED" | "MEETING_REMINDER" |
+          "YOUR_TURN_TO_PICK" | "COMPLETION_FOLLOW_UP",
+  "actorId": "<userId>" | "system",
+  "actorName": "..." | "system",
   "bookId": "book-hardcover-44767458" | null,
   "bookTitle": "..." | null,
   "meetingId": "meeting-<uuid>" | null,
@@ -444,25 +445,36 @@ Body: `{ "privacy": "PRIVATE" | "PUBLIC" }`
 ### GET /notifications
 
 Requires an authenticated identity. Returns `NotificationsResponse` for the
-caller across all clubs, newest first. Each entry is one club-visible action by
-another `ACTIVE` member: item added, progress updated/cleared, completed, rated
-or rating cleared, answers updated, liked or like removed, skipped
-or skip undone, meeting/series scheduled/changed/cancelled, or member joined.
+caller across all clubs, newest first. Member-action entries are club-visible
+actions by another `ACTIVE` member: item added, progress updated/cleared,
+completed, rated or rating cleared, answers updated, liked or like removed,
+skipped or skip undone, meeting/series scheduled/changed/cancelled, or member
+joined. Scheduled personal entries use `actorId`/`actorName` `"system"`: a
+`MEETING_REMINDER` is created 24 hours before an active meeting occurrence for
+active members without an RSVP; `YOUR_TURN_TO_PICK` is created at the same
+24-hour sweep for the assigned picker of a recurring occurrence (including
+projected, unmaterialized occurrences); and `COMPLETION_FOLLOW_UP` is created
+24 hours after the latest completion for an opted-in active member who still
+lacks a rating or has unanswered applicable questions (once per item). Each
+scheduled kind respects preferences and is deduplicated by a stable key.
 Answer updates emit at most one `ANSWERS_UPDATED` notification per item when any
 answer in the request changes; unchanged answers emit no notification.
 Private hiding creates no notification and a member is never notified about
 their own action. Names, titles, and meeting times are resolved from current
-data; notifications for archived items or missing clubs are omitted.
+data (projected occurrence times resolve from their deterministic occurrence
+id); notifications for archived items or missing clubs are omitted.
 Notification rows are written atomically with the primary action, and each
 recipient also gets a transactional push outbox row processed by a scheduled
-worker with retries/backoff; see `docs/ARCHITECTURE.md` for outbox/fan-out
+worker with retries/backoff; the same worker sweeps scheduled system
+notifications before delivery. See `docs/ARCHITECTURE.md` for outbox/fan-out
 invariants.
 
 ### GET /notifications/preferences
 
 Returns the caller's `NotificationPreferences`. A member with no saved row gets
 the defaults: `COMPLETED`, `SKIPPED`, `MEETING_SCHEDULED`, `MEETING_CHANGED`,
-and `MEETING_CANCELLED`; all other kinds start disabled.
+`MEETING_CANCELLED`, `MEETING_REMINDER`, and `YOUR_TURN_TO_PICK`; all other
+kinds, including `COMPLETION_FOLLOW_UP`, start disabled.
 
 ### PUT /notifications/preferences
 

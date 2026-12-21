@@ -170,6 +170,10 @@ class InMemoryClubStore : ClubStore {
         media.values.toList()
     }
 
+    override fun loadAllClubs(): List<ClubRecord> = synchronized(lock) {
+        clubs.values.sortedWith(compareBy({ it.name }, { it.id }))
+    }
+
     override fun putMediaIfAbsent(media: MediaRecord): MediaRecord = synchronized(lock) {
         val existing = this.media[media.mediaId]
         if (existing != null) {
@@ -373,6 +377,22 @@ class InMemoryClubStore : ClubStore {
     override fun addNotifications(notifications: List<NotificationRecord>) {
         synchronized(lock) {
             addNotificationRows(notifications)
+        }
+    }
+
+    override fun createScheduledNotification(
+        notification: NotificationRecord,
+        outbox: PushOutboxRecord,
+    ): Boolean {
+        val dedupeKey = notification.dedupeKey?.takeIf { it.isNotBlank() }
+            ?: throw IllegalArgumentException("Scheduled notification requires a dedupe key")
+        synchronized(lock) {
+            val existing = notifications[notification.userId].orEmpty().values
+            if (existing.any { it.dedupeKey == dedupeKey }) return false
+            if (outbox.id in pushOutbox) return false
+            addNotificationRows(listOf(notification))
+            pushOutbox[outbox.id] = outbox
+            return true
         }
     }
 

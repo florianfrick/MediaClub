@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.flo.mediaclub.R
 import com.flo.mediaclub.data.ClubBook
+import com.flo.mediaclub.data.ClubNotification
 import com.flo.mediaclub.data.ClubRepository
 import com.flo.mediaclub.data.InviteInfo
 import com.flo.mediaclub.data.Member
@@ -77,6 +78,7 @@ import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
 import com.flo.mediaclub.domain.Question
 import com.flo.mediaclub.domain.Rating
+import com.flo.mediaclub.domain.SYSTEM_ACTOR_ID
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -84,6 +86,21 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 
 private enum class LibraryView { ONGOING, CLUB_LIBRARY }
+
+internal fun unreadItemActivityByBook(
+    notifications: List<ClubNotification>,
+    clubId: String,
+    currentMemberId: String,
+): Map<String, List<String>> = notifications
+    .filter {
+        !it.read &&
+            it.clubId == clubId &&
+            it.bookId != null &&
+            it.actorId != currentMemberId &&
+            it.actorId != SYSTEM_ACTOR_ID
+    }
+    .groupBy({ it.bookId!! }, { it.actorName })
+    .mapValues { (_, names) -> names.distinct() }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -153,15 +170,11 @@ fun LibraryScreen(
         repository.club.id,
         repository.currentMemberId,
     ) {
-        notificationsRepository?.notifications.orEmpty()
-            .filter {
-                !it.read &&
-                    it.clubId == repository.club.id &&
-                    it.bookId != null &&
-                    it.actorId != repository.currentMemberId
-            }
-            .groupBy({ it.bookId!! }, { it.actorName })
-            .mapValues { (_, names) -> names.distinct() }
+        unreadItemActivityByBook(
+            notifications = notificationsRepository?.notifications.orEmpty(),
+            clubId = repository.club.id,
+            currentMemberId = repository.currentMemberId,
+        )
     }
     val renderCard: @Composable (ClubBook, Boolean) -> Unit = { book, dense ->
         val participation = book.participationOf(repository.currentMemberId)

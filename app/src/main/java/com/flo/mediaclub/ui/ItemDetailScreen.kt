@@ -73,6 +73,7 @@ import com.flo.mediaclub.domain.ProgressMethod
 import com.flo.mediaclub.domain.Question
 import com.flo.mediaclub.domain.Questions
 import com.flo.mediaclub.domain.Rating
+import com.flo.mediaclub.domain.SYSTEM_ACTOR_ID
 import com.flo.mediaclub.domain.convertedBookPagesAndChapters
 import com.flo.mediaclub.domain.convertedTo
 import java.time.Instant
@@ -360,7 +361,11 @@ fun ItemDetailScreen(
 
             if (notificationsRepository != null) {
                 val activity = notificationsRepository.notifications
-                    .filter { it.clubId == repository.club.id && it.bookId == book.id }
+                    .filter {
+                        it.clubId == repository.club.id &&
+                            it.bookId == book.id &&
+                            it.actorId != SYSTEM_ACTOR_ID
+                    }
                     .sortedByDescending { it.createdAt }
                     .take(20)
                 if (activity.isNotEmpty()) {

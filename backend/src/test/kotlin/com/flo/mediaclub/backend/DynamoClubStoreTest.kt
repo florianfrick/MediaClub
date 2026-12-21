@@ -29,6 +29,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue
+import software.amazon.awssdk.services.dynamodb.model.DynamoDbException
 import software.amazon.awssdk.services.dynamodb.model.BatchGetItemRequest
 import software.amazon.awssdk.services.dynamodb.model.BatchGetItemResponse
 import software.amazon.awssdk.services.dynamodb.model.BatchWriteItemRequest
@@ -148,6 +149,47 @@ class DynamoClubStoreTest {
         val loaded = store.loadNotifications("alex")
         assertEquals(readAt, loaded.first { it.id == "notification-1" }.readAt)
         assertNull(loaded.first { it.id == "notification-2" }.readAt)
+    }
+
+    @Test
+    fun `scheduled notifications dedupe atomically and scheduled key round trips`() {
+        val fake = FakeDynamoClient()
+        fake.putRaw(clubRow("test"))
+        fake.putRaw(clubRow("other"))
+        val store = DynamoClubStore(fake.client, tableName)
+        assertEquals(listOf("other", "test"), store.loadAllClubs().map { it.id })
+
+        val notification = NotificationRecord(
+            userId = "alex",
+            id = "notification-scheduled-1",
+            clubId = "test",
+            kind = NotificationKind.MEETING_REMINDER,
+            actorId = "system",
+            meetingId = "meeting-1",
+            createdAt = start,
+            dedupeKey = "MEETING_REMINDER:test:meeting-1:alex",
+        )
+        val outbox = PushOutboxRecord(
+            id = "push-scheduled-1",
+            notificationId = notification.id,
+            userId = "alex",
+            clubId = "test",
+            kind = notification.kind,
+            actorId = "system",
+            meetingId = "meeting-1",
+            createdAt = start,
+        )
+
+        assertTrue(store.createScheduledNotification(notification, outbox))
+        assertFalse(
+            store.createScheduledNotification(
+                notification.copy(id = "notification-scheduled-2"),
+                outbox.copy(id = "push-scheduled-2", notificationId = "notification-scheduled-2"),
+            ),
+        )
+        val loaded = store.loadNotifications("alex").single()
+        assertTrue(loaded == notification)
+        assertEquals(outbox, store.loadPushOutbox().single())
     }
 
     @Test
@@ -2452,6 +2494,11 @@ class DynamoClubStoreTest {
             val staged = mutableListOf<() -> Unit>()
             request.transactItems().forEach { item ->
                 item.put()?.let { put ->
+                    requireUsedExpressionValues(
+                        put.conditionExpression(),
+                        null,
+                        put.expressionAttributeValues(),
+                    )
                     val key = keyOf(put.item())
                     if (!conditionHolds(put.conditionExpression(), put.expressionAttributeNames(), put.expressionAttributeValues(), items[key])) {
                         throw cancelled()
@@ -2459,6 +2506,11 @@ class DynamoClubStoreTest {
                     staged += { items[key] = put.item().toMutableMap() }
                 }
                 item.update()?.let { update ->
+                    requireUsedExpressionValues(
+                        update.conditionExpression(),
+                        update.updateExpression(),
+                        update.expressionAttributeValues(),
+                    )
                     val key = keyOf(update.key())
                     val existing = items[key]?.toMutableMap()
                     if (existing == null ||
@@ -2493,12 +2545,22 @@ class DynamoClubStoreTest {
                     staged += { items[key] = existing }
                 }
                 item.conditionCheck()?.let { check ->
+                    requireUsedExpressionValues(
+                        check.conditionExpression(),
+                        null,
+                        check.expressionAttributeValues(),
+                    )
                     val key = keyOf(check.key())
                     if (!conditionHolds(check.conditionExpression(), check.expressionAttributeNames(), check.expressionAttributeValues(), items[key])) {
                         throw cancelled()
                     }
                 }
                 item.delete()?.let { delete ->
+                    requireUsedExpressionValues(
+                        delete.conditionExpression(),
+                        null,
+                        delete.expressionAttributeValues(),
+                    )
                     val key = keyOf(delete.key())
                     if (!conditionHolds(
                             delete.conditionExpression(),
@@ -2604,6 +2666,11 @@ class DynamoClubStoreTest {
         }
 
         private fun handleUpdateItem(request: UpdateItemRequest): UpdateItemResponse {
+            requireUsedExpressionValues(
+                request.conditionExpression(),
+                request.updateExpression(),
+                request.expressionAttributeValues(),
+            )
             val key = keyOf(request.key())
             val existing = items[key]?.toMutableMap()
             if (existing == null ||
@@ -2628,6 +2695,38 @@ class DynamoClubStoreTest {
             }
             items[key] = existing
             return UpdateItemResponse.builder().build()
+        }
+
+        private fun requireUsedExpressionValues(
+            conditionExpression: String?,
+            updateExpression: String?,
+            values: Map<String, AttributeValue>?,
+        ) {
+            if (values.isNullOrEmpty()) return
+            val expressions = listOfNotNull(conditionExpression, updateExpression)
+            val unused = values.keys.filterNot { placeholder ->
+                expressions.any { expressionUsesPlaceholder(it, placeholder) }
+            }
+            if (unused.isNotEmpty()) {
+                throw DynamoDbException.builder()
+                    .message(
+                        "Value provided in ExpressionAttributeValues unused in expressions: " +
+                            "keys: {${unused.joinToString(", ")}}",
+                    )
+                    .build()
+            }
+        }
+
+        private fun expressionUsesPlaceholder(expression: String, placeholder: String): Boolean {
+            var index = expression.indexOf(placeholder)
+            while (index >= 0) {
+                val end = index + placeholder.length
+                if (end >= expression.length || (!expression[end].isLetterOrDigit() && expression[end] != '_')) {
+                    return true
+                }
+                index = expression.indexOf(placeholder, index + 1)
+            }
+            return false
         }
 
         private fun handleGet(request: GetItemRequest): GetItemResponse {

@@ -421,6 +421,9 @@ class PushOutboxProcessor(
             NotificationKind.MEETING_CHANGED -> "changed a meeting"
             NotificationKind.MEETING_CANCELLED -> "cancelled a meeting"
             NotificationKind.MEMBER_JOINED -> "joined the club"
+            NotificationKind.MEETING_REMINDER -> "has an upcoming meeting"
+            NotificationKind.YOUR_TURN_TO_PICK -> "is next to pick"
+            NotificationKind.COMPLETION_FOLLOW_UP -> "completed"
         }
         return when (row.kind) {
             NotificationKind.ITEM_ADDED -> "$actorName added ${title ?: "an item"} to $clubName"
@@ -429,6 +432,21 @@ class PushOutboxProcessor(
                 "$actorName updated answers on $title in $clubName"
             } else {
                 "$actorName updated answers in $clubName"
+            }
+            NotificationKind.MEETING_REMINDER -> if (title != null) {
+                "Upcoming meeting for $title in $clubName"
+            } else {
+                "Upcoming meeting in $clubName"
+            }
+            NotificationKind.YOUR_TURN_TO_PICK -> if (title != null) {
+                "Your turn to pick for $title in $clubName"
+            } else {
+                "Your turn to pick in $clubName"
+            }
+            NotificationKind.COMPLETION_FOLLOW_UP -> if (title != null) {
+                "How was $title? Add a rating or answer questions in $clubName"
+            } else {
+                "Add a rating or answer questions in $clubName"
             }
             NotificationKind.MEETING_SCHEDULED,
             NotificationKind.MEETING_CHANGED,
@@ -477,10 +495,12 @@ class PushOutboxHandler : RequestHandler<Map<String, Any>, Unit> {
 
     override fun handleRequest(input: Map<String, Any>?, context: Context?) {
         try {
+            val clock = Clock.systemUTC()
+            ScheduledNotificationsProcessor(store, clock).process()
             PushOutboxProcessor(
                 store,
                 sender,
-                Clock.systemUTC(),
+                clock,
                 logger = { message -> context?.logger?.log(message) },
                 maxConcurrency = 4,
             ).process()

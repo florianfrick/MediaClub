@@ -2257,6 +2257,8 @@ class ClubApiTest {
                 "MEETING_SCHEDULED",
                 "MEETING_CHANGED",
                 "MEETING_CANCELLED",
+                "MEETING_REMINDER",
+                "YOUR_TURN_TO_PICK",
             ),
             defaults.enabledKinds,
         )

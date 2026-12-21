@@ -1,12 +1,20 @@
 package com.flo.mediaclub.domain
 
+import java.time.Duration
+
+/** Actor id used by scheduled system notifications that have no member actor. */
+const val SYSTEM_ACTOR_ID = "system"
+
+/** Upcoming meeting reminders (and picker reminders) run 24 hours before start. */
+val MEETING_REMINDER_LEAD: Duration = Duration.ofHours(24)
+
+/** Post-completion follow-up prompts fire 24 hours after the latest completion. */
+val COMPLETION_FOLLOW_UP_DELAY: Duration = Duration.ofHours(24)
+
 /**
- * Club-visible actions that create per-member in-app notifications.
- *
- * Kinds are deliberately separate so future notification preferences can
- * default to important item events (completion and intending to skip) while
- * still allowing a member to opt into the rest. Push delivery can hook into
- * the same notifications later, especially for meeting events.
+ * Notification kinds delivered per member in-app and by push. Member actions
+ * produce club-visible activity; scheduled system notifications (reminders,
+ * picker turns, post-completion prompts) use [SYSTEM_ACTOR_ID] and are personal.
  */
 enum class NotificationKind {
     ITEM_ADDED,
@@ -24,15 +32,20 @@ enum class NotificationKind {
     MEETING_CHANGED,
     MEETING_CANCELLED,
     MEMBER_JOINED,
+    MEETING_REMINDER,
+    YOUR_TURN_TO_PICK,
+    COMPLETION_FOLLOW_UP,
 }
 
-/** Important media events plus all meeting events are enabled by default. */
+/** Important media events plus all meeting events (including reminders) default on. */
 val DEFAULT_NOTIFICATION_KINDS: Set<NotificationKind> = setOf(
     NotificationKind.COMPLETED,
     NotificationKind.SKIPPED,
     NotificationKind.MEETING_SCHEDULED,
     NotificationKind.MEETING_CHANGED,
     NotificationKind.MEETING_CANCELLED,
+    NotificationKind.MEETING_REMINDER,
+    NotificationKind.YOUR_TURN_TO_PICK,
 )
 
 data class NotificationPreferences(

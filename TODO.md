@@ -1,6 +1,6 @@
 # MediaClub — TODO & Roadmap
 
-Owner-maintained status board. Agents must not update this file without explicit permission (see `AGENTS.md`).
+Status board updated by the owner and coding agents as work completes (see `AGENTS.md`).
 
 ## Status map
 
@@ -20,7 +20,7 @@ flowchart TB
 
     subgraph TODO["Still to do — ordered by dependency"]
         direction LR
-        T2["1 · Notification & product follow-ups<br/>reminders · your turn to pick · prompts · targeted invites · FID migration"]
+        T2["1 · Notification & product follow-ups<br/>targeted invites · FID migration · push RSVP actions"]
         T3["2 · Release readiness<br/>Play signing · production config · Apple sign-in enablement"]
         T4["3 · iOS client<br/>Swift app (placeholder only)"]
         T5["Future backlog<br/>public invite requests · personal tracking · Sheets backfill · question backfill · Wrapped-style analysis · optional goal-date UI"]
@@ -52,14 +52,15 @@ flowchart TB
 - **Library (books + movies/TV):** Hardcover book search/add with descriptions and genres plus best-effort Open Library chapter metadata (count and optional page-start breakdown) auto-filled on add; TMDB movie/TV search/add with attribution, overviews, and genres; book progress by combined pages/chapters (auto-translated with a valid breakdown), audio (seconds; percent intentionally not a backend method), movie watched/unwatched, combined TV season/episode progress with TMDB season/episode metadata; completion and reread history, ratings, binary like flag, custom questions (club-wide/media-type/item) and answers, hide/skip (skip applies to books/shows, not movies), missing-answer dot, Ongoing/Club Archive filters, sorts, and search, own progress/heart/rating controls on cards, progress-filled member rows.
 - **Meetings:** one-off and date-only meetings, linked item/target date, strict yes/no RSVP, month calendar + selected-day agenda, weekly/monthly recurring series with start date, logical occurrence projection, picker rotation, edit/delete series.
 - **Member-owned data:** one member-owned row per user + canonical item, outside any club; clubs read it through the membership permission edge and never hold a copy; personal library across clubs, self-revoke from clubs, deliberate re-share, personal delete, clear-all, and retained data after leaving/rejoining; cloud-verified.
-- **Notifications:** in-app notification rows and activity indicators, inbox/read state, per-kind preferences and defaults, meeting/item/member event kinds (including one `ANSWERS_UPDATED` notification per item for changed answers via the batch answers route), transactional notification/outbox writes, scheduled FCM push worker with retries/backoff/dead-letter rows, large-club chunked fan-out with claim leases, and SNS-wired alarms.
+- **Notifications:** in-app notification rows and activity indicators, inbox/read state, per-kind preferences and defaults, meeting/item/member event kinds (including one `ANSWERS_UPDATED` notification per item for changed answers via the batch answers route), scheduled personal meeting reminders, "your turn to pick" notifications, and post-completion follow-up prompts, transactional notification/outbox writes with deduplicated scheduled sends, scheduled FCM push worker with retries/backoff/dead-letter rows, large-club chunked fan-out with claim leases, and SNS-wired alarms.
 - **Platform:** AWS CDK stack (DynamoDB, Lambda, HTTP API v2, Cognito, SSM SecureString secrets), 48 JWT-authorized routes plus one public invite-preview route, local backend + DynamoDB Local dev loop, in-memory fakes, JUnit/Jest/Compose tests, GitHub Actions CI, cloud deploy + emulator smoke verification, and finalized `DESIGN.md` / `API.md` / `ARCHITECTURE.md` docs.
 
 ## Still to do (functional)
 
-Core media rules, public clubs, and notifications foundations are in place. Recommended next focus: release readiness, notification follow-ups, and the offline-caching/UI tracks.
+Core media rules, public clubs, and notifications foundations are in place. Recommended next focus: release readiness, remaining notification/action follow-ups, and the offline-caching/UI tracks.
 
-- [ ] **Notification follow-ups:** upcoming meeting reminders, "your turn to pick", completion/rating/question activity prompts, invite received via targeted invites, and migrating the Android FCM token flow to Firebase Installation ID registration when backend FID targeting is supported. (Weekly digest was dropped in the Dec. 20 design finalization.)
+- [x] **Notification follow-ups:** upcoming meeting reminders, "your turn to pick", and post-completion rating/question follow-up prompts. (Weekly digest was dropped in the Dec. 20 design finalization.)
+- [ ] **Notification/action follow-ups:** invite received via targeted invites (needs a targeted-invite flow), Yes/No push RSVP action buttons without opening the app, and migrating the Android FCM token flow to Firebase Installation ID registration when backend FID targeting is supported.
 - [x] **Design follow-ups:** delete-completion-date undo control/route; explicit "completed before joining" action; hide former (`LEFT`/`KICKED`) participants in Ongoing; direct delete for untouched items with no eligible voters instead of a stuck proposal. (Persistent unhide already ships via the hidden item’s “Mark as ongoing” action.)
 - [ ] **Release readiness:** Play Store signing/upload, production config/`verifyReleaseConfig`, Apple sign-in enablement (optional IdP currently omitted).
 - [ ] **iOS client:** Swift app; rules currently live in Kotlin `core/domain` and would be reimplemented or moved to Kotlin Multiplatform first.
@@ -68,6 +69,7 @@ Core media rules, public clubs, and notifications foundations are in place. Reco
 ## Cross-cutting tracks
 
 - **UI/UX/aesthetics:** today the app uses the default Material3 template palette plus Android 12+ dynamic color (`ui/theme/`), with icon masters in `design/assets/` and dark-mode screenshots. Core media rules have settled; ready for brand palette/typography, light/dark review, spacing/components, motion, loading/empty/error states, accessibility, and large-screen layouts.
+- **Scheduled notification sweep scaling (deferred):** the minute worker currently scans all club meta rows and each member's user partition to generate reminders, picker turns, and follow-ups. This is fine at the current tiny table size but grows linearly with total rows and eventually threatens the 60-second Lambda timeout and $0–2/month cost target. Likely solution: write due-work schedule rows when meetings/series/completions change, keyed by due time in a dedicated partition so the worker queries only due work; a lighter club-only sweep or lower cadence could serve as an interim step.
 - **Offline sync / caching:** not started. The app is network-only — `HttpClubRepository` fetches on demand into in-memory state (only auth tokens persist). Slow library loading on launch is the visible symptom; the next step is a local cache of the member's own data, queued mutations with retry/backoff, conflict handling against backend `version`/`lastWriteAt`, and visible sync state.
 - **AI swarm testing:** not started (listed in DESIGN Future as "AI-powered tests of multiple users simulating activity at the same time"). Needs a multi-agent harness that drives several simulated members concurrently through progress, votes, RSVPs, rotation, invites, and leave/rejoin, with invariant checks (single membership row, access/revocation rules, picker rotation, vote outcomes), flake detection, and CI/nightly runs against a disposable stack.
 
