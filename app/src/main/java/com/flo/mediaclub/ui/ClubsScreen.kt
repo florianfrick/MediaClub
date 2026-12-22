@@ -14,6 +14,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -28,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -50,6 +53,7 @@ fun ClubsScreen(
     onOpenClub: (String) -> Unit,
     onSignOut: (() -> Unit)? = null,
     onPersonalLibrary: (() -> Unit)? = null,
+    onSettings: (() -> Unit)? = null,
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
     var creating by remember { mutableStateOf(false) }
@@ -62,16 +66,22 @@ fun ClubsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("My Clubs") },
+                title = { Text(stringResource(R.string.app_name)) },
                 actions = {
-                    if (onPersonalLibrary != null) {
-                        TextButton(onClick = onPersonalLibrary) {
-                            Text("My Library")
+                    if (onSettings != null) {
+                        IconButton(onClick = onSettings) {
+                            Icon(
+                                imageVector = ImageVector.vectorResource(R.drawable.settings),
+                                contentDescription = "Settings",
+                            )
                         }
                     }
                     if (onSignOut != null) {
-                        TextButton(onClick = onSignOut) {
-                            Text("Sign out")
+                        IconButton(onClick = onSignOut) {
+                            Icon(
+                                imageVector = ImageVector.vectorResource(R.drawable.logout),
+                                contentDescription = "Sign out",
+                            )
                         }
                     }
                 },
@@ -83,50 +93,71 @@ fun ClubsScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            when {
-                repository.isLoading && repository.clubs.isEmpty() -> {
-                    CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 48.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item(key = "my-library") {
+                    MyLibraryCard(onClick = onPersonalLibrary)
                 }
-                repository.errorMessage != null && repository.clubs.isEmpty() -> {
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = repository.errorMessage.orEmpty(),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.error,
-                            textAlign = TextAlign.Center,
-                        )
-                        TextButton(onClick = { repository.refresh() }) {
-                            Text("Retry")
-                        }
-                    }
-                }
-                repository.clubs.isEmpty() -> {
-                    EmptyClubsState(
-                        modifier = Modifier.align(Alignment.Center),
-                        onCreate = {
-                            createError = null
-                            showCreateDialog = true
-                        },
-                        onJoin = {
-                            joinError = null
-                            showJoinDialog = true
-                        },
+                item(key = "my-clubs-heading") {
+                    Text(
+                        text = "My Clubs",
+                        style = MaterialTheme.typography.titleLarge,
                     )
                 }
-                else -> {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 48.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
+                when {
+                    repository.isLoading && repository.clubs.isEmpty() -> {
+                        item(key = "loading") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(32.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                CircularProgressIndicator()
+                            }
+                        }
+                    }
+                    repository.errorMessage != null && repository.clubs.isEmpty() -> {
+                        item(key = "error") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = repository.errorMessage.orEmpty(),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.error,
+                                    textAlign = TextAlign.Center,
+                                )
+                                TextButton(onClick = { repository.refresh() }) {
+                                    Text("Retry")
+                                }
+                            }
+                        }
+                    }
+                    repository.clubs.isEmpty() -> {
+                        item(key = "empty") {
+                            EmptyClubsState(
+                                onCreate = {
+                                    createError = null
+                                    showCreateDialog = true
+                                },
+                                onJoin = {
+                                    joinError = null
+                                    showJoinDialog = true
+                                },
+                            )
+                        }
+                    }
+                    else -> {
                         if (repository.isDemoSession) {
-                            item {
+                            item(key = "demo") {
                                 Text(
                                     text = "Signed in as demo user (${repository.clubs.size} ${if (repository.clubs.size == 1) "club" else "clubs"})",
                                     style = MaterialTheme.typography.bodySmall,
@@ -134,7 +165,7 @@ fun ClubsScreen(
                                 )
                             }
                         }
-                        item {
+                        item(key = "actions") {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -164,7 +195,7 @@ fun ClubsScreen(
                             }
                         }
                         repository.errorMessage?.let { message ->
-                            item {
+                            item(key = "list-error") {
                                 RowWithRetry(message = message, onRetry = { repository.refresh() })
                             }
                         }
@@ -257,12 +288,27 @@ fun ClubsScreen(
 }
 
 @Composable
+private fun MyLibraryCard(onClick: (() -> Unit)?) {
+    MediaClubCard(onClick = onClick) {
+        Text(
+            text = "My Library",
+            style = MaterialTheme.typography.titleLarge,
+        )
+        Text(
+            text = "Personal progress, ratings, likes, and answers",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
 private fun EmptyClubsState(
     modifier: Modifier = Modifier,
     onCreate: () -> Unit,
     onJoin: () -> Unit,
 ) {
-    MediaClubCard(modifier = modifier.padding(16.dp)) {
+    MediaClubCard(modifier = modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,

@@ -117,7 +117,7 @@ fun MeetingsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Meetings") },
+                title = { Text(repository.club.name) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(

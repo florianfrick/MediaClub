@@ -67,6 +67,35 @@ class HardcoverClientTest {
     }
 
     @Test
+    fun `search normalizes genres and caps them at three`() {
+        val innerResults = """
+            {"hits":[{"document":{
+              "id":"100",
+              "title":"The Old Man and the Sea",
+              "genres":["Classics","classics","Fiction","Adventure","Drama","  "],
+              "author_names":["Ernest Hemingway"],
+              "image":{"url":"https://example.com/old-man.jpg"},
+              "release_year":1952
+            }}]}
+        """.trimIndent()
+        val escaped = innerResults.replace("\\", "\\\\").replace("\"", "\\\"")
+        val transport = FakeTransport {
+            MetadataHttpResponse(
+                200,
+                """{"data":{"search":{"results":"$escaped"}}}""",
+            )
+        }
+        val client = HardcoverClient(
+            tokenProvider = { "secret-token" },
+            transport = transport,
+        )
+
+        val hit = client.search("Old Man").single()
+
+        assertEquals(listOf("Classics", "Fiction", "Adventure"), hit.genres)
+    }
+
+    @Test
     fun `fetchBook maps preferred editions and deduplicates authors`() {
         val response = """
             {"data":{"books":[{
@@ -106,6 +135,33 @@ class HardcoverClientTest {
         assertTrue(transport.body.orEmpty().contains("cached_tags"))
         assertTrue(transport.body.orEmpty().contains("isbn_13"))
         assertTrue(transport.body.orEmpty().contains("isbn_10"))
+    }
+
+    @Test
+    fun `fetchBook normalizes genres and caps them at three`() {
+        val response = """
+            {"data":{"books":[{
+              "id":102,
+              "title":"The Old Man and the Sea",
+              "cached_tags":{"Genre":[
+                {"tag":"Classics"},
+                {"tag":" classics "},
+                {"tag":"Fiction"},
+                {"tag":"Adventure"},
+                {"tag":"Drama"},
+                {"tag":"  "}
+              ]},
+              "contributions":[{"author":{"name":"Ernest Hemingway"}}]
+            }]}}
+        """.trimIndent()
+        val client = HardcoverClient(
+            tokenProvider = { "token" },
+            transport = FakeTransport { MetadataHttpResponse(200, response) },
+        )
+
+        val book = client.fetchBook("102")!!
+
+        assertEquals(listOf("Classics", "Fiction", "Adventure"), book.genres)
     }
 
     @Test

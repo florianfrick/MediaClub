@@ -763,11 +763,14 @@ Body: `{ "hardcoverId": "44767458", "totalChapters": 24? }`
   once in the shared `MEDIA#hardcover:<id>` row; the club item uses deterministic
   id `book-hardcover-<hardcoverId>` and references `mediaId = hardcover:<id>`.
   It then performs a
-  best-effort Open Library `jscmd=details` lookup using the Hardcover default
-  physical edition's ISBN (preferring ISBN-13) and stores `totalChapters` plus
-  optional `chapterStartPages` on the shared media row. Lookup failures, missing
-  ISBNs, or absent tables of contents leave chapter metadata unset without
-  failing the add. A manual `totalChapters` override is stored on the club item
+  best-effort Open Library `jscmd=details` lookup trying ISBN-13 then ISBN-10
+  from the Hardcover default physical edition; if neither yields a table of
+  contents, a bounded title/author search looks for another matching edition.
+  Parsing splits combined chapter-list TOC titles on dash separators and
+  requires at least two chapter entries. Found chapter data is stored as
+  `totalChapters` plus optional `chapterStartPages` on the shared media row.
+  Lookup failures, missing ISBNs, or absent tables of contents leave chapter
+  metadata unset without failing the add. A manual `totalChapters` override is stored on the club item
   and wins; start pages remain exposed only when their count matches the resolved
   chapter total.
 - Any `ACTIVE` member may add a book. A new item returns `201`; adding the same

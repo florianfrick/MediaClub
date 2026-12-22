@@ -94,4 +94,77 @@ class BackfillChaptersTest {
         assertEquals(0, summary.updated)
         assertEquals(1, summary.unchanged)
     }
+
+    @Test
+    fun `backfill passes title and authors to chapter provider fallback`() {
+        val store = InMemoryClubStore()
+        store.putMediaIfAbsent(media("201", title = "Legacy Title"))
+        val metadata = object : BookMetadataProvider {
+            override fun search(query: String): List<BookMetadata> = emptyList()
+            override fun fetchBook(providerId: String): BookMetadata? = BookMetadata(
+                provider = MediaRecord.PROVIDER_HARDCOVER,
+                providerId = providerId,
+                title = "Legacy Title",
+                authors = listOf("Author"),
+                totalPages = 320,
+            )
+        }
+        val chapters = object : ChapterMetadataProvider {
+            override fun fetch(isbn13: String?, isbn10: String?, totalPages: Int?): ChapterMetadata? =
+                error("should use the title-aware overload")
+
+            override fun fetch(
+                isbn13: String?,
+                isbn10: String?,
+                totalPages: Int?,
+                title: String?,
+                authors: List<String>,
+            ): ChapterMetadata? = if (title == "Legacy Title" && authors == listOf("Author")) {
+                ChapterMetadata(totalChapters = 3, chapterStartPages = listOf(1, 100, 200))
+            } else {
+                null
+            }
+        }
+
+        val summary = backfillChapterMetadata(store, metadata, chapters)
+
+        assertEquals(1, summary.updated)
+        val updated = store.findMedia("hardcover:201")!!
+        assertEquals(3, updated.totalChapters)
+        assertEquals(listOf(1, 100, 200), updated.chapterStartPages)
+    }
+
+    @Test
+    fun `backfill leaves media unchanged when title-aware lookup fails`() {
+        val store = InMemoryClubStore()
+        store.putMediaIfAbsent(media("202", title = "Broken"))
+        val metadata = object : BookMetadataProvider {
+            override fun search(query: String): List<BookMetadata> = emptyList()
+            override fun fetchBook(providerId: String): BookMetadata? = BookMetadata(
+                provider = MediaRecord.PROVIDER_HARDCOVER,
+                providerId = providerId,
+                title = "Broken",
+                authors = listOf("Author"),
+                totalPages = 320,
+            )
+        }
+        val chapters = object : ChapterMetadataProvider {
+            override fun fetch(isbn13: String?, isbn10: String?, totalPages: Int?): ChapterMetadata? =
+                null
+
+            override fun fetch(
+                isbn13: String?,
+                isbn10: String?,
+                totalPages: Int?,
+                title: String?,
+                authors: List<String>,
+            ): ChapterMetadata? = throw IllegalStateException("Lookup failed")
+        }
+
+        val summary = backfillChapterMetadata(store, metadata, chapters)
+
+        assertEquals(0, summary.updated)
+        assertEquals(1, summary.unchanged)
+        assertNull(store.findMedia("hardcover:202")!!.totalChapters)
+    }
 }

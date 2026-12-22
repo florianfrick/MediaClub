@@ -42,6 +42,19 @@ data class ChapterMetadata(
 /** External chapter metadata boundary, injectable so API tests avoid network calls. */
 interface ChapterMetadataProvider {
     fun fetch(isbn13: String?, isbn10: String?, totalPages: Int?): ChapterMetadata?
+
+    /**
+     * Title/authors-aware lookup used when ISBN-only lookup cannot find chapter
+     * metadata. Defaults to [fetch] so existing providers and test doubles stay
+     * source-compatible.
+     */
+    fun fetch(
+        isbn13: String?,
+        isbn10: String?,
+        totalPages: Int?,
+        title: String?,
+        authors: List<String>,
+    ): ChapterMetadata? = fetch(isbn13, isbn10, totalPages)
 }
 
 class UnavailableChapterMetadataProvider : ChapterMetadataProvider {

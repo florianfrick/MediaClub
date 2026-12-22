@@ -59,6 +59,7 @@ import com.flo.mediaclub.data.PersonalLibraryRepository
 import com.flo.mediaclub.data.PublicClub
 import com.flo.mediaclub.ui.ClubSettingsScreen
 import com.flo.mediaclub.ui.ClubsScreen
+import com.flo.mediaclub.ui.HomeSettingsScreen
 import com.flo.mediaclub.ui.ItemDetailScreen
 import com.flo.mediaclub.ui.LibraryScreen
 import com.flo.mediaclub.ui.MeetingsScreen
@@ -467,6 +468,9 @@ fun MediaClub(
     var departedClubId by rememberSaveable { mutableStateOf("") }
     var showingClubList by rememberSaveable { mutableStateOf(false) }
     var showingPersonalLibrary by rememberSaveable { mutableStateOf(false) }
+    var showingHomeSettings by rememberSaveable { mutableStateOf(false) }
+    var showingHomeNotifications by rememberSaveable { mutableStateOf(false) }
+    var showingHomeNotificationPreferences by rememberSaveable { mutableStateOf(false) }
     var joiningInvite by remember { mutableStateOf(false) }
     var joinInviteError by remember { mutableStateOf<String?>(null) }
     var joinInviteNotice by remember { mutableStateOf<String?>(null) }
@@ -474,7 +478,12 @@ fun MediaClub(
     // With a single club, open it directly (keeps the local dev book-club flow).
     // With several clubs, show the picker; with none, show the create empty state.
     // A club just left is excluded so the picker shows while my-clubs refreshes.
-    val activeClubId = if (showingClubList) {
+    val activeClubId = if (
+        showingClubList ||
+        showingHomeSettings ||
+        showingHomeNotifications ||
+        showingHomeNotificationPreferences
+    ) {
         ""
     } else {
         openedClubId.ifEmpty {
@@ -522,8 +531,14 @@ fun MediaClub(
                     showingNotifications = false
                     showingNotificationPreferences = false
                     showingPersonalLibrary = false
+                    showingHomeSettings = false
+                    showingHomeNotifications = false
+                    showingHomeNotificationPreferences = false
                 } else {
                     showingClubList = true
+                    showingHomeSettings = false
+                    showingHomeNotifications = false
+                    showingHomeNotificationPreferences = false
                     joinInviteNotice = when (joined.status) {
                         JoinStatus.REQUESTED ->
                             "Your join request was sent. The club owner must approve it before you join."
@@ -547,6 +562,9 @@ fun MediaClub(
         showingNotifications = false
         showingNotificationPreferences = false
         showingPersonalLibrary = false
+        showingHomeSettings = false
+        showingHomeNotifications = false
+        showingHomeNotificationPreferences = false
         openedClubId = target.clubId
         showingMeetings = target.opensMeetings
         selectedBookId = if (target.opensMeetings) "" else target.bookId.orEmpty()
@@ -587,6 +605,25 @@ fun MediaClub(
     ) {
         showingNotifications = false
     }
+    BackHandler(
+        enabled = showingHomeNotificationPreferences && notificationsRepository != null,
+    ) {
+        showingHomeNotificationPreferences = false
+    }
+    BackHandler(
+        enabled = showingHomeNotifications &&
+            !showingHomeNotificationPreferences &&
+            notificationsRepository != null,
+    ) {
+        showingHomeNotifications = false
+    }
+    BackHandler(
+        enabled = showingHomeSettings &&
+            !showingHomeNotifications &&
+            !showingHomeNotificationPreferences,
+    ) {
+        showingHomeSettings = false
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         if (showingPersonalLibrary && personalLibraryRepository != null) {
@@ -596,19 +633,51 @@ fun MediaClub(
                 onSignOut = onSignOut,
             )
         } else if (activeClubId.isEmpty()) {
-            ClubsScreen(
-                repository = clubsRepository,
-                onOpenClub = {
-                    departedClubId = ""
-                    showingClubList = false
-                    showingSettings = false
-                    showingNotifications = false
-                    showingNotificationPreferences = false
-                    openedClubId = it
-                },
-                onSignOut = onSignOut,
-                onPersonalLibrary = personalLibraryRepository?.let { { showingPersonalLibrary = true } },
-            )
+            when {
+                showingHomeNotificationPreferences && notificationsRepository != null -> {
+                    NotificationPreferencesScreen(
+                        repository = notificationsRepository,
+                        onBack = { showingHomeNotificationPreferences = false },
+                    )
+                }
+                showingHomeNotifications && notificationsRepository != null -> {
+                    NotificationsScreen(
+                        repository = notificationsRepository,
+                        onBack = { showingHomeNotifications = false },
+                        onOpenPreferences = { showingHomeNotificationPreferences = true },
+                    )
+                }
+                showingHomeSettings -> {
+                    HomeSettingsScreen(
+                        onBack = { showingHomeSettings = false },
+                        notificationsRepository = notificationsRepository,
+                        onOpenNotifications = notificationsRepository?.let {
+                            { showingHomeNotifications = true }
+                        },
+                    )
+                }
+                else -> {
+                    ClubsScreen(
+                        repository = clubsRepository,
+                        onOpenClub = {
+                            departedClubId = ""
+                            showingClubList = false
+                            showingSettings = false
+                            showingNotifications = false
+                            showingNotificationPreferences = false
+                            showingHomeSettings = false
+                            showingHomeNotifications = false
+                            showingHomeNotificationPreferences = false
+                            openedClubId = it
+                        },
+                        onSignOut = onSignOut,
+                        onPersonalLibrary = personalLibraryRepository?.let {
+                            { showingPersonalLibrary = true }
+                        },
+                        onSettings = { showingHomeSettings = true },
+                    )
+                }
+            }
         } else {
             val repository = activeRepository ?: clubRepositoryFactory(activeClubId)
             when {

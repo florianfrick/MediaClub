@@ -115,13 +115,14 @@ class HardcoverClient(
         val defaultAudio = book["default_audio_edition"]?.jsonObjectOrNull()
         val image = book["image"]?.jsonObjectOrNull()
         val releaseDate = book.stringOrNull("release_date")
-        val genres = book["cached_tags"]?.jsonObjectOrNull()
-            ?.get("Genre")?.jsonArrayOrNull()
-            ?.mapNotNull { tag ->
-                tag.jsonObjectOrNull()?.stringOrNull("tag")?.trim()?.takeIf { it.isNotEmpty() }
-            }
-            ?.distinct()
-            .orEmpty()
+        val genres = Genres.normalize(
+            book["cached_tags"]?.jsonObjectOrNull()
+                ?.get("Genre")?.jsonArrayOrNull()
+                ?.mapNotNull { tag ->
+                    tag.jsonObjectOrNull()?.stringOrNull("tag")
+                }
+                .orEmpty(),
+        )
 
         return BookMetadata(
             provider = MediaRecord.PROVIDER_HARDCOVER,
@@ -147,12 +148,13 @@ class HardcoverClient(
             ?.distinct()
             .orEmpty()
         val image = document["image"]?.jsonObjectOrNull()
-        val genres = document["genres"]?.jsonArrayOrNull()
-            ?.mapNotNull { genre ->
-                genre.jsonPrimitiveOrNull()?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
-            }
-            ?.distinct()
-            .orEmpty()
+        val genres = Genres.normalize(
+            document["genres"]?.jsonArrayOrNull()
+                ?.mapNotNull { genre ->
+                    genre.jsonPrimitiveOrNull()?.contentOrNull
+                }
+                .orEmpty(),
+        )
         return BookMetadata(
             provider = MediaRecord.PROVIDER_HARDCOVER,
             providerId = id,

@@ -131,12 +131,13 @@ class TmdbClient(
         } else {
             null
         }
-        val genres = item["genres"]?.jsonArrayOrNull()
-            ?.mapNotNull { genre ->
-                genre.jsonObjectOrNull()?.stringOrNull("name")?.trim()?.takeIf { it.isNotEmpty() }
-            }
-            ?.distinct()
-            .orEmpty()
+        val genres = Genres.normalize(
+            item["genres"]?.jsonArrayOrNull()
+                ?.mapNotNull { genre ->
+                    genre.jsonObjectOrNull()?.stringOrNull("name")
+                }
+                .orEmpty(),
+        )
         return MovieTvMetadata(
             provider = MediaTypes.provider(mediaType),
             providerId = id,

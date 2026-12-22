@@ -80,7 +80,12 @@ fun PersonalLibraryScreen(
                 },
                 actions = {
                     if (onSignOut != null) {
-                        TextButton(onClick = onSignOut) { Text("Sign out") }
+                        IconButton(onClick = onSignOut) {
+                            Icon(
+                                imageVector = ImageVector.vectorResource(R.drawable.logout),
+                                contentDescription = "Sign out",
+                            )
+                        }
                     }
                 },
             )

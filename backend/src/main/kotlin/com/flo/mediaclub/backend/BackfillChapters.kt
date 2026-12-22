@@ -47,7 +47,13 @@ internal fun backfillChapterMetadata(
             continue
         }
         val chapterMetadata = try {
-            chapterMetadataProvider.fetch(metadata.isbn13, metadata.isbn10, media.totalPages)
+            chapterMetadataProvider.fetch(
+                isbn13 = metadata.isbn13,
+                isbn10 = metadata.isbn10,
+                totalPages = media.totalPages,
+                title = metadata.title,
+                authors = metadata.authors,
+            )
         } catch (e: Exception) {
             log("skip ${media.mediaId}: chapter lookup failed (${e.message})")
             null

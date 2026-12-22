@@ -816,32 +816,16 @@ private fun WatchToggleButton(
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val shape = CircleShape
-    Box(
+    Text(
+        text = if (watched) "Watched" else "Unwatched",
+        style = MaterialTheme.typography.bodyMedium,
+        color = if (watched) scheme.primary else scheme.onSurfaceVariant,
+        maxLines = 1,
         modifier = Modifier
-            .size(44.dp)
-            .clip(shape)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(34.dp)
-                .clip(shape)
-                .background(scheme.surfaceContainerHigh)
-                .border(1.dp, scheme.outlineVariant, shape),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = ImageVector.vectorResource(
-                    if (watched) R.drawable.visibility else R.drawable.visibility_off,
-                ),
-                contentDescription = if (watched) "Watched" else "Unwatched",
-                tint = if (watched) scheme.primary else scheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp),
-            )
-        }
-    }
+            .clip(MaterialTheme.shapes.small)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+    )
 }
 
 @Composable

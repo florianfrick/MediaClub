@@ -82,6 +82,52 @@ class TmdbClientTest {
     }
 
     @Test
+    fun `search normalizes genres and caps them at three`() {
+        val transport = FakeTransport {
+            MetadataHttpResponse(
+                200,
+                """{"results":[{"id":550,"title":"Fight Club",
+                   "genres":[
+                     {"id":18,"name":"Drama"},
+                     {"id":19,"name":"drama"},
+                     {"id":53,"name":"Thriller"},
+                     {"id":80,"name":"Crime"},
+                     {"id":9648,"name":"Mystery"},
+                     {"id":1,"name":" "}
+                   ]}]}""",
+            )
+        }
+        val client = TmdbClient(tokenProvider = { "token" }, transport = transport)
+
+        val movie = client.search("Fight Club", MediaType.MOVIE).single()
+
+        assertEquals(listOf("Drama", "Thriller", "Crime"), movie.genres)
+    }
+
+    @Test
+    fun `fetch normalizes genres and caps them at three`() {
+        val transport = FakeTransport {
+            MetadataHttpResponse(
+                200,
+                """{"id":550,"title":"Fight Club","overview":"First rule.",
+                   "genres":[
+                     {"id":18,"name":"Drama"},
+                     {"id":19,"name":" drama "},
+                     {"id":53,"name":"Thriller"},
+                     {"id":80,"name":"Crime"},
+                     {"id":9648,"name":"Mystery"},
+                     {"id":1,"name":" "}
+                   ]}""",
+            )
+        }
+        val client = TmdbClient(tokenProvider = { "token" }, transport = transport)
+
+        val movie = client.fetch(MediaType.MOVIE, "550")!!
+
+        assertEquals(listOf("Drama", "Thriller", "Crime"), movie.genres)
+    }
+
+    @Test
     fun `fetch maps details and treats 404 or invalid ids as missing`() {
         val detailsTransport = FakeTransport {
             MetadataHttpResponse(

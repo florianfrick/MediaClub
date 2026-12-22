@@ -40,6 +40,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -50,7 +51,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -83,7 +83,6 @@ import com.flo.mediaclub.ui.components.MediaClubPillButton
 import com.flo.mediaclub.ui.components.MediaClubProgressBar
 import com.flo.mediaclub.ui.components.MediaClubRatingBadge
 import com.flo.mediaclub.ui.components.MediaClubTag
-import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.math.roundToInt
@@ -103,22 +102,18 @@ fun ItemDetailScreen(
         DetailUnavailable(repository = repository, onBack = onBack)
         return
     }
-    var selectedMemberId by rememberSaveable(bookId) {
-        mutableStateOf(repository.currentMemberId)
-    }
     var showProgressDialog by remember { mutableStateOf(false) }
     var showRatingDialog by remember { mutableStateOf(false) }
-    var showCompleteDialog by remember { mutableStateOf(false) }
     var showQuestionsDialog by remember { mutableStateOf(false) }
     var showLikeConfirm by remember { mutableStateOf(false) }
     var editMenuExpanded by remember { mutableStateOf(false) }
     var actionSaving by remember { mutableStateOf(false) }
     var meetingEditorTarget by remember { mutableStateOf<MeetingEditorTarget?>(null) }
+    var showAddMeetingDialog by remember { mutableStateOf(false) }
     var revokeScope by remember { mutableStateOf<DataScope?>(null) }
     var pendingClearAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     var descriptionExpanded by rememberSaveable(bookId) { mutableStateOf(false) }
     var descriptionOverflows by remember(bookId) { mutableStateOf(false) }
-    val zone = remember { ZoneId.systemDefault() }
     val currentParticipation = book.participationOf(repository.currentMemberId)
     val isMovie = book.mediaType == MediaType.MOVIE
     val watched = currentParticipation.completed ||
@@ -166,6 +161,20 @@ fun ItemDetailScreen(
             repository.updateProgress(book.id, currentParticipation.progress.restarted())
         }
     }
+    val toggleMovieWatched: () -> Unit = {
+        if (!actionSaving) {
+            if (watched) {
+                if (currentParticipation.hasCompletionDataToClear()) {
+                    pendingClearAction = clearCompletion
+                } else {
+                    clearCompletion()
+                }
+            } else {
+                actionSaving = true
+                repository.setMovieWatched(book.id, true) { actionSaving = false }
+            }
+        }
+    }
 
     LaunchedEffect(bookId) {
         repository.loadMeetings()
@@ -191,7 +200,7 @@ fun ItemDetailScreen(
             TopAppBar(
                 title = {
                     Text(
-                        text = book.title,
+                        text = repository.club.name,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -206,12 +215,7 @@ fun ItemDetailScreen(
                 },
                 actions = {
                     IconButton(
-                        onClick = {
-                            meetingEditorTarget = MeetingEditorTarget.New(
-                                date = LocalDate.now(zone),
-                                bookId = book.id,
-                            )
-                        },
+                        onClick = { showAddMeetingDialog = true },
                     ) {
                         Icon(
                             imageVector = ImageVector.vectorResource(R.drawable.event),
@@ -219,8 +223,11 @@ fun ItemDetailScreen(
                         )
                     }
                     Box {
-                        TextButton(onClick = { editMenuExpanded = true }) {
-                            Text("Edit")
+                        IconButton(onClick = { editMenuExpanded = true }) {
+                            Icon(
+                                imageVector = ImageVector.vectorResource(R.drawable.settings),
+                                contentDescription = "Item settings",
+                            )
                         }
                         DropdownMenu(
                             expanded = editMenuExpanded,
@@ -258,6 +265,55 @@ fun ItemDetailScreen(
                                     onClick = {
                                         editMenuExpanded = false
                                         repository.setSkipped(book.id, !currentParticipation.skipped)
+                                    },
+                                )
+                            }
+                            if (currentParticipation.canResetProgress()) {
+                                DropdownMenuItem(
+                                    text = { Text("Reset progress") },
+                                    onClick = {
+                                        editMenuExpanded = false
+                                        val clear = {
+                                            repository.updateProgress(book.id, Progress.Untracked)
+                                        }
+                                        if (currentParticipation.hasCompletionDataToClear()) {
+                                            pendingClearAction = clear
+                                        } else {
+                                            clear()
+                                        }
+                                    },
+                                )
+                            }
+                            if (completedForActions && currentParticipation.rating != null) {
+                                DropdownMenuItem(
+                                    text = { Text("Clear rating") },
+                                    onClick = {
+                                        editMenuExpanded = false
+                                        repository.setItemRating(book.id, null)
+                                    },
+                                )
+                            }
+                            if (personalLibrary != null &&
+                                book.mediaId.isNotBlank() &&
+                                ItemSharing.hasSharedData(currentParticipation)
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Revoke from clubs") },
+                                    onClick = {
+                                        editMenuExpanded = false
+                                        revokeScope = DataScope.CLUB
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "Delete personally",
+                                            color = MaterialTheme.colorScheme.error,
+                                        )
+                                    },
+                                    onClick = {
+                                        editMenuExpanded = false
+                                        revokeScope = DataScope.PERSONAL
                                     },
                                 )
                             }
@@ -364,7 +420,7 @@ fun ItemDetailScreen(
                 ratingText = shownRating?.let { "★ ${formatRating(it)}" } ?: "★ —",
                 ratingMuted = ratingMuted,
                 saving = actionSaving,
-                onProgressClick = openProgress,
+                onProgressClick = if (isMovie) toggleMovieWatched else openProgress,
                 onHeartClick = {
                     if (completedForActions) {
                         toggleLiked(!currentParticipation.liked)
@@ -373,26 +429,17 @@ fun ItemDetailScreen(
                     }
                 },
                 onRatingClick = { showRatingDialog = true },
-                onQuestionsClick = {
-                    if (completedForActions) {
-                        showQuestionsDialog = true
-                    } else {
-                        showCompleteDialog = true
-                    }
-                },
-                onUpdateProgress = openProgress,
+                onQuestionsClick = { showQuestionsDialog = true },
+                onUpdateProgress = if (isMovie) toggleMovieWatched else openProgress,
                 onToggleCompletion = {
                     when {
+                        isMovie -> toggleMovieWatched()
                         completedForActions -> {
                             if (currentParticipation.hasCompletionDataToClear()) {
                                 pendingClearAction = clearCompletion
                             } else {
                                 clearCompletion()
                             }
-                        }
-                        isMovie -> {
-                            actionSaving = true
-                            repository.setMovieWatched(book.id, true) { actionSaving = false }
                         }
                         else -> {
                             actionSaving = true
@@ -488,13 +535,13 @@ fun ItemDetailScreen(
                 current + repository.members.filter { it.id != repository.currentMemberId }
             }
             orderedMembers.forEach { member ->
-                MemberRow(
-                    member = member,
-                    participation = book.participationOf(member.id),
-                    needsAnswer = book.needsAnswer(questions, member.id),
-                    selected = member.id == selectedMemberId,
-                    onClick = { selectedMemberId = member.id },
-                )
+                key(member.id) {
+                    MemberRow(
+                        member = member,
+                        participation = book.participationOf(member.id),
+                        needsAnswer = book.needsAnswer(questions, member.id),
+                    )
+                }
             }
 
             HorizontalDivider()
@@ -517,67 +564,6 @@ fun ItemDetailScreen(
                 }
             }
 
-            val selectedMember = repository.members.firstOrNull { it.id == selectedMemberId }
-                ?: repository.currentMember
-            SelectedMemberDetails(
-                member = selectedMember,
-                isCurrentMember = selectedMember.id == repository.currentMemberId,
-                participation = book.participationOf(selectedMember.id),
-                questions = applicableQuestions,
-                onClearRating = { repository.setItemRating(book.id, null) },
-                onClearProgress = {
-                    val clear = { repository.updateProgress(book.id, Progress.Untracked) }
-                    if (currentParticipation.hasCompletionDataToClear()) {
-                        pendingClearAction = clear
-                    } else {
-                        clear()
-                    }
-                },
-            )
-            if (personalLibrary != null &&
-                book.mediaId.isNotBlank() &&
-                selectedMember.id == repository.currentMemberId &&
-                ItemSharing.hasSharedData(currentParticipation)
-            ) {
-                MediaClubCard {
-                    Text(
-                        text = "Your data for this item",
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    Text(
-                        text = "This data is stored once for you and shared with clubs only while you allow it.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    personalLibrary.errorMessage?.let { message ->
-                        Text(
-                            text = message,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        MediaClubPillButton(
-                            label = "Revoke from clubs",
-                            centered = true,
-                            fillWidth = true,
-                            onClick = { revokeScope = DataScope.CLUB },
-                            modifier = Modifier.weight(1f),
-                        )
-                        MediaClubPillButton(
-                            label = "Delete personally",
-                            centered = true,
-                            fillWidth = true,
-                            contentColor = MaterialTheme.colorScheme.error,
-                            onClick = { revokeScope = DataScope.PERSONAL },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-            }
             if (book.mediaType != MediaType.BOOK) {
                 TmdbAttribution()
             }
@@ -685,33 +671,38 @@ fun ItemDetailScreen(
         )
     }
 
-    if (showCompleteDialog) {
-        CompleteBookDialog(
+    if (showQuestionsDialog) {
+        QuestionsDialog(
             questions = applicableQuestions,
-            existingRating = currentParticipation.rating,
-            existingLiked = currentParticipation.liked,
             existingAnswers = currentParticipation.answers,
-            onDismiss = { showCompleteDialog = false },
-            onSave = { rating, liked, answers, onResult ->
-                repository.completeBook(book.id, rating, answers, liked) { result ->
-                    if (result.isSuccess) showCompleteDialog = false
-                    onResult(result)
+            completed = completedForActions,
+            onDismiss = { showQuestionsDialog = false },
+            onSave = { answers, onResult ->
+                if (completedForActions) {
+                    repository.saveAnswers(book.id, answers) { result ->
+                        if (result.isSuccess) showQuestionsDialog = false
+                        onResult(result)
+                    }
+                } else {
+                    repository.completeBook(
+                        bookId = book.id,
+                        rating = null,
+                        answers = answers,
+                        liked = null,
+                    ) { result ->
+                        if (result.isSuccess) showQuestionsDialog = false
+                        onResult(result)
+                    }
                 }
             },
         )
     }
 
-    if (showQuestionsDialog) {
-        QuestionsDialog(
-            questions = applicableQuestions,
-            existingAnswers = currentParticipation.answers,
-            onDismiss = { showQuestionsDialog = false },
-            onSave = { answers, onResult ->
-                repository.saveAnswers(book.id, answers) { result ->
-                    if (result.isSuccess) showQuestionsDialog = false
-                    onResult(result)
-                }
-            },
+    if (showAddMeetingDialog) {
+        ItemMeetingDialog(
+            book = book,
+            repository = repository,
+            onDismiss = { showAddMeetingDialog = false },
         )
     }
 
@@ -1015,12 +1006,12 @@ private fun TvProgressDialog(
     }
     val summaryText = when {
         episodeTotal == null || sliderPosition == null -> "Enter exact season and episode"
-        sliderPosition == 0 -> "0 / $episodeTotal episodes (0%)"
+        sliderPosition == 0 -> "(0%) 0 / $episodeTotal episodes"
         else -> {
             val season = currentSeasonText.toIntOrNull() ?: 0
             val episode = currentEpisodeText.toIntOrNull() ?: 0
-            "S${season}E$episode · $sliderPosition / $episodeTotal episodes " +
-                "(${((sliderPosition * 100.0) / episodeTotal).roundToInt()}%)"
+            val percent = ((sliderPosition * 100.0) / episodeTotal).roundToInt()
+            "($percent%) S${season}E$episode · $sliderPosition / $episodeTotal episodes"
         }
     }
     fun applySliderValue(nextValue: Int) {
@@ -1088,15 +1079,6 @@ private fun TvProgressDialog(
                         value = sliderPosition ?: 0,
                         max = episodeTotal,
                         onChange = { applySliderValue(it) },
-                    )
-                    Text(
-                        text = if (showExactEntry) {
-                            "Tap the number to hide exact entry."
-                        } else {
-                            "Drag to set progress, or tap the number for exact season and episode."
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 if (showExactEntry || episodeTotal == null) {
@@ -1239,7 +1221,7 @@ private fun DetailUnavailable(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Item") },
+                title = { Text(repository.club.name.ifBlank { "Item" }) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
@@ -1280,8 +1262,6 @@ private fun MemberRow(
     member: Member,
     participation: Participation,
     needsAnswer: Boolean,
-    selected: Boolean,
-    onClick: () -> Unit,
 ) {
     val skipped = OngoingView.showsIntendingToSkip(participation)
     val fillFraction = if (skipped) {
@@ -1297,6 +1277,7 @@ private fun MemberRow(
             if (participation.liked) "♥" else null,
         ).joinToString(" · ")
     }
+    var showDetails by remember(member.id) { mutableStateOf(false) }
     val shape = MaterialTheme.shapes.medium
     Box(
         modifier = Modifier
@@ -1305,14 +1286,9 @@ private fun MemberRow(
             .background(MaterialTheme.colorScheme.surfaceContainerHigh, shape)
             .border(
                 width = 1.dp,
-                color = if (selected) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.outlineVariant
-                },
+                color = MaterialTheme.colorScheme.outlineVariant,
                 shape = shape,
-            )
-            .clickable(onClick = onClick),
+            ),
     ) {
         Box(
             modifier = Modifier
@@ -1342,179 +1318,118 @@ private fun MemberRow(
                 Text(
                     text = member.name,
                     style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                 )
                 if (needsAnswer) {
                     MissingAnswerDot()
                 }
             }
-            if (trailing.isNotEmpty()) {
+            Box {
                 Text(
-                    text = trailing,
+                    text = trailing.ifEmpty { "—" },
                     style = MaterialTheme.typography.bodyLarge,
+                    color = if (trailing.isEmpty()) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    modifier = Modifier
+                        .clip(MaterialTheme.shapes.small)
+                        .clickable(role = Role.Button) { showDetails = true }
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
                 )
+                DropdownMenu(
+                    expanded = showDetails,
+                    onDismissRequest = { showDetails = false },
+                ) {
+                    MemberProgressDetails(member = member, participation = participation)
+                }
             }
         }
     }
 }
 
 @Composable
-private fun SelectedMemberDetails(
+private fun MemberProgressDetails(
     member: Member,
-    isCurrentMember: Boolean,
     participation: Participation,
-    questions: List<Question>,
-    onClearRating: () -> Unit,
-    onClearProgress: () -> Unit,
 ) {
-    MediaClubCard {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = member.name,
-                style = MaterialTheme.typography.titleMedium,
-            )
-            if (Questions.needsAnswer(questions, participation)) {
-                MissingAnswerDot()
-            }
-        }
-
+    val mutedColor = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = member.name,
+            style = MaterialTheme.typography.titleSmall,
+        )
         if (OngoingView.showsIntendingToSkip(participation)) {
             Text(
                 text = "Intending to skip",
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.bodyMedium,
             )
             Text(
                 text = "Shown to the club instead of progress",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+                color = mutedColor,
             )
-        } else {
-            when (val progress = participation.progress) {
-                Progress.Untracked -> {
-                    Text(
-                        text = "No progress tracked",
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
-                    Text(
-                        text = "Method: none",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                is Progress.Tracked -> {
-                    Text(
-                        text = progress.rawLabel() ?: "${progress.current} / ${progress.total}",
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
-                    Text(
-                        text = "Method: ${methodLabel(progress.method)}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                is Progress.SeasonEpisode -> {
-                    Text(
-                        text = progress.rawLabel() ?: "${progress.percent}%",
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
-                    Text(
-                        text = "Method: ${methodLabel(ProgressMethod.SEASON_EPISODE)}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-
-            if (participation.completed) {
-                val completedAt = participation.completedAt
+        }
+        when (val progress = participation.progress) {
+            Progress.Untracked -> {
                 Text(
-                    text = if (completedAt != null) {
-                        "Completed ${formatDate(completedAt)}"
-                    } else {
-                        "Completed"
-                    },
-                    style = MaterialTheme.typography.bodyLarge,
+                    text = "No progress tracked",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    text = "Method: none",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = mutedColor,
+                )
+            }
+            is Progress.Tracked -> {
+                Text(
+                    text = progress.rawLabel() ?: "${progress.current} / ${progress.total}",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    text = "Method: ${methodLabel(progress.method)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = mutedColor,
+                )
+            }
+            is Progress.SeasonEpisode -> {
+                Text(
+                    text = progress.rawLabel() ?: "${progress.percent}%",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    text = "Method: ${methodLabel(ProgressMethod.SEASON_EPISODE)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = mutedColor,
                 )
             }
         }
-
+        if (participation.completed) {
+            val completedAt = participation.completedAt
+            Text(
+                text = if (completedAt != null) {
+                    "Completed ${formatDate(completedAt)}"
+                } else {
+                    "Completed"
+                },
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
         participation.rating?.let { rating ->
             Text(
                 text = "Rating: ${formatRating(rating)} / 10",
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.bodyMedium,
             )
         }
         if (participation.liked) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    imageVector = ImageVector.vectorResource(R.drawable.favorite),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp),
-                )
-                Text(
-                    text = "Liked",
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-            }
-        }
-
-        if (participation.completed || participation.answers.isNotEmpty()) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = "Questions",
-                    style = MaterialTheme.typography.titleSmall,
-                )
-                questions.forEach { question ->
-                    val answer = participation.answers[question.id]
-                        ?.trim()
-                        ?.takeIf { it.isNotEmpty() }
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = question.prompt,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            text = answer ?: "Not answered",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = if (answer == null) {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            },
-                        )
-                    }
-                }
-            }
-        }
-
-        if (isCurrentMember) {
-            if (participation.canResetProgress()) {
-                MediaClubPillButton(
-                    label = "Reset progress",
-                    onClick = onClearProgress,
-                )
-            }
-            if (participation.completed && participation.rating != null) {
-                MediaClubPillButton(
-                    label = "Clear rating",
-                    onClick = onClearRating,
-                )
-            }
-            if (participation.hidden) {
-                Text(
-                    text = "Hidden from your Ongoing view only; the club can still see this item in the Club Archive.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            Text(
+                text = "Liked",
+                style = MaterialTheme.typography.bodyMedium,
+            )
         }
     }
 }
@@ -1772,29 +1687,26 @@ internal fun ProgressDialog(
     }
     val summaryText = when (method) {
         ProgressMethod.PAGES -> sliderMax?.let { total ->
-            "$sliderValue / $total pages (${((sliderValue * 100.0) / total).roundToInt()}%)"
+            val percent = ((sliderValue * 100.0) / total).roundToInt()
+            "($percent%) $sliderValue / $total pages"
         } ?: "Enter exact pages"
         ProgressMethod.CHAPTERS -> sliderMax?.let { total ->
-            "$sliderValue / $total chapters (${((sliderValue * 100.0) / total).roundToInt()}%)"
+            val percent = ((sliderValue * 100.0) / total).roundToInt()
+            "($percent%) $sliderValue / $total chapters"
         } ?: "Enter exact chapters"
         ProgressMethod.AUDIO_POSITION -> {
             val totalSeconds = parseAudioFields(totalHoursText, totalMinutesText)
             val currentSeconds = parseAudioFields(currentHoursText, currentMinutesText)
             if (totalSeconds != null && totalSeconds > 0 && currentSeconds != null) {
                 val current = currentSeconds.coerceIn(0, totalSeconds)
-                "${formatAudioDuration(current)} / ${formatAudioDuration(totalSeconds)} audio " +
-                    "(${((current * 100.0) / totalSeconds).roundToInt()}%)"
+                val percent = ((current * 100.0) / totalSeconds).roundToInt()
+                "($percent%) ${formatAudioDuration(current)} / " +
+                    "${formatAudioDuration(totalSeconds)} audio"
             } else {
                 "Enter exact audio time"
             }
         }
         else -> ""
-    }
-    val exactHint = when (method) {
-        ProgressMethod.PAGES -> "pages"
-        ProgressMethod.CHAPTERS -> "chapters"
-        ProgressMethod.AUDIO_POSITION -> "audio time"
-        else -> "progress"
     }
     fun applySliderValue(nextValue: Int) {
         val max = sliderMax ?: return
@@ -1825,6 +1737,30 @@ internal fun ProgressDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                Text(
+                    text = "Method",
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    MethodOption(
+                        label = "Pages",
+                        selected = method == ProgressMethod.PAGES,
+                        onSelect = { selectMethod(ProgressMethod.PAGES) },
+                    )
+                    MethodOption(
+                        label = "Chapters",
+                        selected = method == ProgressMethod.CHAPTERS,
+                        onSelect = { selectMethod(ProgressMethod.CHAPTERS) },
+                    )
+                    MethodOption(
+                        label = "Audio",
+                        selected = method == ProgressMethod.AUDIO_POSITION,
+                        onSelect = { selectMethod(ProgressMethod.AUDIO_POSITION) },
+                    )
+                }
                 Row(
                     modifier = if (sliderMax != null) {
                         Modifier
@@ -1861,133 +1797,87 @@ internal fun ProgressDialog(
                         max = sliderMax,
                         onChange = { applySliderValue(it) },
                     )
-                    Text(
-                        text = if (showExactEntry) {
-                            "Tap the number to hide exact entry."
-                        } else {
-                            "Drag to set progress, or tap the number for exact $exactHint."
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
                 if (showExactEntry || sliderMax == null) {
-                    Text(
-                        text = "Method",
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        MethodOption(
-                            label = "Pages",
-                            selected = method == ProgressMethod.PAGES,
-                            onSelect = { selectMethod(ProgressMethod.PAGES) },
-                        )
-                        MethodOption(
-                            label = "Chapters",
-                            selected = method == ProgressMethod.CHAPTERS,
-                            onSelect = { selectMethod(ProgressMethod.CHAPTERS) },
-                        )
-                        MethodOption(
-                            label = "Audio",
-                            selected = method == ProgressMethod.AUDIO_POSITION,
-                            onSelect = { selectMethod(ProgressMethod.AUDIO_POSITION) },
-                        )
-                    }
-                    if (method == ProgressMethod.AUDIO_POSITION) {
-                    Text(
-                        text = "Current audio position",
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                    AudioHoursMinutesFields(
-                        hoursText = currentHoursText,
-                        onHoursChange = { currentHoursText = it },
-                        minutesText = currentMinutesText,
-                        onMinutesChange = { currentMinutesText = it },
-                    )
-                    Text(
-                        text = "Total audio length",
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                    AudioHoursMinutesFields(
-                        hoursText = totalHoursText,
-                        onHoursChange = { totalHoursText = it },
-                        minutesText = totalMinutesText,
-                        onMinutesChange = { totalMinutesText = it },
-                    )
-                } else {
-                    Text(
-                        text = "Pages",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (method == ProgressMethod.PAGES) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
-                    OutlinedTextField(
-                        value = currentPagesText,
-                        onValueChange = { input ->
-                            currentPagesText = input.filter { ch -> ch.isDigit() }
-                            method = ProgressMethod.PAGES
-                            error = null
-                            syncChaptersFromPages()
-                        },
-                        label = { Text("Current pages") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = totalPagesText,
-                        onValueChange = { input ->
-                            totalPagesText = input.filter { ch -> ch.isDigit() }
-                            method = ProgressMethod.PAGES
-                            error = null
-                            syncChaptersFromPages()
-                        },
-                        label = { Text("Total pages") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Text(
-                        text = "Chapters",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (method == ProgressMethod.CHAPTERS) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
-                    OutlinedTextField(
-                        value = currentChaptersText,
-                        onValueChange = { input ->
-                            currentChaptersText = input.filter { ch -> ch.isDigit() }
-                            method = ProgressMethod.CHAPTERS
-                            error = null
-                            syncPagesFromChapters()
-                        },
-                        label = { Text("Current chapters") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = totalChaptersText,
-                        onValueChange = { input ->
-                            totalChaptersText = input.filter { ch -> ch.isDigit() }
-                            method = ProgressMethod.CHAPTERS
-                            error = null
-                            syncPagesFromChapters()
-                        },
-                        label = { Text("Total chapters") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    when (method) {
+                        ProgressMethod.AUDIO_POSITION -> {
+                            Text(
+                                text = "Current audio position",
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                            AudioHoursMinutesFields(
+                                hoursText = currentHoursText,
+                                onHoursChange = { currentHoursText = it },
+                                minutesText = currentMinutesText,
+                                onMinutesChange = { currentMinutesText = it },
+                            )
+                            Text(
+                                text = "Total audio length",
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                            AudioHoursMinutesFields(
+                                hoursText = totalHoursText,
+                                onHoursChange = { totalHoursText = it },
+                                minutesText = totalMinutesText,
+                                onMinutesChange = { totalMinutesText = it },
+                            )
+                        }
+                        ProgressMethod.CHAPTERS -> {
+                            OutlinedTextField(
+                                value = currentChaptersText,
+                                onValueChange = { input ->
+                                    currentChaptersText = input.filter { ch -> ch.isDigit() }
+                                    method = ProgressMethod.CHAPTERS
+                                    error = null
+                                    syncPagesFromChapters()
+                                },
+                                label = { Text("Current chapters") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            OutlinedTextField(
+                                value = totalChaptersText,
+                                onValueChange = { input ->
+                                    totalChaptersText = input.filter { ch -> ch.isDigit() }
+                                    method = ProgressMethod.CHAPTERS
+                                    error = null
+                                    syncPagesFromChapters()
+                                },
+                                label = { Text("Total chapters") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        else -> {
+                            OutlinedTextField(
+                                value = currentPagesText,
+                                onValueChange = { input ->
+                                    currentPagesText = input.filter { ch -> ch.isDigit() }
+                                    method = ProgressMethod.PAGES
+                                    error = null
+                                    syncChaptersFromPages()
+                                },
+                                label = { Text("Current pages") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            OutlinedTextField(
+                                value = totalPagesText,
+                                onValueChange = { input ->
+                                    totalPagesText = input.filter { ch -> ch.isDigit() }
+                                    method = ProgressMethod.PAGES
+                                    error = null
+                                    syncChaptersFromPages()
+                                },
+                                label = { Text("Total pages") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
                     }
                 }
                 if (participation.completed) {
@@ -2103,11 +1993,19 @@ internal fun RatingDialog(
                     value = ratingText,
                     onValueChange = { input ->
                         ratingText = sanitizeRatingInput(input)
+                        error = null
                     },
                     label = { Text("Rating (0.0–10.0)") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth(),
+                )
+                RatingStars(
+                    ratingText = ratingText,
+                    onRatingSelected = { rating ->
+                        ratingText = formatRating(rating)
+                        error = null
+                    },
                 )
                 error?.let { message ->
                     Text(
@@ -2291,6 +2189,7 @@ internal fun CompleteBookDialog(
 private fun QuestionsDialog(
     questions: List<Question>,
     existingAnswers: Map<String, String>,
+    completed: Boolean,
     onDismiss: () -> Unit,
     onSave: (Map<String, String?>, (Result<Unit>) -> Unit) -> Unit,
 ) {
@@ -2366,12 +2265,24 @@ private fun QuestionsDialog(
                     onSave(changed) { result ->
                         saving = false
                         result.onFailure { failure ->
-                            error = failure.message ?: "Could not save answers."
+                            error = failure.message ?: if (completed) {
+                                "Could not save answers."
+                            } else {
+                                "Could not complete the item."
+                            }
                         }
                     }
                 },
             ) {
-                Text(if (saving) "Saving..." else "Save")
+                Text(
+                    if (saving) {
+                        "Saving..."
+                    } else if (completed) {
+                        "Save"
+                    } else {
+                        "Complete & answer"
+                    },
+                )
             }
         },
         dismissButton = {

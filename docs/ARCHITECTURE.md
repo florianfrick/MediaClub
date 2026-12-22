@@ -162,17 +162,26 @@ history preserves the historical “why” for superseded choices.
   cover, pages, audio duration, release year, description, genres, ISBNs).
   Shared `MEDIA#hardcover:<id>` rows are reused directly when present without
   calling Hardcover/Open Library; a manual `totalChapters` club-item override
-  wins over automatic metadata.
+  wins over automatic metadata. Provider genres are trimmed, deduplicated
+  case-insensitively in first-seen order, and capped at 3 for both Hardcover
+  and TMDB metadata.
 - **Open Library chapter metadata:** best-effort, tokenless Books API lookup on
-  first shared media creation using ISBN-13 then ISBN-10. Parse chapter markers
-  and optional strictly increasing page starts, scale page starts to Hardcover
-  `totalPages` when needed; failures or missing TOC data leave metadata unset
-  and never fail the add. Offline `:backend:backfillChapters` upgrades existing
-  rows without request-path migration.
+  first shared media creation tries ISBN-13 then ISBN-10. When neither yields a
+  table of contents and title/author metadata is available, it falls back to a
+  bounded Open Library title/author search (one search plus at most two batched
+  edition-detail requests, exact normalized title match only). Parse chapter
+  markers (including combined TOC title lists separated by dashes) and optional
+  strictly increasing page starts, accept `pagenum`/`page` and
+  `number_of_pages`/`pagination` variants, require at least two chapters, and
+  scale page starts to Hardcover `totalPages` when needed; failures or missing
+  TOC data leave metadata unset and never fail the add. Offline `:backend:backfillChapters`
+  uses the same title/author-aware lookup and upgrades existing rows without
+  request-path migration.
 - **TMDB movies/TV:** server-side provider for search and metadata (poster,
-  release year, overview, genres, TV season/episode counts). TMDB movie/TV ids
-  keep type prefixes because id spaces overlap. Enforce the six-month metadata
-  cache limit: fresh shared rows are reused; stale rows refetch and replace.
+  release year, overview, genres, TV season/episode counts; genres capped at 3
+  like Hardcover). TMDB movie/TV ids keep type prefixes because id spaces
+  overlap. Enforce the six-month metadata cache limit: fresh shared rows are
+  reused; stale rows refetch and replace.
   TMDB is used non-commercially with the required attribution and logo wherever
   TMDB metadata is shown; commercial use needs a separate agreement.
 
@@ -286,7 +295,8 @@ history preserves the historical “why” for superseded choices.
   inner progress container. Status/navigation bar icon appearance follows the
   active theme. Production screens use the shared flat outlined
   `MediaClubCard`, selectable pill filters (`MediaClubFilterPill`), pill
-  actions (`MediaClubPillButton`), circular heart/watch controls, pill rating
+  actions (`MediaClubPillButton`), circular heart controls, Watched/Unwatched
+  text watch controls (no eye icon), pill rating
   badges, `MediaClubProgressBar`, and compact `MediaClubTag` labels from
   `ui/components/MediaClubComponents.kt`. Floating action buttons are not used;
   add/create actions live in top-bar `+` menus or header pill rows. The
@@ -294,72 +304,105 @@ history preserves the historical “why” for superseded choices.
   for visual experiments.
 - **Compose/Material3, package `com.flo.mediaclub`; test logic in JVM JUnit.**
   The app uses a shared repository boundary with in-memory fakes for tests.
+- **Home screen:** top bar title is the app name with a settings cog and
+  sign-out icon; a full-width My Library card sits at the top, followed by a
+  My Clubs heading, create/join controls, and club cards. Home settings exposes
+  the global Notifications inbox/preferences; club-specific notification
+  overrides are not implemented. Sign out is an icon everywhere it appears.
 - **Library cards:** Ongoing cards are flat outlined surfaces with cover and
-  title/meta on top and a footer cluster: current member's large progress text
-  (`N%`, `SxEy`, `0%`/skip, or `Start` for untracked books/shows) with a small
-  raw/totals detail label, heart next to rating, and the movie watch/unwatch
-  eye before them (`eye · heart · rating`); tapping progress opens the progress
-  dialog. Untracked books/shows **Start** immediately saves tracked 0% using
-  metadata totals (pages, then chapters, then audio; TV season/episode counts),
-  falling back to the dialog if no positive total exists. On Ongoing cards,
-  tapping heart or rating on an incomplete item opens a confirmation step
-  instead of completing immediately; the rating dialog takes the rating in the
-  same step, and confirming completes the item and applies the like or rating
-  (server routes stay completed-only). Swiping an Ongoing card hides it with a
-  snackbar Undo; hidden items have a persistent “Mark as ongoing” action in item
-  detail. Archive cards are denser with one-line member summaries and no
-  “Hidden from Ongoing” label; archive has Books/Movies/TV sections,
-  media-type/member filters, title/author search, recent-activity/title sort.
-  Own card member rows omit the current member and empty members; Ongoing also
-  omits former (`LEFT`/`KICKED`) members while Club Archive retains them.
-  Item-detail member rows use progress-filled backgrounds with the current
-  member first and no “(you)”.
-- **Movie unwatch:** the movie card/detail watch controls clear the current
-  completion along with its rating, liked, and answers, then set `WATCHED 0/1`;
-  there is no remembered-rating placeholder or restore on rewatch. The app asks
-  for confirmation before unwatching when completion data would be removed.
-  Multi-route movie actions update the card optimistically once before requests
-  and roll back on failure.
-- **Item detail:** No FAB. The top bar has Add meeting (calendar icon) and an
-  Edit menu with "Completed before joining" when incomplete, "Mark as ongoing"
-  when hidden, and skip/undo skip for incomplete books/shows. A progress card
-  reuses the Ongoing footer cluster: tapping the progress area opens update
-  progress, Questions sits to the left of heart and rating, and heart/rating use
-  the Confirm-first flow on incomplete items. Books/shows also show equal
-  half-width Update progress and reversible completion toggle actions
-  (`Mark complete` / `Mark in progress`), while movies use a centered
-  `Mark watched` / `Mark unwatched` action. `Mark in progress` restarts
-  progress from the beginning and confirms first when rating, like, or answers
-  would be cleared; movie unwatch does the same. Update progress uses a slider
-  with a clickable summary; pressing the pencil toggles exact entry fields and
-  the book method picker (pages, chapters, or audio; season/episode for shows);
-  movies keep the Watched/Unwatched choice. The progress dialog contains only
-  Cancel/Save, not skip/complete shortcuts, since those live on the card and
-  Edit menu. `Questions` opens the questions dialog for both incomplete and
-  completed items; the popup contains only the built-in default question and
+  title/meta/author on top and the current member's progress text
+  (`N%`, `SxEy`, `0%`/skip, or `Start`, with raw/totals detail) directly below
+  the author/meta inside that column to keep cards compact; tapping progress
+  opens the progress dialog (movies toggle watched state instead). Movies use
+  a clickable Watched/Unwatched text control with no eye icon anywhere:
+  pressing Unwatched immediately marks watched; pressing Watched asks for
+  confirmation when rating, like, or answers exist, then unwatches. Ongoing
+  cards show a Questions action for completed items (popup contains the
+  default plus custom questions only). Untracked books/shows **Start**
+  immediately saves tracked 0% using metadata totals (pages, then chapters,
+  then audio; TV season/episode counts), falling back to the dialog if no
+  positive total exists. On Ongoing cards, tapping heart or rating on an
+  incomplete item opens a confirmation step instead of completing immediately;
+  the rating dialog takes the rating in the same step, and confirming completes
+  the item and applies the like or rating (server routes stay completed-only).
+  Swiping an Ongoing card hides it with a snackbar Undo, with a raised drag
+  threshold making accidental hides harder; hidden items have a persistent
+  “Mark as ongoing” action in item detail. Archive cards are denser with
+  one-line member summaries and no “Hidden from Ongoing” label; the Club
+  Archive top bar uses the club name and settings cog, inbox, add, and sign-out
+  icons with no overflow menu; meetings are a card entry in the content.
+  Archive has Books/Movies/TV sections, media-type/member filters,
+  title/author search, recent-activity/title sort. Own card member rows omit
+  the current member and empty members; Ongoing also omits former
+  (`LEFT`/`KICKED`) members while Club Archive retains them. Item-detail member
+  rows use progress-filled backgrounds with the current member first and no
+  “(you)”; clicking a member's number opens a non-modal tooltip/popup with
+  their actual method/progress (no selected-member detail/reset card).
+- **Movie unwatch:** the movie card/detail Watched/Unwatched text control
+  clears the current completion along with its rating, liked, and answers,
+  then sets `WATCHED 0/1`; there is no remembered-rating placeholder or restore
+  on rewatch. Pressing Unwatched immediately sets watched; pressing Watched
+  asks for confirmation before unwatching when completion data would be
+  removed. There is no eye icon anywhere. Multi-route movie actions update the
+  card optimistically once before requests and roll back on failure.
+- **Item detail:** No FAB. The top bar shows the club name by the back arrow,
+  a calendar icon for Add meeting, and a cogwheel menu. Add meeting opens an
+  add-to-calendar date/time dialog for one new meeting non-optionally linked to
+  the current item (item title shown, no linked-book chooser, no recurrence,
+  date picker always open, optional “Pick a time” button opening a 12-hour
+  three-input time picker with AM/PM; saving creates the linked meeting). The
+  cogwheel menu holds "Completed before joining" when incomplete, "Mark as
+  ongoing" when hidden, skip/undo skip for incomplete books/shows, Reset
+  progress, Clear rating, and (for the member's shared data) Revoke from clubs
+  and Delete personally; destructive revoke/delete actions exist only there. A
+  progress card reuses the Ongoing footer cluster: tapping the progress area
+  opens update progress (movies toggle watched/unwatched), Questions sits to
+  the left of heart and rating, and heart/rating use the Confirm-first flow on
+  incomplete items. Books/shows also show equal half-width Update progress and
+  reversible completion toggle actions (`Mark complete` / `Mark in progress`),
+  while movies use a centered `Mark watched` / `Mark unwatched` action.
+  `Mark in progress` restarts progress from the beginning and confirms first
+  when rating, like, or answers would be cleared; movie unwatch does the same.
+  Update progress uses a slider with a clickable summary; pressing the pencil
+  toggles exact entry fields and the book method picker (pages, chapters, or
+  audio; season/episode for shows), showing only the selected method's fields
+  (Chapters hides Pages and shows its slider). Percent appears parenthesized on
+  the left of the summary so the pencil sits next to the unit, and the “Drag
+  to set progress…” hint text is omitted. Movie progress keeps the
+  Watched/Unwatched choice. The progress dialog contains only Cancel/Save, not
+  skip/complete shortcuts, since those live on the card and cogwheel menu.
+  `Questions` opens the questions dialog for both incomplete and completed
+  items; the popup contains only the built-in default question first and
   applicable custom questions, with no rating or like fields. On an incomplete
   item its confirm action is “Complete & answer”, which completes the item and
-  saves the answers; on a completed item it is “Save”. The hero shows title,
-  author/meta, genres, and the missing-answer dot; description is a two-line
-  card with Show more. The current member's detail section shows the
-  completion state and single completion date (no history list). Clearing
-  completion via reset, progress below 100%, or unwatch confirms first when
-  rating/like/answers exist. The built-in default question is always first;
-  missing-answer dots appear on completed items with unanswered applicable
+  saves the answers; on a completed item it is “Save”. The rating dialog keeps
+  the 0.0–10.0 text input and adds 5 interactive stars with half-star options
+  that auto-fill the input (5 stars = 10.0, half star = 1.0) while still
+  allowing one-decimal manual entry. The hero shows title, author/meta, genres,
+  and the missing-answer dot (only the default question plus applicable custom
+  questions are included in Questions); description is a two-line card with
+  Show more. The current member's detail section shows the completion state and
+  single completion date (no history list). Clearing completion via reset,
+  progress below 100%, or unwatch confirms first when rating/like/answers exist.
+  Missing-answer dots appear on completed items with unanswered applicable
   questions. User-facing UI labels the feature “Questions” while routes and
   payloads remain `/answers`. Add book is a full-screen search flow with a
   `SearchBar` and optional total-chapters override after selection; a successful
   add keeps the dialog open with an “added” message so another can be added.
-- **Meetings UI:** month calendar (Monday-first six-week grid) with day dots,
-  selected day agenda, month navigation/Today, and a month/year jump dialog
-  (manual `YYYY-MM-DD` or year/month pickers); the app fetches the displayed
-  month range. One shared meeting editor creates/edits one-off and recurring
-  series; a Repeat dropdown derives Weekly/Monthly labels from the selected start
-  date; regular meetings called “Regular meetings” in UI; deleting/canceling
-  uses “Delete” UI wording while backend cancel is terminal; RSVP is a pair of
-  selectable Yes/No filter pills where tapping the selected option clears, and
-  the selected option responds optimistically. Deleting a regular meeting is
-  labelled “Delete regular meeting” (previously “Stop regular meeting”).
+- **Meetings UI:** top bar shows the club name by the back arrow in both the
+  meetings calendar and the shared meeting editor (no separate “Meetings” or
+  “New meeting” title); month calendar (Monday-first six-week grid) with day
+  dots, selected day agenda, month navigation/Today, and a month/year jump
+  dialog (manual `YYYY-MM-DD` or year/month pickers); the app fetches the
+  displayed month range. One shared meeting editor creates/edits one-off and
+  recurring series; a Repeat dropdown derives Weekly/Monthly labels from the
+  selected start date; regular meetings called “Regular meetings” in UI;
+  deleting/canceling uses “Delete” UI wording while backend cancel is terminal;
+  RSVP is a pair of selectable Yes/No filter pills where tapping the selected
+  option clears, and the selected option responds optimistically. Deleting a
+  regular meeting is labelled “Delete regular meeting” (previously “Stop
+  regular meeting”). Current meeting/target-date presentation stays in place;
+  visual redesign is deferred.
 - **Settings/navigation:** club settings top bar has error-colored Leave club
   action (moved from library); a leaving owner must pick an active replacement
   owner; Invite lives in settings and lets the member choose a request link or

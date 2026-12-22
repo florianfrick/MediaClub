@@ -169,12 +169,6 @@ internal fun MeetingEditorScreen(
     var error by remember { mutableStateOf<String?>(null) }
     val busy = saving || unlinking
 
-    val title = when {
-        existingSeries != null -> "Edit regular meeting"
-        existingMeeting != null -> "Edit meeting"
-        else -> "New meeting"
-    }
-
     fun save() {
         if (busy) return
         error = null
@@ -305,7 +299,7 @@ internal fun MeetingEditorScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(title) },
+                title = { Text(repository.club.name) },
                 navigationIcon = {
                     IconButton(onClick = { if (!busy) onDismiss() }, enabled = !busy) {
                         Icon(

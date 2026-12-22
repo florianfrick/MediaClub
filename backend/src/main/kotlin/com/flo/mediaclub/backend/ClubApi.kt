@@ -296,7 +296,7 @@ class ClubApi(
                     releaseYear = record.media.releaseYear,
                     mediaType = record.media.mediaType.name,
                     overview = record.media.overview,
-                    genres = record.media.genres,
+                    genres = Genres.normalize(record.media.genres),
                     totalSeasons = record.media.totalSeasons,
                     totalEpisodes = record.media.totalEpisodes,
                     seasonEpisodeCounts = record.media.seasonEpisodeCounts,
@@ -1483,7 +1483,13 @@ class ClubApi(
             } ?: return error(404, "Book not found")
 
             val chapterMetadata = try {
-                chapterMetadataProvider.fetch(metadata.isbn13, metadata.isbn10, metadata.totalPages)
+                chapterMetadataProvider.fetch(
+                    isbn13 = metadata.isbn13,
+                    isbn10 = metadata.isbn10,
+                    totalPages = metadata.totalPages,
+                    title = metadata.title,
+                    authors = metadata.authors,
+                )
             } catch (e: Exception) {
                 // Chapter lookup is best-effort and must never fail adding a book.
                 null
@@ -3475,7 +3481,7 @@ class ClubApi(
                     releaseYear = book.releaseYear,
                     mediaType = book.mediaType.name,
                     overview = book.overview,
-                    genres = book.genres,
+                    genres = Genres.normalize(book.genres),
                     totalSeasons = book.totalSeasons,
                     totalEpisodes = book.totalEpisodes,
                     seasonEpisodeCounts = book.seasonEpisodeCounts,

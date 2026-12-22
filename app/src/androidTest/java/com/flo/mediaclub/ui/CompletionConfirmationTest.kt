@@ -5,7 +5,6 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import com.flo.mediaclub.data.ClubBook
 import com.flo.mediaclub.data.InMemoryClubRepository
 import com.flo.mediaclub.data.Member
@@ -104,7 +103,7 @@ class CompletionConfirmationTest {
             }
         }
 
-        composeRule.onNodeWithContentDescription("Watched").performClick()
+        composeRule.onNodeWithText("Watched").performClick()
         composeRule.onNodeWithText("Clear completion?").assertIsDisplayed()
         composeRule.onNodeWithText("Cancel").performClick()
         composeRule.runOnIdle {
@@ -114,7 +113,7 @@ class CompletionConfirmationTest {
             assertTrue(participation.liked)
         }
 
-        composeRule.onNodeWithContentDescription("Watched").performClick()
+        composeRule.onNodeWithText("Watched").performClick()
         composeRule.onNodeWithText("Clear completion").performClick()
         composeRule.runOnIdle {
             val participation = repo.books.single().participationOf("alex")
@@ -139,7 +138,8 @@ class CompletionConfirmationTest {
             }
         }
 
-        composeRule.onNodeWithText("Reset progress").performScrollTo().performClick()
+        composeRule.onNodeWithContentDescription("Item settings").performClick()
+        composeRule.onNodeWithText("Reset progress").performClick()
         composeRule.onNodeWithText("Clear completion?").assertIsDisplayed()
         composeRule.onNodeWithText("Cancel").performClick()
         composeRule.runOnIdle {
@@ -148,7 +148,8 @@ class CompletionConfirmationTest {
             assertEquals(Rating.of(8.5), participation.rating)
         }
 
-        composeRule.onNodeWithText("Reset progress").performScrollTo().performClick()
+        composeRule.onNodeWithContentDescription("Item settings").performClick()
+        composeRule.onNodeWithText("Reset progress").performClick()
         composeRule.onNodeWithText("Clear completion").performClick()
         composeRule.runOnIdle {
             val participation = repo.books.single().participationOf("alex")
