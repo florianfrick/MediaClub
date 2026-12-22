@@ -49,7 +49,7 @@ fun MissingAnswerDot(modifier: Modifier = Modifier) {
             .size(8.dp)
             .clip(CircleShape)
             .background(MaterialTheme.colorScheme.tertiary)
-            .semantics { contentDescription = "Missing answers" },
+            .semantics { contentDescription = "Questions need answers" },
     )
 }
 

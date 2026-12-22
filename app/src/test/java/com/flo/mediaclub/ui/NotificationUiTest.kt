@@ -57,7 +57,7 @@ class NotificationUiTest {
             notification(NotificationKind.LIKE_REMOVED, "Dune").message(),
         )
         assertEquals(
-            "Alex updated answers on \"Dune\" in Book Club",
+            "Alex answered questions on \"Dune\" in Book Club",
             notification(NotificationKind.ANSWERS_UPDATED, "Dune").message(),
         )
         assertEquals(

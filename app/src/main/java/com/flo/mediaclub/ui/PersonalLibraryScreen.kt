@@ -296,7 +296,7 @@ private fun PersonalItemCard(
             if (participation.answers.isNotEmpty()) {
                 HorizontalDivider()
                 Text(
-                    text = "Answers",
+                    text = "Questions",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

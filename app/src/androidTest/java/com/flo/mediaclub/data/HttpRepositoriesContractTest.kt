@@ -915,7 +915,9 @@ class HttpRepositoriesContractTest {
         }
         TestHttpServer { TestResponse(401, """{"error":"expired"}""") }.use { server ->
             val repository = HttpClubsRepository(server.baseUrl, auth)
-            waitUntil("session expiry reported") { auth.unauthorizedCalls == 1 }
+            waitUntil("session expiry reported") {
+                auth.unauthorizedCalls == 1 && repository.errorMessage != null
+            }
             assertEquals(2, server.requests.size)
             assertEquals("Session expired. Please sign in again.", repository.errorMessage)
         }

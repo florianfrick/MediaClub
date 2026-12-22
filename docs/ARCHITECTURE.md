@@ -308,21 +308,34 @@ history preserves the historical “why” for superseded choices.
   for confirmation before unwatching when completion data would be removed.
   Multi-route movie actions update the card optimistically once before requests
   and roll back on failure.
-- **Item detail:** progress/eye (with Watched/Unwatched toggle), heart, rating,
-  and Answers controls are at the top and always visible; heart/rating
-  auto-complete incomplete items; incomplete `Answers` opens the completion
-  dialog, completed opens the Answers dialog. Edit FAB offers update progress,
-  add meeting, mark complete and "Completed before joining" when incomplete,
-  hide/mark as ongoing, and skip/undo skip (books/shows; skip is hidden when
-  completed). The current member's detail section shows the completion state
-  and single completion date (no history list). Clearing completion via reset,
-  progress below 100%, or unwatch confirms first when rating/like/answers exist.
-  The completion dialog also supports optional
+- **Item detail:** No FAB. The top bar has Add meeting (calendar icon) and an
+  Edit menu with "Completed before joining" when incomplete, "Mark as ongoing"
+  when hidden, and skip/undo skip for incomplete books/shows. A progress card
+  reuses the Ongoing footer cluster: tapping the progress area opens update
+  progress, Questions sits to the left of heart and rating, and heart/rating use
+  the Confirm-first flow on incomplete items. Books/shows also show equal
+  half-width Update progress and reversible completion toggle actions
+  (`Mark complete` / `Mark in progress`), while movies use a centered
+  `Mark watched` / `Mark unwatched` action. `Mark in progress` restarts
+  progress from the beginning and confirms first when rating, like, or answers
+  would be cleared; movie unwatch does the same. Update progress uses a slider
+  with a clickable summary; pressing the pencil toggles exact entry fields and
+  the book method picker (pages, chapters, or audio; season/episode for shows);
+  movies keep the Watched/Unwatched choice. The progress dialog contains only
+  Cancel/Save, not skip/complete shortcuts, since those live on the card and
+  Edit menu. Incomplete `Questions` opens the completion dialog;
+  completed opens the Questions dialog. The hero shows title, author/meta,
+  genres, and the missing-answer dot; description is a two-line card with Show
+  more. The current member's detail section shows the
+  completion state and single completion date (no history list). Clearing
+  completion via reset, progress below 100%, or unwatch confirms first when
+  rating/like/answers exist. The completion dialog also supports optional
   one-word-review/custom answers; the built-in default question is always first;
   missing-answer dots appear on completed items with unanswered applicable
-  questions. Add book is a full-screen search flow with a `SearchBar` and optional
-  total-chapters override after selection; a successful add keeps the dialog open
-  with an “added” message so another can be added.
+  questions. User-facing UI labels the feature “Questions” while routes and
+  payloads remain `/answers`. Add book is a full-screen search flow with a
+  `SearchBar` and optional total-chapters override after selection; a successful
+  add keeps the dialog open with an “added” message so another can be added.
 - **Meetings UI:** month calendar (Monday-first six-week grid) with day dots,
   selected day agenda, month navigation/Today, and a month/year jump dialog
   (manual `YYYY-MM-DD` or year/month pickers); the app fetches the displayed

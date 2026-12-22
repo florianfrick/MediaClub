@@ -125,7 +125,7 @@ internal fun StyleLab(
                     when (screen) {
                         LabScreen.ONGOING -> OngoingLabPrototype()
                         LabScreen.LIBRARY -> LibraryPrototype()
-                        LabScreen.ITEM -> ItemDetailPrototype()
+                        LabScreen.ITEM -> ItemDetailLabPrototype()
                         LabScreen.MEETINGS -> MeetingsPrototype()
                         LabScreen.FOUNDATIONS -> FoundationsPrototype()
                     }

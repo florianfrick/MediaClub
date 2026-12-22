@@ -1,5 +1,6 @@
 package com.flo.mediaclub.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,10 +21,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -33,6 +35,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -43,10 +47,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.material3.Surface
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.Role
@@ -76,9 +80,16 @@ import com.flo.mediaclub.domain.Rating
 import com.flo.mediaclub.domain.SYSTEM_ACTOR_ID
 import com.flo.mediaclub.domain.convertedBookPagesAndChapters
 import com.flo.mediaclub.domain.convertedTo
+import com.flo.mediaclub.domain.restarted
+import com.flo.mediaclub.ui.components.MediaClubCard
+import com.flo.mediaclub.ui.components.MediaClubHeartButton
+import com.flo.mediaclub.ui.components.MediaClubPillButton
+import com.flo.mediaclub.ui.components.MediaClubProgressBar
+import com.flo.mediaclub.ui.components.MediaClubRatingBadge
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -101,22 +112,62 @@ fun ItemDetailScreen(
     var showProgressDialog by remember { mutableStateOf(false) }
     var showRatingDialog by remember { mutableStateOf(false) }
     var showCompleteDialog by remember { mutableStateOf(false) }
-    var showAnswersDialog by remember { mutableStateOf(false) }
+    var showQuestionsDialog by remember { mutableStateOf(false) }
+    var showLikeConfirm by remember { mutableStateOf(false) }
+    var editMenuExpanded by remember { mutableStateOf(false) }
+    var actionSaving by remember { mutableStateOf(false) }
     var meetingEditorTarget by remember { mutableStateOf<MeetingEditorTarget?>(null) }
-    var fabExpanded by remember { mutableStateOf(false) }
     var revokeScope by remember { mutableStateOf<DataScope?>(null) }
     var pendingClearAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var descriptionExpanded by rememberSaveable(bookId) { mutableStateOf(false) }
+    var descriptionOverflows by remember(bookId) { mutableStateOf(false) }
     val zone = remember { ZoneId.systemDefault() }
     val currentParticipation = book.participationOf(repository.currentMemberId)
+    val isMovie = book.mediaType == MediaType.MOVIE
     val watched = currentParticipation.completed ||
         (currentParticipation.progress as? Progress.Tracked)
             ?.let { it.current >= it.total } == true
+    val completedForActions = if (isMovie) watched else currentParticipation.completed
     val questions = repository.questions
     val applicableQuestions = repository.applicableQuestions(book.id, book.mediaType)
-    val onMarkComplete: (() -> Unit)? = if (currentParticipation.completed) {
-        null
-    } else {
-        ({ showCompleteDialog = true })
+    val shownRating = currentParticipation.rating
+    val ratingMuted = (isMovie && !watched) || (shownRating == null && completedForActions)
+    val liked = if (isMovie) watched && currentParticipation.liked else currentParticipation.liked
+    val progressLabel = when {
+        isMovie -> if (watched) "Watched" else "Unwatched"
+        currentParticipation.completed -> "Completed"
+        else -> ownProgressLabel(currentParticipation)
+    }
+    val progressDetail = cardProgressDetail(book, currentParticipation, progressLabel)
+    val progressFraction = cardProgressFraction(book.mediaType, currentParticipation, watched)
+    val openProgress: () -> Unit = {
+        if (currentParticipation.isStartState()) {
+            val started = book.startProgress()
+            if (started != null) {
+                repository.updateProgress(book.id, started)
+            } else {
+                showProgressDialog = true
+            }
+        } else {
+            showProgressDialog = true
+        }
+    }
+    val toggleLiked: (Boolean) -> Unit = { likedTarget ->
+        actionSaving = true
+        val onResult: (Result<Unit>) -> Unit = { actionSaving = false }
+        if (isMovie) {
+            repository.setMovieLiked(book.id, likedTarget, onResult)
+        } else {
+            repository.setItemLiked(book.id, likedTarget, onResult)
+        }
+    }
+    val clearCompletion: () -> Unit = {
+        if (isMovie) {
+            actionSaving = true
+            repository.setMovieWatched(book.id, false) { actionSaving = false }
+        } else {
+            repository.updateProgress(book.id, currentParticipation.progress.restarted())
+        }
     }
 
     LaunchedEffect(bookId) {
@@ -156,41 +207,65 @@ fun ItemDetailScreen(
                         )
                     }
                 },
-            )
-        },
-        floatingActionButton = {
-            EditFabMenu(
-                expanded = fabExpanded,
-                onExpandedChange = { fabExpanded = it },
-                onUpdateProgress = { showProgressDialog = true },
-                onAddMeeting = {
-                    meetingEditorTarget = MeetingEditorTarget.New(
-                        date = LocalDate.now(zone),
-                        bookId = book.id,
-                    )
-                },
-                onMarkComplete = onMarkComplete,
-                onMarkCompletedBeforeJoining = if (currentParticipation.completed) {
-                    null
-                } else {
-                    { repository.markCompletedBeforeJoining(book.id) }
-                },
-                onToggleHidden = {
-                    repository.setHidden(book.id, !currentParticipation.hidden)
-                },
-                hidden = currentParticipation.hidden,
-                onToggleSkipped = if (ItemVisibility.allowsSkip(book.mediaType) &&
-                    !currentParticipation.completed
-                ) {
-                    { repository.setSkipped(book.id, !currentParticipation.skipped) }
-                } else {
-                    null
-                },
-                skipped = currentParticipation.skipped,
-                progressIconRes = if (book.mediaType == MediaType.BOOK) {
-                    R.drawable.book
-                } else {
-                    R.drawable.movie
+                actions = {
+                    IconButton(
+                        onClick = {
+                            meetingEditorTarget = MeetingEditorTarget.New(
+                                date = LocalDate.now(zone),
+                                bookId = book.id,
+                            )
+                        },
+                    ) {
+                        Icon(
+                            imageVector = ImageVector.vectorResource(R.drawable.event),
+                            contentDescription = "Add meeting",
+                        )
+                    }
+                    Box {
+                        TextButton(onClick = { editMenuExpanded = true }) {
+                            Text("Edit")
+                        }
+                        DropdownMenu(
+                            expanded = editMenuExpanded,
+                            onDismissRequest = { editMenuExpanded = false },
+                        ) {
+                            if (!completedForActions) {
+                                DropdownMenuItem(
+                                    text = { Text("Completed before joining") },
+                                    onClick = {
+                                        editMenuExpanded = false
+                                        repository.markCompletedBeforeJoining(book.id)
+                                    },
+                                )
+                            }
+                            if (currentParticipation.hidden) {
+                                DropdownMenuItem(
+                                    text = { Text("Mark as ongoing") },
+                                    onClick = {
+                                        editMenuExpanded = false
+                                        repository.setHidden(book.id, false)
+                                    },
+                                )
+                            }
+                            if (ItemVisibility.allowsSkip(book.mediaType) && !completedForActions) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            if (currentParticipation.skipped) {
+                                                "Undo skip"
+                                            } else {
+                                                "Intending to skip"
+                                            },
+                                        )
+                                    },
+                                    onClick = {
+                                        editMenuExpanded = false
+                                        repository.setSkipped(book.id, !currentParticipation.skipped)
+                                    },
+                                )
+                            }
+                        }
+                    }
                 },
             )
         },
@@ -222,6 +297,42 @@ fun ItemDetailScreen(
                         text = book.title,
                         style = MaterialTheme.typography.headlineSmall,
                     )
+                    if (book.mediaType == MediaType.BOOK) {
+                        Text(
+                            text = book.authorsLabel(),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    val details = if (book.mediaType == MediaType.BOOK) {
+                        listOfNotNull(
+                            book.releaseYear?.toString(),
+                            book.totalsLabel().takeIf { it.isNotEmpty() },
+                        ).joinToString(" · ")
+                    } else {
+                        listOfNotNull(
+                            mediaTypeLabel(book.mediaType),
+                            book.releaseYear?.toString(),
+                            book.tvMetadataLabel().takeIf { it.isNotEmpty() },
+                        ).joinToString(" · ")
+                    }
+                    if (details.isNotEmpty()) {
+                        Text(
+                            text = details,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (book.genres.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            book.genres.forEach { genre ->
+                                GenreChip(text = genre)
+                            }
+                        }
+                    }
                     if (book.needsAnswer(questions, repository.currentMemberId)) {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -231,38 +342,6 @@ fun ItemDetailScreen(
                             Text(
                                 text = "Questions need answers",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    if (book.mediaType == MediaType.BOOK) {
-                        Text(
-                            text = book.authorsLabel(),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        val details = if (book.mediaType == MediaType.BOOK) {
-                            listOfNotNull(
-                                book.releaseYear?.toString(),
-                                book.totalsLabel().takeIf { it.isNotEmpty() },
-                            ).joinToString(" · ")
-                        } else {
-                            listOfNotNull(
-                                mediaTypeLabel(book.mediaType),
-                                book.releaseYear?.toString(),
-                                book.tvMetadataLabel().takeIf { it.isNotEmpty() },
-                            ).joinToString(" · ")
-                        }
-                        if (details.isNotEmpty()) {
-                            Text(
-                                text = details,
-                                style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -277,86 +356,87 @@ fun ItemDetailScreen(
                 }
             }
 
-            ItemTopControls(
-                book = book,
-                participation = currentParticipation,
+            ItemProgressCard(
+                isMovie = isMovie,
+                completed = completedForActions,
                 watched = watched,
-                onStartOrEditProgress = {
-                    if (currentParticipation.isStartState()) {
-                        val started = book.startProgress()
-                        if (started != null) {
-                            repository.updateProgress(book.id, started)
-                        } else {
-                            showProgressDialog = true
-                        }
+                progressLabel = progressLabel,
+                progressDetail = progressDetail,
+                progressFraction = progressFraction,
+                liked = liked,
+                ratingText = shownRating?.let { "★ ${formatRating(it)}" } ?: "★ —",
+                ratingMuted = ratingMuted,
+                saving = actionSaving,
+                onProgressClick = openProgress,
+                onHeartClick = {
+                    if (completedForActions) {
+                        toggleLiked(!currentParticipation.liked)
                     } else {
-                        showProgressDialog = true
+                        showLikeConfirm = true
                     }
                 },
-                onToggleMovieWatched = { onResult ->
-                    if (watched && currentParticipation.hasCompletionDataToClear()) {
-                        pendingClearAction = { repository.setMovieWatched(book.id, false) }
-                        onResult(Result.success(Unit))
-                    } else {
-                        repository.setMovieWatched(book.id, !watched, onResult)
-                    }
-                },
-                onToggleLiked = { liked, onResult ->
-                    if (book.mediaType == MediaType.MOVIE) {
-                        repository.setMovieLiked(book.id, liked, onResult)
-                    } else {
-                        repository.setItemLiked(book.id, liked, onResult)
-                    }
-                },
-                onEditRating = { onDone ->
-                    when {
-                        book.mediaType == MediaType.MOVIE && !watched -> {
-                            repository.setMovieWatched(book.id, true) { result ->
-                                if (result.isSuccess) showRatingDialog = true
-                                onDone(result)
-                            }
-                        }
-                        currentParticipation.completed -> {
-                            showRatingDialog = true
-                            onDone(Result.success(Unit))
-                        }
-                        else -> {
-                            repository.markComplete(book.id) { result ->
-                                if (result.isSuccess) showRatingDialog = true
-                                onDone(result)
-                            }
-                        }
-                    }
-                },
-                onAnswers = {
-                    if (currentParticipation.completed) {
-                        showAnswersDialog = true
+                onRatingClick = { showRatingDialog = true },
+                onQuestionsClick = {
+                    if (completedForActions) {
+                        showQuestionsDialog = true
                     } else {
                         showCompleteDialog = true
+                    }
+                },
+                onUpdateProgress = openProgress,
+                onToggleCompletion = {
+                    when {
+                        completedForActions -> {
+                            if (currentParticipation.hasCompletionDataToClear()) {
+                                pendingClearAction = clearCompletion
+                            } else {
+                                clearCompletion()
+                            }
+                        }
+                        isMovie -> {
+                            actionSaving = true
+                            repository.setMovieWatched(book.id, true) { actionSaving = false }
+                        }
+                        else -> {
+                            actionSaving = true
+                            repository.markComplete(book.id) { actionSaving = false }
+                        }
                     }
                 },
             )
 
             book.overview?.takeIf { it.isNotBlank() }?.let { overview ->
-                Text(
-                    text = "Description",
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                Text(
-                    text = overview,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
-
-            if (book.genres.isNotEmpty()) {
-                Text(
-                    text = "Genres",
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                Text(
-                    text = book.genres.joinToString(" · "),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
+                MediaClubCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Description",
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (descriptionExpanded || descriptionOverflows) {
+                            TextButton(
+                                onClick = { descriptionExpanded = !descriptionExpanded },
+                            ) {
+                                Text(if (descriptionExpanded) "Show less" else "Show more")
+                            }
+                        }
+                    }
+                    Text(
+                        text = overview,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = if (descriptionExpanded) Int.MAX_VALUE else 2,
+                        overflow = TextOverflow.Ellipsis,
+                        onTextLayout = { layout ->
+                            if (!descriptionExpanded) {
+                                descriptionOverflows = layout.hasVisualOverflow
+                            }
+                        },
+                    )
+                }
             }
 
             HorizontalDivider()
@@ -522,34 +602,78 @@ fun ItemDetailScreen(
                 }
                 showProgressDialog = false
             },
-            onMarkComplete = if (currentParticipation.completed) {
-                null
-            } else {
-                {
-                    showProgressDialog = false
-                    showCompleteDialog = true
-                }
-            },
-            onToggleSkip = if (book.mediaType == MediaType.MOVIE ||
-                currentParticipation.completed
-            ) {
-                null
-            } else {
-                {
-                    repository.setSkipped(book.id, !currentParticipation.skipped)
-                    showProgressDialog = false
-                }
-            },
         )
     }
 
     if (showRatingDialog) {
         RatingDialog(
             existing = currentParticipation.rating,
+            title = if (completedForActions) "Rate this item" else "Complete & rate",
+            note = if (completedForActions) {
+                null
+            } else if (isMovie) {
+                "Rating \"${book.title}\" marks it watched."
+            } else {
+                "Rating \"${book.title}\" marks it complete."
+            },
+            confirmLabel = if (completedForActions) "Save" else "Complete & rate",
             onDismiss = { showRatingDialog = false },
             onSave = { rating ->
-                repository.setItemRating(book.id, rating)
+                when {
+                    isMovie && !completedForActions -> {
+                        repository.setMovieWatched(book.id, true) { result ->
+                            if (result.isSuccess) {
+                                repository.completeBook(
+                                    book.id,
+                                    rating,
+                                    emptyMap(),
+                                    liked = null,
+                                ) { }
+                            }
+                        }
+                    }
+                    isMovie -> {
+                        repository.completeBook(
+                            book.id,
+                            rating,
+                            emptyMap(),
+                            liked = null,
+                        ) { }
+                    }
+                    else -> repository.setItemRating(book.id, rating)
+                }
                 showRatingDialog = false
+            },
+        )
+    }
+
+    if (showLikeConfirm) {
+        AlertDialog(
+            onDismissRequest = { showLikeConfirm = false },
+            title = { Text("Complete to like?") },
+            text = {
+                Text(
+                    if (isMovie) {
+                        "\"${book.title}\" is not watched yet. Liking it marks it watched."
+                    } else {
+                        "\"${book.title}\" is not finished yet. Liking it marks it complete."
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showLikeConfirm = false
+                        toggleLiked(true)
+                    },
+                ) {
+                    Text("Complete & like")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLikeConfirm = false }) {
+                    Text("Cancel")
+                }
             },
         )
     }
@@ -570,14 +694,14 @@ fun ItemDetailScreen(
         )
     }
 
-    if (showAnswersDialog) {
-        AnswersDialog(
+    if (showQuestionsDialog) {
+        QuestionsDialog(
             questions = applicableQuestions,
             existingAnswers = currentParticipation.answers,
-            onDismiss = { showAnswersDialog = false },
+            onDismiss = { showQuestionsDialog = false },
             onSave = { answers, onResult ->
                 repository.saveAnswers(book.id, answers) { result ->
-                    if (result.isSuccess) showAnswersDialog = false
+                    if (result.isSuccess) showQuestionsDialog = false
                     onResult(result)
                 }
             },
@@ -637,96 +761,145 @@ fun ItemDetailScreen(
 }
 
 @Composable
-private fun ItemTopControls(
-    book: ClubBook,
-    participation: Participation,
-    watched: Boolean,
-    onStartOrEditProgress: () -> Unit,
-    onToggleMovieWatched: ((Result<Unit>) -> Unit) -> Unit,
-    onToggleLiked: (Boolean, (Result<Unit>) -> Unit) -> Unit,
-    onEditRating: ((Result<Unit>) -> Unit) -> Unit,
-    onAnswers: () -> Unit,
-) {
-    var saving by remember { mutableStateOf(false) }
-    FlowRow(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+private fun GenreChip(text: String) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = scheme.surfaceContainerHigh,
+        contentColor = scheme.onSurfaceVariant,
+        border = BorderStroke(1.dp, scheme.outlineVariant),
     ) {
-        when (book.mediaType) {
-            MediaType.MOVIE -> {
-                OutlinedButton(
-                    enabled = !saving,
-                    onClick = {
-                        saving = true
-                        onToggleMovieWatched { saving = false }
-                    },
-                ) {
-                    Icon(
-                        imageVector = ImageVector.vectorResource(
-                            if (watched) R.drawable.visibility else R.drawable.visibility_off,
-                        ),
-                        contentDescription = if (watched) "Watched" else "Unwatched",
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        text = if (watched) "Watched" else "Unwatched",
-                        modifier = Modifier.padding(start = 6.dp),
-                    )
-                }
-            }
-            else -> {
-                OutlinedButton(
-                    enabled = !saving,
-                    onClick = onStartOrEditProgress,
-                ) {
-                    Text(participation.detailProgressLabel())
-                }
-            }
-        }
-        OutlinedButton(
-            enabled = !saving,
-            onClick = {
-                saving = true
-                onToggleLiked(!participation.liked) { saving = false }
-            },
-        ) {
-            Icon(
-                imageVector = ImageVector.vectorResource(
-                    if (participation.liked) R.drawable.favorite else R.drawable.favorite_border,
-                ),
-                contentDescription = if (participation.liked) "Liked" else "Not liked",
-                tint = if (participation.liked) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                modifier = Modifier.size(18.dp),
-            )
-            Text(
-                text = if (participation.liked) "Liked" else "Like",
-                modifier = Modifier.padding(start = 6.dp),
-            )
-        }
-        OutlinedButton(
-            enabled = !saving,
-            onClick = {
-                saving = true
-                onEditRating { saving = false }
-            },
-        ) {
-            Text("Rating ${participation.rating?.let(::formatRating) ?: "0.0"}")
-        }
-        OutlinedButton(
-            enabled = !saving,
-            onClick = onAnswers,
-        ) {
-            Text("Answers")
-        }
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+        )
     }
 }
 
-internal val CompleteActionGreen = Color(0xFF2E7D32)
+@Composable
+private fun ItemProgressCard(
+    isMovie: Boolean,
+    completed: Boolean,
+    watched: Boolean,
+    progressLabel: String,
+    progressDetail: String?,
+    progressFraction: Float?,
+    liked: Boolean,
+    ratingText: String,
+    ratingMuted: Boolean,
+    saving: Boolean,
+    onProgressClick: () -> Unit,
+    onHeartClick: () -> Unit,
+    onRatingClick: () -> Unit,
+    onQuestionsClick: () -> Unit,
+    onUpdateProgress: () -> Unit,
+    onToggleCompletion: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val completionLabel = when {
+        isMovie && watched -> "Mark unwatched"
+        isMovie -> "Mark watched"
+        completed -> "Mark in progress"
+        else -> "Mark complete"
+    }
+    val completionIcon = if (completed) null else R.drawable.check
+    MediaClubCard(
+        contentPadding = 14.dp,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onProgressClick)
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
+                Text(
+                    text = progressLabel,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = scheme.primary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                progressDetail?.takeIf { it.isNotBlank() }?.let { detail ->
+                    Text(
+                        text = detail,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                MediaClubPillButton(
+                    label = "Questions",
+                    enabled = !saving,
+                    onClick = onQuestionsClick,
+                )
+                MediaClubHeartButton(
+                    liked = liked,
+                    enabled = !saving,
+                    onClick = onHeartClick,
+                )
+                MediaClubRatingBadge(
+                    text = ratingText,
+                    muted = ratingMuted,
+                    enabled = !saving,
+                    onClick = onRatingClick,
+                )
+            }
+        }
+        progressFraction?.let { fraction ->
+            MediaClubProgressBar(progress = fraction, height = 5.dp)
+        }
+        if (!isMovie) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                MediaClubPillButton(
+                    label = "Update progress",
+                    iconRes = R.drawable.book,
+                    primary = true,
+                    enabled = !saving,
+                    centered = true,
+                    fillWidth = true,
+                    onClick = onUpdateProgress,
+                    modifier = Modifier.weight(1f),
+                )
+                MediaClubPillButton(
+                    label = completionLabel,
+                    iconRes = completionIcon,
+                    enabled = !saving,
+                    centered = true,
+                    fillWidth = true,
+                    onClick = onToggleCompletion,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        } else {
+            MediaClubPillButton(
+                label = completionLabel,
+                iconRes = completionIcon,
+                enabled = !saving,
+                centered = true,
+                onClick = onToggleCompletion,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
 
 @Composable
 internal fun ItemProgressDialog(
@@ -734,27 +907,11 @@ internal fun ItemProgressDialog(
     participation: Participation,
     onDismiss: () -> Unit,
     onSave: (Progress) -> Unit,
-    onMarkComplete: (() -> Unit)?,
-    onToggleSkip: (() -> Unit)? = null,
 ) {
     when (book.mediaType) {
-        MediaType.BOOK -> ProgressDialog(
-            book,
-            participation,
-            onDismiss,
-            onSave,
-            onMarkComplete,
-            onToggleSkip,
-        )
-        MediaType.MOVIE -> MovieProgressDialog(participation, onDismiss, onSave, onMarkComplete)
-        MediaType.TV -> TvProgressDialog(
-            book,
-            participation,
-            onDismiss,
-            onSave,
-            onMarkComplete,
-            onToggleSkip,
-        )
+        MediaType.BOOK -> ProgressDialog(book, participation, onDismiss, onSave)
+        MediaType.MOVIE -> MovieProgressDialog(participation, onDismiss, onSave)
+        MediaType.TV -> TvProgressDialog(book, participation, onDismiss, onSave)
     }
 }
 
@@ -763,7 +920,6 @@ private fun MovieProgressDialog(
     participation: Participation,
     onDismiss: () -> Unit,
     onSave: (Progress) -> Unit,
-    onMarkComplete: (() -> Unit)?,
 ) {
     val existing = participation.progress as? Progress.Tracked
     var watched by remember { mutableStateOf(existing?.let { it.current >= 1 } ?: true) }
@@ -792,7 +948,7 @@ private fun MovieProgressDialog(
                 }
                 if (participation.completed && !watched) {
                     Text(
-                        text = "Saving Unwatched clears this completion along with your rating, like, and answers.",
+                        text = "Saving Unwatched clears this completion along with your rating, like, and answers to questions.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -815,18 +971,8 @@ private fun MovieProgressDialog(
             }
         },
         dismissButton = {
-            Row {
-                if (onMarkComplete != null) {
-                    TextButton(
-                        onClick = onMarkComplete,
-                        colors = ButtonDefaults.textButtonColors(contentColor = CompleteActionGreen),
-                    ) {
-                        Text("Complete")
-                    }
-                }
-                TextButton(onClick = onDismiss) {
-                    Text("Cancel")
-                }
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
             }
         },
     )
@@ -838,8 +984,6 @@ private fun TvProgressDialog(
     participation: Participation,
     onDismiss: () -> Unit,
     onSave: (Progress) -> Unit,
-    onMarkComplete: (() -> Unit)?,
-    onToggleSkip: (() -> Unit)? = null,
 ) {
     val existing = participation.progress as? Progress.SeasonEpisode
     val metadataCounts = book.defaultSeasonEpisodeCounts()
@@ -855,68 +999,174 @@ private fun TvProgressDialog(
         mutableStateOf(initialTotalEpisodes?.toString().orEmpty())
     }
     var error by remember { mutableStateOf<String?>(null) }
+    var showExactEntry by remember { mutableStateOf(false) }
+    val seasonCounts: List<Int>? = runCatching {
+        val totalSeasons = totalSeasonsText.toIntOrNull()
+        val totalEpisodes = totalEpisodesText.toIntOrNull()
+        if (totalSeasons != null && totalSeasons > 0 &&
+            totalEpisodes != null && totalEpisodes >= totalSeasons
+        ) {
+            Progress.SeasonEpisode.countsFor(totalSeasons, totalEpisodes, templateCounts)
+        } else {
+            null
+        }
+    }.getOrNull()
+    val episodeTotal = seasonCounts?.sum()?.takeIf { it > 0 }
+    val sliderPosition: Int? = seasonCounts?.let { counts ->
+        val season = currentSeasonText.toIntOrNull()
+        val episode = currentEpisodeText.toIntOrNull()
+        when {
+            season == null || episode == null -> null
+            season == 0 -> if (episode == 0) 0 else null
+            season !in 1..counts.size -> null
+            episode !in 1..counts[season - 1] -> null
+            else -> counts.take(season - 1).sum() + episode
+        }
+    }
+    val summaryText = when {
+        episodeTotal == null || sliderPosition == null -> "Enter exact season and episode"
+        sliderPosition == 0 -> "0 / $episodeTotal episodes (0%)"
+        else -> {
+            val season = currentSeasonText.toIntOrNull() ?: 0
+            val episode = currentEpisodeText.toIntOrNull() ?: 0
+            "S${season}E$episode · $sliderPosition / $episodeTotal episodes " +
+                "(${((sliderPosition * 100.0) / episodeTotal).roundToInt()}%)"
+        }
+    }
+    fun applySliderValue(nextValue: Int) {
+        val counts = seasonCounts ?: return
+        val next = nextValue.coerceIn(0, counts.sum())
+        error = null
+        if (next == 0) {
+            currentSeasonText = "0"
+            currentEpisodeText = "0"
+            return
+        }
+        var remaining = next
+        for ((index, count) in counts.withIndex()) {
+            if (remaining <= count) {
+                currentSeasonText = (index + 1).toString()
+                currentEpisodeText = remaining.toString()
+                return
+            }
+            remaining -= count
+        }
+        currentSeasonText = counts.size.toString()
+        currentEpisodeText = counts.last().toString()
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Update progress") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "Track a TV show by season and episode together. Totals default to TMDB metadata when available.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = currentSeasonText,
-                        onValueChange = {
-                            currentSeasonText = it.filter { ch -> ch.isDigit() }
-                            error = null
-                        },
-                        label = { Text("Current season") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f),
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = if (episodeTotal != null) {
+                        Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { showExactEntry = !showExactEntry }
+                            .padding(vertical = 4.dp)
+                    } else {
+                        Modifier.padding(vertical = 4.dp)
+                    },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = summaryText,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary,
                     )
-                    OutlinedTextField(
-                        value = currentEpisodeText,
-                        onValueChange = {
-                            currentEpisodeText = it.filter { ch -> ch.isDigit() }
-                            error = null
+                    if (episodeTotal != null) {
+                        Icon(
+                            imageVector = ImageVector.vectorResource(R.drawable.edit),
+                            contentDescription = if (showExactEntry) {
+                                "Hide exact progress entry"
+                            } else {
+                                "Enter exact progress"
+                            },
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+                if (episodeTotal != null) {
+                    ProgressSlider(
+                        value = sliderPosition ?: 0,
+                        max = episodeTotal,
+                        onChange = { applySliderValue(it) },
+                    )
+                    Text(
+                        text = if (showExactEntry) {
+                            "Tap the number to hide exact entry."
+                        } else {
+                            "Drag to set progress, or tap the number for exact season and episode."
                         },
-                        label = { Text("Current episode") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = totalSeasonsText,
-                        onValueChange = {
-                            totalSeasonsText = it.filter { ch -> ch.isDigit() }
-                            error = null
-                        },
-                        label = { Text("Total seasons") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f),
+                if (showExactEntry || episodeTotal == null) {
+                    Text(
+                        text = "Track a TV show by season and episode together. Totals default to TMDB metadata when available.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    OutlinedTextField(
-                        value = totalEpisodesText,
-                        onValueChange = {
-                            totalEpisodesText = it.filter { ch -> ch.isDigit() }
-                            error = null
-                        },
-                        label = { Text("Total episodes") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f),
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = currentSeasonText,
+                            onValueChange = {
+                                currentSeasonText = it.filter { ch -> ch.isDigit() }
+                                error = null
+                            },
+                            label = { Text("Current season") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = currentEpisodeText,
+                            onValueChange = {
+                                currentEpisodeText = it.filter { ch -> ch.isDigit() }
+                                error = null
+                            },
+                            label = { Text("Current episode") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = totalSeasonsText,
+                            onValueChange = {
+                                totalSeasonsText = it.filter { ch -> ch.isDigit() }
+                                error = null
+                            },
+                            label = { Text("Total seasons") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = totalEpisodesText,
+                            onValueChange = {
+                                totalEpisodesText = it.filter { ch -> ch.isDigit() }
+                                error = null
+                            },
+                            label = { Text("Total episodes") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
                 if (participation.completed) {
                     Text(
-                        text = "Saving below the final episode clears this completion along with your rating, like, and answers.",
+                        text = "Saving below the final episode clears this completion along with your rating, like, and answers to questions.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -983,28 +1233,8 @@ private fun TvProgressDialog(
             }
         },
         dismissButton = {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (onToggleSkip != null) {
-                    TextButton(
-                        onClick = onToggleSkip,
-                        colors = ButtonDefaults.textButtonColors(
-                            contentColor = MaterialTheme.colorScheme.error,
-                        ),
-                    ) {
-                        Text(if (participation.skipped) "Undo intending to skip" else "Intending to skip")
-                    }
-                }
-                if (onMarkComplete != null) {
-                    TextButton(
-                        onClick = onMarkComplete,
-                        colors = ButtonDefaults.textButtonColors(contentColor = CompleteActionGreen),
-                    ) {
-                        Text("Complete")
-                    }
-                }
-                TextButton(onClick = onDismiss) {
-                    Text("Cancel")
-                }
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
             }
         },
     )
@@ -1332,13 +1562,31 @@ private fun parseAudioFields(hoursText: String, minutesText: String): Int? {
 }
 
 @Composable
+private fun ProgressSlider(
+    value: Int,
+    max: Int,
+    onChange: (Int) -> Unit,
+) {
+    Slider(
+        value = value.coerceIn(0, max).toFloat(),
+        onValueChange = { onChange(it.roundToInt()) },
+        valueRange = 0f..max.toFloat(),
+        colors = SliderDefaults.colors(
+            thumbColor = MaterialTheme.colorScheme.primary,
+            activeTrackColor = MaterialTheme.colorScheme.primary,
+            inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            activeTickColor = MaterialTheme.colorScheme.onPrimary,
+            inactiveTickColor = MaterialTheme.colorScheme.outlineVariant,
+        ),
+    )
+}
+
+@Composable
 internal fun ProgressDialog(
     book: ClubBook,
     participation: Participation,
     onDismiss: () -> Unit,
     onSave: (Progress) -> Unit,
-    onMarkComplete: (() -> Unit)?,
-    onToggleSkip: (() -> Unit)? = null,
 ) {
     val existing = participation.progress as? Progress.Tracked
     val existingAudio = existing?.takeIf { it.method == ProgressMethod.AUDIO_POSITION }
@@ -1512,6 +1760,71 @@ internal fun ProgressDialog(
         }
     }
 
+    var showExactEntry by remember { mutableStateOf(false) }
+    val sliderMax: Int? = when (method) {
+        ProgressMethod.PAGES -> totalPagesText.toIntOrNull()?.takeIf { it > 0 }
+        ProgressMethod.CHAPTERS -> totalChaptersText.toIntOrNull()?.takeIf { it > 0 }
+        ProgressMethod.AUDIO_POSITION -> parseAudioFields(totalHoursText, totalMinutesText)
+            ?.let { it / 60 }
+            ?.takeIf { it > 0 }
+        else -> null
+    }
+    val sliderValue: Int = when (method) {
+        ProgressMethod.PAGES -> (currentPagesText.toIntOrNull() ?: 0)
+            .coerceIn(0, sliderMax ?: 0)
+        ProgressMethod.CHAPTERS -> (currentChaptersText.toIntOrNull() ?: 0)
+            .coerceIn(0, sliderMax ?: 0)
+        ProgressMethod.AUDIO_POSITION -> ((parseAudioFields(currentHoursText, currentMinutesText) ?: 0) / 60)
+            .coerceIn(0, sliderMax ?: 0)
+        else -> 0
+    }
+    val summaryText = when (method) {
+        ProgressMethod.PAGES -> sliderMax?.let { total ->
+            "$sliderValue / $total pages (${((sliderValue * 100.0) / total).roundToInt()}%)"
+        } ?: "Enter exact pages"
+        ProgressMethod.CHAPTERS -> sliderMax?.let { total ->
+            "$sliderValue / $total chapters (${((sliderValue * 100.0) / total).roundToInt()}%)"
+        } ?: "Enter exact chapters"
+        ProgressMethod.AUDIO_POSITION -> {
+            val totalSeconds = parseAudioFields(totalHoursText, totalMinutesText)
+            val currentSeconds = parseAudioFields(currentHoursText, currentMinutesText)
+            if (totalSeconds != null && totalSeconds > 0 && currentSeconds != null) {
+                val current = currentSeconds.coerceIn(0, totalSeconds)
+                "${formatAudioDuration(current)} / ${formatAudioDuration(totalSeconds)} audio " +
+                    "(${((current * 100.0) / totalSeconds).roundToInt()}%)"
+            } else {
+                "Enter exact audio time"
+            }
+        }
+        else -> ""
+    }
+    val exactHint = when (method) {
+        ProgressMethod.PAGES -> "pages"
+        ProgressMethod.CHAPTERS -> "chapters"
+        ProgressMethod.AUDIO_POSITION -> "audio time"
+        else -> "progress"
+    }
+    fun applySliderValue(nextValue: Int) {
+        val max = sliderMax ?: return
+        val next = nextValue.coerceIn(0, max)
+        error = null
+        when (method) {
+            ProgressMethod.PAGES -> {
+                currentPagesText = next.toString()
+                syncChaptersFromPages()
+            }
+            ProgressMethod.CHAPTERS -> {
+                currentChaptersText = next.toString()
+                syncPagesFromChapters()
+            }
+            ProgressMethod.AUDIO_POSITION -> {
+                currentHoursText = (next / 60).toString()
+                currentMinutesText = (next % 60).toString()
+            }
+            else -> Unit
+        }
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Update progress") },
@@ -1520,31 +1833,78 @@ internal fun ProgressDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(
-                    text = "Method",
-                    style = MaterialTheme.typography.labelLarge,
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                Row(
+                    modifier = if (sliderMax != null) {
+                        Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { showExactEntry = !showExactEntry }
+                            .padding(vertical = 4.dp)
+                    } else {
+                        Modifier.padding(vertical = 4.dp)
+                    },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    MethodOption(
-                        label = "Pages",
-                        selected = method == ProgressMethod.PAGES,
-                        onSelect = { selectMethod(ProgressMethod.PAGES) },
+                    Text(
+                        text = summaryText,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary,
                     )
-                    MethodOption(
-                        label = "Chapters",
-                        selected = method == ProgressMethod.CHAPTERS,
-                        onSelect = { selectMethod(ProgressMethod.CHAPTERS) },
+                    if (sliderMax != null) {
+                        Icon(
+                            imageVector = ImageVector.vectorResource(R.drawable.edit),
+                            contentDescription = if (showExactEntry) {
+                                "Hide exact progress entry"
+                            } else {
+                                "Enter exact progress"
+                            },
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+                if (sliderMax != null) {
+                    ProgressSlider(
+                        value = sliderValue,
+                        max = sliderMax,
+                        onChange = { applySliderValue(it) },
                     )
-                    MethodOption(
-                        label = "Audio",
-                        selected = method == ProgressMethod.AUDIO_POSITION,
-                        onSelect = { selectMethod(ProgressMethod.AUDIO_POSITION) },
+                    Text(
+                        text = if (showExactEntry) {
+                            "Tap the number to hide exact entry."
+                        } else {
+                            "Drag to set progress, or tap the number for exact $exactHint."
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                if (method == ProgressMethod.AUDIO_POSITION) {
+                if (showExactEntry || sliderMax == null) {
+                    Text(
+                        text = "Method",
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        MethodOption(
+                            label = "Pages",
+                            selected = method == ProgressMethod.PAGES,
+                            onSelect = { selectMethod(ProgressMethod.PAGES) },
+                        )
+                        MethodOption(
+                            label = "Chapters",
+                            selected = method == ProgressMethod.CHAPTERS,
+                            onSelect = { selectMethod(ProgressMethod.CHAPTERS) },
+                        )
+                        MethodOption(
+                            label = "Audio",
+                            selected = method == ProgressMethod.AUDIO_POSITION,
+                            onSelect = { selectMethod(ProgressMethod.AUDIO_POSITION) },
+                        )
+                    }
+                    if (method == ProgressMethod.AUDIO_POSITION) {
                     Text(
                         text = "Current audio position",
                         style = MaterialTheme.typography.labelLarge,
@@ -1636,10 +1996,11 @@ internal fun ProgressDialog(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    }
                 }
                 if (participation.completed) {
                     Text(
-                        text = "Saving below 100% clears this completion along with your rating, like, and answers.",
+                        text = "Saving below 100% clears this completion along with your rating, like, and answers to questions.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1654,44 +2015,10 @@ internal fun ProgressDialog(
             }
         },
         confirmButton = {
-            Column(horizontalAlignment = Alignment.End) {
-                if (onToggleSkip != null || onMarkComplete != null) {
-                    Row(
-                        horizontalArrangement = Arrangement.End,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (onToggleSkip != null) {
-                            TextButton(
-                                onClick = onToggleSkip,
-                                colors = ButtonDefaults.textButtonColors(
-                                    contentColor = MaterialTheme.colorScheme.error,
-                                ),
-                            ) {
-                                Text(
-                                    if (participation.skipped) {
-                                        "Undo intending to skip"
-                                    } else {
-                                        "Intending to skip"
-                                    },
-                                )
-                            }
-                        }
-                        if (onMarkComplete != null) {
-                            TextButton(
-                                onClick = onMarkComplete,
-                                colors = ButtonDefaults.textButtonColors(
-                                    contentColor = CompleteActionGreen,
-                                ),
-                            ) {
-                                Text("Complete")
-                            }
-                        }
-                    }
-                }
-                Row(
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+            Row(
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                     TextButton(onClick = onDismiss) {
                         Text("Cancel")
                     }
@@ -1746,7 +2073,6 @@ internal fun ProgressDialog(
                         Text("Save")
                     }
                 }
-            }
         },
         dismissButton = null,
     )
@@ -1855,7 +2181,7 @@ internal fun CompleteBookDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = "Rate from 0.0 to 10.0, with one decimal place. Like and answers are optional and can be changed later.",
+                    text = "Rate from 0.0 to 10.0, with one decimal place. Like and answers to questions are optional and can be changed later.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1970,7 +2296,7 @@ internal fun CompleteBookDialog(
 }
 
 @Composable
-private fun AnswersDialog(
+private fun QuestionsDialog(
     questions: List<Question>,
     existingAnswers: Map<String, String>,
     onDismiss: () -> Unit,
@@ -1988,7 +2314,7 @@ private fun AnswersDialog(
 
     AlertDialog(
         onDismissRequest = { if (!saving) onDismiss() },
-        title = { Text("Answers") },
+        title = { Text("Questions") },
         text = {
             Column(
                 modifier = Modifier
@@ -1997,7 +2323,7 @@ private fun AnswersDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = "Answers are optional and can be changed or cleared at any time.",
+                    text = "Questions are optional; answers can be changed or cleared at any time.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

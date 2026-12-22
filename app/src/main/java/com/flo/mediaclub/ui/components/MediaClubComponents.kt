@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -103,6 +104,64 @@ fun MediaClubFilterPill(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
                 color = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/**
+ * Flat pill action used inside the item-detail progress card.
+ * Pass null [iconRes] for text-only actions such as Questions.
+ */
+@Composable
+fun MediaClubPillButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    iconRes: Int? = null,
+    primary: Boolean = false,
+    enabled: Boolean = true,
+    centered: Boolean = false,
+    fillWidth: Boolean = false,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(50)
+    Box(
+        modifier = modifier
+            .defaultMinSize(minHeight = 48.dp)
+            .clip(shape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .alpha(if (enabled) 1f else 0.38f),
+        contentAlignment = if (centered) Alignment.Center else Alignment.CenterStart,
+    ) {
+        Row(
+            modifier = Modifier
+                .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
+                .clip(shape)
+                .background(if (primary) scheme.primary else scheme.surfaceContainerHigh)
+                .border(
+                    width = 1.dp,
+                    color = if (primary) scheme.primary else scheme.outlineVariant,
+                    shape = shape,
+                )
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            iconRes?.let { icon ->
+                Icon(
+                    imageVector = ImageVector.vectorResource(icon),
+                    contentDescription = null,
+                    tint = if (primary) scheme.onPrimary else scheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (primary) scheme.onPrimary else scheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

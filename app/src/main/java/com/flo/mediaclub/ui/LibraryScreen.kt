@@ -693,25 +693,6 @@ fun LibraryScreen(
                 }
                 progressBookId = null
             },
-            onMarkComplete = if (progressParticipation.completed) {
-                null
-            } else {
-                {
-                    progressBookId = null
-                    completeBookId = progressBook.id
-                }
-            },
-            onToggleSkip = if (progressBook.mediaType == MediaType.MOVIE ||
-                progressParticipation.completed
-            ) {
-                null
-            } else {
-                {
-                    val skipped = progressParticipation.skipped
-                    repository.setSkipped(progressBook.id, !skipped)
-                    progressBookId = null
-                }
-            },
         )
     }
 
@@ -852,7 +833,7 @@ private fun OwnProgressText(
     )
 }
 
-private fun ownProgressLabel(participation: Participation): String {
+internal fun ownProgressLabel(participation: Participation): String {
     if (OngoingView.showsIntendingToSkip(participation)) return "Intending to skip"
     val progress = participation.progress
     return when {
@@ -867,7 +848,7 @@ private fun ownProgressLabel(participation: Participation): String {
     }
 }
 
-private fun cardProgressFraction(
+internal fun cardProgressFraction(
     mediaType: MediaType,
     participation: Participation,
     watched: Boolean,
@@ -882,7 +863,7 @@ private fun cardProgressFraction(
     }
 }
 
-private fun cardProgressDetail(
+internal fun cardProgressDetail(
     book: ClubBook,
     participation: Participation,
     progressLabel: String,

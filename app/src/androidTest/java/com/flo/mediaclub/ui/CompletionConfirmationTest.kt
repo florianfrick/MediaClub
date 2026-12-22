@@ -5,6 +5,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import com.flo.mediaclub.data.ClubBook
 import com.flo.mediaclub.data.InMemoryClubRepository
 import com.flo.mediaclub.data.Member
@@ -72,6 +73,22 @@ class CompletionConfirmationTest {
         mediaType = MediaType.BOOK,
     )
 
+    private fun inProgressBook(): ClubBook = ClubBook(
+        id = "book-hardcover-2",
+        mediaId = "hardcover:2",
+        title = "The Hobbit",
+        authors = listOf("J.R.R. Tolkien"),
+        totalPages = 400,
+        totalChapters = 20,
+        activity = ItemActivity(lastActivityAt = now),
+        participation = mapOf(
+            "alex" to Participation(
+                progress = Progress.Tracked(ProgressMethod.PAGES, 200, 400),
+            ),
+        ),
+        mediaType = MediaType.BOOK,
+    )
+
     private fun repository(vararg books: ClubBook) = InMemoryClubRepository(
         initialMembers = listOf(member),
         initialBooks = books.toList(),
@@ -122,7 +139,7 @@ class CompletionConfirmationTest {
             }
         }
 
-        composeRule.onNodeWithText("Reset progress").performClick()
+        composeRule.onNodeWithText("Reset progress").performScrollTo().performClick()
         composeRule.onNodeWithText("Clear completion?").assertIsDisplayed()
         composeRule.onNodeWithText("Cancel").performClick()
         composeRule.runOnIdle {
@@ -131,7 +148,7 @@ class CompletionConfirmationTest {
             assertEquals(Rating.of(8.5), participation.rating)
         }
 
-        composeRule.onNodeWithText("Reset progress").performClick()
+        composeRule.onNodeWithText("Reset progress").performScrollTo().performClick()
         composeRule.onNodeWithText("Clear completion").performClick()
         composeRule.runOnIdle {
             val participation = repo.books.single().participationOf("alex")
@@ -141,6 +158,74 @@ class CompletionConfirmationTest {
             assertFalse(participation.liked)
             assertTrue(participation.answers.isEmpty())
             assertEquals(Progress.Untracked, participation.progress)
+        }
+    }
+
+    @Test
+    fun item_detail_mark_in_progress_reverses_completion_with_confirmation() {
+        val repo = repository(completedBook())
+        composeRule.setContent {
+            MediaClubTheme {
+                ItemDetailScreen(repository = repo, bookId = "book-hardcover-1", onBack = {})
+            }
+        }
+
+        composeRule.onNodeWithText("Mark in progress").performClick()
+        composeRule.onNodeWithText("Clear completion?").assertIsDisplayed()
+        composeRule.onNodeWithText("Cancel").performClick()
+        composeRule.runOnIdle {
+            val participation = repo.books.single().participationOf("alex")
+            assertTrue(participation.completed)
+            assertEquals(Rating.of(8.5), participation.rating)
+            assertTrue(participation.liked)
+            assertTrue(participation.answers.isNotEmpty())
+        }
+
+        composeRule.onNodeWithText("Mark in progress").performClick()
+        composeRule.onNodeWithText("Clear completion").performClick()
+        composeRule.runOnIdle {
+            val participation = repo.books.single().participationOf("alex")
+            assertFalse(participation.completed)
+            assertNull(participation.completedAt)
+            assertNull(participation.rating)
+            assertFalse(participation.liked)
+            assertTrue(participation.answers.isEmpty())
+            assertEquals(
+                Progress.Tracked(ProgressMethod.PAGES, 0, 400),
+                participation.progress,
+            )
+        }
+    }
+
+    @Test
+    fun item_detail_incomplete_heart_confirms_before_completing() {
+        val repo = repository(inProgressBook())
+        composeRule.setContent {
+            MediaClubTheme {
+                ItemDetailScreen(repository = repo, bookId = "book-hardcover-2", onBack = {})
+            }
+        }
+
+        composeRule.onNodeWithText("Questions").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Not liked").performClick()
+        composeRule.onNodeWithText("Complete to like?").assertIsDisplayed()
+        composeRule.onNodeWithText("Cancel").performClick()
+        composeRule.runOnIdle {
+            val participation = repo.books.single().participationOf("alex")
+            assertFalse(participation.completed)
+            assertFalse(participation.liked)
+        }
+
+        composeRule.onNodeWithContentDescription("Not liked").performClick()
+        composeRule.onNodeWithText("Complete & like").performClick()
+        composeRule.runOnIdle {
+            val participation = repo.books.single().participationOf("alex")
+            assertTrue(participation.completed)
+            assertTrue(participation.liked)
+            assertEquals(
+                Progress.Tracked(ProgressMethod.PAGES, 400, 400),
+                participation.progress,
+            )
         }
     }
 }

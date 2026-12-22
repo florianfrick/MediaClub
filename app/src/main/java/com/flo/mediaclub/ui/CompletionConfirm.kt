@@ -21,7 +21,7 @@ internal fun ClearCompletionDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
     title: String = "Clear completion?",
-    message: String = "This also removes your rating, like, and answers for this item.",
+    message: String = "This also removes your rating, like, and answers to questions for this item.",
     confirmLabel: String = "Clear completion",
 ) {
     AlertDialog(
