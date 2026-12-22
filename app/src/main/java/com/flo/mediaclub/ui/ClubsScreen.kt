@@ -51,7 +51,6 @@ import com.flo.mediaclub.ui.components.MediaClubTag
 fun ClubsScreen(
     repository: ClubsRepository,
     onOpenClub: (String) -> Unit,
-    onSignOut: (() -> Unit)? = null,
     onPersonalLibrary: (() -> Unit)? = null,
     onSettings: (() -> Unit)? = null,
 ) {
@@ -73,14 +72,6 @@ fun ClubsScreen(
                             Icon(
                                 imageVector = ImageVector.vectorResource(R.drawable.settings),
                                 contentDescription = "Settings",
-                            )
-                        }
-                    }
-                    if (onSignOut != null) {
-                        IconButton(onClick = onSignOut) {
-                            Icon(
-                                imageVector = ImageVector.vectorResource(R.drawable.logout),
-                                contentDescription = "Sign out",
                             )
                         }
                     }

@@ -88,7 +88,9 @@ internal fun ItemMeetingDialog(
                 )
                 DatePicker(
                     state = dateState,
-                    showModeToggle = false,
+                    title = null,
+                    headline = null,
+                    showModeToggle = true,
                 )
                 MediaClubPillButton(
                     label = selectedTime?.format(MEETING_TIME_12H) ?: "Pick a time",
@@ -96,11 +98,6 @@ internal fun ItemMeetingDialog(
                     fillWidth = true,
                     enabled = !saving,
                     onClick = { showTimePicker = true },
-                )
-                Text(
-                    text = "Time is optional; leave it unpicked to add a date-only meeting.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 error?.let { message ->
                     Text(

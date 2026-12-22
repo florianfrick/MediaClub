@@ -60,7 +60,7 @@ private sealed class PersonalConfirmation {
 fun PersonalLibraryScreen(
     repository: PersonalLibraryRepository,
     onBack: () -> Unit,
-    onSignOut: (() -> Unit)? = null,
+    onSettings: (() -> Unit)? = null,
 ) {
     var confirmation by remember { mutableStateOf<PersonalConfirmation?>(null) }
 
@@ -79,11 +79,11 @@ fun PersonalLibraryScreen(
                     }
                 },
                 actions = {
-                    if (onSignOut != null) {
-                        IconButton(onClick = onSignOut) {
+                    if (onSettings != null) {
+                        IconButton(onClick = onSettings) {
                             Icon(
-                                imageVector = ImageVector.vectorResource(R.drawable.logout),
-                                contentDescription = "Sign out",
+                                imageVector = ImageVector.vectorResource(R.drawable.settings),
+                                contentDescription = "Settings",
                             )
                         }
                     }

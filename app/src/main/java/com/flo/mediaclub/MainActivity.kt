@@ -469,7 +469,6 @@ fun MediaClub(
     var showingClubList by rememberSaveable { mutableStateOf(false) }
     var showingPersonalLibrary by rememberSaveable { mutableStateOf(false) }
     var showingHomeSettings by rememberSaveable { mutableStateOf(false) }
-    var showingHomeNotifications by rememberSaveable { mutableStateOf(false) }
     var showingHomeNotificationPreferences by rememberSaveable { mutableStateOf(false) }
     var joiningInvite by remember { mutableStateOf(false) }
     var joinInviteError by remember { mutableStateOf<String?>(null) }
@@ -481,7 +480,6 @@ fun MediaClub(
     val activeClubId = if (
         showingClubList ||
         showingHomeSettings ||
-        showingHomeNotifications ||
         showingHomeNotificationPreferences
     ) {
         ""
@@ -497,6 +495,8 @@ fun MediaClub(
     }
     val closePersonalLibrary = {
         showingPersonalLibrary = false
+        showingHomeSettings = false
+        showingHomeNotificationPreferences = false
         activeRepository?.refresh()
         clubsRepository.refresh()
     }
@@ -532,12 +532,10 @@ fun MediaClub(
                     showingNotificationPreferences = false
                     showingPersonalLibrary = false
                     showingHomeSettings = false
-                    showingHomeNotifications = false
                     showingHomeNotificationPreferences = false
                 } else {
                     showingClubList = true
                     showingHomeSettings = false
-                    showingHomeNotifications = false
                     showingHomeNotificationPreferences = false
                     joinInviteNotice = when (joined.status) {
                         JoinStatus.REQUESTED ->
@@ -563,7 +561,6 @@ fun MediaClub(
         showingNotificationPreferences = false
         showingPersonalLibrary = false
         showingHomeSettings = false
-        showingHomeNotifications = false
         showingHomeNotificationPreferences = false
         openedClubId = target.clubId
         showingMeetings = target.opensMeetings
@@ -611,27 +608,37 @@ fun MediaClub(
         showingHomeNotificationPreferences = false
     }
     BackHandler(
-        enabled = showingHomeNotifications &&
-            !showingHomeNotificationPreferences &&
-            notificationsRepository != null,
-    ) {
-        showingHomeNotifications = false
-    }
-    BackHandler(
-        enabled = showingHomeSettings &&
-            !showingHomeNotifications &&
-            !showingHomeNotificationPreferences,
+        enabled = showingHomeSettings && !showingHomeNotificationPreferences,
     ) {
         showingHomeSettings = false
     }
 
     Box(modifier = modifier.fillMaxSize()) {
         if (showingPersonalLibrary && personalLibraryRepository != null) {
-            PersonalLibraryScreen(
-                repository = personalLibraryRepository,
-                onBack = closePersonalLibrary,
-                onSignOut = onSignOut,
-            )
+            when {
+                showingHomeNotificationPreferences && notificationsRepository != null -> {
+                    NotificationPreferencesScreen(
+                        repository = notificationsRepository,
+                        onBack = { showingHomeNotificationPreferences = false },
+                    )
+                }
+                showingHomeSettings -> {
+                    HomeSettingsScreen(
+                        onBack = { showingHomeSettings = false },
+                        onSignOut = onSignOut,
+                        onOpenNotificationPreferences = notificationsRepository?.let {
+                            { showingHomeNotificationPreferences = true }
+                        },
+                    )
+                }
+                else -> {
+                    PersonalLibraryScreen(
+                        repository = personalLibraryRepository,
+                        onBack = closePersonalLibrary,
+                        onSettings = { showingHomeSettings = true },
+                    )
+                }
+            }
         } else if (activeClubId.isEmpty()) {
             when {
                 showingHomeNotificationPreferences && notificationsRepository != null -> {
@@ -640,19 +647,12 @@ fun MediaClub(
                         onBack = { showingHomeNotificationPreferences = false },
                     )
                 }
-                showingHomeNotifications && notificationsRepository != null -> {
-                    NotificationsScreen(
-                        repository = notificationsRepository,
-                        onBack = { showingHomeNotifications = false },
-                        onOpenPreferences = { showingHomeNotificationPreferences = true },
-                    )
-                }
                 showingHomeSettings -> {
                     HomeSettingsScreen(
                         onBack = { showingHomeSettings = false },
-                        notificationsRepository = notificationsRepository,
-                        onOpenNotifications = notificationsRepository?.let {
-                            { showingHomeNotifications = true }
+                        onSignOut = onSignOut,
+                        onOpenNotificationPreferences = notificationsRepository?.let {
+                            { showingHomeNotificationPreferences = true }
                         },
                     )
                 }
@@ -666,11 +666,9 @@ fun MediaClub(
                             showingNotifications = false
                             showingNotificationPreferences = false
                             showingHomeSettings = false
-                            showingHomeNotifications = false
                             showingHomeNotificationPreferences = false
                             openedClubId = it
                         },
-                        onSignOut = onSignOut,
                         onPersonalLibrary = personalLibraryRepository?.let {
                             { showingPersonalLibrary = true }
                         },
@@ -739,13 +737,13 @@ fun MediaClub(
                             showingNotificationPreferences = false
                             clubsRepository.refresh()
                         },
+                        onSignOut = onSignOut,
                     )
                 }
                 else -> {
                     LibraryScreen(
                         repository = repository,
                         onBookClick = { selectedBookId = it },
-                        onSignOut = onSignOut,
                         onBackToClubs = {
                             showingClubList = true
                             openedClubId = ""

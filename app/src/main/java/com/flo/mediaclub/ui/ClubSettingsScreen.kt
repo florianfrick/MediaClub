@@ -74,6 +74,7 @@ fun ClubSettingsScreen(
     onBack: () -> Unit,
     onLeft: () -> Unit,
     onClubDeleted: () -> Unit,
+    onSignOut: (() -> Unit)? = null,
 ) {
     var busy by remember { mutableStateOf(false) }
     var actionError by remember { mutableStateOf<String?>(null) }
@@ -178,6 +179,12 @@ fun ClubSettingsScreen(
                         Text(
                             text = "Leave club",
                             color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    if (onSignOut != null) {
+                        SignOutIconButton(
+                            onSignOut = onSignOut,
+                            enabled = !busy && !leaving,
                         )
                     }
                 },

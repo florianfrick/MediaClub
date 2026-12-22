@@ -8,12 +8,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -122,6 +124,7 @@ fun ItemDetailScreen(
     val completedForActions = if (isMovie) watched else currentParticipation.completed
     val questions = repository.questions
     val applicableQuestions = repository.applicableQuestions(book.id, book.mediaType)
+    val currentNeedsAnswer = book.needsAnswer(questions, repository.currentMemberId)
     val shownRating = currentParticipation.rating
     val ratingMuted = (isMovie && !watched) || (shownRating == null && completedForActions)
     val liked = if (isMovie) watched && currentParticipation.liked else currentParticipation.liked
@@ -218,7 +221,7 @@ fun ItemDetailScreen(
                         onClick = { showAddMeetingDialog = true },
                     ) {
                         Icon(
-                            imageVector = ImageVector.vectorResource(R.drawable.event),
+                            imageVector = ImageVector.vectorResource(R.drawable.calendar_add_on),
                             contentDescription = "Add meeting",
                         )
                     }
@@ -248,6 +251,14 @@ fun ItemDetailScreen(
                                     onClick = {
                                         editMenuExpanded = false
                                         repository.setHidden(book.id, false)
+                                    },
+                                )
+                            } else {
+                                DropdownMenuItem(
+                                    text = { Text("Hide from Ongoing") },
+                                    onClick = {
+                                        editMenuExpanded = false
+                                        repository.setHidden(book.id, true)
                                     },
                                 )
                             }
@@ -386,7 +397,7 @@ fun ItemDetailScreen(
                             }
                         }
                     }
-                    if (book.needsAnswer(questions, repository.currentMemberId)) {
+                    if (currentNeedsAnswer) {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -419,6 +430,7 @@ fun ItemDetailScreen(
                 liked = liked,
                 ratingText = shownRating?.let { "★ ${formatRating(it)}" } ?: "★ —",
                 ratingMuted = ratingMuted,
+                questionsPending = currentNeedsAnswer,
                 saving = actionSaving,
                 onProgressClick = if (isMovie) toggleMovieWatched else openProgress,
                 onHeartClick = {
@@ -539,6 +551,7 @@ fun ItemDetailScreen(
                     MemberRow(
                         member = member,
                         participation = book.participationOf(member.id),
+                        questions = applicableQuestions,
                         needsAnswer = book.needsAnswer(questions, member.id),
                     )
                 }
@@ -769,6 +782,7 @@ private fun ItemProgressCard(
     liked: Boolean,
     ratingText: String,
     ratingMuted: Boolean,
+    questionsPending: Boolean,
     saving: Boolean,
     onProgressClick: () -> Unit,
     onHeartClick: () -> Unit,
@@ -791,15 +805,14 @@ private fun ItemProgressCard(
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.Top,
+            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Column(
                 modifier = Modifier
-                    .weight(1f)
                     .clip(RoundedCornerShape(8.dp))
                     .clickable(onClick = onProgressClick)
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                    .padding(horizontal = 2.dp, vertical = 2.dp),
                 verticalArrangement = Arrangement.spacedBy(1.dp),
             ) {
                 Text(
@@ -819,12 +832,14 @@ private fun ItemProgressCard(
                     )
                 }
             }
+            Spacer(modifier = Modifier.weight(1f))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 MediaClubPillButton(
                     label = "Questions",
+                    primary = questionsPending,
                     enabled = !saving,
                     onClick = onQuestionsClick,
                 )
@@ -869,15 +884,6 @@ private fun ItemProgressCard(
                     modifier = Modifier.weight(1f),
                 )
             }
-        } else {
-            MediaClubPillButton(
-                label = completionLabel,
-                iconRes = completionIcon,
-                enabled = !saving,
-                centered = true,
-                onClick = onToggleCompletion,
-                modifier = Modifier.fillMaxWidth(),
-            )
         }
     }
 }
@@ -1261,6 +1267,7 @@ private fun DetailUnavailable(
 private fun MemberRow(
     member: Member,
     participation: Participation,
+    questions: List<Question>,
     needsAnswer: Boolean,
 ) {
     val skipped = OngoingView.showsIntendingToSkip(participation)
@@ -1277,7 +1284,17 @@ private fun MemberRow(
             if (participation.liked) "♥" else null,
         ).joinToString(" · ")
     }
+    val answeredQuestions = remember(participation.answers, questions) {
+        questions.mapNotNull { question ->
+            val answer = participation.answers[question.id]
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?: return@mapNotNull null
+            question to answer
+        }
+    }
     var showDetails by remember(member.id) { mutableStateOf(false) }
+    var showAnswers by remember(member.id) { mutableStateOf(false) }
     val shape = MaterialTheme.shapes.medium
     Box(
         modifier = Modifier
@@ -1324,25 +1341,141 @@ private fun MemberRow(
                 }
             }
             Box {
-                Text(
-                    text = trailing.ifEmpty { "—" },
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = if (trailing.isEmpty()) {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-                    modifier = Modifier
-                        .clip(MaterialTheme.shapes.small)
-                        .clickable(role = Role.Button) { showDetails = true }
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
-                )
+                if (participation.completed && !skipped) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .clip(MaterialTheme.shapes.small)
+                                .clickable(role = Role.Button) { showDetails = true }
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = ImageVector.vectorResource(
+                                    if (participation.liked) {
+                                        R.drawable.favorite
+                                    } else {
+                                        R.drawable.favorite_border
+                                    },
+                                ),
+                                contentDescription = if (participation.liked) {
+                                    "Liked"
+                                } else {
+                                    "Not liked"
+                                },
+                                tint = if (participation.liked) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = participation.rating?.let { "★ ${formatRating(it)}" }
+                                    ?: "★ —",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (participation.rating != null) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        }
+                        if (answeredQuestions.isNotEmpty()) {
+                            MemberAnswersButton(
+                                memberName = member.name,
+                                onClick = { showAnswers = true },
+                            )
+                        }
+                    }
+                } else {
+                    Text(
+                        text = trailing.ifEmpty { "—" },
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = if (trailing.isEmpty()) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        modifier = Modifier
+                            .clip(MaterialTheme.shapes.small)
+                            .clickable(role = Role.Button) { showDetails = true }
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                    )
+                }
                 DropdownMenu(
                     expanded = showDetails,
                     onDismissRequest = { showDetails = false },
                 ) {
                     MemberProgressDetails(member = member, participation = participation)
                 }
+                if (answeredQuestions.isNotEmpty()) {
+                    DropdownMenu(
+                        expanded = showAnswers,
+                        onDismissRequest = { showAnswers = false },
+                    ) {
+                        MemberAnswersDetails(
+                            member = member,
+                            answers = answeredQuestions,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MemberAnswersButton(
+    memberName: String,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(32.dp)
+            .clip(RoundedCornerShape(50))
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = ImageVector.vectorResource(R.drawable.chat_bubble_outline),
+            contentDescription = "View answers from $memberName",
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(17.dp),
+        )
+    }
+}
+
+@Composable
+private fun MemberAnswersDetails(
+    member: Member,
+    answers: List<Pair<Question, String>>,
+) {
+    Column(
+        modifier = Modifier
+            .widthIn(max = 300.dp)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = "${member.name}'s answers",
+            style = MaterialTheme.typography.titleSmall,
+        )
+        answers.forEach { (question, answer) ->
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    text = question.prompt,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = answer,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
             }
         }
     }

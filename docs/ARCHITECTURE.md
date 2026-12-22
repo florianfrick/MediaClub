@@ -304,40 +304,50 @@ history preserves the historical “why” for superseded choices.
   for visual experiments.
 - **Compose/Material3, package `com.flo.mediaclub`; test logic in JVM JUnit.**
   The app uses a shared repository boundary with in-memory fakes for tests.
-- **Home screen:** top bar title is the app name with a settings cog and
-  sign-out icon; a full-width My Library card sits at the top, followed by a
-  My Clubs heading, create/join controls, and club cards. Home settings exposes
-  the global Notifications inbox/preferences; club-specific notification
-  overrides are not implemented. Sign out is an icon everywhere it appears.
+- **Home screen:** top bar title is the app name with the settings cog at the
+  top right (no sign-out icon); a full-width My Library card sits at the top,
+  followed by a My Clubs heading, create/join controls, and club cards. My
+  Library also has the settings cog at the top right (no sign-out icon). Home
+  settings' Notifications card opens notification preferences directly; club-
+  specific notification overrides are not implemented. Sign out is an icon in
+  the top right of settings screens and always asks for confirmation before
+  signing out (the username chooser keeps its sign-out icon).
 - **Library cards:** Ongoing cards are flat outlined surfaces with cover and
-  title/meta/author on top and the current member's progress text
-  (`N%`, `SxEy`, `0%`/skip, or `Start`, with raw/totals detail) directly below
-  the author/meta inside that column to keep cards compact; tapping progress
-  opens the progress dialog (movies toggle watched state instead). Movies use
-  a clickable Watched/Unwatched text control with no eye icon anywhere:
-  pressing Unwatched immediately marks watched; pressing Watched asks for
-  confirmation when rating, like, or answers exist, then unwatches. Ongoing
-  cards show a Questions action for completed items (popup contains the
-  default plus custom questions only). Untracked books/shows **Start**
+  title/meta/author on top and heart/rating beside the title/meta; the current
+  member's progress text (`N%`, `SxEy`, `0%`/skip, or `Start`, with
+  raw/totals detail) sits below with a fixed-height progress/Questions row so
+  the Questions button never changes card height or shifts the progress bar.
+  Tapping progress text opens the progress dialog (movies toggle watched state
+  instead); Watched/Unwatched click targets wrap their text rather than
+  stretching across the row. Movies use a clickable Watched/Unwatched text
+  control with no eye icon anywhere: pressing Unwatched immediately marks
+  watched; pressing Watched asks for confirmation when rating, like, or
+  answers exist, then unwatches. Ongoing cards show a Questions action for
+  completed items, highlighted with the primary color when an answer is
+  pending (popup contains the default plus custom questions only). Untracked books/shows **Start**
   immediately saves tracked 0% using metadata totals (pages, then chapters,
   then audio; TV season/episode counts), falling back to the dialog if no
   positive total exists. On Ongoing cards, tapping heart or rating on an
   incomplete item opens a confirmation step instead of completing immediately;
   the rating dialog takes the rating in the same step, and confirming completes
   the item and applies the like or rating (server routes stay completed-only).
-  Swiping an Ongoing card hides it with a snackbar Undo, with a raised drag
-  threshold making accidental hides harder; hidden items have a persistent
-  “Mark as ongoing” action in item detail. Archive cards are denser with
+  There is no swipe-to-hide gesture on Ongoing cards; hiding is done from the
+  item-detail cogwheel menu (“Hide from Ongoing”), and hidden items have a
+  persistent “Mark as ongoing” action in that same menu. Archive cards are denser with
   one-line member summaries and no “Hidden from Ongoing” label; the Club
-  Archive top bar uses the club name and settings cog, inbox, add, and sign-out
-  icons with no overflow menu; meetings are a card entry in the content.
+  Archive top bar uses the club name with inbox, add, and rightmost settings cog
+  icons (no sign-out icon, no overflow menu); meetings are a card entry in the
+  content.
   Archive has Books/Movies/TV sections, media-type/member filters,
   title/author search, recent-activity/title sort. Own card member rows omit
   the current member and empty members; Ongoing also omits former
   (`LEFT`/`KICKED`) members while Club Archive retains them. Item-detail member
   rows use progress-filled backgrounds with the current member first and no
-  “(you)”; clicking a member's number opens a non-modal tooltip/popup with
-  their actual method/progress (no selected-member detail/reset card).
+  “(you)”. Completed member rows show their heart and rating instead of 100%,
+  plus a small answers button when they have answers to applicable questions
+  (opening a popup of their answers). Clicking the member summary opens a
+  non-modal tooltip/popup with their actual method/progress (no selected-member
+  detail/reset card).
 - **Movie unwatch:** the movie card/detail Watched/Unwatched text control
   clears the current completion along with its rating, liked, and answers,
   then sets `WATCHED 0/1`; there is no remembered-rating placeholder or restore
@@ -346,22 +356,28 @@ history preserves the historical “why” for superseded choices.
   removed. There is no eye icon anywhere. Multi-route movie actions update the
   card optimistically once before requests and roll back on failure.
 - **Item detail:** No FAB. The top bar shows the club name by the back arrow,
-  a calendar icon for Add meeting, and a cogwheel menu. Add meeting opens an
+  a calendar-add-on icon for Add meeting, and a cogwheel menu. Add meeting opens an
   add-to-calendar date/time dialog for one new meeting non-optionally linked to
   the current item (item title shown, no linked-book chooser, no recurrence,
-  date picker always open, optional “Pick a time” button opening a 12-hour
-  three-input time picker with AM/PM; saving creates the linked meeting). The
-  cogwheel menu holds "Completed before joining" when incomplete, "Mark as
-  ongoing" when hidden, skip/undo skip for incomplete books/shows, Reset
-  progress, Clear rating, and (for the member's shared data) Revoke from clubs
-  and Delete personally; destructive revoke/delete actions exist only there. A
-  progress card reuses the Ongoing footer cluster: tapping the progress area
-  opens update progress (movies toggle watched/unwatched), Questions sits to
-  the left of heart and rating, and heart/rating use the Confirm-first flow on
-  incomplete items. Books/shows also show equal half-width Update progress and
-  reversible completion toggle actions (`Mark complete` / `Mark in progress`),
-  while movies use a centered `Mark watched` / `Mark unwatched` action.
-  `Mark in progress` restarts progress from the beginning and confirms first
+  compact headerless date picker with a toggle for text date input, optional
+  “Pick a time” button opening a 12-hour three-input time picker with AM/PM;
+  saving creates the linked meeting). The
+  cogwheel menu holds "Completed before joining" when incomplete, "Hide from
+  Ongoing" when visible, "Mark as ongoing" when hidden, skip/undo skip for
+  incomplete books/shows, Reset progress, Clear rating, and (for the member's
+  shared data) Revoke from clubs and Delete personally; destructive revoke/delete
+  actions exist only there. A
+  progress card reuses the Ongoing footer cluster: tapping the progress text
+  opens update progress (movies toggle watched/unwatched), the progress label
+  is vertically centered with the actions, and Watched/Unwatched click targets
+  wrap their text rather than filling the remaining width. Questions sits to
+  the left of heart and rating, highlighted with the primary color when an
+  answer is pending, and heart/rating use the Confirm-first flow on incomplete
+  items. Books/shows also show equal half-width Update progress and
+  reversible completion toggle actions (`Mark complete` / `Mark in progress`);
+  movies have no separate completion button and toggle watched state via their
+  Watched/Unwatched progress label. `Mark in progress` restarts progress from
+  the beginning and confirms first
   when rating, like, or answers would be cleared; movie unwatch does the same.
   Update progress uses a slider with a clickable summary; pressing the pencil
   toggles exact entry fields and the book method picker (pages, chapters, or
@@ -391,7 +407,9 @@ history preserves the historical “why” for superseded choices.
   add keeps the dialog open with an “added” message so another can be added.
 - **Meetings UI:** top bar shows the club name by the back arrow in both the
   meetings calendar and the shared meeting editor (no separate “Meetings” or
-  “New meeting” title); month calendar (Monday-first six-week grid) with day
+  “New meeting” title); the add action uses the calendar-add-on icon and its
+  menu only adds a meeting (no add-book action here); month calendar
+  (Monday-first six-week grid) with day
   dots, selected day agenda, month navigation/Today, and a month/year jump
   dialog (manual `YYYY-MM-DD` or year/month pickers); the app fetches the
   displayed month range. One shared meeting editor creates/edits one-off and
@@ -403,7 +421,8 @@ history preserves the historical “why” for superseded choices.
   regular meeting is labelled “Delete regular meeting” (previously “Stop
   regular meeting”). Current meeting/target-date presentation stays in place;
   visual redesign is deferred.
-- **Settings/navigation:** club settings top bar has error-colored Leave club
+- **Settings/navigation:** home and club settings top bars have their sign-out
+  icon at the top right; club settings top bar has error-colored Leave club
   action (moved from library); a leaving owner must pick an active replacement
   owner; Invite lives in settings and lets the member choose a request link or
   auto-join invite link (only kinds their permission allows, both 72 hours);
@@ -418,5 +437,5 @@ history preserves the historical “why” for superseded choices.
   preferences are reachable from library; personal library and club
   notifications UI follow the current route shapes in `docs/API.md`.
 - **Auth/account UI:** post-sign-in username chooser, device notification
-  permission prompt once per install, and sign-out flow follow the invariants
-  above.
+  permission prompt once per install, sign-out confirmation dialog, and sign-out
+  flow follow the invariants above.

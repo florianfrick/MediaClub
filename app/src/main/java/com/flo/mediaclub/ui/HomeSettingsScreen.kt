@@ -21,7 +21,6 @@ import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.flo.mediaclub.R
-import com.flo.mediaclub.data.NotificationsRepository
 import com.flo.mediaclub.ui.components.MediaClubCard
 import com.flo.mediaclub.ui.theme.MediaClubTheme
 
@@ -29,11 +28,9 @@ import com.flo.mediaclub.ui.theme.MediaClubTheme
 @Composable
 fun HomeSettingsScreen(
     onBack: () -> Unit,
-    notificationsRepository: NotificationsRepository? = null,
-    onOpenNotifications: (() -> Unit)? = null,
+    onSignOut: (() -> Unit)? = null,
+    onOpenNotificationPreferences: (() -> Unit)? = null,
 ) {
-    val unread = notificationsRepository?.unreadCount ?: 0
-
     Scaffold(
         topBar = {
             TopAppBar(
@@ -46,6 +43,11 @@ fun HomeSettingsScreen(
                         )
                     }
                 },
+                actions = {
+                    if (onSignOut != null) {
+                        SignOutIconButton(onSignOut = onSignOut)
+                    }
+                },
             )
         },
     ) { innerPadding ->
@@ -56,7 +58,7 @@ fun HomeSettingsScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            MediaClubCard(onClick = onOpenNotifications) {
+            MediaClubCard(onClick = onOpenNotificationPreferences) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -76,11 +78,7 @@ fun HomeSettingsScreen(
                             style = MaterialTheme.typography.titleMedium,
                         )
                         Text(
-                            text = if (unread > 0) {
-                                "$unread unread"
-                            } else {
-                                "Club invitations, meeting reminders, and updates"
-                            },
+                            text = "Choose which club activity notifies you",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -102,7 +100,7 @@ private fun HomeSettingsPreview() {
     MediaClubTheme {
         HomeSettingsScreen(
             onBack = {},
-            onOpenNotifications = {},
+            onOpenNotificationPreferences = {},
         )
     }
 }

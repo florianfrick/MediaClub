@@ -81,7 +81,6 @@ fun MeetingsScreen(
     var editorTarget by remember { mutableStateOf<MeetingEditorTarget?>(null) }
     var deleteMeetingTarget by remember { mutableStateOf<ClubMeeting?>(null) }
     var deleteSeriesTarget by remember { mutableStateOf<ClubSeries?>(null) }
-    var showAddBook by remember { mutableStateOf(false) }
     var showAddMenu by remember { mutableStateOf(false) }
 
     val editor = editorTarget
@@ -130,8 +129,8 @@ fun MeetingsScreen(
                     Box {
                         IconButton(onClick = { showAddMenu = true }) {
                             Icon(
-                                imageVector = ImageVector.vectorResource(R.drawable.add),
-                                contentDescription = "Add",
+                                imageVector = ImageVector.vectorResource(R.drawable.calendar_add_on),
+                                contentDescription = "Add meeting",
                             )
                         }
                         DropdownMenu(
@@ -143,13 +142,6 @@ fun MeetingsScreen(
                                 onClick = {
                                     showAddMenu = false
                                     editorTarget = MeetingEditorTarget.New(selectedDate)
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Add book") },
-                                onClick = {
-                                    showAddMenu = false
-                                    showAddBook = true
                                 },
                             )
                         }
@@ -273,16 +265,6 @@ fun MeetingsScreen(
             onMonth = { month ->
                 showMonth(month)
                 showJumpDialog = false
-            },
-        )
-    }
-
-    if (showAddBook) {
-        AddBookDialog(
-            onDismiss = { showAddBook = false },
-            onSearch = { query, onResult -> repository.searchBooks(query, onResult) },
-            onAdd = { candidate, chapters, onResult ->
-                repository.addBook(candidate.hardcoverId, chapters, onResult)
             },
         )
     }

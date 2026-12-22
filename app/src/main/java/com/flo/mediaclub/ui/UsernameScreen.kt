@@ -8,8 +8,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -22,11 +20,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.flo.mediaclub.R
 import com.flo.mediaclub.domain.UsernameResult
 import com.flo.mediaclub.domain.Usernames
 import com.flo.mediaclub.ui.components.MediaClubCard
@@ -55,16 +50,11 @@ fun UsernameScreen(
         contentAlignment = Alignment.Center,
     ) {
         if (onSignOut != null) {
-            IconButton(
-                onClick = onSignOut,
+            SignOutIconButton(
+                onSignOut = onSignOut,
                 enabled = !saving,
                 modifier = Modifier.align(Alignment.TopEnd),
-            ) {
-                Icon(
-                    imageVector = ImageVector.vectorResource(R.drawable.logout),
-                    contentDescription = "Sign out",
-                )
-            }
+            )
         }
         MediaClubCard(
             modifier = Modifier.widthIn(max = 420.dp),
