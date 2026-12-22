@@ -41,6 +41,12 @@ internal fun monthlyRecurrenceLabel(date: LocalDate): String =
     "Monthly on the ${ordinalWord(ordinalOfDayOfMonth(date))} " +
         weekdayName(date.dayOfWeek).lowercase(Locale.US)
 
+internal fun seriesFrequencyLabel(frequency: SeriesFrequency, date: LocalDate): String =
+    when (frequency) {
+        SeriesFrequency.WEEKLY -> weeklyRecurrenceLabel(date)
+        SeriesFrequency.MONTHLY -> monthlyRecurrenceLabel(date)
+    }
+
 /** Human label for a series card, e.g. "Weekly on Friday" or "Monthly on the third friday". */
 internal fun ClubSeries.recurrenceLabel(): String = when (frequency) {
     SeriesFrequency.WEEKLY -> weeklyRecurrenceLabel(startDate)
@@ -104,3 +110,7 @@ internal fun LocalDate.toPickerMillis(): Long =
 
 internal fun pickerMillisToLocalDate(millis: Long): LocalDate =
     Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
+
+/** Compact date headline used in the add/edit meeting dialog, e.g. "Dec 22, 2026". */
+internal fun formatMeetingDialogDate(date: LocalDate): String =
+    date.format(DateTimeFormatter.ofPattern("MMM d, uuuu", Locale.US))

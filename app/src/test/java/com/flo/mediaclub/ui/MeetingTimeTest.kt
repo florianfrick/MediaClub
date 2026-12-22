@@ -2,6 +2,7 @@ package com.flo.mediaclub.ui
 
 import com.flo.mediaclub.data.ClubMeeting
 import com.flo.mediaclub.data.ClubSeries
+import com.flo.mediaclub.domain.SeriesFrequency
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -34,19 +35,18 @@ class MeetingTimeTest {
     }
 
     @Test
-    fun `recurrence dropdown labels derive from the selected date`() {
+    fun `series recurrence labels derive from the selected date`() {
         val thirdFriday = LocalDate.of(2026, 12, 18)
-        assertEquals("Does not repeat", recurrenceOptionLabel(MeetingRecurrence.NONE, thirdFriday))
-        assertEquals("Weekly on Friday", recurrenceOptionLabel(MeetingRecurrence.WEEKLY, thirdFriday))
+        assertEquals("Weekly on Friday", seriesFrequencyLabel(SeriesFrequency.WEEKLY, thirdFriday))
         assertEquals(
             "Monthly on the third friday",
-            recurrenceOptionLabel(MeetingRecurrence.MONTHLY, thirdFriday),
+            seriesFrequencyLabel(SeriesFrequency.MONTHLY, thirdFriday),
         )
         val monday = LocalDate.of(2026, 12, 7)
-        assertEquals("Weekly on Monday", recurrenceOptionLabel(MeetingRecurrence.WEEKLY, monday))
+        assertEquals("Weekly on Monday", seriesFrequencyLabel(SeriesFrequency.WEEKLY, monday))
         assertEquals(
             "Monthly on the first monday",
-            recurrenceOptionLabel(MeetingRecurrence.MONTHLY, monday),
+            seriesFrequencyLabel(SeriesFrequency.MONTHLY, monday),
         )
     }
 

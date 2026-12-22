@@ -361,9 +361,9 @@ history preserves the historical “why” for superseded choices.
   Add meeting opens an
   add-to-calendar date/time dialog for one new meeting non-optionally linked to
   the current item (item title shown, no linked-book chooser, no recurrence,
-  compact headerless date picker with a toggle for text date input, optional
-  “Pick a time” button opening a 12-hour three-input time picker with AM/PM;
-  saving creates the linked meeting). Linked-meeting rows use a calendar-with-
+  selected date shown read-only above a calendar with no text input mode, optional
+  “Pick a time” button opening the standard Material 3 time picker with clock
+  dial and optional keyboard-input mode; saving creates the linked meeting). Linked-meeting rows use a calendar-with-
   pencil icon instead of an Edit text button; it opens the same compact
   date/time dialog to change that meeting's date and time in place without a
   separate editor screen. The
@@ -410,13 +410,18 @@ history preserves the historical “why” for superseded choices.
   payloads remain `/answers`. Add book is a full-screen search flow with a
   `SearchBar` and optional total-chapters override after selection; a successful
   add keeps the dialog open with an “added” message so another can be added.
-- **Meetings UI:** top bar shows the club name by the back arrow in both the
-  meetings calendar and the shared meeting editor (no separate “Meetings” or
-  “New meeting” title); the calendar-plus-badge (plus at bottom right) button opens the same compact
-  add-meeting dialog used on item detail (date/time picker, no repeat option)
-  with an optional linked-book dropdown; the shared meeting editor remains for
-  editing existing meetings and regular series; club Library’s add menu only
-  adds books or movie/TV (no Add meeting entry); month calendar
+- **Meetings UI:** top bar shows the club name by the back arrow on the
+  meetings calendar and the shared compact meeting dialog (no separate
+  “Meetings” or “New meeting” title); the calendar-plus-badge (plus at bottom
+  right) button opens the compact add-meeting dialog used on item detail
+  (read-only selected date above the calendar, optional time picker, no repeat
+  option) with an optional linked-book dropdown. The same compact dialog edits
+  existing one-off meetings (prefilled linked-book dropdown) and regular
+  meetings (prefilled Repeat and picker rotation controls); adding a regular
+  meeting is an infrequent workflow in club settings alongside question
+  management, with repeat (weekly/monthly) and rotation controls added to the
+  compact dialog. Club Library’s add menu only adds books or movie/TV (no Add
+  meeting entry); month calendar
   (Monday-first six-week grid) with day
   dots, selected day agenda, month navigation/Today, and a month/year jump
   dialog (manual `YYYY-MM-DD` or year/month pickers); the app fetches the
@@ -440,7 +445,8 @@ history preserves the historical “why” for superseded choices.
   wording remains "Proposals" in current UI, showing only proposals the caller
   may see (owner sees all, other members see their own) with owner
   approve/reject and creator cancel actions; custom club-wide/media-type/item
-  questions can be added/edited/deleted via proposals; notifications screen and
+  questions can be added/edited via proposals; adding a regular meeting lives
+  in club settings; notifications screen and
   preferences are reachable from library; personal library and club
   notifications UI follow the current route shapes in `docs/API.md`.
 - **Auth/account UI:** post-sign-in username chooser, device notification

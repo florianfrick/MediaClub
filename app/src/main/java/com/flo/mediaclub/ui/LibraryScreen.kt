@@ -105,14 +105,12 @@ fun LibraryScreen(
     onBackToClubs: (() -> Unit)? = null,
     onMeetings: (() -> Unit)? = null,
     onSettings: (() -> Unit)? = null,
-    onPersonalLibrary: (() -> Unit)? = null,
     notificationsRepository: NotificationsRepository? = null,
     onNotifications: (() -> Unit)? = null,
 ) {
     var showAddBook by remember { mutableStateOf(false) }
     var showAddMedia by remember { mutableStateOf(false) }
     var progressBookId by remember { mutableStateOf<String?>(null) }
-    var completeBookId by remember { mutableStateOf<String?>(null) }
     var ratingBookId by remember { mutableStateOf<String?>(null) }
     var pendingLikeBookId by remember { mutableStateOf<String?>(null) }
     var pendingClearAction by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -617,24 +615,6 @@ fun LibraryScreen(
                     applyProgress()
                 }
                 progressBookId = null
-            },
-        )
-    }
-
-    val completeBook = completeBookId?.let { id -> repository.books.firstOrNull { it.id == id } }
-    if (completeBook != null) {
-        val participation = completeBook.participationOf(repository.currentMemberId)
-        CompleteBookDialog(
-            questions = repository.applicableQuestions(completeBook.id, completeBook.mediaType),
-            existingRating = participation.rating,
-            existingLiked = participation.liked,
-            existingAnswers = participation.answers,
-            onDismiss = { completeBookId = null },
-            onSave = { rating, liked, answers, onResult ->
-                repository.completeBook(completeBook.id, rating, answers, liked) { result ->
-                    if (result.isSuccess) completeBookId = null
-                    onResult(result)
-                }
             },
         )
     }

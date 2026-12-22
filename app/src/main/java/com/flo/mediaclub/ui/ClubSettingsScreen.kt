@@ -60,6 +60,7 @@ import com.flo.mediaclub.ui.components.MediaClubCard
 import com.flo.mediaclub.ui.components.MediaClubFilterPill
 import com.flo.mediaclub.ui.components.MediaClubPillButton
 import com.flo.mediaclub.ui.components.MediaClubTag
+import java.time.LocalDate
 
 /**
  * Club settings: members, custom questions, proposals, leaving the club, and
@@ -95,6 +96,7 @@ fun ClubSettingsScreen(
     var permissionsSaving by remember { mutableStateOf(false) }
     var permissionsError by remember { mutableStateOf<String?>(null) }
     var showTransferPicker by remember { mutableStateOf(false) }
+    var showAddRegularMeetingDialog by remember { mutableStateOf(false) }
     val isOwner = repository.club.ownerId == repository.currentMemberId
     val activeOthers = repository.members.filter {
         it.id != repository.currentMemberId && !it.isFormer
@@ -491,6 +493,33 @@ fun ClubSettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
+                        text = "Regular meetings",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Text(
+                        text = "Regular meetings repeat weekly or monthly with no end date and can use a picker rotation. They are edited from Meetings.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            item {
+                MediaClubPillButton(
+                    label = "Add regular meeting",
+                    iconRes = R.drawable.add,
+                    primary = true,
+                    centered = true,
+                    fillWidth = true,
+                    enabled = !busy,
+                    onClick = { showAddRegularMeetingDialog = true },
+                )
+            }
+            item {
+                Column(
+                    modifier = Modifier.padding(top = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
                         text = "Proposals",
                         style = MaterialTheme.typography.titleMedium,
                     )
@@ -715,6 +744,15 @@ fun ClubSettingsScreen(
                     onResult(result)
                 }
             },
+        )
+    }
+
+    if (showAddRegularMeetingDialog) {
+        AddMeetingDialog(
+            repository = repository,
+            initialDate = LocalDate.now(),
+            onDismiss = { showAddRegularMeetingDialog = false },
+            regularMeeting = true,
         )
     }
 

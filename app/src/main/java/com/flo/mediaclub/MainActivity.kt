@@ -763,9 +763,6 @@ fun MediaClub(
                             showingNotificationPreferences = false
                             showingSettings = true
                         },
-                        onPersonalLibrary = {
-                            personalLibraryRepository?.let { showingPersonalLibrary = true }
-                        },
                         notificationsRepository = notificationsRepository,
                         onNotifications = notificationsRepository?.let {
                             {

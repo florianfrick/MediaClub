@@ -1,5 +1,7 @@
 package com.flo.mediaclub.ui
 
+import com.flo.mediaclub.domain.Rating
+import java.time.LocalDate
 import java.time.LocalTime
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -16,6 +18,21 @@ class ItemDetailUiTest {
         assertEquals(9, ratingHalfSteps("8.9"))
         assertEquals(10, ratingHalfSteps("9.5"))
         assertEquals(10, ratingHalfSteps("10.0"))
+    }
+
+    @Test
+    fun `star taps map left half to half star and right half to full star`() {
+        assertEquals(Rating.fromTenths(10), ratingForStarTap(0, 10f, 100f))
+        assertEquals(Rating.fromTenths(20), ratingForStarTap(0, 50f, 100f))
+        assertEquals(Rating.fromTenths(70), ratingForStarTap(3, 49f, 100f))
+        assertEquals(Rating.fromTenths(80), ratingForStarTap(3, 50f, 100f))
+        assertEquals(Rating.fromTenths(100), ratingForStarTap(4, 99f, 100f))
+    }
+
+    @Test
+    fun `item meeting date label formats the selected date`() {
+        assertEquals("Dec 22, 2026", formatMeetingDialogDate(LocalDate.of(2026, 12, 22)))
+        assertEquals("Jan 5, 2027", formatMeetingDialogDate(LocalDate.of(2027, 1, 5)))
     }
 
     @Test

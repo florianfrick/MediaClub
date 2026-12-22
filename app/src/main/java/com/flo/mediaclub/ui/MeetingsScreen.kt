@@ -76,20 +76,11 @@ fun MeetingsScreen(
     var selectedDate by remember { mutableStateOf(today) }
     var displayedMonth by remember { mutableStateOf(YearMonth.from(today)) }
     var showJumpDialog by remember { mutableStateOf(false) }
-    var editorTarget by remember { mutableStateOf<MeetingEditorTarget?>(null) }
+    var editingMeeting by remember { mutableStateOf<ClubMeeting?>(null) }
+    var editingSeries by remember { mutableStateOf<ClubSeries?>(null) }
     var deleteMeetingTarget by remember { mutableStateOf<ClubMeeting?>(null) }
     var deleteSeriesTarget by remember { mutableStateOf<ClubSeries?>(null) }
     var showAddMeetingDialog by remember { mutableStateOf(false) }
-
-    val editor = editorTarget
-    if (editor != null) {
-        MeetingEditorScreen(
-            repository = repository,
-            target = editor,
-            onDismiss = { editorTarget = null },
-        )
-        return
-    }
 
     LaunchedEffect(displayedMonth) {
         repository.loadCalendar(
@@ -205,7 +196,7 @@ fun MeetingsScreen(
                         members = repository.members,
                         currentMemberId = repository.currentMemberId,
                         onRsvp = { response -> repository.setRsvp(meeting.id, response) },
-                        onEdit = { editorTarget = MeetingEditorTarget.Meeting(meeting) },
+                        onEdit = { editingMeeting = meeting },
                         onDelete = { deleteMeetingTarget = meeting },
                     )
                 }
@@ -226,7 +217,7 @@ fun MeetingsScreen(
                     SeriesCard(
                         series = series,
                         members = repository.members,
-                        onEdit = { editorTarget = MeetingEditorTarget.Series(series) },
+                        onEdit = { editingSeries = series },
                         onDelete = { deleteSeriesTarget = series },
                     )
                 }
@@ -239,6 +230,24 @@ fun MeetingsScreen(
             repository = repository,
             initialDate = selectedDate,
             onDismiss = { showAddMeetingDialog = false },
+        )
+    }
+
+    editingMeeting?.let { meeting ->
+        AddMeetingDialog(
+            repository = repository,
+            initialDate = meeting.displayDate(repository.series, zone),
+            onDismiss = { editingMeeting = null },
+            editingMeeting = meeting,
+        )
+    }
+
+    editingSeries?.let { series ->
+        AddMeetingDialog(
+            repository = repository,
+            initialDate = series.startDate,
+            onDismiss = { editingSeries = null },
+            editingSeries = series,
         )
     }
 
