@@ -335,14 +335,16 @@ history preserves the historical “why” for superseded choices.
   the book method picker (pages, chapters, or audio; season/episode for shows);
   movies keep the Watched/Unwatched choice. The progress dialog contains only
   Cancel/Save, not skip/complete shortcuts, since those live on the card and
-  Edit menu. Incomplete `Questions` opens the completion dialog;
-  completed opens the Questions dialog. The hero shows title, author/meta,
-  genres, and the missing-answer dot; description is a two-line card with Show
-  more. The current member's detail section shows the
+  Edit menu. `Questions` opens the questions dialog for both incomplete and
+  completed items; the popup contains only the built-in default question and
+  applicable custom questions, with no rating or like fields. On an incomplete
+  item its confirm action is “Complete & answer”, which completes the item and
+  saves the answers; on a completed item it is “Save”. The hero shows title,
+  author/meta, genres, and the missing-answer dot; description is a two-line
+  card with Show more. The current member's detail section shows the
   completion state and single completion date (no history list). Clearing
   completion via reset, progress below 100%, or unwatch confirms first when
-  rating/like/answers exist. The completion dialog also supports optional
-  one-word-review/custom answers; the built-in default question is always first;
+  rating/like/answers exist. The built-in default question is always first;
   missing-answer dots appear on completed items with unanswered applicable
   questions. User-facing UI labels the feature “Questions” while routes and
   payloads remain `/answers`. Add book is a full-screen search flow with a

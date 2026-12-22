@@ -1,7 +1,7 @@
 # Media Club
 
 - Florian Frick
-- Last updated: Dec. 21, 2026
+- Last updated: Dec. 22, 2026
 
 ### Overview / Goal
 - Users create or join a club that supports multiple kinds of media (books, movies, TV shows) all at once. Members can schedule meetings, track progress, rate and like media, and add/answer optional custom questions.
@@ -16,7 +16,7 @@
   - Books: pages, chapters, or audio position (seconds stored; entered/displayed as hours and minutes). Pages and chapters progress together can be translated when chapter page starts are known.
   - Movies: watched/unwatched.
   - Shows: one combined season and episode position with per-season episode counts (season 0/episode 0 is the tracked 0% state).
-- Members can rate completed media (0.0–10.0 with at most one decimal), like/unlike completed media with a binary heart, and answer optional custom questions. Questions can be club-wide, media-type-specific, or item-specific; a built-in one-word-review question is always present first. Only completed media can be rated, liked, or answered.
+- Members can rate completed media (0.0–10.0 with at most one decimal) and like/unlike completed media with a binary heart. Questions can be club-wide, media-type-specific, or item-specific; a built-in one-word-review question is always present first. The item-detail Questions popup contains only the default and custom questions, not rating or like; on an incomplete item its submit action is “Complete & answer”, which completes the item and saves the answers. Only completed media can be rated or liked.
 - Library cards and item detail expose the current member's progress, heart, rating, and Questions controls, plus a missing-answer dot for completed items with unanswered applicable questions. On Ongoing library cards and item detail, tapping heart or rating on an incomplete item opens a confirmation step instead of completing immediately; the rating dialog collects the rating in the same step, and confirming completes the item and applies the like or rating. Untracked books and shows show Start, which immediately records tracked 0% using metadata totals (pages, then chapters, then audio; TV season/episode counts) or opens the progress dialog when no positive total exists; the current member's untracked card shows Start rather than a percentage.
 - Members can hide an item from their own Ongoing view or mark it skipped. Hiding is private and affects only that member's Ongoing view. Skipping keeps the item in Ongoing but shows "Intending to skip" to the club instead of progress; it applies to books and shows, not movies. Both can be undone; hide has snackbar undo plus a persistent unhide control, and skip can be toggled from progress dialogs/actions. Completed items cannot be marked as intending to skip; completing an item or tracking progress clears that intention automatically.
 - See ongoing items and recent activity from members (7d) through the computed Ongoing view, item activity indicators, and the notifications inbox.
