@@ -79,8 +79,6 @@ import com.flo.mediaclub.domain.Question
 import com.flo.mediaclub.domain.Rating
 import com.flo.mediaclub.domain.SYSTEM_ACTOR_ID
 import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneId
 
 private enum class LibraryView { ONGOING, CLUB_LIBRARY }
 
@@ -118,7 +116,6 @@ fun LibraryScreen(
     var ratingBookId by remember { mutableStateOf<String?>(null) }
     var pendingLikeBookId by remember { mutableStateOf<String?>(null) }
     var pendingClearAction by remember { mutableStateOf<(() -> Unit)?>(null) }
-    var showMeetingEditor by remember { mutableStateOf(false) }
     var showAddMenu by remember { mutableStateOf(false) }
     var questionsBookId by remember { mutableStateOf<String?>(null) }
     var libraryView by rememberSaveable { mutableStateOf(LibraryView.ONGOING) }
@@ -272,15 +269,6 @@ fun LibraryScreen(
         }
     }
 
-    if (showMeetingEditor) {
-        MeetingEditorScreen(
-            repository = repository,
-            target = MeetingEditorTarget.New(LocalDate.now(ZoneId.systemDefault())),
-            onDismiss = { showMeetingEditor = false },
-        )
-        return
-    }
-
     Scaffold(
         topBar = {
             TopAppBar(
@@ -350,13 +338,6 @@ fun LibraryScreen(
                                 onClick = {
                                     showAddMenu = false
                                     showAddMedia = true
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Add meeting") },
-                                onClick = {
-                                    showAddMenu = false
-                                    showMeetingEditor = true
                                 },
                             )
                         }

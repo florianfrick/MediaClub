@@ -19,8 +19,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -81,7 +79,7 @@ fun MeetingsScreen(
     var editorTarget by remember { mutableStateOf<MeetingEditorTarget?>(null) }
     var deleteMeetingTarget by remember { mutableStateOf<ClubMeeting?>(null) }
     var deleteSeriesTarget by remember { mutableStateOf<ClubSeries?>(null) }
-    var showAddMenu by remember { mutableStateOf(false) }
+    var showAddMeetingDialog by remember { mutableStateOf(false) }
 
     val editor = editorTarget
     if (editor != null) {
@@ -126,25 +124,8 @@ fun MeetingsScreen(
                     }
                 },
                 actions = {
-                    Box {
-                        IconButton(onClick = { showAddMenu = true }) {
-                            Icon(
-                                imageVector = ImageVector.vectorResource(R.drawable.calendar_add_on),
-                                contentDescription = "Add meeting",
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = showAddMenu,
-                            onDismissRequest = { showAddMenu = false },
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("Add meeting") },
-                                onClick = {
-                                    showAddMenu = false
-                                    editorTarget = MeetingEditorTarget.New(selectedDate)
-                                },
-                            )
-                        }
+                    IconButton(onClick = { showAddMeetingDialog = true }) {
+                        CalendarAddOnIcon(contentDescription = "Add meeting")
                     }
                 },
             )
@@ -251,6 +232,14 @@ fun MeetingsScreen(
                 }
             }
         }
+    }
+
+    if (showAddMeetingDialog) {
+        AddMeetingDialog(
+            repository = repository,
+            initialDate = selectedDate,
+            onDismiss = { showAddMeetingDialog = false },
+        )
     }
 
     if (showJumpDialog) {

@@ -110,7 +110,7 @@ fun ItemDetailScreen(
     var showLikeConfirm by remember { mutableStateOf(false) }
     var editMenuExpanded by remember { mutableStateOf(false) }
     var actionSaving by remember { mutableStateOf(false) }
-    var meetingEditorTarget by remember { mutableStateOf<MeetingEditorTarget?>(null) }
+    var editingMeeting by remember { mutableStateOf<ClubMeeting?>(null) }
     var showAddMeetingDialog by remember { mutableStateOf(false) }
     var revokeScope by remember { mutableStateOf<DataScope?>(null) }
     var pendingClearAction by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -188,16 +188,6 @@ fun ItemDetailScreen(
         }
     }
 
-    val editorTarget = meetingEditorTarget
-    if (editorTarget != null) {
-        MeetingEditorScreen(
-            repository = repository,
-            target = editorTarget,
-            onDismiss = { meetingEditorTarget = null },
-        )
-        return
-    }
-
     Scaffold(
         topBar = {
             TopAppBar(
@@ -220,10 +210,7 @@ fun ItemDetailScreen(
                     IconButton(
                         onClick = { showAddMeetingDialog = true },
                     ) {
-                        Icon(
-                            imageVector = ImageVector.vectorResource(R.drawable.calendar_add_on),
-                            contentDescription = "Add meeting",
-                        )
+                        CalendarAddOnIcon(contentDescription = "Add meeting")
                     }
                     Box {
                         IconButton(onClick = { editMenuExpanded = true }) {
@@ -498,7 +485,7 @@ fun ItemDetailScreen(
             BookMeetingsSection(
                 book = book,
                 repository = repository,
-                onEditMeeting = { meeting -> meetingEditorTarget = MeetingEditorTarget.Meeting(meeting) },
+                onEditMeeting = { meeting -> editingMeeting = meeting },
             )
 
             if (notificationsRepository != null) {
@@ -716,6 +703,19 @@ fun ItemDetailScreen(
             book = book,
             repository = repository,
             onDismiss = { showAddMeetingDialog = false },
+        )
+    }
+
+    editingMeeting?.let { meeting ->
+        AddMeetingDialog(
+            repository = repository,
+            initialDate = meeting.displayDate(
+                repository.series,
+                ZoneId.systemDefault(),
+            ),
+            onDismiss = { editingMeeting = null },
+            fixedBook = book,
+            editingMeeting = meeting,
         )
     }
 
@@ -2527,8 +2527,8 @@ private fun BookMeetingsSection(
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.weight(1f),
                         )
-                        TextButton(onClick = { onEditMeeting(meeting) }) {
-                            Text("Edit")
+                        IconButton(onClick = { onEditMeeting(meeting) }) {
+                            CalendarEditIcon(contentDescription = "Edit meeting")
                         }
                     }
                 }

@@ -356,12 +356,17 @@ history preserves the historical “why” for superseded choices.
   removed. There is no eye icon anywhere. Multi-route movie actions update the
   card optimistically once before requests and roll back on failure.
 - **Item detail:** No FAB. The top bar shows the club name by the back arrow,
-  a calendar-add-on icon for Add meeting, and a cogwheel menu. Add meeting opens an
+  a calendar-add-on icon (plus rendered in the leading theme accent: brick red
+  in light mode, sage green in dark) for Add meeting, and a cogwheel menu.
+  Add meeting opens an
   add-to-calendar date/time dialog for one new meeting non-optionally linked to
   the current item (item title shown, no linked-book chooser, no recurrence,
   compact headerless date picker with a toggle for text date input, optional
   “Pick a time” button opening a 12-hour three-input time picker with AM/PM;
-  saving creates the linked meeting). The
+  saving creates the linked meeting). Linked-meeting rows use a calendar-with-
+  pencil icon instead of an Edit text button; it opens the same compact
+  date/time dialog to change that meeting's date and time in place without a
+  separate editor screen. The
   cogwheel menu holds "Completed before joining" when incomplete, "Hide from
   Ongoing" when visible, "Mark as ongoing" when hidden, skip/undo skip for
   incomplete books/shows, Reset progress, Clear rating, and (for the member's
@@ -407,14 +412,16 @@ history preserves the historical “why” for superseded choices.
   add keeps the dialog open with an “added” message so another can be added.
 - **Meetings UI:** top bar shows the club name by the back arrow in both the
   meetings calendar and the shared meeting editor (no separate “Meetings” or
-  “New meeting” title); the add action uses the calendar-add-on icon and its
-  menu only adds a meeting (no add-book action here); month calendar
+  “New meeting” title); the calendar-plus-badge (plus at bottom right) button opens the same compact
+  add-meeting dialog used on item detail (date/time picker, no repeat option)
+  with an optional linked-book dropdown; the shared meeting editor remains for
+  editing existing meetings and regular series; club Library’s add menu only
+  adds books or movie/TV (no Add meeting entry); month calendar
   (Monday-first six-week grid) with day
   dots, selected day agenda, month navigation/Today, and a month/year jump
   dialog (manual `YYYY-MM-DD` or year/month pickers); the app fetches the
-  displayed month range. One shared meeting editor creates/edits one-off and
-  recurring series; a Repeat dropdown derives Weekly/Monthly labels from the
-  selected start date; regular meetings called “Regular meetings” in UI;
+  displayed month range. A Repeat dropdown derives Weekly/Monthly labels from
+  the selected start date; regular meetings called “Regular meetings” in UI;
   deleting/canceling uses “Delete” UI wording while backend cancel is terminal;
   RSVP is a pair of selectable Yes/No filter pills where tapping the selected
   option clears, and the selected option responds optimistically. Deleting a
