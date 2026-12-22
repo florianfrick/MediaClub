@@ -103,7 +103,7 @@ private val CarbonForestDarkColorScheme: ColorScheme = with(CarbonForestPalette)
 }
 
 private val EditorialShapes = Shapes(
-    extraSmall = RoundedCornerShape(8.dp),
+    extraSmall = RoundedCornerShape(3.dp),
     small = RoundedCornerShape(5.dp),
     medium = RoundedCornerShape(9.dp),
     large = RoundedCornerShape(14.dp),

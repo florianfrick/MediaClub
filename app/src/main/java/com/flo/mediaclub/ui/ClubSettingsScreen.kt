@@ -209,8 +209,6 @@ fun ClubSettingsScreen(
                                 if (member.id == repository.club.ownerId) add("owner")
                                 if (member.id == repository.currentMemberId) add("you")
                             }.joinToString(", ")
-                            val label =
-                                if (suffix.isNotEmpty()) "${member.name} ($suffix)" else member.name
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,

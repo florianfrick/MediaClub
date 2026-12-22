@@ -414,7 +414,7 @@ class PushOutboxProcessor(
             NotificationKind.COMPLETED -> "completed"
             NotificationKind.RATED -> "rated"
             NotificationKind.RATING_CLEARED -> "cleared the rating"
-            NotificationKind.ANSWERS_UPDATED -> "updated answers"
+            NotificationKind.ANSWERS_UPDATED -> "answered questions"
             NotificationKind.LIKED -> "liked"
             NotificationKind.LIKE_REMOVED -> "removed the like"
             NotificationKind.SKIPPED -> "is intending to skip"
@@ -435,9 +435,9 @@ class PushOutboxProcessor(
             NotificationKind.ITEM_ADDED -> "$actorName added ${title ?: "an item"} to $clubName"
             NotificationKind.MEMBER_JOINED -> "$actorName joined $clubName"
             NotificationKind.ANSWERS_UPDATED -> if (title != null) {
-                "$actorName updated answers on $title in $clubName"
+                "$actorName answered questions on $title in $clubName"
             } else {
-                "$actorName updated answers in $clubName"
+                "$actorName answered questions in $clubName"
             }
             NotificationKind.MEETING_REMINDER -> if (title != null) {
                 "Upcoming meeting for $title in $clubName"

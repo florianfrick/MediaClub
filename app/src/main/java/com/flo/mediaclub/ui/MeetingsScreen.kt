@@ -532,9 +532,8 @@ private fun JumpToDateDialog(
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     monthNames.forEachIndexed { index, name ->
-                        MediaClubFilterPill(
+                        MediaClubPillButton(
                             label = name,
-                            selected = false,
                             onClick = { onMonth(YearMonth.of(year, index + 1)) },
                         )
                     }

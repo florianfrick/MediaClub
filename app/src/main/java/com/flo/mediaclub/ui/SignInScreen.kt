@@ -31,9 +31,7 @@ fun SignInScreen(
         contentAlignment = Alignment.Center,
     ) {
         MediaClubCard(
-            modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 420.dp),
+            modifier = Modifier.widthIn(max = 420.dp),
             contentPadding = 20.dp,
         ) {
             Column(

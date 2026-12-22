@@ -60,7 +60,6 @@ import com.flo.mediaclub.data.ClubSeries
 import com.flo.mediaclub.data.Member
 import com.flo.mediaclub.domain.SeriesFrequency
 import com.flo.mediaclub.ui.components.MediaClubCard
-import com.flo.mediaclub.ui.components.MediaClubFilterPill
 import com.flo.mediaclub.ui.components.MediaClubPillButton
 import java.time.LocalDate
 import java.time.LocalTime
@@ -786,9 +785,8 @@ private fun RotationEditor(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 available.forEach { member ->
-                    MediaClubFilterPill(
+                    MediaClubPillButton(
                         label = member.name,
-                        selected = false,
                         enabled = enabled,
                         onClick = { onChange(rotation + member.id) },
                     )

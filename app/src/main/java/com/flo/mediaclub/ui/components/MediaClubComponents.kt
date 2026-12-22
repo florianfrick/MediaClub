@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -99,7 +100,11 @@ fun MediaClubTag(
     }
 }
 
-/** Editorial filter pill: brick primary when selected, outlined neutral when not. */
+/**
+ * Editorial filter pill: brick primary when selected, outlined neutral when not.
+ * Pills are identified by their selection state for accessibility; action
+ * pills without selection state belong in [MediaClubPillButton].
+ */
 @Composable
 fun MediaClubFilterPill(
     label: String,
@@ -114,7 +119,12 @@ fun MediaClubFilterPill(
         modifier = modifier
             .defaultMinSize(minHeight = 48.dp)
             .clip(shape)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .selectable(
+                selected = selected,
+                enabled = enabled,
+                role = Role.Checkbox,
+                onClick = onClick,
+            )
             .alpha(if (enabled) 1f else 0.38f),
         contentAlignment = Alignment.Center,
     ) {
@@ -142,8 +152,8 @@ fun MediaClubFilterPill(
 }
 
 /**
- * Flat pill action used inside the item-detail progress card.
- * Pass null [iconRes] for text-only actions such as Questions.
+ * Flat pill action such as Questions, Save/Cancel, or filter/clear actions.
+ * Pass null [iconRes] for text-only actions.
  */
 @Composable
 fun MediaClubPillButton(

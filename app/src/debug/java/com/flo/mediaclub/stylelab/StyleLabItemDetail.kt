@@ -837,8 +837,8 @@ private fun DetailActionPill(
     label: String,
     iconRes: Int?,
     onClick: () -> Unit,
-    primary: Boolean = false,
     modifier: Modifier = Modifier,
+    primary: Boolean = false,
     centered: Boolean = false,
 ) {
     val scheme = MaterialTheme.colorScheme
