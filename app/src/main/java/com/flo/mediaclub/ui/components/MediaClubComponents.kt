@@ -46,17 +46,20 @@ fun MediaClubCard(
     contentPadding: Dp = 14.dp,
     verticalArrangement: Arrangement.Vertical = Arrangement.spacedBy(8.dp),
     onClick: (() -> Unit)? = null,
+    containerColor: Color? = null,
+    contentColor: Color? = null,
+    borderColor: Color? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
-        color = scheme.surface,
-        contentColor = scheme.onSurface,
+        color = containerColor ?: scheme.surface,
+        contentColor = contentColor ?: scheme.onSurface,
         tonalElevation = 0.dp,
         shadowElevation = 0.dp,
-        border = BorderStroke(1.dp, scheme.outlineVariant),
+        border = BorderStroke(1.dp, borderColor ?: scheme.outlineVariant),
     ) {
         Column(
             modifier = Modifier
@@ -65,6 +68,33 @@ fun MediaClubCard(
                 .padding(contentPadding),
             verticalArrangement = verticalArrangement,
             content = content,
+        )
+    }
+}
+
+/** Compact editorial tag for genres, privacy, statuses, and other metadata. */
+@Composable
+fun MediaClubTag(
+    text: String,
+    modifier: Modifier = Modifier,
+    containerColor: Color? = null,
+    contentColor: Color? = null,
+    borderColor: Color? = null,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(50),
+        color = containerColor ?: scheme.surfaceContainerHigh,
+        contentColor = contentColor ?: scheme.onSurfaceVariant,
+        border = BorderStroke(1.dp, borderColor ?: scheme.outlineVariant),
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
         )
     }
 }
@@ -125,9 +155,11 @@ fun MediaClubPillButton(
     enabled: Boolean = true,
     centered: Boolean = false,
     fillWidth: Boolean = false,
+    contentColor: Color? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(50)
+    val resolvedContentColor = contentColor ?: if (primary) scheme.onPrimary else scheme.onSurface
     Box(
         modifier = modifier
             .defaultMinSize(minHeight = 48.dp)
@@ -148,20 +180,24 @@ fun MediaClubPillButton(
                 )
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = if (centered) {
+                Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+            } else {
+                Arrangement.spacedBy(6.dp)
+            },
         ) {
             iconRes?.let { icon ->
                 Icon(
                     imageVector = ImageVector.vectorResource(icon),
                     contentDescription = null,
-                    tint = if (primary) scheme.onPrimary else scheme.onSurfaceVariant,
+                    tint = contentColor ?: if (primary) scheme.onPrimary else scheme.onSurfaceVariant,
                     modifier = Modifier.size(16.dp),
                 )
             }
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
-                color = if (primary) scheme.onPrimary else scheme.onSurface,
+                color = resolvedContentColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

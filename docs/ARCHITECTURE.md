@@ -336,6 +336,14 @@ history preserves the historical “why” for superseded choices.
   payloads remain `/answers`. Add book is a full-screen search flow with a
   `SearchBar` and optional total-chapters override after selection; a successful
   add keeps the dialog open with an “added” message so another can be added.
+- **Visual system:** Editorial paper light and Carbon Forest dark palettes come
+  from `MediaClubTheme` with serif headings and sans body text. Production
+  screens use the shared flat outlined `MediaClubCard`, pill filters/actions
+  (`MediaClubFilterPill`, `MediaClubPillButton`), circular heart/watch/rating
+  controls, `MediaClubProgressBar`, and compact `MediaClubTag` labels from
+  `ui/components/MediaClubComponents.kt`. Floating action buttons are not used;
+  add/create actions live in top-bar `+` menus or header pill rows. Style Lab
+  remains debug-only.
 - **Meetings UI:** month calendar (Monday-first six-week grid) with day dots,
   selected day agenda, month navigation/Today, and a month/year jump dialog
   (manual `YYYY-MM-DD` or year/month pickers); the app fetches the displayed

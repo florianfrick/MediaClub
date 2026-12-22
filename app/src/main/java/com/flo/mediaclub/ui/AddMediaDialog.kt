@@ -18,9 +18,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -28,9 +25,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SearchBar
 import androidx.compose.material3.SearchBarDefaults
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberSearchBarState
@@ -53,6 +47,9 @@ import androidx.compose.ui.window.DialogProperties
 import com.flo.mediaclub.R
 import com.flo.mediaclub.data.MediaCandidate
 import com.flo.mediaclub.domain.MediaType
+import com.flo.mediaclub.ui.components.MediaClubCard
+import com.flo.mediaclub.ui.components.MediaClubFilterPill
+import com.flo.mediaclub.ui.components.MediaClubPillButton
 
 /**
  * Full-screen add movie/TV flow: pick a media type, search TMDB, select a
@@ -179,25 +176,21 @@ internal fun AddMediaDialog(
                     )
                 }
 
-                SingleChoiceSegmentedButtonRow(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     MediaType.entries
                         .filter { it != MediaType.BOOK }
-                        .forEachIndexed { index, type ->
-                            SegmentedButton(
+                        .forEach { type ->
+                            MediaClubFilterPill(
+                                label = mediaTypeLabel(type),
                                 selected = mediaType == type,
-                                onClick = { selectType(type) },
                                 enabled = !adding,
-                                shape = SegmentedButtonDefaults.itemShape(
-                                    index = index,
-                                    count = 2,
-                                ),
-                            ) {
-                                Text(mediaTypeLabel(type))
-                            }
+                                onClick = { selectType(type) },
+                            )
                         }
                 }
 
@@ -307,25 +300,31 @@ internal fun AddMediaDialog(
                         val isSelected = selected?.let {
                             it.mediaType == candidate.mediaType && it.tmdbId == candidate.tmdbId
                         } == true
-                        Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(enabled = !adding) {
-                                    selected = candidate
-                                    addError = null
-                                    addedMessage = null
-                                },
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (isSelected) {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant
-                                },
-                            ),
+                        MediaClubCard(
+                            contentPadding = 10.dp,
+                            modifier = Modifier.clickable(enabled = !adding) {
+                                selected = candidate
+                                addError = null
+                                addedMessage = null
+                            },
+                            containerColor = if (isSelected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                null
+                            },
+                            contentColor = if (isSelected) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                null
+                            },
+                            borderColor = if (isSelected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                null
+                            },
                         ) {
                             Row(
-                                modifier = Modifier.padding(8.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalAlignment = Alignment.Top,
                             ) {
                                 BookCover(
@@ -334,7 +333,10 @@ internal fun AddMediaDialog(
                                     width = 40.dp,
                                     height = 60.dp,
                                 )
-                                Column(modifier = Modifier.weight(1f)) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
                                     Text(
                                         text = candidate.title,
                                         style = MaterialTheme.typography.titleSmall,
@@ -393,31 +395,39 @@ internal fun AddMediaDialog(
                     )
                 }
 
-                Button(
+                MediaClubPillButton(
+                    label = if (adding) "Adding..." else "Add",
+                    primary = true,
+                    centered = true,
+                    fillWidth = true,
                     enabled = selected != null && !adding && !searching,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
                     onClick = {
-                        if (adding || searching) return@Button
-                        val candidate = selected ?: return@Button
-                        val token = requestGate.begin()
-                        adding = true
-                        addError = null
-                        addedMessage = null
-                        onAdd(candidate.mediaType, candidate.tmdbId) { result ->
-                            if (!requestGate.isCurrent(token)) return@onAdd
-                            adding = false
-                            result.onSuccess {
-                                addedMessage = "Added \"${candidate.title}\". You can add another."
-                                selected = null
+                        if (!adding && !searching) {
+                            val candidate = selected
+                            if (candidate != null) {
+                                val token = requestGate.begin()
+                                adding = true
                                 addError = null
-                            }.onFailure { addError = it.message ?: "Could not add the title." }
+                                addedMessage = null
+                                onAdd(candidate.mediaType, candidate.tmdbId) { result ->
+                                    if (!requestGate.isCurrent(token)) return@onAdd
+                                    adding = false
+                                    result.onSuccess {
+                                        addedMessage =
+                                            "Added \"${candidate.title}\". You can add another."
+                                        selected = null
+                                        addError = null
+                                    }.onFailure {
+                                        addError = it.message ?: "Could not add the title."
+                                    }
+                                }
+                            }
                         }
                     },
-                ) {
-                    Text(if (adding) "Adding..." else "Add")
-                }
+                )
             }
         }
     }

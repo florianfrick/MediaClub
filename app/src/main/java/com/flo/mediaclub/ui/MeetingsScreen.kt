@@ -18,19 +18,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -57,6 +54,10 @@ import com.flo.mediaclub.data.ClubSeries
 import com.flo.mediaclub.data.Member
 import com.flo.mediaclub.domain.MeetingStatus
 import com.flo.mediaclub.domain.Rsvp
+import com.flo.mediaclub.ui.components.MediaClubCard
+import com.flo.mediaclub.ui.components.MediaClubFilterPill
+import com.flo.mediaclub.ui.components.MediaClubPillButton
+import com.flo.mediaclub.ui.components.MediaClubTag
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
@@ -81,7 +82,7 @@ fun MeetingsScreen(
     var deleteMeetingTarget by remember { mutableStateOf<ClubMeeting?>(null) }
     var deleteSeriesTarget by remember { mutableStateOf<ClubSeries?>(null) }
     var showAddBook by remember { mutableStateOf(false) }
-    var fabExpanded by remember { mutableStateOf(false) }
+    var showAddMenu by remember { mutableStateOf(false) }
 
     val editor = editorTarget
     if (editor != null) {
@@ -125,14 +126,35 @@ fun MeetingsScreen(
                         )
                     }
                 },
-            )
-        },
-        floatingActionButton = {
-            AddFabMenu(
-                expanded = fabExpanded,
-                onExpandedChange = { fabExpanded = it },
-                onAddBook = { showAddBook = true },
-                onAddMeeting = { editorTarget = MeetingEditorTarget.New(selectedDate) },
+                actions = {
+                    Box {
+                        IconButton(onClick = { showAddMenu = true }) {
+                            Icon(
+                                imageVector = ImageVector.vectorResource(R.drawable.add),
+                                contentDescription = "Add",
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showAddMenu,
+                            onDismissRequest = { showAddMenu = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Add meeting") },
+                                onClick = {
+                                    showAddMenu = false
+                                    editorTarget = MeetingEditorTarget.New(selectedDate)
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Add book") },
+                                onClick = {
+                                    showAddMenu = false
+                                    showAddBook = true
+                                },
+                            )
+                        }
+                    }
+                },
             )
         },
     ) { innerPadding ->
@@ -141,7 +163,7 @@ fun MeetingsScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 96.dp),
+                .padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
@@ -340,60 +362,58 @@ private fun MonthCalendar(
         }
     }
 
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+    MediaClubCard(
+        contentPadding = 8.dp,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
+            IconButton(onClick = onPreviousMonth) {
+                Icon(
+                    imageVector = ImageVector.vectorResource(R.drawable.arrow_back),
+                    contentDescription = "Previous month",
+                )
+            }
+            TextButton(
+                onClick = onJump,
+                modifier = Modifier.weight(1f),
             ) {
-                IconButton(onClick = onPreviousMonth) {
-                    Icon(
-                        imageVector = ImageVector.vectorResource(R.drawable.arrow_back),
-                        contentDescription = "Previous month",
-                    )
-                }
-                TextButton(
-                    onClick = onJump,
+                Text(
+                    text = month.format(MONTH_FORMAT),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+            IconButton(onClick = onNextMonth) {
+                Icon(
+                    imageVector = ImageVector.vectorResource(R.drawable.arrow_forward),
+                    contentDescription = "Next month",
+                )
+            }
+        }
+        Row(modifier = Modifier.fillMaxWidth()) {
+            WEEKDAY_LABELS.forEach { label ->
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
                     modifier = Modifier.weight(1f),
-                ) {
-                    Text(
-                        text = month.format(MONTH_FORMAT),
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                }
-                IconButton(onClick = onNextMonth) {
-                    Icon(
-                        imageVector = ImageVector.vectorResource(R.drawable.arrow_forward),
-                        contentDescription = "Next month",
-                    )
-                }
+                )
             }
+        }
+        weeks.forEach { week ->
             Row(modifier = Modifier.fillMaxWidth()) {
-                WEEKDAY_LABELS.forEach { label ->
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.weight(1f),
+                week.forEach { date ->
+                    DayCell(
+                        date = date,
+                        inMonth = YearMonth.from(date) == month,
+                        selected = date == selectedDate,
+                        today = date == today,
+                        meetings = meetingsByDay[date].orEmpty(),
+                        onClick = { onSelectDate(date) },
                     )
-                }
-            }
-            weeks.forEach { week ->
-                Row(modifier = Modifier.fillMaxWidth()) {
-                    week.forEach { date ->
-                        DayCell(
-                            date = date,
-                            inMonth = YearMonth.from(date) == month,
-                            selected = date == selectedDate,
-                            today = date == today,
-                            meetings = meetingsByDay[date].orEmpty(),
-                            onClick = { onSelectDate(date) },
-                        )
-                    }
                 }
             }
         }
@@ -512,10 +532,10 @@ private fun JumpToDateDialog(
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     monthNames.forEachIndexed { index, name ->
-                        FilterChip(
+                        MediaClubFilterPill(
+                            label = name,
                             selected = false,
                             onClick = { onMonth(YearMonth.of(year, index + 1)) },
-                            label = { Text(name) },
                         )
                     }
                 }
@@ -558,39 +578,34 @@ private fun SeriesCard(
         series.rotation.joinToString(" → ") { id -> names[id] ?: id }
     }
     val recurrenceText = series.recurrenceLabel()
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+    MediaClubCard {
+        Text(
+            text = if (series.hasTime) {
+                "$recurrenceText at ${series.localTime.format(MEETING_TIME_FORMAT)}"
+            } else {
+                recurrenceText
+            },
+            style = MaterialTheme.typography.titleMedium,
+        )
+        Text(
+            text = "Timezone: ${series.timeZone}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = "Picker order: $rotationLabel",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = if (series.hasTime) {
-                    "$recurrenceText at ${series.localTime.format(MEETING_TIME_FORMAT)}"
-                } else {
-                    recurrenceText
-                },
-                style = MaterialTheme.typography.titleMedium,
+            MediaClubPillButton(label = "Edit", onClick = onEdit)
+            MediaClubPillButton(
+                label = "Delete regular meeting",
+                contentColor = MaterialTheme.colorScheme.error,
+                onClick = onDelete,
             )
-            Text(
-                text = "Timezone: ${series.timeZone}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                text = "Picker order: $rotationLabel",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextButton(onClick = onEdit) {
-                    Text("Edit")
-                }
-                TextButton(onClick = onDelete) {
-                    Text("Delete regular meeting", color = MaterialTheme.colorScheme.error)
-                }
-            }
         }
     }
 }
@@ -615,137 +630,131 @@ private fun MeetingCard(
     }
     val currentRsvp = meeting.rsvpOf(currentMemberId)
 
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+    MediaClubCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Top,
         ) {
+            Text(
+                text = formatMeetingDate(meeting, series, ZoneId.systemDefault()),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.weight(1f),
+            )
+            val statusColor = when (meeting.status) {
+                MeetingStatus.ACTIVE -> MaterialTheme.colorScheme.primary
+                MeetingStatus.CANCELED -> MaterialTheme.colorScheme.error
+            }
+            MediaClubTag(
+                text = statusLabel,
+                contentColor = statusColor,
+                borderColor = statusColor.copy(alpha = 0.5f),
+            )
+        }
+        if (meeting.seriesId != null) {
+            val pickerName = meeting.pickerId?.let { id ->
+                members.firstOrNull { it.id == id }?.name ?: id
+            }
+            val isMyTurn = meeting.pickerId != null && meeting.pickerId == currentMemberId
+            Text(
+                text = when {
+                    pickerName == null -> "No picker set"
+                    isMyTurn -> "Picker: $pickerName (your turn to pick)"
+                    else -> "Picker: $pickerName"
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (isMyTurn) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            )
+        }
+        Text(
+            text = if (linkedBookTitle != null) {
+                "Linked book: $linkedBookTitle"
+            } else {
+                "No linked book"
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+        members.forEach { member ->
+            val response = meeting.rsvpOf(member.id)
+            val responseLabel = when (response) {
+                Rsvp.YES -> "Yes"
+                Rsvp.NO -> "No"
+                null -> "No response"
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = formatMeetingDate(meeting, series, ZoneId.systemDefault()),
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.weight(1f),
+                    text = if (member.id == currentMemberId) {
+                        "${member.name} (you)"
+                    } else {
+                        member.name
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
                 )
                 Text(
-                    text = statusLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = when (meeting.status) {
-                        MeetingStatus.ACTIVE -> MaterialTheme.colorScheme.primary
-                        MeetingStatus.CANCELED -> MaterialTheme.colorScheme.error
+                    text = responseLabel,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (response == null) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                )
+            }
+        }
+
+        if (meeting.status != MeetingStatus.CANCELED) {
+            Text(
+                text = "Your RSVP",
+                style = MaterialTheme.typography.labelLarge,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MediaClubFilterPill(
+                    label = "Yes",
+                    selected = currentRsvp == Rsvp.YES,
+                    onClick = {
+                        onRsvp(if (currentRsvp == Rsvp.YES) null else Rsvp.YES)
+                    },
+                )
+                MediaClubFilterPill(
+                    label = "No",
+                    selected = currentRsvp == Rsvp.NO,
+                    onClick = {
+                        onRsvp(if (currentRsvp == Rsvp.NO) null else Rsvp.NO)
                     },
                 )
             }
             if (meeting.seriesId != null) {
-                val pickerName = meeting.pickerId?.let { id ->
-                    members.firstOrNull { it.id == id }?.name ?: id
-                }
-                val isMyTurn = meeting.pickerId != null && meeting.pickerId == currentMemberId
                 Text(
-                    text = when {
-                        pickerName == null -> "No picker set"
-                        isMyTurn -> "Picker: $pickerName (your turn to pick)"
-                        else -> "Picker: $pickerName"
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (isMyTurn) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
+                    text = "Responding No also skips your picker turn for this occurrence.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Text(
-                text = if (linkedBookTitle != null) {
-                    "Linked book: $linkedBookTitle"
-                } else {
-                    "No linked book"
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        }
 
-            HorizontalDivider()
-
-            members.forEach { member ->
-                val response = meeting.rsvpOf(member.id)
-                val responseLabel = when (response) {
-                    Rsvp.YES -> "Yes"
-                    Rsvp.NO -> "No"
-                    null -> "No response"
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = if (member.id == currentMemberId) {
-                            "${member.name} (you)"
-                        } else {
-                            member.name
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Text(
-                        text = responseLabel,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (response == null) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                    )
-                }
-            }
-
-            if (meeting.status != MeetingStatus.CANCELED) {
-                Text(
-                    text = "Your RSVP",
-                    style = MaterialTheme.typography.labelLarge,
+        if (meeting.status != MeetingStatus.CANCELED) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                MediaClubPillButton(label = "Edit", onClick = onEdit)
+                MediaClubPillButton(
+                    label = "Delete",
+                    contentColor = MaterialTheme.colorScheme.error,
+                    onClick = onDelete,
                 )
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    SegmentedButton(
-                        selected = currentRsvp == Rsvp.YES,
-                        onClick = {
-                            onRsvp(if (currentRsvp == Rsvp.YES) null else Rsvp.YES)
-                        },
-                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                        label = { Text("Yes") },
-                    )
-                    SegmentedButton(
-                        selected = currentRsvp == Rsvp.NO,
-                        onClick = {
-                            onRsvp(if (currentRsvp == Rsvp.NO) null else Rsvp.NO)
-                        },
-                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                        label = { Text("No") },
-                    )
-                }
-                if (meeting.seriesId != null) {
-                    Text(
-                        text = "Responding No also skips your picker turn for this occurrence.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-
-            if (meeting.status != MeetingStatus.CANCELED) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TextButton(onClick = onEdit) {
-                        Text("Edit")
-                    }
-                    TextButton(onClick = onDelete) {
-                        Text("Delete", color = MaterialTheme.colorScheme.error)
-                    }
-                }
             }
         }
     }

@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -43,6 +42,8 @@ import com.flo.mediaclub.NotificationPermission
 import com.flo.mediaclub.R
 import com.flo.mediaclub.data.NotificationsRepository
 import com.flo.mediaclub.domain.NotificationKind
+import com.flo.mediaclub.ui.components.MediaClubCard
+import com.flo.mediaclub.ui.components.MediaClubPillButton
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -135,10 +136,7 @@ fun NotificationPreferencesScreen(
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     item(key = "device-notification-permission") {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
+                        MediaClubCard {
                             Text(
                                 text = "Device notifications",
                                 style = MaterialTheme.typography.titleMedium,
@@ -156,17 +154,15 @@ fun NotificationPreferencesScreen(
                                     MaterialTheme.colorScheme.error
                                 },
                             )
-                            TextButton(onClick = { NotificationPermission.openSettings(context) }) {
-                                Text(
-                                    if (deviceNotificationsAllowed) {
-                                        "Manage in Android settings"
-                                    } else {
-                                        "Allow in Android settings"
-                                    },
-                                )
-                            }
+                            MediaClubPillButton(
+                                label = if (deviceNotificationsAllowed) {
+                                    "Manage in Android settings"
+                                } else {
+                                    "Allow in Android settings"
+                                },
+                                onClick = { NotificationPermission.openSettings(context) },
+                            )
                         }
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                     }
                 }
                 repository.preferencesError?.let { message ->
@@ -201,26 +197,34 @@ fun NotificationPreferencesScreen(
                     }
                 }
                 sections.forEach { (title, kinds) ->
-                    item(key = "prefs-header-$title") {
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                    }
-                    items(kinds, key = { "pref-${it.name}" }) { kind ->
-                        NotificationPreferenceRow(
-                            kind = kind,
-                            enabled = kind in repository.preferences.enabledKinds,
-                            saving = !repository.preferencesLoaded ||
-                                repository.isLoadingPreferences ||
-                                repository.isSavingPreferences,
-                            onToggle = { checked ->
-                                if (repository.preferencesLoaded && !repository.isLoadingPreferences) {
-                                    repository.setNotificationKindEnabled(kind, checked)
+                    item(key = "prefs-section-$title") {
+                        MediaClubCard {
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            kinds.forEachIndexed { index, kind ->
+                                if (index > 0) {
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outlineVariant,
+                                    )
                                 }
-                            },
-                        )
+                                NotificationPreferenceRow(
+                                    kind = kind,
+                                    enabled = kind in repository.preferences.enabledKinds,
+                                    saving = !repository.preferencesLoaded ||
+                                        repository.isLoadingPreferences ||
+                                        repository.isSavingPreferences,
+                                    onToggle = { checked ->
+                                        if (repository.preferencesLoaded &&
+                                            !repository.isLoadingPreferences
+                                        ) {
+                                            repository.setNotificationKindEnabled(kind, checked)
+                                        }
+                                    },
+                                )
+                            }
+                        }
                     }
                 }
             }

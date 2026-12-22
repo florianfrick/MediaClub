@@ -1,7 +1,6 @@
 package com.flo.mediaclub.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,8 +13,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -35,6 +32,8 @@ import androidx.compose.ui.unit.dp
 import com.flo.mediaclub.R
 import com.flo.mediaclub.data.ClubNotification
 import com.flo.mediaclub.data.NotificationsRepository
+import com.flo.mediaclub.ui.components.MediaClubCard
+import com.flo.mediaclub.ui.components.MediaClubTag
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -155,53 +154,44 @@ private fun NotificationCard(
     notification: ClubNotification,
     onClick: () -> Unit,
 ) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
-        colors = if (notification.read) {
-            CardDefaults.cardColors()
-        } else {
-            CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
-        },
+    val unread = !notification.read
+    val scheme = MaterialTheme.colorScheme
+    MediaClubCard(
+        onClick = onClick,
+        containerColor = if (unread) scheme.primaryContainer else null,
+        contentColor = if (unread) scheme.onPrimaryContainer else null,
+        borderColor = if (unread) scheme.primary.copy(alpha = 0.5f) else null,
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (!notification.read) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .background(MaterialTheme.colorScheme.primary, CircleShape),
-                    )
-                }
-                Text(
-                    text = notification.message(),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (notification.read) {
-                        MaterialTheme.colorScheme.onSurface
-                    } else {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    },
-                    modifier = Modifier.weight(1f),
+            if (unread) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .background(scheme.primary, CircleShape),
                 )
             }
-            formatNotificationMeetingTime(notification)?.let { meetingText ->
-                Text(
-                    text = "Meeting: $meetingText",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            MediaClubTag(text = notificationKindLabel(notification.kind))
             Text(
                 text = formatNotificationTime(notification.createdAt),
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = scheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Text(
+            text = notification.message(),
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (unread) scheme.onPrimaryContainer else scheme.onSurface,
+        )
+        formatNotificationMeetingTime(notification)?.let { meetingText ->
+            Text(
+                text = "Meeting: $meetingText",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
             )
         }
     }

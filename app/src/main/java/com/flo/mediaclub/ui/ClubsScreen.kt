@@ -12,15 +12,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -43,6 +37,10 @@ import com.flo.mediaclub.data.ClubsRepository
 import com.flo.mediaclub.data.JoinStatus
 import com.flo.mediaclub.domain.ClubCreation
 import com.flo.mediaclub.domain.Invites
+import com.flo.mediaclub.ui.components.MediaClubCard
+import com.flo.mediaclub.ui.components.MediaClubFilterPill
+import com.flo.mediaclub.ui.components.MediaClubPillButton
+import com.flo.mediaclub.ui.components.MediaClubTag
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -77,21 +75,6 @@ fun ClubsScreen(
                     }
                 },
             )
-        },
-        floatingActionButton = {
-            if (repository.clubs.isNotEmpty()) {
-                FloatingActionButton(
-                    onClick = {
-                        createError = null
-                        showCreateDialog = true
-                    },
-                ) {
-                    Icon(
-                        imageVector = ImageVector.vectorResource(R.drawable.add),
-                        contentDescription = "Create a club",
-                    )
-                }
-            }
         },
     ) { innerPadding ->
         Box(
@@ -151,13 +134,32 @@ fun ClubsScreen(
                             }
                         }
                         item {
-                            OutlinedButton(
-                                onClick = {
-                                    joinError = null
-                                    showJoinDialog = true
-                                },
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Text("Join with code")
+                                MediaClubPillButton(
+                                    label = "Create club",
+                                    iconRes = R.drawable.add,
+                                    primary = true,
+                                    centered = true,
+                                    fillWidth = true,
+                                    onClick = {
+                                        createError = null
+                                        showCreateDialog = true
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                MediaClubPillButton(
+                                    label = "Join with code",
+                                    centered = true,
+                                    fillWidth = true,
+                                    onClick = {
+                                        joinError = null
+                                        showJoinDialog = true
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
                             }
                         }
                         repository.errorMessage?.let { message ->
@@ -251,26 +253,35 @@ private fun EmptyClubsState(
     onCreate: () -> Unit,
     onJoin: () -> Unit,
 ) {
-    Column(
-        modifier = modifier.padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(
-            text = "No clubs yet",
-            style = MaterialTheme.typography.headlineSmall,
-        )
-        Text(
-            text = "Create a club to start building a shared library with your members.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-        Button(onClick = onCreate) {
-            Text("Create a club")
-        }
-        OutlinedButton(onClick = onJoin) {
-            Text("Join with code")
+    MediaClubCard(modifier = modifier.padding(16.dp)) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = "No clubs yet",
+                style = MaterialTheme.typography.headlineSmall,
+            )
+            Text(
+                text = "Create a club to start building a shared library with your members.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            MediaClubPillButton(
+                label = "Create a club",
+                primary = true,
+                centered = true,
+                fillWidth = true,
+                onClick = onCreate,
+            )
+            MediaClubPillButton(
+                label = "Join with code",
+                centered = true,
+                fillWidth = true,
+                onClick = onJoin,
+            )
         }
     }
 }
@@ -359,25 +370,18 @@ private fun ClubCard(
     club: Club,
     onClick: () -> Unit,
 ) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Text(
-                text = club.name,
-                style = MaterialTheme.typography.titleMedium,
-            )
-            Text(
-                text = if (club.privacy.equals("PUBLIC", ignoreCase = true)) "Public club" else "Private club",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+    MediaClubCard(onClick = onClick) {
+        Text(
+            text = club.name,
+            style = MaterialTheme.typography.titleLarge,
+        )
+        MediaClubTag(
+            text = if (club.privacy.equals("PUBLIC", ignoreCase = true)) {
+                "Public club"
+            } else {
+                "Private club"
+            },
+        )
     }
 }
 
@@ -413,16 +417,16 @@ private fun CreateClubDialog(
                     style = MaterialTheme.typography.labelLarge,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
+                    MediaClubFilterPill(
+                        label = "Private",
                         selected = privacy == "PRIVATE",
                         onClick = { privacy = "PRIVATE" },
-                        label = { Text("Private") },
                         enabled = !isCreating,
                     )
-                    FilterChip(
+                    MediaClubFilterPill(
+                        label = "Public",
                         selected = privacy == "PUBLIC",
                         onClick = { privacy = "PUBLIC" },
-                        label = { Text("Public") },
                         enabled = !isCreating,
                     )
                 }

@@ -16,20 +16,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -64,6 +59,9 @@ import com.flo.mediaclub.data.ClubRepository
 import com.flo.mediaclub.data.ClubSeries
 import com.flo.mediaclub.data.Member
 import com.flo.mediaclub.domain.SeriesFrequency
+import com.flo.mediaclub.ui.components.MediaClubCard
+import com.flo.mediaclub.ui.components.MediaClubFilterPill
+import com.flo.mediaclub.ui.components.MediaClubPillButton
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
@@ -320,27 +318,34 @@ internal fun MeetingEditorScreen(
             )
         },
         bottomBar = {
-            Surface(tonalElevation = 3.dp) {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                tonalElevation = 0.dp,
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    OutlinedButton(
+                    MediaClubPillButton(
+                        label = "Cancel",
+                        centered = true,
+                        fillWidth = true,
+                        enabled = !busy,
                         onClick = onDismiss,
-                        enabled = !busy,
                         modifier = Modifier.weight(1f),
-                    ) {
-                        Text("Cancel")
-                    }
-                    Button(
+                    )
+                    MediaClubPillButton(
+                        label = if (saving) "Saving..." else "Save",
+                        primary = true,
+                        centered = true,
+                        fillWidth = true,
+                        enabled = !busy,
                         onClick = { save() },
-                        enabled = !busy,
                         modifier = Modifier.weight(1f),
-                    ) {
-                        Text(if (saving) "Saving..." else "Save")
-                    }
+                    )
                 }
             }
         },
@@ -351,100 +356,98 @@ internal fun MeetingEditorScreen(
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = if (recurrence == MeetingRecurrence.NONE) "Date" else "Start date",
-                    style = MaterialTheme.typography.labelLarge,
-                )
-                OutlinedButton(
-                    onClick = { showDatePicker = true },
-                    enabled = !busy,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(date.format(MEETING_DAY_FORMAT))
+            MediaClubCard(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = if (recurrence == MeetingRecurrence.NONE) "Date" else "Start date",
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                    MediaClubPillButton(
+                        label = date.format(MEETING_DAY_FORMAT),
+                        centered = true,
+                        fillWidth = true,
+                        enabled = !busy,
+                        onClick = { showDatePicker = true },
+                    )
                 }
-            }
 
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = "Repeat",
-                    style = MaterialTheme.typography.labelLarge,
-                )
-                Box {
-                    OutlinedButton(
-                        onClick = { showRecurrenceMenu = true },
-                        enabled = !busy && recurrenceOptions.size > 1,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = recurrenceOptionLabel(recurrence, date),
-                            modifier = Modifier.weight(1f),
-                            textAlign = TextAlign.Start,
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Repeat",
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                    Box {
+                        MediaClubPillButton(
+                            label = recurrenceOptionLabel(recurrence, date),
+                            centered = true,
+                            fillWidth = true,
+                            enabled = !busy && recurrenceOptions.size > 1,
+                            onClick = { showRecurrenceMenu = true },
                         )
-                    }
-                    DropdownMenu(
-                        expanded = showRecurrenceMenu,
-                        onDismissRequest = { showRecurrenceMenu = false },
-                    ) {
-                        recurrenceOptions.forEach { option ->
-                            DropdownMenuItem(
-                                text = { Text(recurrenceOptionLabel(option, date)) },
-                                onClick = {
-                                    recurrence = option
-                                    showRecurrenceMenu = false
-                                    error = null
-                                },
-                            )
+                        DropdownMenu(
+                            expanded = showRecurrenceMenu,
+                            onDismissRequest = { showRecurrenceMenu = false },
+                        ) {
+                            recurrenceOptions.forEach { option ->
+                                DropdownMenuItem(
+                                    text = { Text(recurrenceOptionLabel(option, date)) },
+                                    onClick = {
+                                        recurrence = option
+                                        showRecurrenceMenu = false
+                                        error = null
+                                    },
+                                )
+                            }
                         }
                     }
+                    Text(
+                        text = when (recurrence) {
+                            MeetingRecurrence.NONE -> "One-time meeting."
+                            else -> "Starts on the selected date and repeats with no end date."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "Include time",
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    Switch(
+                        checked = hasTime,
+                        onCheckedChange = {
+                            hasTime = it
+                            error = null
+                        },
+                        enabled = !busy,
+                    )
+                }
+                if (hasTime) {
+                    MediaClubPillButton(
+                        label = "Time: ${time.format(MEETING_TIME_FORMAT)}",
+                        centered = true,
+                        fillWidth = true,
+                        enabled = !busy,
+                        onClick = { showTimePicker = true },
+                    )
                 }
                 Text(
-                    text = when (recurrence) {
-                        MeetingRecurrence.NONE -> "One-time meeting."
-                        else -> "Starts on the selected date and repeats with no end date."
+                    text = when {
+                        existingSeries != null -> "Timezone: ${existingSeries.timeZone}"
+                        else -> "Times use your device timezone ($zone)."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = "Include time",
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-                Switch(
-                    checked = hasTime,
-                    onCheckedChange = {
-                        hasTime = it
-                        error = null
-                    },
-                    enabled = !busy,
-                )
-            }
-            if (hasTime) {
-                OutlinedButton(
-                    onClick = { showTimePicker = true },
-                    enabled = !busy,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("Time: ${time.format(MEETING_TIME_FORMAT)}")
-                }
-            }
-            Text(
-                text = when {
-                    existingSeries != null -> "Timezone: ${existingSeries.timeZone}"
-                    else -> "Times use your device timezone ($zone)."
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
 
             if (recurrence == MeetingRecurrence.NONE) {
                 LinkedBookList(
@@ -476,40 +479,36 @@ internal fun MeetingEditorScreen(
             }
 
             if (existingMeeting != null) {
-                HorizontalDivider()
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 if (existingMeeting.bookId != null) {
-                    OutlinedButton(
-                        onClick = { unlink() },
+                    MediaClubPillButton(
+                        label = if (unlinking) "Unlinking..." else "Unlink",
+                        centered = true,
+                        fillWidth = true,
                         enabled = !busy,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(if (unlinking) "Unlinking..." else "Unlink")
-                    }
-                }
-                OutlinedButton(
-                    onClick = { showDeleteDialog = true },
-                    enabled = !busy,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = "Delete",
-                        color = MaterialTheme.colorScheme.error,
+                        onClick = { unlink() },
                     )
                 }
+                MediaClubPillButton(
+                    label = "Delete",
+                    centered = true,
+                    fillWidth = true,
+                    contentColor = MaterialTheme.colorScheme.error,
+                    enabled = !busy,
+                    onClick = { showDeleteDialog = true },
+                )
             }
 
             if (existingSeries != null) {
-                HorizontalDivider()
-                OutlinedButton(
-                    onClick = { showDeleteDialog = true },
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                MediaClubPillButton(
+                    label = "Delete regular meeting",
+                    centered = true,
+                    fillWidth = true,
+                    contentColor = MaterialTheme.colorScheme.error,
                     enabled = !busy,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = "Delete regular meeting",
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
+                    onClick = { showDeleteDialog = true },
+                )
             }
         }
     }
@@ -647,12 +646,7 @@ private fun LinkedBookList(
             text = "Linked book (optional)",
             style = MaterialTheme.typography.labelLarge,
         )
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-            ),
-        ) {
+        MediaClubCard(contentPadding = 6.dp) {
             if (books.isEmpty()) {
                 Text(
                     text = "No books in the library yet.",
@@ -727,7 +721,7 @@ private fun RotationEditor(
     onChange: (List<String>) -> Unit,
 ) {
     val names = members.associate { it.id to it.name }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    MediaClubCard(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
             text = "Picker rotation",
             style = MaterialTheme.typography.labelLarge,
@@ -792,11 +786,11 @@ private fun RotationEditor(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 available.forEach { member ->
-                    FilterChip(
+                    MediaClubFilterPill(
+                        label = member.name,
                         selected = false,
-                        onClick = { onChange(rotation + member.id) },
                         enabled = enabled,
-                        label = { Text(member.name) },
+                        onClick = { onChange(rotation + member.id) },
                     )
                 }
             }

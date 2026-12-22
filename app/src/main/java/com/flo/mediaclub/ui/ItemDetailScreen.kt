@@ -1,6 +1,5 @@
 package com.flo.mediaclub.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,8 +20,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -47,7 +44,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.material3.Surface
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -86,6 +82,7 @@ import com.flo.mediaclub.ui.components.MediaClubHeartButton
 import com.flo.mediaclub.ui.components.MediaClubPillButton
 import com.flo.mediaclub.ui.components.MediaClubProgressBar
 import com.flo.mediaclub.ui.components.MediaClubRatingBadge
+import com.flo.mediaclub.ui.components.MediaClubTag
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -329,7 +326,7 @@ fun ItemDetailScreen(
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             book.genres.forEach { genre ->
-                                GenreChip(text = genre)
+                                MediaClubTag(text = genre)
                             }
                         }
                     }
@@ -439,8 +436,6 @@ fun ItemDetailScreen(
                 }
             }
 
-            HorizontalDivider()
-
             BookMeetingsSection(
                 book = book,
                 repository = repository,
@@ -457,33 +452,32 @@ fun ItemDetailScreen(
                     .sortedByDescending { it.createdAt }
                     .take(20)
                 if (activity.isNotEmpty()) {
-                    HorizontalDivider()
-                    Text(
-                        text = "Recent activity",
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    activity.forEach { notification ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "${notification.actorName} ${notification.itemDetailActionPhrase()}",
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                text = formatNotificationTime(notification.createdAt),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                    MediaClubCard {
+                        Text(
+                            text = "Recent activity",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        activity.forEach { notification ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "${notification.actorName} ${notification.itemDetailActionPhrase()}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = formatNotificationTime(notification.createdAt),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }
             }
-
-            HorizontalDivider()
 
             Text(
                 text = "Members",
@@ -545,29 +539,42 @@ fun ItemDetailScreen(
                 selectedMember.id == repository.currentMemberId &&
                 ItemSharing.hasSharedData(currentParticipation)
             ) {
-                HorizontalDivider()
-                Text(
-                    text = "Your data for this item",
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                Text(
-                    text = "This data is stored once for you and shared with clubs only while you allow it.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                personalLibrary.errorMessage?.let { message ->
+                MediaClubCard {
                     Text(
-                        text = message,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error,
+                        text = "Your data for this item",
+                        style = MaterialTheme.typography.titleMedium,
                     )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { revokeScope = DataScope.CLUB }) {
-                        Text("Revoke from clubs")
+                    Text(
+                        text = "This data is stored once for you and shared with clubs only while you allow it.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    personalLibrary.errorMessage?.let { message ->
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error,
+                        )
                     }
-                    OutlinedButton(onClick = { revokeScope = DataScope.PERSONAL }) {
-                        Text("Delete personally")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        MediaClubPillButton(
+                            label = "Revoke from clubs",
+                            centered = true,
+                            fillWidth = true,
+                            onClick = { revokeScope = DataScope.CLUB },
+                            modifier = Modifier.weight(1f),
+                        )
+                        MediaClubPillButton(
+                            label = "Delete personally",
+                            centered = true,
+                            fillWidth = true,
+                            contentColor = MaterialTheme.colorScheme.error,
+                            onClick = { revokeScope = DataScope.PERSONAL },
+                            modifier = Modifier.weight(1f),
+                        )
                     }
                 }
             }
@@ -756,23 +763,6 @@ fun ItemDetailScreen(
                 clearAction()
             },
             onDismiss = { pendingClearAction = null },
-        )
-    }
-}
-
-@Composable
-private fun GenreChip(text: String) {
-    val scheme = MaterialTheme.colorScheme
-    Surface(
-        shape = RoundedCornerShape(50),
-        color = scheme.surfaceContainerHigh,
-        contentColor = scheme.onSurfaceVariant,
-        border = BorderStroke(1.dp, scheme.outlineVariant),
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
         )
     }
 }
@@ -1307,14 +1297,14 @@ private fun MemberRow(
             if (participation.liked) "♥" else null,
         ).joinToString(" · ")
     }
-    val shape = RoundedCornerShape(12.dp)
+    val shape = MaterialTheme.shapes.medium
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceVariant, shape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh, shape)
             .border(
-                width = if (selected) 2.dp else 1.dp,
+                width = 1.dp,
                 color = if (selected) {
                     MaterialTheme.colorScheme.primary
                 } else {
@@ -1377,7 +1367,7 @@ private fun SelectedMemberDetails(
     onClearRating: () -> Unit,
     onClearProgress: () -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    MediaClubCard {
         Row(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1507,14 +1497,16 @@ private fun SelectedMemberDetails(
 
         if (isCurrentMember) {
             if (participation.canResetProgress()) {
-                TextButton(onClick = onClearProgress) {
-                    Text("Reset progress")
-                }
+                MediaClubPillButton(
+                    label = "Reset progress",
+                    onClick = onClearProgress,
+                )
             }
             if (participation.completed && participation.rating != null) {
-                TextButton(onClick = onClearRating) {
-                    Text("Clear rating")
-                }
+                MediaClubPillButton(
+                    label = "Clear rating",
+                    onClick = onClearRating,
+                )
             }
             if (participation.hidden) {
                 Text(
@@ -2456,53 +2448,43 @@ private fun BookMeetingsSection(
             text = "Meetings & target date",
             style = MaterialTheme.typography.titleMedium,
         )
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-            ),
-        ) {
-            Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+        MediaClubCard {
+            Text(
+                text = "Target date",
+                style = MaterialTheme.typography.labelLarge,
+            )
+            Text(
+                text = targetMeeting?.let {
+                    formatMeetingDate(it, repository.series, zone)
+                } ?: "Not set",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            HorizontalDivider()
+            Text(
+                text = "Linked meetings",
+                style = MaterialTheme.typography.labelLarge,
+            )
+            if (linkedMeetings.isEmpty()) {
                 Text(
-                    text = "Target date",
-                    style = MaterialTheme.typography.labelLarge,
-                )
-                Text(
-                    text = targetMeeting?.let {
-                        formatMeetingDate(it, repository.series, zone)
-                    } ?: "Not set",
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = "No upcoming linked meetings.",
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                HorizontalDivider()
-                Text(
-                    text = "Linked meetings",
-                    style = MaterialTheme.typography.labelLarge,
-                )
-                if (linkedMeetings.isEmpty()) {
-                    Text(
-                        text = "No upcoming linked meetings.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    linkedMeetings.forEach { meeting ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = formatMeetingDate(meeting, repository.series, zone),
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.weight(1f),
-                            )
-                            TextButton(onClick = { onEditMeeting(meeting) }) {
-                                Text("Edit")
-                            }
+            } else {
+                linkedMeetings.forEach { meeting ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = formatMeetingDate(meeting, repository.series, zone),
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = { onEditMeeting(meeting) }) {
+                            Text("Edit")
                         }
                     }
                 }

@@ -21,7 +21,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -63,6 +62,7 @@ import com.flo.mediaclub.R
 import com.flo.mediaclub.ui.components.MediaClubCard
 import com.flo.mediaclub.ui.components.MediaClubFilterPill
 import com.flo.mediaclub.ui.components.MediaClubHeartButton
+import com.flo.mediaclub.ui.components.MediaClubPillButton
 import com.flo.mediaclub.ui.components.MediaClubProgressBar
 import com.flo.mediaclub.ui.components.MediaClubRatingBadge
 import com.flo.mediaclub.ui.components.MediaClubWatchButton
@@ -129,7 +129,7 @@ fun LibraryScreen(
     var pendingLikeBookId by remember { mutableStateOf<String?>(null) }
     var pendingClearAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     var showMeetingEditor by remember { mutableStateOf(false) }
-    var fabExpanded by remember { mutableStateOf(false) }
+    var showAddMenu by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
     var libraryView by rememberSaveable { mutableStateOf(LibraryView.ONGOING) }
     var archiveMediaType by rememberSaveable { mutableStateOf<MediaType?>(null) }
@@ -318,6 +318,40 @@ fun LibraryScreen(
                             Text("Meetings")
                         }
                     }
+                    Box {
+                        IconButton(onClick = { showAddMenu = true }) {
+                            Icon(
+                                imageVector = ImageVector.vectorResource(R.drawable.add),
+                                contentDescription = "Add",
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showAddMenu,
+                            onDismissRequest = { showAddMenu = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Add book") },
+                                onClick = {
+                                    showAddMenu = false
+                                    showAddBook = true
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Add movie or TV") },
+                                onClick = {
+                                    showAddMenu = false
+                                    showAddMedia = true
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Add meeting") },
+                                onClick = {
+                                    showAddMenu = false
+                                    showMeetingEditor = true
+                                },
+                            )
+                        }
+                    }
                     IconButton(onClick = { showMoreMenu = true }) {
                         Icon(
                             imageVector = ImageVector.vectorResource(R.drawable.more_vert),
@@ -371,29 +405,20 @@ fun LibraryScreen(
                 },
             )
         },
-        floatingActionButton = {
-            AddFabMenu(
-                expanded = fabExpanded,
-                onExpandedChange = { fabExpanded = it },
-                onAddBook = { showAddBook = true },
-                onAddMeeting = { showMeetingEditor = true },
-                onAddMedia = { showAddMedia = true },
-            )
-        },
     ) { innerPadding ->
         Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 88.dp),
+            contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = "Library",
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleLarge,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         MediaClubFilterPill(
@@ -486,16 +511,15 @@ fun LibraryScreen(
                             )
                         }
                         if (!archiveQuery.isDefault) {
-                            TextButton(
+                            MediaClubPillButton(
+                                label = "Clear filters",
                                 onClick = {
                                     archiveMediaType = null
                                     archiveMemberId = null
                                     archiveSearch = ""
                                     archiveSort = ArchiveSort.RECENT_ACTIVITY
                                 },
-                            ) {
-                                Text("Clear filters")
-                            }
+                            )
                         }
                     }
                 }
@@ -1150,15 +1174,12 @@ private fun ItemCard(
     newActivityNames: List<String> = emptyList(),
 ) {
     val ownParticipation = book.participationOf(currentMemberId)
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
+    MediaClubCard(
+        contentPadding = if (dense) 10.dp else 16.dp,
+        verticalArrangement = Arrangement.spacedBy(if (dense) 4.dp else 8.dp),
+        onClick = onClick,
     ) {
-        Column(
-            modifier = Modifier.padding(if (dense) 10.dp else 16.dp),
-            verticalArrangement = Arrangement.spacedBy(if (dense) 4.dp else 8.dp),
-        ) {
+        run {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(if (dense) 6.dp else 8.dp),

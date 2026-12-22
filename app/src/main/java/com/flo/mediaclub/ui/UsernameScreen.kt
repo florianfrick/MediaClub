@@ -7,9 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -27,6 +25,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.flo.mediaclub.domain.UsernameResult
 import com.flo.mediaclub.domain.Usernames
+import com.flo.mediaclub.ui.components.MediaClubCard
+import com.flo.mediaclub.ui.components.MediaClubPillButton
 import kotlinx.coroutines.launch
 
 /**
@@ -46,72 +46,73 @@ fun UsernameScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .padding(24.dp)
             .imePadding(),
         contentAlignment = Alignment.Center,
     ) {
-        Column(
-            modifier = Modifier.padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+        MediaClubCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 420.dp),
+            contentPadding = 20.dp,
         ) {
-            Text(
-                text = "Choose a username",
-                style = MaterialTheme.typography.headlineMedium,
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                text = "Club members will see this name. If you use email and password, " +
-                    "you can sign in with it next time.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
-            OutlinedTextField(
-                value = input,
-                onValueChange = {
-                    input = it
-                    error = null
-                },
-                label = { Text("Username") },
-                singleLine = true,
-                enabled = !saving,
-                isError = error != null,
-                supportingText = error?.let { message -> { Text(message) } },
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-            )
-            Button(
-                onClick = {
-                    when (val validation = Usernames.validate(input)) {
-                        is UsernameResult.Invalid -> error = validation.message
-                        is UsernameResult.Valid -> {
-                            saving = true
-                            error = null
-                            scope.launch {
-                                onSubmit(validation.username).onFailure { failure ->
-                                    error = failure.message
-                                        ?: "Could not save your username. Try again."
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = "Choose a username",
+                    style = MaterialTheme.typography.headlineMedium,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    text = "Club members will see this name. If you use email and password, " +
+                        "you can sign in with it next time.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = {
+                        input = it
+                        error = null
+                    },
+                    label = { Text("Username") },
+                    singleLine = true,
+                    enabled = !saving,
+                    isError = error != null,
+                    supportingText = error?.let { message -> { Text(message) } },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                MediaClubPillButton(
+                    label = if (saving) "Saving..." else "Continue",
+                    primary = true,
+                    centered = true,
+                    fillWidth = true,
+                    enabled = !saving && input.isNotBlank(),
+                    onClick = {
+                        when (val validation = Usernames.validate(input)) {
+                            is UsernameResult.Invalid -> error = validation.message
+                            is UsernameResult.Valid -> {
+                                saving = true
+                                error = null
+                                scope.launch {
+                                    onSubmit(validation.username).onFailure { failure ->
+                                        error = failure.message
+                                            ?: "Could not save your username. Try again."
+                                    }
+                                    saving = false
                                 }
-                                saving = false
                             }
                         }
+                    },
+                )
+                if (onSignOut != null) {
+                    TextButton(onClick = onSignOut, enabled = !saving) {
+                        Text("Sign out")
                     }
-                },
-                enabled = !saving && input.isNotBlank(),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                if (saving) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary,
-                    )
-                } else {
-                    Text("Continue")
-                }
-            }
-            if (onSignOut != null) {
-                TextButton(onClick = onSignOut, enabled = !saving) {
-                    Text("Sign out")
                 }
             }
         }

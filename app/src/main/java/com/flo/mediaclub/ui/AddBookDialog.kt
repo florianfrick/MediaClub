@@ -19,9 +19,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -52,6 +49,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.flo.mediaclub.R
 import com.flo.mediaclub.data.BookCandidate
+import com.flo.mediaclub.ui.components.MediaClubCard
+import com.flo.mediaclub.ui.components.MediaClubPillButton
 
 /**
  * Full-screen add-book flow: a Material3 search bar at the top, a scrollable
@@ -249,28 +248,34 @@ internal fun AddBookDialog(
                 ) {
                     items(results, key = { it.hardcoverId }) { candidate ->
                         val isSelected = selected?.hardcoverId == candidate.hardcoverId
-                        Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(enabled = !adding) {
-                                    if (selected?.hardcoverId != candidate.hardcoverId) {
-                                        selected = candidate
-                                        chapters = ""
-                                    }
-                                    addError = null
-                                    addedMessage = null
-                                },
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (isSelected) {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant
-                                },
-                            ),
+                        MediaClubCard(
+                            contentPadding = 10.dp,
+                            modifier = Modifier.clickable(enabled = !adding) {
+                                if (selected?.hardcoverId != candidate.hardcoverId) {
+                                    selected = candidate
+                                    chapters = ""
+                                }
+                                addError = null
+                                addedMessage = null
+                            },
+                            containerColor = if (isSelected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                null
+                            },
+                            contentColor = if (isSelected) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                null
+                            },
+                            borderColor = if (isSelected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                null
+                            },
                         ) {
                             Row(
-                                modifier = Modifier.padding(8.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalAlignment = Alignment.Top,
                             ) {
                                 BookCover(
@@ -279,7 +284,10 @@ internal fun AddBookDialog(
                                     width = 40.dp,
                                     height = 60.dp,
                                 )
-                                Column(modifier = Modifier.weight(1f)) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
                                     Text(
                                         text = candidate.title,
                                         style = MaterialTheme.typography.titleSmall,
@@ -364,37 +372,47 @@ internal fun AddBookDialog(
                     )
                 }
 
-                Button(
+                MediaClubPillButton(
+                    label = if (adding) "Adding..." else "Add",
+                    primary = true,
+                    centered = true,
+                    fillWidth = true,
                     enabled = selected != null && !adding && !searching,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
                     onClick = {
-                        if (adding || searching) return@Button
-                        val candidate = selected ?: return@Button
-                        val totalChapters = chapters.toIntOrNull()
-                        if (chapters.isNotEmpty() && (totalChapters == null || totalChapters <= 0)) {
-                            addError = "Total chapters must be a positive number."
-                            return@Button
-                        }
-                        val token = requestGate.begin()
-                        adding = true
-                        addError = null
-                        addedMessage = null
-                        onAdd(candidate, totalChapters) { result ->
-                            if (!requestGate.isCurrent(token)) return@onAdd
-                            adding = false
-                            result.onSuccess {
-                                addedMessage = "Added \"${candidate.title}\". You can add another."
-                                selected = null
-                                chapters = ""
-                                addError = null
-                            }.onFailure { addError = it.message ?: "Could not add the book." }
+                        if (!adding && !searching) {
+                            val candidate = selected
+                            if (candidate != null) {
+                                val totalChapters = chapters.toIntOrNull()
+                                if (chapters.isNotEmpty() &&
+                                    (totalChapters == null || totalChapters <= 0)
+                                ) {
+                                    addError = "Total chapters must be a positive number."
+                                } else {
+                                    val token = requestGate.begin()
+                                    adding = true
+                                    addError = null
+                                    addedMessage = null
+                                    onAdd(candidate, totalChapters) { result ->
+                                        if (!requestGate.isCurrent(token)) return@onAdd
+                                        adding = false
+                                        result.onSuccess {
+                                            addedMessage =
+                                                "Added \"${candidate.title}\". You can add another."
+                                            selected = null
+                                            chapters = ""
+                                            addError = null
+                                        }.onFailure {
+                                            addError = it.message ?: "Could not add the book."
+                                        }
+                                    }
+                                }
+                            }
                         }
                     },
-                ) {
-                    Text(if (adding) "Adding..." else "Add")
-                }
+                )
             }
         }
     }

@@ -2,6 +2,8 @@ package com.flo.mediaclub.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,17 +16,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
@@ -59,6 +56,10 @@ import com.flo.mediaclub.domain.ProposalKind
 import com.flo.mediaclub.domain.Question
 import com.flo.mediaclub.domain.QuestionScope
 import com.flo.mediaclub.domain.Questions
+import com.flo.mediaclub.ui.components.MediaClubCard
+import com.flo.mediaclub.ui.components.MediaClubFilterPill
+import com.flo.mediaclub.ui.components.MediaClubPillButton
+import com.flo.mediaclub.ui.components.MediaClubTag
 
 /**
  * Club settings: members, custom questions, proposals, leaving the club, and
@@ -66,7 +67,7 @@ import com.flo.mediaclub.domain.Questions
  * revoking a member's data, or deleting the club. Voting/outcomes and
  * questions follow `docs/DESIGN.md` and `docs/API.md`.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ClubSettingsScreen(
     repository: ClubRepository,
@@ -191,7 +192,7 @@ fun ClubSettingsScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                MediaClubCard {
                     Text(
                         text = "Members",
                         style = MaterialTheme.typography.titleMedium,
@@ -208,30 +209,38 @@ fun ClubSettingsScreen(
                                 if (member.id == repository.club.ownerId) add("owner")
                                 if (member.id == repository.currentMemberId) add("you")
                             }.joinToString(", ")
-                            Text(
-                                text = if (suffix.isNotEmpty()) "${member.name} ($suffix)" else member.name,
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
+                            val label =
+                                if (suffix.isNotEmpty()) "${member.name} ($suffix)" else member.name
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = member.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (suffix.isNotEmpty()) {
+                                    MediaClubTag(text = suffix)
+                                }
+                            }
                         }
                     }
                     if (isOwner) {
-                        OutlinedButton(
-                            onClick = { showTransferPicker = true },
+                        MediaClubPillButton(
+                            label = "Transfer ownership",
+                            centered = true,
+                            fillWidth = true,
                             enabled = !busy && activeOthers.isNotEmpty(),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text("Transfer ownership")
-                        }
+                            onClick = { showTransferPicker = true },
+                        )
                     }
                 }
             }
             if (isOwner) {
                 item {
-                    HorizontalDivider()
-                    Column(
-                        modifier = Modifier.padding(top = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
+                    MediaClubCard {
                         Text(
                             text = "Join requests",
                             style = MaterialTheme.typography.titleMedium,
@@ -251,7 +260,7 @@ fun ClubSettingsScreen(
                             repository.joinRequests.forEach { request ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
@@ -259,29 +268,25 @@ fun ClubSettingsScreen(
                                         style = MaterialTheme.typography.bodyMedium,
                                         modifier = Modifier.weight(1f),
                                     )
-                                    TextButton(
+                                    MediaClubPillButton(
+                                        label = "Approve",
+                                        enabled = !busy,
                                         onClick = {
                                             runAction { done ->
                                                 repository.approveJoinRequest(request.userId, done)
                                             }
                                         },
+                                    )
+                                    MediaClubPillButton(
+                                        label = "Reject",
+                                        contentColor = MaterialTheme.colorScheme.error,
                                         enabled = !busy,
-                                    ) {
-                                        Text("Approve")
-                                    }
-                                    TextButton(
                                         onClick = {
                                             runAction { done ->
                                                 repository.rejectJoinRequest(request.userId, done)
                                             }
                                         },
-                                        enabled = !busy,
-                                    ) {
-                                        Text(
-                                            text = "Reject",
-                                            color = MaterialTheme.colorScheme.error,
-                                        )
-                                    }
+                                    )
                                 }
                             }
                         }
@@ -289,7 +294,6 @@ fun ClubSettingsScreen(
                 }
             }
             item {
-                HorizontalDivider()
                 val isPublic = repository.club.privacy.equals("PUBLIC", ignoreCase = true)
                 fun changePrivacy(target: String) {
                     if (privacyChanging || target == repository.club.privacy) return
@@ -302,10 +306,7 @@ fun ClubSettingsScreen(
                         }
                     }
                 }
-                Column(
-                    modifier = Modifier.padding(top = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
+                MediaClubCard {
                     Text(
                         text = "Privacy",
                         style = MaterialTheme.typography.titleMedium,
@@ -320,17 +321,17 @@ fun ClubSettingsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
+                        MediaClubFilterPill(
+                            label = "Private",
                             selected = !isPublic,
+                            enabled = isOwner && !privacyChanging,
                             onClick = { changePrivacy("PRIVATE") },
-                            label = { Text("Private") },
-                            enabled = isOwner && !privacyChanging,
                         )
-                        FilterChip(
+                        MediaClubFilterPill(
+                            label = "Public",
                             selected = isPublic,
-                            onClick = { changePrivacy("PUBLIC") },
-                            label = { Text("Public") },
                             enabled = isOwner && !privacyChanging,
+                            onClick = { changePrivacy("PUBLIC") },
                         )
                     }
                     privacyError?.let { message ->
@@ -344,7 +345,6 @@ fun ClubSettingsScreen(
             }
             if (isOwner) {
                 item {
-                    HorizontalDivider()
                     val currentPermissions = repository.club.permissions
                     fun savePermissions(next: ClubPermissions) {
                         if (permissionsSaving || next == currentPermissions) return
@@ -357,10 +357,7 @@ fun ClubSettingsScreen(
                             }
                         }
                     }
-                    Column(
-                        modifier = Modifier.padding(top = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
+                    MediaClubCard {
                         Text(
                             text = "Member permissions",
                             style = MaterialTheme.typography.titleMedium,
@@ -400,28 +397,41 @@ fun ClubSettingsScreen(
                             enabled = !permissionsSaving,
                             onSelect = { savePermissions(currentPermissions.copy(deleteClub = it)) },
                         )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         Text(
                             text = "Links non-owners may create",
                             style = MaterialTheme.typography.labelLarge,
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(
+                            MediaClubFilterPill(
+                                label = "None",
                                 selected = currentPermissions.linkPermission == LinkPermission.NONE,
-                                onClick = { savePermissions(currentPermissions.copy(linkPermission = LinkPermission.NONE)) },
-                                label = { Text("None") },
                                 enabled = !permissionsSaving,
+                                onClick = {
+                                    savePermissions(
+                                        currentPermissions.copy(linkPermission = LinkPermission.NONE),
+                                    )
+                                },
                             )
-                            FilterChip(
+                            MediaClubFilterPill(
+                                label = "Request",
                                 selected = currentPermissions.linkPermission == LinkPermission.REQUEST,
-                                onClick = { savePermissions(currentPermissions.copy(linkPermission = LinkPermission.REQUEST)) },
-                                label = { Text("Request") },
                                 enabled = !permissionsSaving,
+                                onClick = {
+                                    savePermissions(
+                                        currentPermissions.copy(linkPermission = LinkPermission.REQUEST),
+                                    )
+                                },
                             )
-                            FilterChip(
+                            MediaClubFilterPill(
+                                label = "Invite",
                                 selected = currentPermissions.linkPermission == LinkPermission.INVITE,
-                                onClick = { savePermissions(currentPermissions.copy(linkPermission = LinkPermission.INVITE)) },
-                                label = { Text("Invite") },
                                 enabled = !permissionsSaving,
+                                onClick = {
+                                    savePermissions(
+                                        currentPermissions.copy(linkPermission = LinkPermission.INVITE),
+                                    )
+                                },
                             )
                         }
                         permissionsError?.let { message ->
@@ -435,9 +445,8 @@ fun ClubSettingsScreen(
                 }
             }
             item {
-                HorizontalDivider()
                 Column(
-                    modifier = Modifier.padding(top = 12.dp),
+                    modifier = Modifier.padding(top = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
@@ -461,18 +470,19 @@ fun ClubSettingsScreen(
                 )
             }
             item {
-                OutlinedButton(
-                    onClick = { questionDialog = QuestionDialogState.New },
+                MediaClubPillButton(
+                    label = "Add question",
+                    iconRes = R.drawable.add,
+                    primary = true,
+                    centered = true,
+                    fillWidth = true,
                     enabled = !busy,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("Add question")
-                }
+                    onClick = { questionDialog = QuestionDialogState.New },
+                )
             }
             item {
-                HorizontalDivider()
                 Column(
-                    modifier = Modifier.padding(top = 12.dp),
+                    modifier = Modifier.padding(top = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
@@ -548,7 +558,6 @@ fun ClubSettingsScreen(
                 )
             }
             item {
-                HorizontalDivider()
                 fun permissionFor(kind: ProposalKind): ActionPermission =
                     if (isOwner) ActionPermission.DIRECT
                     else repository.club.permissions.forKind(kind)
@@ -558,61 +567,50 @@ fun ClubSettingsScreen(
                         ActionPermission.PROPOSE -> "Propose $noun"
                         ActionPermission.DIRECT -> noun.replaceFirstChar { it.uppercase() }
                     }
-                Column(
-                    modifier = Modifier.padding(top = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                MediaClubCard {
                     Text(
                         text = if (isOwner) "Actions" else "New proposal",
                         style = MaterialTheme.typography.titleMedium,
                     )
-                    actionLabel("delete an item", ProposalKind.DELETE_ITEM)?.let { label ->
-                        OutlinedButton(
-                            onClick = { pickerKind = ProposalKind.DELETE_ITEM },
-                            enabled = !busy,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(label)
+                    val actions = buildList {
+                        actionLabel("delete an item", ProposalKind.DELETE_ITEM)?.let { label ->
+                            add(Triple(label, ProposalKind.DELETE_ITEM, false))
+                        }
+                        actionLabel("delete a question", ProposalKind.DELETE_QUESTION)?.let { label ->
+                            add(Triple(label, ProposalKind.DELETE_QUESTION, false))
+                        }
+                        actionLabel("kick a member", ProposalKind.KICK_MEMBER)?.let { label ->
+                            add(Triple(label, ProposalKind.KICK_MEMBER, false))
+                        }
+                        actionLabel(
+                            "revoke a member's data",
+                            ProposalKind.REVOKE_MEMBER_DATA,
+                        )?.let { label ->
+                            add(Triple(label, ProposalKind.REVOKE_MEMBER_DATA, false))
+                        }
+                        actionLabel("delete this club", ProposalKind.DELETE_CLUB)?.let { label ->
+                            add(Triple(label, ProposalKind.DELETE_CLUB, true))
                         }
                     }
-                    actionLabel("delete a question", ProposalKind.DELETE_QUESTION)?.let { label ->
-                        OutlinedButton(
-                            onClick = { pickerKind = ProposalKind.DELETE_QUESTION },
+                    actions.forEach { (label, kind, destructive) ->
+                        MediaClubPillButton(
+                            label = label,
+                            centered = true,
+                            fillWidth = true,
                             enabled = !busy,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(label)
-                        }
-                    }
-                    actionLabel("kick a member", ProposalKind.KICK_MEMBER)?.let { label ->
-                        OutlinedButton(
-                            onClick = { pickerKind = ProposalKind.KICK_MEMBER },
-                            enabled = !busy,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(label)
-                        }
-                    }
-                    actionLabel("revoke a member's data", ProposalKind.REVOKE_MEMBER_DATA)?.let { label ->
-                        OutlinedButton(
-                            onClick = { pickerKind = ProposalKind.REVOKE_MEMBER_DATA },
-                            enabled = !busy,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(label)
-                        }
-                    }
-                    actionLabel("delete this club", ProposalKind.DELETE_CLUB)?.let { label ->
-                        OutlinedButton(
-                            onClick = { showDeleteClubDialog = true },
-                            enabled = !busy,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(
-                                text = label,
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        }
+                            contentColor = if (destructive) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                null
+                            },
+                            onClick = {
+                                if (kind == ProposalKind.DELETE_CLUB) {
+                                    showDeleteClubDialog = true
+                                } else {
+                                    pickerKind = kind
+                                }
+                            },
+                        )
                     }
                 }
             }
@@ -780,10 +778,10 @@ fun ClubSettingsScreen(
                             )
                         } else {
                             activeOthers.forEach { member ->
-                                FilterChip(
+                                MediaClubFilterPill(
+                                    label = member.name,
                                     selected = leaveNewOwnerId == member.id,
                                     onClick = { leaveNewOwnerId = member.id },
-                                    label = { Text(member.name) },
                                     enabled = !leaving,
                                 )
                             }
@@ -853,7 +851,10 @@ fun ClubSettingsScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    OutlinedButton(
+                    MediaClubPillButton(
+                        label = "Request link",
+                        centered = true,
+                        fillWidth = true,
                         onClick = {
                             showInviteKindDialog = false
                             inviteInfo = null
@@ -866,11 +867,11 @@ fun ClubSettingsScreen(
                                     .onFailure { inviteError = it.message ?: "Could not create a link." }
                             }
                         },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Request link")
-                    }
-                    OutlinedButton(
+                    )
+                    MediaClubPillButton(
+                        label = "Auto-join invite link",
+                        centered = true,
+                        fillWidth = true,
                         onClick = {
                             showInviteKindDialog = false
                             inviteInfo = null
@@ -883,10 +884,7 @@ fun ClubSettingsScreen(
                                     .onFailure { inviteError = it.message ?: "Could not create a link." }
                             }
                         },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Auto-join invite link")
-                    }
+                    )
                 }
             },
             confirmButton = {
@@ -933,34 +931,25 @@ private fun QuestionCard(
     bookTitle: String?,
     onEdit: () -> Unit,
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+    MediaClubCard {
+        Text(
+            text = question.prompt,
+            style = MaterialTheme.typography.titleSmall,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = question.prompt,
-                style = MaterialTheme.typography.titleSmall,
+            MediaClubTag(
+                text = if (question.default) {
+                    "Built-in · ${question.scopeLabel(bookTitle)}"
+                } else {
+                    question.scopeLabel(bookTitle)
+                },
             )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = if (question.default) {
-                        "Built-in · ${question.scopeLabel(bookTitle)}"
-                    } else {
-                        question.scopeLabel(bookTitle)
-                    },
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (!question.default) {
-                    TextButton(onClick = onEdit) {
-                        Text("Edit")
-                    }
-                }
+            if (!question.default) {
+                MediaClubPillButton(label = "Edit", onClick = onEdit)
             }
         }
     }
@@ -1007,33 +996,36 @@ private fun QuestionEditorDialog(
                         text = "Applies to",
                         style = MaterialTheme.typography.labelLarge,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        MediaClubFilterPill(
+                            label = "Club-wide",
                             selected = scope == QuestionScope.CLUB,
+                            enabled = !saving,
                             onClick = {
                                 scope = QuestionScope.CLUB
                                 error = null
                             },
-                            label = { Text("Club-wide") },
-                            enabled = !saving,
                         )
-                        FilterChip(
+                        MediaClubFilterPill(
+                            label = "Media type",
                             selected = scope == QuestionScope.MEDIA_TYPE,
+                            enabled = !saving,
                             onClick = {
                                 scope = QuestionScope.MEDIA_TYPE
                                 error = null
                             },
-                            label = { Text("Media type") },
-                            enabled = !saving,
                         )
-                        FilterChip(
+                        MediaClubFilterPill(
+                            label = "One item",
                             selected = scope == QuestionScope.ITEM,
+                            enabled = !saving,
                             onClick = {
                                 scope = QuestionScope.ITEM
                                 error = null
                             },
-                            label = { Text("One item") },
-                            enabled = !saving,
                         )
                     }
                     if (scope == QuestionScope.MEDIA_TYPE) {
@@ -1041,16 +1033,19 @@ private fun QuestionEditorDialog(
                             text = "Media type",
                             style = MaterialTheme.typography.labelLarge,
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
                             MediaType.values().forEach { mediaType ->
-                                FilterChip(
+                                MediaClubFilterPill(
+                                    label = mediaTypePluralLabel(mediaType),
                                     selected = selectedMediaType == mediaType,
+                                    enabled = !saving,
                                     onClick = {
                                         selectedMediaType = mediaType
                                         error = null
                                     },
-                                    label = { Text(mediaTypePluralLabel(mediaType)) },
-                                    enabled = !saving,
                                 )
                             }
                         }
@@ -1175,60 +1170,60 @@ private fun ProposalCard(
     onReject: () -> Unit,
     onCancel: () -> Unit,
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
+    MediaClubCard {
+        Text(
+            text = proposalTitle(proposal, repository, memberName),
+            style = MaterialTheme.typography.titleSmall,
+        )
+        val (statusLabel, statusColor) = when (proposal.outcome) {
+            Outcome.PENDING -> "Pending owner approval" to MaterialTheme.colorScheme.onSurfaceVariant
+            Outcome.APPROVED -> "Approved" to MaterialTheme.colorScheme.primary
+            Outcome.REJECTED -> "Rejected" to MaterialTheme.colorScheme.error
+        }
+        MediaClubTag(
+            text = statusLabel,
+            contentColor = statusColor,
+            borderColor = statusColor.copy(alpha = 0.5f),
+        )
+        proposal.decidedBy?.let { decidedBy ->
             Text(
-                text = proposalTitle(proposal, repository, memberName),
-                style = MaterialTheme.typography.titleSmall,
+                text = "Decided by ${memberName(decidedBy)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            val (statusLabel, statusColor) = when (proposal.outcome) {
-                Outcome.PENDING -> "Pending owner approval" to MaterialTheme.colorScheme.onSurfaceVariant
-                Outcome.APPROVED -> "Approved" to MaterialTheme.colorScheme.primary
-                Outcome.REJECTED -> "Rejected" to MaterialTheme.colorScheme.error
-            }
+        }
+        if (proposal.createdBy.isNotBlank()) {
             Text(
-                text = statusLabel,
-                style = MaterialTheme.typography.labelLarge,
-                color = statusColor,
+                text = "Proposed by ${memberName(proposal.createdBy)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            proposal.decidedBy?.let { decidedBy ->
-                Text(
-                    text = "Decided by ${memberName(decidedBy)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (proposal.createdBy.isNotBlank()) {
-                Text(
-                    text = "Proposed by ${memberName(proposal.createdBy)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (proposal.outcome == Outcome.PENDING) {
-                if (isOwner) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Button(onClick = onApprove, enabled = !busy) {
-                            Text("Approve")
-                        }
-                        OutlinedButton(onClick = onReject, enabled = !busy) {
-                            Text("Reject")
-                        }
-                    }
-                } else if (proposal.createdBy == repository.currentMemberId) {
-                    TextButton(onClick = onCancel, enabled = !busy) {
-                        Text(
-                            text = "Cancel proposal",
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
+        }
+        if (proposal.outcome == Outcome.PENDING) {
+            if (isOwner) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    MediaClubPillButton(
+                        label = "Approve",
+                        primary = true,
+                        enabled = !busy,
+                        onClick = onApprove,
+                    )
+                    MediaClubPillButton(
+                        label = "Reject",
+                        enabled = !busy,
+                        onClick = onReject,
+                    )
                 }
+            } else if (proposal.createdBy == repository.currentMemberId) {
+                MediaClubPillButton(
+                    label = "Cancel proposal",
+                    contentColor = MaterialTheme.colorScheme.error,
+                    enabled = !busy,
+                    onClick = onCancel,
+                )
             }
         }
     }
@@ -1245,24 +1240,24 @@ private fun PermissionRow(
         text = label,
         style = MaterialTheme.typography.labelLarge,
     )
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        MediaClubFilterPill(
+            label = "Off",
             selected = selected == ActionPermission.OFF,
+            enabled = enabled,
             onClick = { onSelect(ActionPermission.OFF) },
-            label = { Text("Off") },
-            enabled = enabled,
         )
-        FilterChip(
+        MediaClubFilterPill(
+            label = "Propose",
             selected = selected == ActionPermission.PROPOSE,
+            enabled = enabled,
             onClick = { onSelect(ActionPermission.PROPOSE) },
-            label = { Text("Propose") },
-            enabled = enabled,
         )
-        FilterChip(
+        MediaClubFilterPill(
+            label = "Direct",
             selected = selected == ActionPermission.DIRECT,
-            onClick = { onSelect(ActionPermission.DIRECT) },
-            label = { Text("Direct") },
             enabled = enabled,
+            onClick = { onSelect(ActionPermission.DIRECT) },
         )
     }
 }

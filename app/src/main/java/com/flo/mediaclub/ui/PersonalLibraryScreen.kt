@@ -3,6 +3,8 @@ package com.flo.mediaclub.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,14 +13,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -45,6 +45,8 @@ import com.flo.mediaclub.domain.OngoingView
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.PersonalLibrary
 import com.flo.mediaclub.domain.Questions
+import com.flo.mediaclub.ui.components.MediaClubCard
+import com.flo.mediaclub.ui.components.MediaClubPillButton
 
 private sealed class PersonalConfirmation {
     data class Revoke(val item: PersonalItem) : PersonalConfirmation()
@@ -92,13 +94,13 @@ fun PersonalLibraryScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                MediaClubCard {
                     Text(
                         text = "Your items",
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleLarge,
                     )
                     Text(
-                        text = "Your progress, completion date, ratings, and answers are stored once for each title, outside clubs. Only you can change them.",
+                        text = "Your progress, completion date, ratings, likes, and answers to questions are stored once for each title, outside clubs. Only you can change them.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -109,19 +111,27 @@ fun PersonalLibraryScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        MediaClubPillButton(
+                            label = "Clear from clubs",
+                            centered = true,
+                            fillWidth = true,
+                            enabled = repository.items.isNotEmpty(),
                             onClick = { confirmation = PersonalConfirmation.ClearClubs },
+                            modifier = Modifier.weight(1f),
+                        )
+                        MediaClubPillButton(
+                            label = "Delete all",
+                            centered = true,
+                            fillWidth = true,
+                            contentColor = MaterialTheme.colorScheme.error,
                             enabled = repository.items.isNotEmpty(),
-                        ) {
-                            Text("Clear from clubs")
-                        }
-                        OutlinedButton(
                             onClick = { confirmation = PersonalConfirmation.ClearAll },
-                            enabled = repository.items.isNotEmpty(),
-                        ) {
-                            Text("Delete all")
-                        }
+                            modifier = Modifier.weight(1f),
+                        )
                     }
                 }
             }
@@ -236,6 +246,7 @@ private fun ConfirmationDialog(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PersonalItemCard(
     item: PersonalItem,
@@ -244,99 +255,94 @@ private fun PersonalItemCard(
     onShare: () -> Unit,
 ) {
     val participation = item.participation
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(16.dp),
+    MediaClubCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            BookCover(
+                coverUrl = item.coverUrl,
+                title = item.title,
+                width = 48.dp,
+                height = 72.dp,
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = item.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val metadata = if (item.mediaType == MediaType.BOOK) {
+                    listOfNotNull(
+                        item.authors.joinToString(", ").takeIf { it.isNotBlank() },
+                        item.releaseYear?.toString(),
+                    )
+                } else {
+                    listOfNotNull(
+                        mediaTypeLabel(item.mediaType),
+                        item.releaseYear?.toString(),
+                    )
+                }.joinToString(" · ")
+                if (metadata.isNotBlank()) {
+                    Text(
+                        text = metadata,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
+        PersonalDataSummary(participation = participation)
+
+        if (participation.answers.isNotEmpty()) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Text(
+                text = "Questions",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            participation.answers.toSortedMap().forEach { (questionId, answer) ->
+                val prompt = if (questionId == Questions.DEFAULT_QUESTION_ID) {
+                    Questions.defaultQuestion.prompt
+                } else {
+                    "Question"
+                }
+                Text(
+                    text = "$prompt: $answer",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+
+        if (item.clubRevokedAt != null) {
+            Text(
+                text = "Not shared with clubs since ${formatDate(item.clubRevokedAt)}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.Top,
-            ) {
-                BookCover(
-                    coverUrl = item.coverUrl,
-                    title = item.title,
-                    width = 48.dp,
-                    height = 72.dp,
-                )
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = item.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    val metadata = if (item.mediaType == MediaType.BOOK) {
-                        listOfNotNull(
-                            item.authors.joinToString(", ").takeIf { it.isNotBlank() },
-                            item.releaseYear?.toString(),
-                        )
-                    } else {
-                        listOfNotNull(
-                            mediaTypeLabel(item.mediaType),
-                            item.releaseYear?.toString(),
-                        )
-                    }.joinToString(" · ")
-                    if (metadata.isNotBlank()) {
-                        Text(
-                            text = metadata,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-
-            PersonalDataSummary(participation = participation)
-
-            if (participation.answers.isNotEmpty()) {
-                HorizontalDivider()
-                Text(
-                    text = "Questions",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                participation.answers.toSortedMap().forEach { (questionId, answer) ->
-                    val prompt = if (questionId == Questions.DEFAULT_QUESTION_ID) {
-                        Questions.defaultQuestion.prompt
-                    } else {
-                        "Question"
-                    }
-                    Text(
-                        text = "$prompt: $answer",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-            }
-
             if (item.clubRevokedAt != null) {
-                Text(
-                    text = "Not shared with clubs since ${formatDate(item.clubRevokedAt)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                MediaClubPillButton(label = "Share with clubs again", onClick = onShare)
+            } else {
+                MediaClubPillButton(label = "Revoke from clubs", onClick = onRevoke)
             }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                if (item.clubRevokedAt != null) {
-                    TextButton(onClick = onShare) { Text("Share with clubs again") }
-                } else {
-                    TextButton(onClick = onRevoke) { Text("Revoke from clubs") }
-                }
-                TextButton(onClick = onDelete) {
-                    Text(
-                        text = "Delete personally",
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-            }
+            MediaClubPillButton(
+                label = "Delete personally",
+                contentColor = MaterialTheme.colorScheme.error,
+                onClick = onDelete,
+            )
         }
     }
 }

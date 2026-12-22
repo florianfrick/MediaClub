@@ -11,10 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -39,6 +36,10 @@ import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
 import com.flo.mediaclub.domain.Question
+import com.flo.mediaclub.ui.components.MediaClubCard
+import com.flo.mediaclub.ui.components.MediaClubFilterPill
+import com.flo.mediaclub.ui.components.MediaClubPillButton
+import com.flo.mediaclub.ui.components.MediaClubTag
 import java.time.ZoneId
 
 /**
@@ -76,40 +77,37 @@ fun PublicClubScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
+                MediaClubCard {
+                    MediaClubTag(text = "Read-only preview")
+                    Text(
+                        text = "Public club",
+                        style = MaterialTheme.typography.titleLarge,
+                    )
+                    Text(
+                        text = "Anyone with this link can view the club read-only. Sign in to request to join or join depending on the link, then track your own progress.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    MediaClubPillButton(
+                        label = if (signingIn) "Waiting for sign-in..." else "Sign in to join",
+                        primary = true,
+                        centered = true,
+                        fillWidth = true,
+                        enabled = !signingIn,
+                        onClick = onSignIn,
+                    )
+                    signInError?.let { message ->
                         Text(
-                            text = "Public club · Read-only preview",
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                        Text(
-                            text = "Anyone with this link can view the club read-only. Sign in to request to join or join depending on the link, then track your own progress.",
+                            text = message,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = MaterialTheme.colorScheme.error,
                         )
-                        Button(
-                            onClick = onSignIn,
-                            enabled = !signingIn,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(if (signingIn) "Waiting for sign-in..." else "Sign in to join")
-                        }
-                        signInError?.let { message ->
-                            Text(
-                                text = message,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        }
                     }
                 }
             }
 
             item {
-                HorizontalDivider()
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Text(
                     text = "Library",
                     style = MaterialTheme.typography.titleMedium,
@@ -122,16 +120,16 @@ fun PublicClubScreen(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    FilterChip(
+                    MediaClubFilterPill(
+                        label = "Everyone",
                         selected = selectedMemberId == null,
                         onClick = { selectedMemberId = null },
-                        label = { Text("Everyone") },
                     )
                     preview.members.forEach { member ->
-                        FilterChip(
+                        MediaClubFilterPill(
+                            label = member.name,
                             selected = selectedMemberId == member.id,
                             onClick = { selectedMemberId = member.id },
-                            label = { Text(member.name) },
                         )
                     }
                 }
@@ -235,91 +233,89 @@ private fun PublicBookCard(
     memberName: (String) -> String,
     questionPrompt: (String) -> String?,
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                BookCover(
-                    coverUrl = book.coverUrl,
-                    title = book.title,
-                    width = 56.dp,
-                    height = 84.dp,
+    MediaClubCard {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            BookCover(
+                coverUrl = book.coverUrl,
+                title = book.title,
+                width = 56.dp,
+                height = 84.dp,
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text(
+                    text = book.title,
+                    style = MaterialTheme.typography.titleMedium,
                 )
-                Column(modifier = Modifier.weight(1f)) {
+                if (book.mediaType == MediaType.BOOK) {
                     Text(
-                        text = book.title,
-                        style = MaterialTheme.typography.titleMedium,
+                        text = book.authorsLabel(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    if (book.mediaType == MediaType.BOOK) {
+                } else {
+                    book.overview?.takeIf { it.isNotBlank() }?.let { overview ->
                         Text(
-                            text = book.authorsLabel(),
+                            text = overview,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    } else {
-                        book.overview?.takeIf { it.isNotBlank() }?.let { overview ->
-                            Text(
-                                text = overview,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 3,
-                            )
-                        }
-                    }
-                    val details = listOfNotNull(
-                        book.releaseYear?.toString(),
-                        book.totalsLabel().takeIf { it.isNotEmpty() },
-                    ).joinToString(" · ")
-                    if (details.isNotEmpty()) {
-                        Text(
-                            text = details,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 3,
                         )
                     }
+                }
+                val details = listOfNotNull(
+                    book.releaseYear?.toString(),
+                    book.totalsLabel().takeIf { it.isNotEmpty() },
+                ).joinToString(" · ")
+                if (details.isNotEmpty()) {
+                    Text(
+                        text = details,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
-            val selectedId = selectedMemberId
-            if (selectedId != null) {
-                val participation = book.participationOf(selectedId)
-                if (participation == Participation()) {
-                    Text(
-                        text = "${memberName(selectedId)}: no shared data",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    PublicParticipationDetails(
-                        memberLabel = memberName(selectedId),
-                        participation = participation,
-                        questionPrompt = questionPrompt,
-                    )
-                }
+        }
+        val selectedId = selectedMemberId
+        if (selectedId != null) {
+            val participation = book.participationOf(selectedId)
+            if (participation == Participation()) {
+                Text(
+                    text = "${memberName(selectedId)}: no shared data",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             } else {
-                val entries = book.participation.entries.sortedBy { memberName(it.key) }
-                if (entries.isEmpty()) {
-                    Text(
-                        text = "No member activity yet.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    entries.forEach { (memberId, participation) ->
-                        val label = participation.let { p ->
-                            when {
-                                OngoingView.showsIntendingToSkip(p) -> "Intending to skip"
-                                p.displayPercent != null -> "${p.displayPercent}%"
-                                p.completed -> "Completed"
-                                else -> "No progress"
-                            }
+                PublicParticipationDetails(
+                    memberLabel = memberName(selectedId),
+                    participation = participation,
+                    questionPrompt = questionPrompt,
+                )
+            }
+        } else {
+            val entries = book.participation.entries.sortedBy { memberName(it.key) }
+            if (entries.isEmpty()) {
+                Text(
+                    text = "No member activity yet.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                entries.forEach { (memberId, participation) ->
+                    val label = participation.let { p ->
+                        when {
+                            OngoingView.showsIntendingToSkip(p) -> "Intending to skip"
+                            p.displayPercent != null -> "${p.displayPercent}%"
+                            p.completed -> "Completed"
+                            else -> "No progress"
                         }
-                        Text(
-                            text = "${memberName(memberId)}: $label",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
                     }
+                    Text(
+                        text = "${memberName(memberId)}: $label",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
             }
         }
@@ -412,50 +408,44 @@ private fun PublicMeetingCard(
     bookTitle: String?,
     memberName: (String) -> String,
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            val dateText = formatMeetingDate(meeting, series, ZoneId.systemDefault())
-            Text(text = dateText, style = MaterialTheme.typography.titleSmall)
-            if (meeting.status != com.flo.mediaclub.domain.MeetingStatus.ACTIVE) {
-                Text(
-                    text = "Status: ${meeting.status.name.lowercase()}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
+    MediaClubCard {
+        val dateText = formatMeetingDate(meeting, series, ZoneId.systemDefault())
+        Text(text = dateText, style = MaterialTheme.typography.titleSmall)
+        if (meeting.status != com.flo.mediaclub.domain.MeetingStatus.ACTIVE) {
+            MediaClubTag(
+                text = meeting.status.name.lowercase().replaceFirstChar { it.uppercase() },
+                contentColor = MaterialTheme.colorScheme.error,
+            )
+        }
+        meeting.pickerId?.let { picker ->
+            Text(
+                text = "Picker: ${memberName(picker)}",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        bookTitle?.let { title ->
+            Text(
+                text = "Linked item: $title",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        if (seriesFrequency != null) {
+            Text(
+                text = "Recurring (${seriesFrequency.lowercase()})",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (meeting.rsvps.isNotEmpty()) {
+            val yes = meeting.rsvps.filterValues { it.name == "YES" }.keys
+                .sortedBy(memberName).joinToString(", ") { memberName(it) }
+            val no = meeting.rsvps.filterValues { it.name == "NO" }.keys
+                .sortedBy(memberName).joinToString(", ") { memberName(it) }
+            if (yes.isNotEmpty()) {
+                Text(text = "Yes: $yes", style = MaterialTheme.typography.bodySmall)
             }
-            meeting.pickerId?.let { picker ->
-                Text(
-                    text = "Picker: ${memberName(picker)}",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            bookTitle?.let { title ->
-                Text(
-                    text = "Linked item: $title",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            if (seriesFrequency != null) {
-                Text(
-                    text = "Recurring (${seriesFrequency.lowercase()})",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (meeting.rsvps.isNotEmpty()) {
-                val yes = meeting.rsvps.filterValues { it.name == "YES" }.keys
-                    .sortedBy(memberName).joinToString(", ") { memberName(it) }
-                val no = meeting.rsvps.filterValues { it.name == "NO" }.keys
-                    .sortedBy(memberName).joinToString(", ") { memberName(it) }
-                if (yes.isNotEmpty()) {
-                    Text(text = "Yes: $yes", style = MaterialTheme.typography.bodySmall)
-                }
-                if (no.isNotEmpty()) {
-                    Text(text = "No: $no", style = MaterialTheme.typography.bodySmall)
-                }
+            if (no.isNotEmpty()) {
+                Text(text = "No: $no", style = MaterialTheme.typography.bodySmall)
             }
         }
     }
