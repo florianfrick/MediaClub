@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -30,6 +32,36 @@ val debugAuthMode = configuredValue("mediaclub.authMode", "MEDIACLUB_AUTH_MODE",
 val devUserId = configuredValue("mediaclub.devUserId", "MEDIACLUB_DEV_USER_ID", "alex")
 val releaseApiBaseUrl = configuredValue("mediaclub.apiBaseUrl", "MEDIACLUB_API_BASE_URL", "")
 
+// Signing secrets live only in Gradle properties, environment variables, or
+// the git-ignored root keystore.properties (see RELEASE.md).
+val keystorePropertiesFile = rootProject.file("keystore.properties")
+val keystoreProperties = Properties().apply {
+    if (keystorePropertiesFile.exists()) {
+        keystorePropertiesFile.inputStream().use { load(it) }
+    }
+}
+fun signingValue(gradleProperty: String, envName: String, fileKey: String): String =
+    configuredValue(
+        gradleProperty,
+        envName,
+        (keystoreProperties.getProperty(fileKey) ?: "").trim(),
+    )
+
+val releaseStoreFile =
+    signingValue("mediaclub.releaseStoreFile", "MEDIACLUB_RELEASE_STORE_FILE", "storeFile")
+val releaseStorePassword =
+    signingValue("mediaclub.releaseStorePassword", "MEDIACLUB_RELEASE_STORE_PASSWORD", "storePassword")
+val releaseKeyAlias =
+    signingValue("mediaclub.releaseKeyAlias", "MEDIACLUB_RELEASE_KEY_ALIAS", "keyAlias")
+val releaseKeyPassword =
+    signingValue("mediaclub.releaseKeyPassword", "MEDIACLUB_RELEASE_KEY_PASSWORD", "keyPassword")
+val hasReleaseSigning = listOf(
+    releaseStoreFile,
+    releaseStorePassword,
+    releaseKeyAlias,
+    releaseKeyPassword,
+).all { it.isNotBlank() }
+
 fun releaseConfigErrors(): List<String> {
     val errors = mutableListOf<String>()
     when {
@@ -46,6 +78,18 @@ fun releaseConfigErrors(): List<String> {
     }
     if (cognitoClientId.isBlank()) {
         errors += "mediaclub.cognitoClientId / MEDIACLUB_COGNITO_CLIENT_ID is required for release builds."
+    }
+    val missingSigning = buildList {
+        if (releaseStoreFile.isBlank()) add("mediaclub.releaseStoreFile / MEDIACLUB_RELEASE_STORE_FILE (storeFile)")
+        if (releaseStorePassword.isBlank()) add("mediaclub.releaseStorePassword / MEDIACLUB_RELEASE_STORE_PASSWORD (storePassword)")
+        if (releaseKeyAlias.isBlank()) add("mediaclub.releaseKeyAlias / MEDIACLUB_RELEASE_KEY_ALIAS (keyAlias)")
+        if (releaseKeyPassword.isBlank()) add("mediaclub.releaseKeyPassword / MEDIACLUB_RELEASE_KEY_PASSWORD (keyPassword)")
+    }
+    if (missingSigning.isNotEmpty()) {
+        errors += "Release signing is missing: ${missingSigning.joinToString(", ")}. " +
+            "Set Gradle properties/env vars or a git-ignored root keystore.properties (see RELEASE.md)."
+    } else if (!rootProject.file(releaseStoreFile).isFile) {
+        errors += "Release keystore file not found: $releaseStoreFile (see RELEASE.md)."
     }
     return errors
 }
@@ -64,6 +108,17 @@ android {
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = rootProject.file(releaseStoreFile)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
     }
 
     buildTypes {
@@ -89,9 +144,11 @@ android {
             buildConfigField("String", "COGNITO_CLIENT_ID", cognitoClientId.asBuildConfigString())
             buildConfigField("String", "COGNITO_REDIRECT_URI", cognitoRedirectUri.asBuildConfigString())
             buildConfigField("String", "DEV_USER_ID", "\"\"")
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             optimization {
                 enable = true
-                packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
             }
         }
     }

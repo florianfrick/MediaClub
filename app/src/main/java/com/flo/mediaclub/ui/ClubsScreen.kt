@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.flo.mediaclub.BuildConfig
 import com.flo.mediaclub.R
 import com.flo.mediaclub.data.Club
 import com.flo.mediaclub.data.ClubsRepository
@@ -121,7 +122,7 @@ fun ClubsScreen(
                 else -> {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 32.dp),
+                        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 48.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         if (repository.isDemoSession) {
@@ -173,6 +174,14 @@ fun ClubsScreen(
                     }
                 }
             }
+            Text(
+                text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+            )
         }
     }
 

@@ -19,6 +19,7 @@ schedules meetings.
 | `backend/` | Kotlin/JVM local API + API Gateway HTTP API v2 Lambda + DynamoDB store |
 | `infra/` | AWS CDK v2 TypeScript stack |
 | `scripts/smoke/` | Scripted multi-user smoke harness and custom scenario docs |
+| `RELEASE.md` | Release signing, version bumps, signed builds, and phone install steps |
 | `ios/` | iOS placeholder |
 | `design/assets/` | SVG icon masters |
 
@@ -253,9 +254,13 @@ Configured via Gradle properties or env vars (no secrets):
 | `mediaclub.devUserId` | `MEDIACLUB_DEV_USER_ID` | `alex` (debug dev mode only) |
 
 Release builds are Cognito-only, HTTPS-only, disable cleartext, and never send
-`X-Dev-User-Id`. A plain `.\gradlew.bat build` still compiles the unconfigured
-release variant; run `:app:verifyReleaseConfig` with release properties before
-shipping. Auth tokens in `mediaclub_auth` are excluded from backup/transfer.
+`X-Dev-User-Id`. Release signing reads its keystore path/passwords/alias from
+Gradle properties or environment variables (`MEDIACLUB_RELEASE_*`) or a
+git-ignored root `keystore.properties`; see [RELEASE.md](RELEASE.md). A plain
+`.\gradlew.bat build` still compiles the unconfigured release variant; run
+`:app:verifyReleaseConfig` with the release API/Cognito/signing properties
+before shipping. Auth tokens in `mediaclub_auth` are excluded from
+backup/transfer.
 The app deep-links `com.flo.mediaclub://join?code=...`; invite UI also offers
 copy code/link and share.
 
@@ -306,8 +311,9 @@ tracking, dead-letter rows, invalid-token cleanup, and SNS-wired alarms
 Not yet implemented or still open: targeted invite-received notifications
 (deferred), push RSVP action buttons (deferred), Firebase Installation ID
 registration, optional goal-date-specific meeting UI, local offline cache/sync,
-brand/UI polish, iOS client, Apple sign-in enablement, and release
-signing/store setup. `docs/DESIGN.md` was finalized and reconciled with the
+brand/UI polish, iOS client, Apple sign-in enablement, and Play Store
+listing/upload setup (the release signing config is in place; see
+[RELEASE.md](RELEASE.md)). `docs/DESIGN.md` was finalized and reconciled with the
 accepted decisions on Dec. 20, 2026 and updated for ownership, permissions, and
 join-request links on Dec. 21, 2026; current technical invariants live in
 `docs/ARCHITECTURE.md` and remaining product follow-ups are tracked in

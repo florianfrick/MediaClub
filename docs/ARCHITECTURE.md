@@ -108,9 +108,16 @@ history preserves the historical “why” for superseded choices.
 - **Build config:** API base URL, Cognito domain, client ID, redirect URI, club
   ID, dev auth mode come from Gradle properties/env. Debug defaults to the local
   dev path and can opt into Cognito; release is always Cognito, requires HTTPS,
-  disables cleartext, never sends the dev header, and has
-  `:app:verifyReleaseConfig` for missing release properties. An unconfigured
-  release build still compiles and shows a configuration error at sign-in.
+  disables cleartext, never sends the dev header. Release signing reads
+  `mediaclub.releaseStoreFile`, `mediaclub.releaseStorePassword`,
+  `mediaclub.releaseKeyAlias`, and `mediaclub.releaseKeyPassword` from Gradle
+  properties/env (`MEDIACLUB_RELEASE_*`) or a git-ignored root
+  `keystore.properties`; no key material is committed. `:app:verifyReleaseConfig`
+  checks the API/Cognito/signing config, and `RELEASE.md` documents version
+  bumps, signed builds, and phone installation. The app shows its
+  `versionName`/`versionCode` in the bottom-right corner of My Clubs. An
+  unconfigured release build still compiles and shows a configuration error at
+  sign-in.
 
 ## Lambda packaging, deployment, and secrets
 
