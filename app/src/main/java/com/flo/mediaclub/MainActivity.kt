@@ -14,6 +14,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -95,7 +96,16 @@ class MainActivity : ComponentActivity() {
             authManager = AuthManager(applicationContext, AuthConfig.fromBuildConfig())
         }
         setContent {
-            MediaClubTheme {
+            val systemDarkTheme = isSystemInDarkTheme()
+            var darkModeOverride by remember {
+                mutableStateOf(ThemePreference.read(applicationContext))
+            }
+            val darkTheme = darkModeOverride ?: systemDarkTheme
+            val onDarkModeChange: (Boolean) -> Unit = { enabled ->
+                ThemePreference.write(applicationContext, enabled)
+                darkModeOverride = enabled
+            }
+            MediaClubTheme(darkTheme = darkTheme) {
                 val snapshotCache = remember { SharedPrefsSnapshotCache(applicationContext) }
                 LocalNetworkGate {
                     if (useDevAuth) {
@@ -137,6 +147,8 @@ class MainActivity : ComponentActivity() {
                             onInviteCodeConsumed = { clearPendingInvite() },
                             pendingNotificationTarget = pendingNotificationTarget,
                             onNotificationConsumed = { clearPendingNotification() },
+                            darkMode = darkTheme,
+                            onDarkModeChange = onDarkModeChange,
                         )
                     } else {
                         authManager?.let { manager ->
@@ -148,6 +160,8 @@ class MainActivity : ComponentActivity() {
                                 onInviteCodeConsumed = { clearPendingInvite() },
                                 pendingNotificationTarget = pendingNotificationTarget,
                                 onNotificationConsumed = { clearPendingNotification() },
+                                darkMode = darkTheme,
+                                onDarkModeChange = onDarkModeChange,
                             )
                         }
                     }
@@ -217,6 +231,8 @@ private fun CognitoGate(
     onInviteCodeConsumed: () -> Unit,
     pendingNotificationTarget: NotificationTarget? = null,
     onNotificationConsumed: () -> Unit = {},
+    darkMode: Boolean,
+    onDarkModeChange: (Boolean) -> Unit,
 ) {
     val launcher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -296,6 +312,8 @@ private fun CognitoGate(
                 onInviteCodeConsumed = onInviteCodeConsumed,
                 pendingNotificationTarget = pendingNotificationTarget,
                 onNotificationConsumed = onNotificationConsumed,
+                darkMode = darkMode,
+                onDarkModeChange = onDarkModeChange,
             )
         }
         AuthUiState.NeedsUsername -> UsernameScreen(
@@ -473,6 +491,8 @@ fun MediaClub(
     onInviteCodeConsumed: (() -> Unit)? = null,
     pendingNotificationTarget: NotificationTarget? = null,
     onNotificationConsumed: (() -> Unit)? = null,
+    darkMode: Boolean = isSystemInDarkTheme(),
+    onDarkModeChange: ((Boolean) -> Unit)? = null,
 ) {
     var openedClubId by rememberSaveable { mutableStateOf("") }
     var selectedBookId by rememberSaveable { mutableStateOf("") }
@@ -644,6 +664,8 @@ fun MediaClub(
                         onOpenNotificationPreferences = notificationsRepository?.let {
                             { showingHomeNotificationPreferences = true }
                         },
+                        darkMode = darkMode,
+                        onDarkModeChange = onDarkModeChange,
                     )
                 }
                 else -> {
@@ -669,6 +691,8 @@ fun MediaClub(
                         onOpenNotificationPreferences = notificationsRepository?.let {
                             { showingHomeNotificationPreferences = true }
                         },
+                        darkMode = darkMode,
+                        onDarkModeChange = onDarkModeChange,
                     )
                 }
                 else -> {

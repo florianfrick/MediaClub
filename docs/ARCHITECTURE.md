@@ -347,10 +347,13 @@ history preserves the historical “why” for superseded choices.
 
 - **Visual system (Editorial paper light · Carbon Forest dark):**
   `MediaClubTheme` uses fixed brand palettes instead of Material dynamic color
-  or template purple, chosen by system dark theme. Light mode is warm Editorial
+  or template purple. Light mode is warm Editorial
   paper with brick red leading (`#9E3B2C`) and sage green supporting
   (`#3F5F53`); dark mode is neutral carbon with the red/green roles inverted:
-  sage green leads (`#8DC2AA`) and brick red supports (`#E87A67`). Clay/ochre
+  sage green leads (`#8DC2AA`) and brick red supports (`#E87A67`). Theme choice
+  follows the system dark theme until toggled; the home-settings Dark mode
+  switch persists an explicit light/dark override in app-private
+  SharedPreferences (`mediaclub_theme`). Clay/ochre
   is the tertiary accent; headings are serif with sans body/label text and
   compact editorial shapes (3/5/9/14/20 dp). Prefer flat surface cards with a
   1 dp `outlineVariant` border and no elevation, and inline progress without an
@@ -379,7 +382,8 @@ history preserves the historical “why” for superseded choices.
   top right (no sign-out icon); a full-width My Library card sits at the top,
   followed by a My Clubs heading, create/join controls, and club cards. My
   Library also has the settings cog at the top right (no sign-out icon). Home
-  settings' Notifications card opens notification preferences directly; club-
+  settings has a Dark mode switch card above the Notifications card; the
+  Notifications card opens notification preferences directly; club-
   specific notification overrides are not implemented. Sign out is an icon in
   the top right of settings screens and always asks for confirmation before
   signing out (the username chooser keeps its sign-out icon).
@@ -517,9 +521,10 @@ history preserves the historical “why” for superseded choices.
   “Meetings” or “New meeting” title); the calendar-plus-badge (plus at bottom
   right) button opens the compact add-meeting dialog used on item detail
   (read-only selected date above the calendar, optional time picker, no repeat
-  option) with an optional searchable linked-media dropdown (“No linked media
-  (optional)”, filtering Ongoing items only by default and a media-type filter
-  defaulting to all). The same compact dialog edits existing one-off meetings
+  option) with an optional searchable linked-media dropdown (“Linked media
+  (optional)”, search-only with no ongoing or media-type filters; opening the
+  dropdown focuses the search field and shows the keyboard). The same compact
+  dialog edits existing one-off meetings
   (prefilled linked-media dropdown) and regular
   meetings (prefilled Repeat and picker rotation controls); adding a regular
   meeting is an infrequent workflow in club settings alongside question

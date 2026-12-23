@@ -27,7 +27,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -63,13 +62,8 @@ import com.flo.mediaclub.data.ClubMeeting
 import com.flo.mediaclub.data.ClubRepository
 import com.flo.mediaclub.data.ClubSeries
 import com.flo.mediaclub.data.Member
-import com.flo.mediaclub.domain.MediaType
-import com.flo.mediaclub.domain.OngoingView
 import com.flo.mediaclub.domain.SeriesFrequency
-import com.flo.mediaclub.ui.components.MediaClubFilterPill
 import com.flo.mediaclub.ui.components.MediaClubPillButton
-import com.flo.mediaclub.ui.components.MediaTypeSegmentedButton
-import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
@@ -146,8 +140,6 @@ internal fun AddMeetingDialog(
     }
     var showBookMenu by remember { mutableStateOf(false) }
     var mediaSearch by remember { mutableStateOf("") }
-    var ongoingOnly by remember { mutableStateOf(true) }
-    var mediaTypeFilter by remember { mutableStateOf(MediaType.values().toSet()) }
     val bookFocusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     var selectedTime by remember(
@@ -173,26 +165,10 @@ internal fun AddMeetingDialog(
     val selectedDate = dateState.selectedDateMillis?.let(::pickerMillisToLocalDate)
         ?: effectiveInitialDate
     val linkedBooks = repository.books
-    val ongoingIds = remember(linkedBooks, repository.currentMemberId) {
-        OngoingView.filter(
-            items = linkedBooks,
-            now = Instant.now(),
-            activityOf = { it.activity },
-            viewerParticipationOf = { it.participationOf(repository.currentMemberId) },
-        ).mapTo(mutableSetOf()) { it.id }
-    }
-    val visibleLinkedBooks = remember(
-        linkedBooks,
-        mediaSearch,
-        mediaTypeFilter,
-        ongoingOnly,
-        ongoingIds,
-    ) {
+    val visibleLinkedBooks = remember(linkedBooks, mediaSearch) {
         filterMeetingLinkedMedia(
             books = linkedBooks,
             query = mediaSearch,
-            mediaTypes = mediaTypeFilter,
-            ongoingIds = ongoingIds.takeIf { ongoingOnly },
         )
     }
     val dialogTitle = when {
@@ -349,8 +325,6 @@ internal fun AddMeetingDialog(
                                     if (!saving) {
                                         if (expanded) {
                                             mediaSearch = ""
-                                            ongoingOnly = true
-                                            mediaTypeFilter = MediaType.values().toSet()
                                         }
                                         showBookMenu = expanded
                                     }
@@ -374,7 +348,7 @@ internal fun AddMeetingDialog(
                                     enabled = !saving,
                                     placeholder = {
                                         Text(
-                                            text = selectedMediaTitle ?: "No linked media (optional)",
+                                            text = selectedMediaTitle ?: "Linked media (optional)",
                                             style = MaterialTheme.typography.titleMedium,
                                         )
                                     },
@@ -467,7 +441,7 @@ internal fun AddMeetingDialog(
                                             .verticalScroll(rememberScrollState()),
                                     ) {
                                         DropdownMenuItem(
-                                            text = { Text("No linked media (optional)") },
+                                            text = { Text("Linked media (optional)") },
                                             onClick = {
                                                 linkedBookId = null
                                                 showBookMenu = false
@@ -551,26 +525,6 @@ internal fun AddMeetingDialog(
                                                 ),
                                             )
                                         }
-                                    }
-                                    HorizontalDivider()
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        MediaClubFilterPill(
-                                            label = "Ongoing",
-                                            selected = ongoingOnly,
-                                            onClick = { ongoingOnly = !ongoingOnly },
-                                            modifier = Modifier.height(30.dp),
-                                        )
-                                        MediaTypeSegmentedButton(
-                                            selected = mediaTypeFilter,
-                                            onSelectionChange = { mediaTypeFilter = it },
-                                            modifier = Modifier.weight(1f),
-                                        )
                                     }
                                 }
                             }
@@ -853,17 +807,13 @@ private fun RotationEditor(
 internal fun filterMeetingLinkedMedia(
     books: List<ClubBook>,
     query: String,
-    mediaTypes: Set<MediaType>,
-    ongoingIds: Set<String>?,
 ): List<ClubBook> {
     val normalizedQuery = query.trim()
     return books.filter { book ->
-        val matchesOngoing = ongoingIds == null || book.id in ongoingIds
-        val matchesType = book.mediaType in mediaTypes
         val matchesSearch = normalizedQuery.isEmpty() ||
             book.title.contains(normalizedQuery, ignoreCase = true) ||
             book.authors.any { it.contains(normalizedQuery, ignoreCase = true) }
-        matchesOngoing && matchesType && matchesSearch
+        matchesSearch
     }
 }
 

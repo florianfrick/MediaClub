@@ -1,5 +1,6 @@
 package com.flo.mediaclub.ui
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,6 +13,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -32,6 +34,8 @@ fun HomeSettingsScreen(
     onBack: () -> Unit,
     onSignOut: (() -> Unit)? = null,
     onOpenNotificationPreferences: (() -> Unit)? = null,
+    darkMode: Boolean = isSystemInDarkTheme(),
+    onDarkModeChange: ((Boolean) -> Unit)? = null,
 ) {
     Scaffold(
         topBar = {
@@ -68,6 +72,37 @@ fun HomeSettingsScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            MediaClubCard(
+                onClick = onDarkModeChange?.let { change ->
+                    { change(!darkMode) }
+                },
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "Dark mode",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(
+                            text = "Use the Carbon Forest dark theme",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = darkMode,
+                        onCheckedChange = { enabled -> onDarkModeChange?.invoke(enabled) },
+                        enabled = onDarkModeChange != null,
+                    )
+                }
+            }
             MediaClubCard(onClick = onOpenNotificationPreferences) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -111,6 +146,8 @@ private fun HomeSettingsPreview() {
         HomeSettingsScreen(
             onBack = {},
             onOpenNotificationPreferences = {},
+            darkMode = false,
+            onDarkModeChange = {},
         )
     }
 }

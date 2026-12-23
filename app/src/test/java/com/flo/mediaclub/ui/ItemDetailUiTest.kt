@@ -34,7 +34,7 @@ class ItemDetailUiTest {
     }
 
     @Test
-    fun `linked media filter applies search, type, and ongoing filters`() {
+    fun `linked media filter applies search only`() {
         val now = java.time.Instant.now()
         val activity = ItemActivity(lastActivityAt = now)
         val book = ClubBook(
@@ -55,23 +55,22 @@ class ItemDetailUiTest {
             mediaType = MediaType.MOVIE,
         )
         val books = listOf(book, movie)
-        val allTypes = MediaType.values().toSet()
 
         assertEquals(
             listOf(book),
-            filterMeetingLinkedMedia(books, "rowling", allTypes, setOf("book-1")),
-        )
-        assertEquals(
-            emptyList<ClubBook>(),
-            filterMeetingLinkedMedia(books, "", setOf(MediaType.MOVIE), setOf("book-1")),
+            filterMeetingLinkedMedia(books, "rowling"),
         )
         assertEquals(
             listOf(movie),
-            filterMeetingLinkedMedia(books, "fight", setOf(MediaType.MOVIE), null),
+            filterMeetingLinkedMedia(books, "fight"),
+        )
+        assertEquals(
+            books,
+            filterMeetingLinkedMedia(books, ""),
         )
         assertEquals(
             emptyList<ClubBook>(),
-            filterMeetingLinkedMedia(books, "", emptySet(), null),
+            filterMeetingLinkedMedia(books, "no match"),
         )
     }
 
