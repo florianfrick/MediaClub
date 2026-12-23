@@ -480,13 +480,34 @@ fun ClubSettingsScreen(
                 }
             }
             items(repository.questions, key = { it.id }) { question ->
-                QuestionCard(
-                    question = question,
-                    bookTitle = question.bookId?.let { bookId ->
-                        repository.books.firstOrNull { it.id == bookId }?.title
-                    },
-                    onEdit = { questionDialog = QuestionDialogState.Edit(question) },
-                )
+                if (question.default) {
+                    DefaultQuestionCard(
+                        question = question,
+                        deleteLabel = questionDeleteLabel(
+                            permission = repository.club.permissions.deleteQuestion,
+                            isOwner = isOwner,
+                        ),
+                        hasPendingDelete = hasPendingQuestionDeleteProposal(
+                            repository.proposals,
+                            question.id,
+                        ),
+                        onDelete = { questionId, onResult ->
+                            repository.createProposal(
+                                ProposalKind.DELETE_QUESTION,
+                                questionId = questionId,
+                                onResult = onResult,
+                            )
+                        },
+                    )
+                } else {
+                    QuestionCard(
+                        question = question,
+                        bookTitle = question.bookId?.let { bookId ->
+                            repository.books.firstOrNull { it.id == bookId }?.title
+                        },
+                        onEdit = { questionDialog = QuestionDialogState.Edit(question) },
+                    )
+                }
             }
             item {
                 MediaClubPillButton(
@@ -744,7 +765,6 @@ fun ClubSettingsScreen(
                 questionDeleteLabel(
                     permission = repository.club.permissions.deleteQuestion,
                     isOwner = isOwner,
-                    questionDefault = editing.default,
                 )
             } else {
                 null
@@ -1070,16 +1090,14 @@ fun ClubSettingsScreen(
 }
 
 /**
- * Label for deleting a custom question from its edit dialog, or null when
- * deletion is unavailable (built-in default question, or non-owner OFF).
- * Owner and DIRECT show Delete; non-owner PROPOSE shows Propose delete.
+ * Label for deleting a question (custom or built-in default), or null when
+ * deletion is unavailable (non-owner OFF). Owner and DIRECT show Delete;
+ * non-owner PROPOSE shows Propose delete.
  */
 internal fun questionDeleteLabel(
     permission: ActionPermission,
     isOwner: Boolean,
-    questionDefault: Boolean,
 ): String? {
-    if (questionDefault) return null
     val effective = if (isOwner) ActionPermission.DIRECT else permission
     return when (effective) {
         ActionPermission.OFF -> null
@@ -1312,51 +1330,135 @@ private fun QuestionEditorDialog(
     )
 
     if (showDeleteConfirm && editing != null && deleteLabel != null) {
-        val isDirect = deleteLabel == "Delete"
-        AlertDialog(
-            onDismissRequest = { if (!deleting) showDeleteConfirm = false },
-            title = { Text(if (isDirect) "Delete question?" else "Propose deleting question?") },
-            text = {
-                Text(
-                    text = if (isDirect) {
-                        "Delete \"${editing.prompt}\"? It will stop appearing on items and answer prompts."
-                    } else {
-                        "Ask the club owner to approve deleting \"${editing.prompt}\"?"
-                    },
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = !deleting,
-                    onClick = {
-                        if (deleting) return@TextButton
-                        deleting = true
-                        error = null
-                        onDelete(editing.id) { result ->
-                            deleting = false
-                            showDeleteConfirm = false
-                            result.onFailure { failure ->
-                                error = failure.message ?: "Could not delete the question."
-                            }
-                        }
-                    },
-                ) {
-                    Text(
-                        text = if (deleting) "Working..." else deleteLabel,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    enabled = !deleting,
-                    onClick = { showDeleteConfirm = false },
-                ) {
-                    Text("Cancel")
+        QuestionDeleteConfirmDialog(
+            prompt = editing.prompt,
+            deleteLabel = deleteLabel,
+            deleting = deleting,
+            onDismiss = { if (!deleting) showDeleteConfirm = false },
+            onConfirm = {
+                deleting = true
+                error = null
+                onDelete(editing.id) { result ->
+                    deleting = false
+                    showDeleteConfirm = false
+                    result.onFailure { failure ->
+                        error = failure.message ?: "Could not delete the question."
+                    }
                 }
             },
         )
     }
+}
+
+@Composable
+private fun DefaultQuestionCard(
+    question: Question,
+    deleteLabel: String?,
+    hasPendingDelete: Boolean,
+    onDelete: (String, (Result<Unit>) -> Unit) -> Unit,
+) {
+    var deleting by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val proposeBlocked = hasPendingDelete && deleteLabel == "Propose delete"
+    MediaClubCard {
+        Text(
+            text = question.prompt,
+            style = MaterialTheme.typography.titleSmall,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            MediaClubTag(text = "Built-in · ${question.scopeLabel(null)}")
+            if (deleteLabel != null) {
+                TextButton(
+                    onClick = { showDeleteConfirm = true },
+                    enabled = !deleting && !proposeBlocked,
+                ) {
+                    Text(
+                        text = if (deleting) "$deleteLabel..." else deleteLabel,
+                        color = if (proposeBlocked || deleting) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.error
+                        },
+                    )
+                }
+            }
+        }
+        if (proposeBlocked) {
+            Text(
+                text = "A deletion proposal for this question is already waiting for owner approval.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        error?.let { message ->
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+    }
+    if (showDeleteConfirm && deleteLabel != null) {
+        QuestionDeleteConfirmDialog(
+            prompt = question.prompt,
+            deleteLabel = deleteLabel,
+            deleting = deleting,
+            onDismiss = { if (!deleting) showDeleteConfirm = false },
+            onConfirm = {
+                deleting = true
+                error = null
+                onDelete(question.id) { result ->
+                    deleting = false
+                    showDeleteConfirm = false
+                    result.onFailure { failure ->
+                        error = failure.message ?: "Could not delete the question."
+                    }
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun QuestionDeleteConfirmDialog(
+    prompt: String,
+    deleteLabel: String,
+    deleting: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val isDirect = deleteLabel == "Delete"
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (isDirect) "Delete question?" else "Propose deleting question?") },
+        text = {
+            Text(
+                text = if (isDirect) {
+                    "Delete \"$prompt\"? It will stop appearing on items and answer prompts."
+                } else {
+                    "Ask the club owner to approve deleting \"$prompt\"?"
+                },
+            )
+        },
+        confirmButton = {
+            TextButton(enabled = !deleting, onClick = onConfirm) {
+                Text(
+                    text = if (deleting) "Working..." else deleteLabel,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(enabled = !deleting, onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
 }
 
 @Composable

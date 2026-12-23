@@ -17,7 +17,6 @@ import com.flo.mediaclub.domain.ProgressMethod
 import com.flo.mediaclub.domain.ProposalKind
 import com.flo.mediaclub.domain.Question
 import com.flo.mediaclub.domain.QuestionScope
-import com.flo.mediaclub.domain.Questions
 import com.flo.mediaclub.domain.Rating
 import com.flo.mediaclub.domain.Ratings
 import com.flo.mediaclub.domain.Rsvp
@@ -84,7 +83,7 @@ class HttpClubRepository(
     override var joinRequests by mutableStateOf<List<ClubJoinRequest>>(emptyList())
         private set
 
-    override var questions by mutableStateOf<List<Question>>(listOf(Questions.defaultQuestion))
+    override var questions by mutableStateOf<List<Question>>(emptyList())
         private set
 
     override var clubDeleted by mutableStateOf(false)
@@ -1280,7 +1279,7 @@ class HttpClubRepository(
         series = emptyList()
         proposals = emptyList()
         joinRequests = emptyList()
-        questions = listOf(Questions.defaultQuestion)
+        questions = emptyList()
         currentMemberId = auth.devUserId.orEmpty()
     }
 

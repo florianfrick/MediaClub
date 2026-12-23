@@ -49,6 +49,7 @@ class ScheduledNotificationsTest {
         completed: Boolean = true,
         rating: Double? = null,
         answers: Map<String, String> = emptyMap(),
+        questions: List<com.flo.mediaclub.domain.Question> = emptyList(),
     ): Pair<InMemoryClubStore, FakeClock> {
         val store = InMemoryClubStore()
         store.seedClub(
@@ -90,7 +91,7 @@ class ScheduledNotificationsTest {
             rsvps = emptyList(),
             series = emptyList(),
             proposals = emptyList(),
-            questions = emptyList(),
+            questions = questions,
         )
         return store to FakeClock(start)
     }
@@ -276,6 +277,24 @@ class ScheduledNotificationsTest {
             completedAt = start.minus(Duration.ofHours(25)),
             rating = 8.5,
             answers = mapOf("default-one-word-review" to "Great"),
+        )
+        store.saveNotificationPreferences(
+            "alex",
+            NotificationPreferences(setOf(NotificationKind.COMPLETION_FOLLOW_UP)),
+        )
+
+        assertEquals(0, ScheduledNotificationsProcessor(store, clock).process())
+        assertTrue(store.loadNotifications("alex").isEmpty())
+    }
+
+    @Test
+    fun `completion follow-up ignores a deleted default question`() {
+        val (store, clock) = seedCompletionStore(
+            completedAt = start.minus(Duration.ofHours(25)),
+            rating = 8.5,
+            questions = listOf(
+                com.flo.mediaclub.domain.Questions.defaultQuestion.copy(archivedAt = start),
+            ),
         )
         store.saveNotificationPreferences(
             "alex",

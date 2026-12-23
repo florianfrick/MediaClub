@@ -268,12 +268,17 @@ data class DeleteItemEffect(
     val rsvpKeys: List<Pair<String, String>>,
 ) : ProposalEffect
 
-/** Approval archives the question row; member answers stay on participation rows. */
+/**
+ * Approval archives the question row (or writes the built-in default
+ * question's archived tombstone); member answers stay on participation rows.
+ */
 data class DeleteQuestionEffect(
     val questionId: String,
     val archivedAt: Instant,
     /** False when the question was already archived; skips the conditional archive write. */
     val archiveQuestion: Boolean,
+    /** Non-null for deleting the projected default question; puts a tombstone row. */
+    val tombstoneQuestion: Question? = null,
 ) : ProposalEffect
 
 /**

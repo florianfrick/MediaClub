@@ -157,7 +157,7 @@ class ClubJsonParsingTest {
     }
 
     @Test
-    fun library_snapshot_injects_the_default_question_when_questions_are_absent() {
+    fun library_snapshot_does_not_inject_the_default_question_when_questions_are_absent() {
         val snapshot = parseLibrarySnapshot(
             """{
               "club":{"id":"club-1","name":"Club","privacy":"PRIVATE"},
@@ -167,9 +167,7 @@ class ClubJsonParsingTest {
             }""",
         )
 
-        assertEquals(1, snapshot.questions.size)
-        assertTrue(snapshot.questions.single().default)
-        assertEquals("default-one-word-review", snapshot.questions.single().id)
+        assertTrue(snapshot.questions.isEmpty())
     }
 
     @Test

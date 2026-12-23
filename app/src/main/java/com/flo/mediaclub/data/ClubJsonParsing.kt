@@ -14,7 +14,6 @@ import com.flo.mediaclub.domain.ProgressMethod
 import com.flo.mediaclub.domain.ProposalKind
 import com.flo.mediaclub.domain.Question
 import com.flo.mediaclub.domain.QuestionScope
-import com.flo.mediaclub.domain.Questions
 import com.flo.mediaclub.domain.Rating
 import com.flo.mediaclub.domain.Rsvp
 import com.flo.mediaclub.domain.SeriesFrequency
@@ -247,11 +246,7 @@ internal fun parseLibrarySnapshot(text: String): LibrarySnapshot {
             )
         }.getOrNull()
     }
-    val questions = if (parsedQuestions.any { it.default }) {
-        parsedQuestions
-    } else {
-        listOf(Questions.defaultQuestion) + parsedQuestions
-    }
+    val questions = parsedQuestions
     return LibrarySnapshot(
         club = parseClubJson(root.getJSONObject("club")),
         members = parsedMembers,

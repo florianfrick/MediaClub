@@ -1369,6 +1369,15 @@ class InMemoryClubStore : ClubStore {
     }
 
     private fun applyDeleteQuestionEffect(clubId: String, effect: DeleteQuestionEffect) {
+        val tombstone = effect.tombstoneQuestion
+        if (tombstone != null) {
+            val clubQuestions = questions.getOrPut(clubId) { mutableMapOf() }
+            if (tombstone.id in clubQuestions) {
+                throw ProposalConflictException("Question ${tombstone.id} already exists")
+            }
+            clubQuestions[tombstone.id] = tombstone
+            return
+        }
         if (!effect.archiveQuestion) return
         val clubQuestions = questions[clubId]
             ?: throw ProposalConflictException("Club $clubId not found")

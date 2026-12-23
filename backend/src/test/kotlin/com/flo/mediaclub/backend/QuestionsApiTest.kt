@@ -9,6 +9,7 @@ import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
 import com.flo.mediaclub.domain.Question
 import com.flo.mediaclub.domain.QuestionScope
+import com.flo.mediaclub.domain.Questions
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -651,7 +652,7 @@ class QuestionsApiTest {
     }
 
     @Test
-    fun `delete question proposals validate the question id and default question`() {
+    fun `delete question proposals validate the question id, custom, and default question`() {
         val created = decodeLibrary(
             createQuestion("alex", """{"prompt":"Custom","scope":"CLUB"}"""),
         ).questions.last()
@@ -668,10 +669,6 @@ class QuestionsApiTest {
         assertEquals(400, createProposal("""{"kind":"DELETE_QUESTION"}""").status)
         assertEquals(400, createProposal("""{"kind":"DELETE_QUESTION","questionId":" "}""").status)
         assertEquals(
-            400,
-            createProposal("""{"kind":"DELETE_QUESTION","questionId":"default-one-word-review"}""").status,
-        )
-        assertEquals(
             404,
             createProposal("""{"kind":"DELETE_QUESTION","questionId":"question-missing"}""").status,
         )
@@ -679,6 +676,152 @@ class QuestionsApiTest {
             201,
             createProposal("""{"kind":"DELETE_QUESTION","questionId":"${created.id}"}""").status,
         )
+        assertEquals(
+            201,
+            createProposal("""{"kind":"DELETE_QUESTION","questionId":"default-one-word-review"}""").status,
+        )
+        val records = store.loadClub("book-club")!!
+        val tombstone = records.questions.single { it.id == Questions.DEFAULT_QUESTION_ID }
+        assertTrue(tombstone.default)
+        assertEquals(clock.now, tombstone.archivedAt)
+        val library = decodeLibrary(api.send(getLibrary("alex")))
+        assertTrue(library.questions.isEmpty())
+    }
+
+    @Test
+    fun `deleted default question is hidden from previews and rejects new answers while keeping old ones`() {
+        // Keep an old answer on the member-owned participation row before deleting the default.
+        assertEquals(
+            200,
+            setAnswer("alex", "book-2", "default-one-word-review", """{"answer":"Old answer"}""").status,
+        )
+        val questionId = Questions.DEFAULT_QUESTION_ID
+        val permissions = { deleteQuestion: String ->
+            """{"deleteItem":"PROPOSE","deleteQuestion":"$deleteQuestion","deleteSeries":"PROPOSE",""" +
+                """"kickMember":"PROPOSE","revokeMemberData":"PROPOSE","deleteClub":"PROPOSE","linkPermission":"REQUEST"}"""
+        }
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/book-club/permissions",
+                    headers("alex"),
+                    permissions("OFF"),
+                ),
+            ).status,
+        )
+        assertEquals(
+            403,
+            api.send(
+                ApiRequest(
+                    "POST",
+                    "/clubs/book-club/proposals",
+                    headers("sam"),
+                    """{"kind":"DELETE_QUESTION","questionId":"$questionId"}""",
+                ),
+            ).status,
+        )
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/book-club/permissions",
+                    headers("alex"),
+                    permissions("PROPOSE"),
+                ),
+            ).status,
+        )
+        val created = api.send(
+            ApiRequest(
+                "POST",
+                "/clubs/book-club/proposals",
+                headers("sam"),
+                """{"kind":"DELETE_QUESTION","questionId":"$questionId"}""",
+            ),
+        )
+        assertEquals(201, created.status)
+        val pending = decodeProposals(created).proposals.last {
+            it.kind == "DELETE_QUESTION" && it.questionId == questionId && it.outcome == "PENDING"
+        }
+        assertTrue(
+            "default question stays until owner approval",
+            decodeLibrary(api.send(getLibrary("alex"))).questions.any { it.id == questionId },
+        )
+        assertEquals(
+            409,
+            api.send(
+                ApiRequest(
+                    "POST",
+                    "/clubs/book-club/proposals",
+                    headers("maya"),
+                    """{"kind":"DELETE_QUESTION","questionId":"$questionId"}""",
+                ),
+            ).status,
+        )
+        val approved = api.send(
+            ApiRequest(
+                "POST",
+                "/clubs/book-club/proposals/${pending.id}/approve",
+                headers("alex"),
+            ),
+        )
+        assertEquals(200, approved.status)
+
+        val library = decodeLibrary(api.send(getLibrary("alex")))
+        assertTrue(library.questions.none { it.id == questionId })
+        val book2 = library.books.first { it.id == "book-2" }
+        val alexBook2 = book2.participation.getValue("alex")
+        assertTrue(alexBook2.answers.isEmpty())
+        val storedAnswers = store.loadMemberItems("alex")
+            .first { it.media.mediaId == "hardcover:seed-2" }
+            .participation.answers
+        assertEquals("Old answer", storedAnswers[questionId])
+
+        assertEquals(
+            404,
+            setAnswer("alex", "book-2", questionId, """{"answer":"Again"}""").status,
+        )
+        assertEquals(
+            404,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/book-club/books/book-2/answers",
+                    headers("alex"),
+                    """{"answers":{"$questionId":"Again"}}""",
+                ),
+            ).status,
+        )
+
+        // Public read-only previews omit the deleted default too.
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/book-club/privacy",
+                    headers("alex"),
+                    """{"privacy":"PUBLIC"}""",
+                ),
+            ).status,
+        )
+        val invite = json.decodeFromString(
+            InviteResponse.serializer(),
+            api.send(
+                ApiRequest(
+                    "POST",
+                    "/clubs/book-club/invites",
+                    headers("alex"),
+                    """{"kind":"INVITE"}""",
+                ),
+            ).body,
+        )
+        val preview = api.send(ApiRequest("GET", "/public/invites/${invite.code}"))
+        assertEquals(200, preview.status)
+        val publicClub = json.decodeFromString(PublicClubResponse.serializer(), preview.body)
+        assertTrue(publicClub.questions.isEmpty())
     }
 
     private fun createQuestion(userId: String, body: String): ApiResponse = api.send(
@@ -731,4 +874,7 @@ class QuestionsApiTest {
 
     private fun decodeLibrary(response: ApiResponse): LibraryResponse =
         json.decodeFromString(LibraryResponse.serializer(), response.body)
+
+    private fun decodeProposals(response: ApiResponse): ProposalsResponse =
+        json.decodeFromString(ProposalsResponse.serializer(), response.body)
 }

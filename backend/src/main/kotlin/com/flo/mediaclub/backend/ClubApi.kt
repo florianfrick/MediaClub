@@ -2079,12 +2079,7 @@ class ClubApi(
             return error(400, e.message ?: "Invalid answer")
         }
         val book = records.books.firstOrNull { it.id == bookId } ?: return error(404, "Book not found")
-        val question = if (questionId == Questions.DEFAULT_QUESTION_ID) {
-            Questions.defaultQuestion
-        } else {
-            records.questions.firstOrNull { it.id == questionId && it.archivedAt == null }
-                ?: return error(404, "Question not found")
-        }
+        val question = activeQuestion(records, questionId) ?: return error(404, "Question not found")
         if (!Questions.appliesTo(question, book.id, book.mediaType)) {
             return error(400, "Question does not apply to this item")
         }
@@ -2142,18 +2137,15 @@ class ClubApi(
             requested[questionId] = normalized
         }
         val book = records.books.firstOrNull { it.id == bookId } ?: return error(404, "Book not found")
+        val activeQuestions = activeClubQuestions(records)
         val existing = records.participationRecord(bookId, userId)
         val current = existing?.participation ?: Participation()
         if (!current.completed) return error(409, "Only completed books can be answered")
         var updated = current
         var anyChanged = false
         for ((questionId, answer) in requested) {
-            val question = if (questionId == Questions.DEFAULT_QUESTION_ID) {
-                Questions.defaultQuestion
-            } else {
-                records.questions.firstOrNull { it.id == questionId && it.archivedAt == null }
-                    ?: return error(404, "Question not found")
-            }
+            val question = activeQuestions.firstOrNull { it.id == questionId }
+                ?: return error(404, "Question not found")
             if (!Questions.appliesTo(question, book.id, book.mediaType)) {
                 return error(400, "Question does not apply to this item")
             }
@@ -2938,15 +2930,7 @@ class ClubApi(
                     return error(400, "DELETE_QUESTION does not take a targetId")
                 }
                 val id = questionId ?: return error(400, "questionId is required")
-                if (id == Questions.DEFAULT_QUESTION_ID) {
-                    return error(400, "The default question cannot be deleted")
-                }
-                val question = records.questions.firstOrNull {
-                    it.id == id && it.archivedAt == null
-                } ?: return error(404, "Question not found")
-                if (question.default) {
-                    return error(400, "The default question cannot be deleted")
-                }
+                activeQuestion(records, id) ?: return error(404, "Question not found")
                 if (pending && records.proposals.any { record ->
                         record.proposal.kind == ProposalKind.DELETE_QUESTION &&
                             record.proposal.questionId == id &&
@@ -3182,9 +3166,7 @@ class ClubApi(
                 null
             }
             ProposalKind.DELETE_QUESTION -> {
-                val exists = records.questions.any {
-                    it.id == proposal.questionId && it.archivedAt == null
-                }
+                val exists = activeQuestion(records, proposal.questionId!!) != null
                 if (!exists) "The question no longer exists" else null
             }
             ProposalKind.DELETE_SERIES -> {
@@ -3261,12 +3243,20 @@ class ClubApi(
         ProposalKind.DELETE_CLUB -> listOf(DeleteClubEffect(records.club.id))
         ProposalKind.DELETE_QUESTION -> {
             val questionId = proposal.questionId!!
+            val question = activeQuestion(records, questionId)
+            val isDefault = questionId == Questions.DEFAULT_QUESTION_ID
+            val hasTombstone = records.questions.any {
+                it.id == questionId && it.archivedAt != null
+            }
             listOf(
                 DeleteQuestionEffect(
                     questionId = questionId,
                     archivedAt = now,
-                    archiveQuestion = records.questions.any {
-                        it.id == questionId && it.archivedAt == null
+                    archiveQuestion = !isDefault && question != null,
+                    tombstoneQuestion = if (isDefault && !hasTombstone) {
+                        Questions.defaultQuestion.copy(archivedAt = now)
+                    } else {
+                        null
                     },
                 ),
             )
@@ -3543,9 +3533,27 @@ class ClubApi(
     private fun encodeSnapshot(records: ClubRecords, userId: String): String =
         json.encodeToString(LibraryResponse.serializer(), libraryResponse(records, userId))
 
+    /**
+     * Active club questions in presentation order: the projected built-in
+     * default first unless its tombstone row exists, then stored non-archived
+     * custom questions ordered by createdAt then id.
+     */
+    private fun activeClubQuestions(records: ClubRecords): List<Question> {
+        val defaultDeleted = records.questions.any {
+            it.id == Questions.DEFAULT_QUESTION_ID && it.archivedAt != null
+        }
+        val stored = records.questions
+            .filter { !it.default && it.archivedAt == null }
+            .sortedWith(compareBy({ it.createdAt }, { it.id }))
+        return (if (defaultDeleted) emptyList() else listOf(Questions.defaultQuestion)) + stored
+    }
+
+    private fun activeQuestion(records: ClubRecords, questionId: String): Question? =
+        activeClubQuestions(records).firstOrNull { it.id == questionId }
+
     private fun libraryResponse(records: ClubRecords, userId: String?): LibraryResponse {
         val memberships = records.members.associate { it.id to it.membership }
-        val clubQuestions = listOf(Questions.defaultQuestion) + records.questions
+        val clubQuestions = activeClubQuestions(records)
         return LibraryResponse(
             club = records.club.toDto(),
             members = records.members.map { MemberDto(it.id, it.name, it.membership.status.name) },
@@ -3607,10 +3615,7 @@ class ClubApi(
                         },
                 )
             },
-            questions = listOf(Questions.defaultQuestion.toDto()) + records.questions
-                .filter { !it.default && it.archivedAt == null }
-                .sortedWith(compareBy({ it.createdAt }, { it.id }))
-                .map { it.toDto() },
+            questions = clubQuestions.map { it.toDto() },
         )
     }
 

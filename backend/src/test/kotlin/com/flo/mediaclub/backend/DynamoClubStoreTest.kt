@@ -1318,6 +1318,62 @@ class DynamoClubStoreTest {
             after.questions.first { it.id == "question-1" }.archivedAt,
         )
     }
+
+    @Test
+    fun `delete question proposal writes a tombstone row for the default question`() {
+        val fake = FakeDynamoClient()
+        fake.putRaw(clubRow("test"))
+        fake.putRaw(memberRow("test", "alex"))
+        val store = DynamoClubStore(fake.client, tableName)
+        val now = start.plusSeconds(120)
+        val proposal = Proposal(
+            ProposalKind.DELETE_QUESTION,
+            questionId = "default-one-word-review",
+        )
+        val record = ProposalRecord(
+            id = "proposal-default-q",
+            proposal = proposal,
+            createdBy = "alex",
+            createdAt = now,
+            updatedAt = now,
+            version = 1,
+        )
+        store.createProposal("test", record, "alex", now)
+        val tombstoneAt = now.plusSeconds(60)
+        store.updateProposals(
+            "test",
+            listOf(
+                ProposalUpdate(
+                    proposal = record.copy(
+                        proposal = proposal.approve("alex"),
+                        updatedAt = tombstoneAt,
+                        version = 2,
+                    ),
+                    expectedVersion = 1,
+                    effects = listOf(
+                        DeleteQuestionEffect(
+                            questionId = "default-one-word-review",
+                            archivedAt = tombstoneAt,
+                            archiveQuestion = false,
+                            tombstoneQuestion = com.flo.mediaclub.domain.Questions.defaultQuestion
+                                .copy(archivedAt = tombstoneAt),
+                        ),
+                    ),
+                ),
+            ),
+            memberId = "alex",
+            now = tombstoneAt,
+        )
+        val row = fake.items["CLUB#test|QUESTION#default-one-word-review"]!!
+        assertEquals("default-one-word-review", row["questionId"]?.s())
+        assertEquals(tombstoneAt.toString(), row["archivedAt"]?.s())
+        assertEquals(true, row["default"]?.bool())
+        val after = store.loadClub("test")!!
+        assertEquals(
+            tombstoneAt,
+            after.questions.single { it.id == "default-one-word-review" }.archivedAt,
+        )
+    }
     @Test
     fun `updateProposals applies delete series effect transactionally`() {
         val fake = FakeDynamoClient()

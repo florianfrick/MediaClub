@@ -102,7 +102,11 @@ class ScheduledNotificationsProcessor(
         }
 
         val booksById = records.books.associateBy { it.id }
-        val clubQuestions = listOf(Questions.defaultQuestion) + records.questions
+        val defaultDeleted = records.questions.any {
+            it.id == Questions.DEFAULT_QUESTION_ID && it.archivedAt != null
+        }
+        val clubQuestions = (if (defaultDeleted) emptyList() else listOf(Questions.defaultQuestion)) +
+            records.questions.filter { !it.default && it.archivedAt == null }
         records.participations.forEach { record ->
             val member = activeById[record.memberId] ?: return@forEach
             val participation = record.participation

@@ -61,6 +61,16 @@ history preserves the historical “why” for superseded choices.
   permission row, lists regular meetings with recurrence/time summary, edits
   series via the shared compact dialog, and owns Delete/Propose delete (hidden
   for non-owner `OFF`); Meetings regular-meeting rows only edit.
+- **Default question tombstone:** the built-in `default-one-word-review`
+  question is projected (never stored) unless an archived
+  `QUESTION#default-one-word-review` tombstone row exists. `DELETE_QUESTION`
+  (direct or approved proposal) writes that tombstone atomically; library/public
+  question DTOs and the scheduled follow-up sweep prepend the default only when
+  no tombstone exists; answer routes resolve the default through the active
+  question list and return `404` once deleted. Client/domain layers no longer
+  synthesize the default (`ClubJsonParsing`, `ClubRepository`,
+  `Questions.applicable`), so old answers on member rows are ignored rather
+  than resurrecting the question.
 - **Pre-release data:** legacy/dev rows are disposable; no migrations are written
   for old per-club `PARTICIPATION#` rows, legacy `COMPLETION#` rows, or
   superseded fields.
@@ -453,16 +463,16 @@ history preserves the historical “why” for superseded choices.
   only Cancel/Save, not skip/complete shortcuts, since those live on the card
   and cogwheel menu.
   `Questions` opens the questions dialog for both incomplete and completed
-  items; the popup contains only the built-in default question first and
-  applicable custom questions, with no rating or like fields. On an incomplete
-  item its confirm action is “Complete & answer”, which completes the item and
-  saves the answers; on a completed item it is “Save”. The rating dialog keeps
+  items; the popup contains the built-in default question first while present
+  plus applicable custom questions, with no rating or like fields. On an
+  incomplete item its confirm action is “Complete & answer”, which completes
+  the item and saves the answers; on a completed item it is “Save”. The rating dialog keeps
   the 0.0–10.0 text input and adds 5 interactive stars with half-star options
   that auto-fill the input (5 stars = 10.0, half star = 1.0) while still
   allowing one-decimal manual entry. The hero shows title, author/meta, genres,
-  and the missing-answer dot (only the default question plus applicable custom
-  questions are included in Questions); description is a two-line card with
-  Show more. The current member's detail section shows the completion state and
+  and the missing-answer dot (the default question while present plus
+  applicable custom questions are included in Questions); description is a
+  two-line card with Show more. The current member's detail section shows the completion state and
   single completion date (no history list). Clearing completion via reset,
   progress below 100%, or unwatch confirms first when rating/like/answers exist.
   Missing-answer dots appear on completed items with unanswered applicable
@@ -519,6 +529,11 @@ history preserves the historical “why” for superseded choices.
   Both go through `createProposal(DELETE_QUESTION, questionId = ...)` (backend
   auto-approves and executes for owner/`DIRECT`); hidden entirely for non-owner
   `OFF`, and the old "Delete a question" entry was removed from the Actions card.
+  The built-in default question row shows the Built-in label with no prompt
+  rename and exposes the same Delete / Propose delete action directly (also via
+  `createProposal(DELETE_QUESTION)`), writing an archived tombstone row on
+  deletion; backend responses omit the default and public previews omit it once
+  deleted, while old answers stay on member rows and are ignored.
   New questions use the same multi-select media-type
   segmented selector as the meeting filter (all three media types selected =
   club-wide; exactly one selected = that media type; other subsets are rejected

@@ -434,19 +434,24 @@ visible to all club members; completed items cannot be marked as intending to
 skip, completion and tracked progress clear `skipped`, and an item can never be
 both completed and skipped.
 
-`questions` always starts with the built-in default question
+`questions` starts with the built-in default question
 (`default-one-word-review`, prompt "Give a one word review", scope `CLUB`,
-`createdBy: "system"`, `default: true`). It is projected by the server, never
-stored, and cannot be edited or deleted; there is no one-word enforcement.
+`createdBy: "system"`, `default: true`) unless it has been deleted. It is
+projected by the server and cannot be edited; deleting it requires the same
+`DELETE_QUESTION` permission/proposal path as custom questions and stores an
+archived tombstone row for the same id (no new key pattern). Once deleted it is
+omitted from `LibraryResponse.questions` and public previews, answer writes to
+it return `404` like any archived question, and old answers remain on
+member-owned rows but are ignored. There is no one-word enforcement.
 Stored (non-default, non-archived) questions follow, ordered by `createdAt`
 then id. `answers` maps question id to the member's current trimmed answer;
 legacy rows and unanswered questions have no key. Member-owned answers are
 stored once per user + canonical item, but a club response only exposes answers
-to that club's applicable questions (the built-in default, club-wide questions,
-media-type questions matching the item's media type, and item questions for
-that item, in that order); answers to another club's custom questions are
-omitted. `mediaType` is set only for `MEDIA_TYPE` questions; legacy rows omit
-it. Answers follow the same visibility rules as `rating`:
+to that club's applicable questions (the built-in default while present,
+club-wide questions, media-type questions matching the item's media type, and
+item questions for that item, in that order); answers to another club's custom
+questions are omitted. `mediaType` is set only for `MEDIA_TYPE` questions;
+legacy rows omit it. Answers follow the same visibility rules as `rating`:
 the owner always sees their own; other members see them only while the
 member's item row is club-readable.
 
@@ -932,10 +937,11 @@ Body: `{ "prompt": "..." }` only.
 - Only `prompt` is accepted; any other key (including `scope`, `bookId`, or
   `mediaType`) is `400`. Scope, bookId, and mediaType are immutable. Prompt is
   trimmed, 1–280 characters (`400` otherwise).
-- The built-in default question cannot be edited or deleted (`400`); an unknown
-  or archived question is `404`. Any `ACTIVE` member may edit (`403`
-  otherwise); records the caller's `lastWriteAt` and does not refresh item
-  activity. Deleting a stored question requires a `DELETE_QUESTION` proposal.
+- The built-in default question cannot be edited (`400`) but may be deleted
+  through `DELETE_QUESTION`; an unknown or archived question is `404`. Any
+  `ACTIVE` member may edit (`403` otherwise); records the caller's `lastWriteAt`
+  and does not refresh item activity. Deleting a stored or default question
+  requires a `DELETE_QUESTION` permission/proposal.
 - Returns `200` `LibraryResponse`. `401` missing identity; `404` unknown club;
   `409` concurrent change.
 
@@ -947,9 +953,10 @@ Body: `{ "answers": { "<questionId>": "..." | null, ... } }`
   a JSON string or `null`; answers are trimmed and blank/`null` clears them.
   Unknown outer keys or malformed values are `400`.
 - The book must be currently completed (`409` otherwise). Every question id
-  must be the built-in default question or a non-archived stored question
-  applicable to the item (`404` unknown; `400` not applicable). An empty
-  `answers` object returns the current snapshot without writing.
+  must be the built-in default question (while not deleted) or a non-archived
+  stored question applicable to the item (`404` unknown/deleted/archived;
+  `400` not applicable). An empty `answers` object returns the current snapshot
+  without writing.
 - Setting or clearing an answer refreshes the book's 7-day activity window and
   records the caller's `lastWriteAt`. If any answer actually changes, emits one
   `ANSWERS_UPDATED` notification per item; unchanged answers emit none.
@@ -965,9 +972,10 @@ Body: `{ "answer": "..." }` or `{ "answer": null }` to clear.
   than 2000 characters are `400`.
 - Writes only the caller's own participation; the book must be currently
   completed (`409` otherwise). `questionId` must be the built-in default
-  question or a non-archived stored question (`404` otherwise); an `ITEM`
-  question that belongs to another item or a `MEDIA_TYPE` question for another
-  media type is `400`. Unknown book is `404`.
+  question (while not deleted) or a non-archived stored question (`404`
+  otherwise, including a deleted default); an `ITEM` question that belongs to
+  another item or a `MEDIA_TYPE` question for another media type is `400`.
+  Unknown book is `404`.
 - Setting or clearing an answer refreshes the book's 7-day activity window and
   records the caller's `lastWriteAt`. Answers are optional, editable, clearable,
   and are cleared when the current completion is cleared. Emits
@@ -1162,7 +1170,8 @@ membership row, like the library). Proposals are private: the owner sees all
 proposals, while any other caller sees only proposals they created. `403`
 non-member; `404` unknown club. A decided proposal carries its `decidedBy`;
 approved effects are already applied (`DELETE_ITEM` archive/cascade,
-`DELETE_QUESTION` archive, `DELETE_SERIES` series/future-occurrence deletion,
+`DELETE_QUESTION` archive or default-question tombstone,
+`DELETE_SERIES` series/future-occurrence deletion,
 `KICK_MEMBER`, `REVOKE_MEMBER_DATA`, or
 `DELETE_CLUB`; an approved `DELETE_CLUB` returns the final snapshot and later
 routes are `404`).
@@ -1177,9 +1186,9 @@ Body: `{ "kind": "<kind>", "bookId": "<bookId>"?, "targetId": "<userId> | <serie
   member, reject `bookId` and `questionId`), `DELETE_SERIES` (requires
   `targetId` of a series, rejects `bookId` and `questionId`), and `DELETE_CLUB`
   (takes none).
-  Missing/unknown `kind`, unknown keys, wrong or blank ids, deleting the
-  built-in default question, and self-kick are `400`; unknown book, target
-  member, question, or series is `404`; an archived question is `404`.
+  Missing/unknown `kind`, unknown keys, wrong or blank ids, and self-kick are
+  `400`; unknown book, target member, question, or series is `404`; an archived
+  question (including a deleted default tombstone) is `404`.
   Targeting the owner with `KICK_MEMBER` or `REVOKE_MEMBER_DATA` is `409`
   (owners are protected). `KICK_MEMBER` requires an `ACTIVE` non-owner target
   (`409` otherwise); `REVOKE_MEMBER_DATA` rejects an already-revoked or
@@ -1206,12 +1215,14 @@ Body: `{ "kind": "<kind>", "bookId": "<bookId>"?, "targetId": "<userId> | <serie
 No body. Owner only (`403` otherwise). Approves a `PENDING` proposal, records
 the owner as `decidedBy` and updates `updatedAt`, and applies its effect in the
 same transaction: `DELETE_ITEM` archives the book and removes its linked stored
-meetings/RSVPs; `DELETE_QUESTION` archives the question row (it leaves
-`LibraryResponse.questions`, cannot be edited or answered, and its answers stay
-on member-owned participation rows); `DELETE_SERIES` removes the series and its
-future stored occurrences/RSVPs and emits `MEETING_CANCELLED` to other active
-members (past occurrences stay); `KICK_MEMBER` marks the target `KICKED`
-without revoking data access; `REVOKE_MEMBER_DATA` sets `clubDataHiddenAt` and
+meetings/RSVPs; `DELETE_QUESTION` archives the question row or writes an
+archived tombstone row for the built-in default (it leaves
+`LibraryResponse.questions` and public previews, cannot be edited or answered,
+and its answers stay on member-owned participation rows); `DELETE_SERIES`
+removes the series and its future stored occurrences/RSVPs and emits
+`MEETING_CANCELLED` to other active members (past occurrences stay);
+`KICK_MEMBER` marks the target `KICKED` without revoking data access;
+`REVOKE_MEMBER_DATA` sets `clubDataHiddenAt` and
 archives items with no other club-readable member still sharing data (the
 member's own row is untouched); `DELETE_CLUB` hard-deletes club-owned rows
 while keeping member-owned rows, memberships, and the shared catalogue (the

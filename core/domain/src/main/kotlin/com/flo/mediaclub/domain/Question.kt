@@ -7,7 +7,8 @@ enum class QuestionScope { ITEM, CLUB, MEDIA_TYPE }
 
 /**
  * A club-owned custom question. The built-in default question is projected by
- * the backend and never stored; stored questions always have `default = false`.
+ * the backend unless an archived tombstone row for its id exists; stored
+ * questions always have `default = false` except that tombstone.
  */
 data class Question(
     val id: String,
@@ -53,7 +54,7 @@ object Questions {
     const val DEFAULT_QUESTION_ID = "default-one-word-review"
     const val DEFAULT_QUESTION_PROMPT = "Give a one word review"
 
-    /** Backend-projected built-in question; never stored or editable. */
+    /** Backend-projected built-in question; stored only as an archived tombstone after deletion. */
     val defaultQuestion: Question = Question(
         id = DEFAULT_QUESTION_ID,
         prompt = DEFAULT_QUESTION_PROMPT,
@@ -94,10 +95,11 @@ object Questions {
         }
 
     /**
-     * Questions that apply to an item, excluding archived ones: the built-in
-     * default first, then club-wide questions, then media-type questions for
-     * [mediaType], then item questions for [bookId]. The default is included
-     * even when the caller did not pass it.
+     * Questions that apply to an item, excluding archived ones: a built-in
+     * default present in [questions] first, then club-wide questions, then
+     * media-type questions for [mediaType], then item questions for [bookId].
+     * No default is synthesized when it is absent (for example after the
+     * default question was deleted).
      */
     fun applicable(
         questions: List<Question>,
@@ -105,7 +107,7 @@ object Questions {
         mediaType: MediaType = MediaType.BOOK,
     ): List<Question> {
         val active = questions.filter { it.archivedAt == null }
-        val default = active.firstOrNull { it.default } ?: defaultQuestion
+        val default = active.firstOrNull { it.default }
         val others = active.filter { !it.default }
         val clubWide = others.filter { it.scope == QuestionScope.CLUB }
         val mediaTypeSpecific = others.filter {
@@ -114,7 +116,7 @@ object Questions {
         val itemSpecific = others.filter {
             it.scope == QuestionScope.ITEM && it.bookId == bookId
         }
-        return listOf(default) + clubWide + mediaTypeSpecific + itemSpecific
+        return listOfNotNull(default) + clubWide + mediaTypeSpecific + itemSpecific
     }
 
     /**

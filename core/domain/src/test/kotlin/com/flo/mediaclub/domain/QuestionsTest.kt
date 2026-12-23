@@ -163,7 +163,7 @@ class QuestionsTest {
         val archivedItem = itemThis.copy(id = "item-archived", archivedAt = now)
 
         val result = Questions.applicable(
-            listOf(itemOther, archived, club1, archivedItem, itemThis),
+            listOf(Questions.defaultQuestion, itemOther, archived, club1, archivedItem, itemThis),
             bookId = "book-1",
         )
 
@@ -209,7 +209,7 @@ class QuestionsTest {
         val archived = tvQuestion.copy(id = "media-archived", archivedAt = now)
 
         val result = Questions.applicable(
-            listOf(itemThis, movieQuestion, archived, tvQuestion, club),
+            listOf(Questions.defaultQuestion, itemThis, movieQuestion, archived, tvQuestion, club),
             bookId = "tv-1",
             mediaType = MediaType.TV,
         )
@@ -237,6 +237,38 @@ class QuestionsTest {
         val result = Questions.applicable(listOf(club, default), "book-1")
         assertEquals(listOf(default.id, club.id), result.map { it.id })
         assertEquals(1, result.count { it.default })
+    }
+
+    @Test
+    fun `applicable does not synthesize a deleted default question`() {
+        val club = Question(
+            id = "club-1",
+            prompt = "Club one",
+            scope = QuestionScope.CLUB,
+            createdBy = "alex",
+        )
+        val archivedDefault = Questions.defaultQuestion.copy(archivedAt = now)
+        val result = Questions.applicable(listOf(club, archivedDefault), "book-1")
+        assertEquals(listOf("club-1"), result.map { it.id })
+        assertTrue(result.none { it.default })
+        assertFalse(
+            Questions.needsAnswer(
+                listOf(club),
+                Participation(
+                    completed = true,
+                    answers = mapOf("club-1" to "Answered"),
+                ),
+            ),
+        )
+        assertTrue(
+            Questions.needsAnswer(
+                listOf(club),
+                Participation(
+                    completed = true,
+                    answers = mapOf(Questions.DEFAULT_QUESTION_ID to "Old answer"),
+                ),
+            ),
+        )
     }
 
     @Test

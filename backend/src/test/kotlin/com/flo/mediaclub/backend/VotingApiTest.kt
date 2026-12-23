@@ -143,7 +143,7 @@ class VotingApiTest {
     fun `proposal validation rejects bad shapes and protected targets`() {
         assertEquals(400, api.send(createProposalRequest("alex", """{"kind":"DELETE_CLUB","bookId":"book-1"}""")).status)
         assertEquals(400, api.send(createProposalRequest("alex", """{"kind":"DELETE_QUESTION"}""")).status)
-        assertEquals(400, api.send(createProposalRequest("alex", """{"kind":"DELETE_QUESTION","questionId":"default-one-word-review"}""")).status)
+        assertEquals(201, api.send(createProposalRequest("alex", """{"kind":"DELETE_QUESTION","questionId":"default-one-word-review"}""")).status)
         assertEquals(400, api.send(createProposalRequest("alex", """{"kind":"UNKNOWN"}""")).status)
         assertEquals(400, api.send(createProposalRequest("alex", """{"kind":"DELETE_ITEM","bookId":"book-1","targetId":"maya"}""")).status)
         assertEquals(400, api.send(createProposalRequest("alex", """{"kind":"DELETE_ITEM"}""")).status)

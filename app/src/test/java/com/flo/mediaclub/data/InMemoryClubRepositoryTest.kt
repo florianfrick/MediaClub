@@ -686,7 +686,7 @@ class InMemoryClubRepositoryTest {
     }
 
     @Test
-    fun `delete question direct by owner archives the question`() {
+    fun `delete question direct by owner archives custom and default questions`() {
         val repository = InMemoryClubRepository.seeded(Instant.now())
         repository.createQuestion("What stayed with you?", QuestionScope.CLUB) {
             assertTrue(it.isSuccess)
@@ -696,14 +696,6 @@ class InMemoryClubRepositoryTest {
         var missing: Throwable? = null
         repository.createProposal(ProposalKind.DELETE_QUESTION) { missing = it.exceptionOrNull() }
         assertNotNull(missing)
-        var defaultFailure: Throwable? = null
-        repository.createProposal(
-            ProposalKind.DELETE_QUESTION,
-            questionId = Questions.DEFAULT_QUESTION_ID,
-        ) {
-            defaultFailure = it.exceptionOrNull()
-        }
-        assertNotNull(defaultFailure)
         var unknown: Throwable? = null
         repository.createProposal(ProposalKind.DELETE_QUESTION, questionId = "question-missing") {
             unknown = it.exceptionOrNull()
@@ -718,6 +710,23 @@ class InMemoryClubRepositoryTest {
         assertEquals(Outcome.APPROVED, proposal.outcome)
         assertEquals("alex", proposal.decidedBy)
         assertEquals(listOf(Questions.DEFAULT_QUESTION_ID), repository.questions.map { it.id })
+
+        repository.createProposal(
+            ProposalKind.DELETE_QUESTION,
+            questionId = Questions.DEFAULT_QUESTION_ID,
+        ) {
+            assertTrue(it.isSuccess)
+        }
+        assertTrue(repository.questions.isEmpty())
+        var deletedDefaultFailure: Throwable? = null
+        repository.createProposal(
+            ProposalKind.DELETE_QUESTION,
+            questionId = Questions.DEFAULT_QUESTION_ID,
+        ) {
+            deletedDefaultFailure = it.exceptionOrNull()
+        }
+        assertNotNull(deletedDefaultFailure)
+        assertEquals(Outcome.APPROVED, repository.proposals.last().outcome)
     }
 
     @Test

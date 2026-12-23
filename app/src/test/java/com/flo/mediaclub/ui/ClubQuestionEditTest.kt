@@ -14,15 +14,15 @@ class ClubQuestionEditTest {
     @Test
     fun `custom question delete label follows effective permission`() {
         assertNull(
-            questionDeleteLabel(ActionPermission.OFF, isOwner = false, questionDefault = false),
+            questionDeleteLabel(ActionPermission.OFF, isOwner = false),
         )
         assertEquals(
             "Propose delete",
-            questionDeleteLabel(ActionPermission.PROPOSE, isOwner = false, questionDefault = false),
+            questionDeleteLabel(ActionPermission.PROPOSE, isOwner = false),
         )
         assertEquals(
             "Delete",
-            questionDeleteLabel(ActionPermission.DIRECT, isOwner = false, questionDefault = false),
+            questionDeleteLabel(ActionPermission.DIRECT, isOwner = false),
         )
     }
 
@@ -31,21 +31,20 @@ class ClubQuestionEditTest {
         ActionPermission.entries.forEach { permission ->
             assertEquals(
                 "Delete",
-                questionDeleteLabel(permission, isOwner = true, questionDefault = false),
+                questionDeleteLabel(permission, isOwner = true),
             )
         }
     }
 
     @Test
-    fun `default question has no delete label until default deletion slice lands`() {
-        ActionPermission.entries.forEach { permission ->
-            assertNull(
-                questionDeleteLabel(permission, isOwner = true, questionDefault = true),
-            )
-            assertNull(
-                questionDeleteLabel(permission, isOwner = false, questionDefault = true),
-            )
-        }
+    fun `default question uses the same delete permission labels`() {
+        assertNull(questionDeleteLabel(ActionPermission.OFF, isOwner = false))
+        assertEquals(
+            "Propose delete",
+            questionDeleteLabel(ActionPermission.PROPOSE, isOwner = false),
+        )
+        assertEquals("Delete", questionDeleteLabel(ActionPermission.DIRECT, isOwner = false))
+        assertEquals("Delete", questionDeleteLabel(ActionPermission.OFF, isOwner = true))
     }
 
     @Test

@@ -1986,6 +1986,7 @@ class DynamoClubStore(
         private val conditionalDeletes = mutableListOf<TransactWriteItem>()
         private val archiveBooks = linkedSetOf<String>()
         private val archiveQuestions = linkedSetOf<String>()
+        private val questionTombstones = linkedMapOf<String, Question>()
         private val forbiddenOwnerIds = linkedSetOf<String>()
         private var deleteClub = false
 
@@ -2063,8 +2064,13 @@ class DynamoClubStore(
                             "clubDataHiddenAt" to s(effect.revokedAt.toString()),
                         )
                     }
-                    is DeleteQuestionEffect -> if (effect.archiveQuestion) {
-                        archiveQuestions += effect.questionId
+                    is DeleteQuestionEffect -> {
+                        val tombstone = effect.tombstoneQuestion
+                        if (tombstone != null) {
+                            questionTombstones[tombstone.id] = tombstone
+                        } else if (effect.archiveQuestion) {
+                            archiveQuestions += effect.questionId
+                        }
                     }
                     is DeleteSeriesEffect -> {
                         val delete = Delete.builder()
@@ -2138,6 +2144,14 @@ class DynamoClubStore(
                         .expressionAttributeValues(mapOf(":archivedAt" to s(now.toString())))
                         .build()
                     writes += TransactWriteItem.builder().update(archiveUpdate).build()
+                }
+                questionTombstones.values.forEach { tombstone ->
+                    val put = Put.builder()
+                        .tableName(tableName)
+                        .item(questionItem(clubPk, tombstone))
+                        .conditionExpression("attribute_not_exists(PK)")
+                        .build()
+                    writes += TransactWriteItem.builder().put(put).build()
                 }
             }
             deletes.values.forEach { keyMap ->

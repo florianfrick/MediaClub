@@ -84,10 +84,15 @@ class InMemoryClubRepository(
         get() = storedJoinRequests
 
     override val questions: List<Question>
-        get() = listOf(Questions.defaultQuestion) +
-            storedQuestions
+        get() {
+            val defaultDeleted = storedQuestions.any {
+                it.id == Questions.DEFAULT_QUESTION_ID && it.archivedAt != null
+            }
+            val stored = storedQuestions
                 .filter { it.archivedAt == null && !it.default }
                 .sortedWith(compareBy({ it.createdAt }, { it.id }))
+            return (if (defaultDeleted) emptyList() else listOf(Questions.defaultQuestion)) + stored
+        }
 
     override var clubDeleted by mutableStateOf(false)
         private set
@@ -837,11 +842,7 @@ class InMemoryClubRepository(
         bookId: String,
         mediaType: MediaType,
     ): Question? {
-        val question = if (questionId == Questions.DEFAULT_QUESTION_ID) {
-            Questions.defaultQuestion
-        } else {
-            storedQuestions.firstOrNull { it.id == questionId && it.archivedAt == null }
-        } ?: return null
+        val question = questions.firstOrNull { it.id == questionId } ?: return null
         if (!Questions.appliesTo(question, bookId, mediaType)) return null
         return question
     }
@@ -1225,13 +1226,7 @@ class InMemoryClubRepository(
                     onResult(Result.failure(IllegalArgumentException("questionId is required")))
                     return
                 }
-                if (questionId == Questions.DEFAULT_QUESTION_ID) {
-                    onResult(Result.failure(IllegalArgumentException("The default question cannot be deleted")))
-                    return
-                }
-                val question = storedQuestions.firstOrNull {
-                    it.id == questionId && it.archivedAt == null && !it.default
-                }
+                val question = questions.firstOrNull { it.id == questionId }
                 if (question == null) {
                     onResult(Result.failure(IllegalArgumentException("Question not found")))
                     return
@@ -1420,9 +1415,7 @@ class InMemoryClubRepository(
         ProposalKind.DELETE_ITEM ->
             if (books.none { it.id == proposal.bookId }) "The item no longer exists" else null
         ProposalKind.DELETE_QUESTION -> {
-            val exists = storedQuestions.any {
-                it.id == proposal.questionId && it.archivedAt == null && !it.default
-            }
+            val exists = questions.any { it.id == proposal.questionId }
             if (exists) null else "The question no longer exists"
         }
         ProposalKind.DELETE_SERIES ->
@@ -1487,11 +1480,23 @@ class InMemoryClubRepository(
             }
             ProposalKind.DELETE_QUESTION -> {
                 val questionId = proposal.questionId ?: return
-                storedQuestions = storedQuestions.map { question ->
-                    if (question.id == questionId && question.archivedAt == null) {
-                        question.copy(archivedAt = Instant.now())
-                    } else {
-                        question
+                val now = Instant.now()
+                if (questionId == Questions.DEFAULT_QUESTION_ID) {
+                    val hasTombstone = storedQuestions.any {
+                        it.id == questionId && it.archivedAt != null
+                    }
+                    if (!hasTombstone) {
+                        storedQuestions = storedQuestions + Questions.defaultQuestion.copy(
+                            archivedAt = now,
+                        )
+                    }
+                } else {
+                    storedQuestions = storedQuestions.map { question ->
+                        if (question.id == questionId && question.archivedAt == null) {
+                            question.copy(archivedAt = now)
+                        } else {
+                            question
+                        }
                     }
                 }
             }

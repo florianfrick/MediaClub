@@ -7,7 +7,6 @@ import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProposalKind
 import com.flo.mediaclub.domain.Question
 import com.flo.mediaclub.domain.QuestionScope
-import com.flo.mediaclub.domain.Questions
 import com.flo.mediaclub.domain.Rating
 import com.flo.mediaclub.domain.Rsvp
 import com.flo.mediaclub.domain.SeriesFrequency
@@ -30,9 +29,9 @@ interface ClubRepository {
     /** Pending join requests, loaded for the owner's settings queue. */
     val joinRequests: List<ClubJoinRequest>
         get() = emptyList()
-    /** Club questions as returned by the server, built-in default first. */
+    /** Club questions as returned by the server (the server omits a deleted default). */
     val questions: List<Question>
-        get() = listOf(Questions.defaultQuestion)
+        get() = emptyList()
     /** True once an approved `DELETE_CLUB` proposal has deleted this club. */
     val clubDeleted: Boolean
         get() = false
