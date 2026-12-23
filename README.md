@@ -19,7 +19,7 @@ schedules meetings.
 | `backend/` | Kotlin/JVM local API + API Gateway HTTP API v2 Lambda + DynamoDB store |
 | `infra/` | AWS CDK v2 TypeScript stack |
 | `scripts/smoke/` | Scripted multi-user smoke harness and custom scenario docs |
-| `RELEASE.md` | Release signing, version bumps, signed builds, and phone install steps |
+| `RELEASE.md` | Signed APK release workflow and side-load install steps (Play Store not configured yet) |
 | `ios/` | iOS placeholder |
 | `design/assets/` | SVG icon masters |
 
@@ -130,12 +130,10 @@ status codes, and rules.
 One stack: `MediaClubStack` (default `us-east-1`) with DynamoDB `MediaClub`
 (`PK`/`SK`), Java 21 Lambda `mediaclub-api`, HTTP API v2 with Cognito JWT
 authorizer, Cognito Essentials pool + Google/Apple OIDC (Apple optional,
-all-or-nothing: `0009-optional-apple-idp.md`), Managed Login with direct
-email/password sign-in and username/email aliases
-(`0012-username-and-email-signin.md`), and public PKCE Android client
+all-or-nothing), Managed Login with direct email/password sign-in and
+username/email aliases, and public PKCE Android client
 (`com.flo.mediaclub://callback`). IdP secrets live in SSM `SecureString` and
-are configured by a deploy-time custom resource
-(`0008-deploy-time-idp-secrets.md`). A scheduled Java 21 Lambda
+are configured by a deploy-time custom resource. A scheduled Java 21 Lambda
 `mediaclub-push-outbox` (EventBridge every minute) delivers FCM push via
 Firebase HTTP v1 using the Firebase service-account JSON in SSM SecureString,
 and `mediaclub-scheduled-notifications` (EventBridge every 15 minutes) runs the
@@ -285,8 +283,9 @@ TMDB movie/TV search/add with attribution, overviews, genres, and TV season
 metadata; progress by pages/chapters (combined, translatable), audio position
 (seconds stored, hours/minutes shown), movie watched/unwatched, and combined
 TV season/episode with weighted percentages; completion state and date,
-ratings (0.0–10.0), binary like/heart, built-in one-word-review plus
-club-wide/media-type/item custom questions with optional editable answers,
+ratings (0.0–10.0), binary like/heart, built-in one-word-review question,
+which is deletable through `DELETE_QUESTION` and hidden by an archived tombstone,
+plus club-wide/media-type/item custom questions with optional editable answers,
 private hide and club-visible skip (books/shows), Ongoing vs full Club Archive
 with type/member/title/search filters, sorts, member progress rows, and a
 missing-answer indicator.
@@ -294,28 +293,35 @@ missing-answer indicator.
 Meetings support one-off, date-only, linked-item, and weekly/monthly recurring
 "regular meetings" with logical occurrence projection, picker rotation, strict
 optional yes/no RSVP, month calendar/agenda, edit/cancel, and 7-day cleanup.
-Club settings expose owner-approved proposals for non-owner `PROPOSE`
-requests and immediately recorded `APPROVED` direct actions for delete item,
-delete question, kick member, revoke member data, and delete club; non-owner
-proposals are visible only to their creator and the owner, and effects are
-atomic.
+Deleting a regular meeting requires the owner or the `DELETE_SERIES`
+permission/proposal path. Club settings expose owner-approved proposals for
+non-owner `PROPOSE` requests and immediately recorded `APPROVED` direct actions
+for delete item, delete question (including the built-in default tombstone),
+delete regular meeting, kick member, revoke member data, and delete club;
+non-owner proposals are visible only to their creator and the owner, and effects
+are atomic.
 
 Notifications include in-app inbox/read state, per-kind preferences and defaults
 (completion, intending to skip, all meetings, and actionable join-request /
 proposal notices), atomic notification/outbox writes, one `ANSWERS_UPDATED`
 notification per item for changed answer batches, large-club chunked fan-out,
 and a scheduled FCM HTTP v1 push worker with retries/backoff, partial-delivery
-tracking, dead-letter rows, invalid-token cleanup, and SNS-wired alarms
-(`docs/ARCHITECTURE.md`).
+tracking, dead-letter rows, invalid-token cleanup, and SNS-wired alarms; a
+separate 15-minute sweep handles meeting reminders, picker turns, and
+post-completion follow-ups (`docs/ARCHITECTURE.md`). The app also ships a
+read-only local snapshot cache for the clubs list and club library.
 
 Not yet implemented or still open: targeted invite-received notifications
 (deferred), push RSVP action buttons (deferred), Firebase Installation ID
-registration, optional goal-date-specific meeting UI, local offline cache/sync,
-brand/UI polish, iOS client, Apple sign-in enablement, and Play Store
-listing/upload setup (the release signing config is in place; see
-[RELEASE.md](RELEASE.md)). `docs/DESIGN.md` was finalized and reconciled with the
-accepted decisions on Dec. 20, 2026 and updated for ownership, permissions, and
-join-request links on Dec. 21, 2026; current technical invariants live in
+registration, optional goal-date-specific meeting UI, queued offline mutations,
+conflict handling and sync status (read-only snapshot caching exists, but
+offline meetings/proposals/notifications caching is not implemented), UI polish,
+iOS client, Apple sign-in enablement, and Play Store listing/upload setup (signed
+APK release signing is in place; see [RELEASE.md](RELEASE.md)).
+`docs/DESIGN.md` was finalized and reconciled with the accepted decisions on
+Dec. 20, 2026, updated for ownership, permissions, and join-request links on
+Dec. 21, 2026, and updated through the destructive-action/question-deletion
+slices on Dec. 23, 2026; current technical invariants live in
 `docs/ARCHITECTURE.md` and remaining product follow-ups are tracked in
 `TODO.md`.
 
