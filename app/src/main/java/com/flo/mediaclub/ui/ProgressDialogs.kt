@@ -158,7 +158,7 @@ private fun TvProgressDialog(
         "0 episodes"
     } else {
         val episodeUnit = if (completedEpisodes == 1) "episode" else "episodes"
-        "S${currentSeason}E$currentEpisode · $completedEpisodes $episodeUnit"
+        "S${currentSeason} E$currentEpisode · $completedEpisodes $episodeUnit"
     }
     val totalLabel = seasonCounts?.let { counts ->
         val seasons = counts.size

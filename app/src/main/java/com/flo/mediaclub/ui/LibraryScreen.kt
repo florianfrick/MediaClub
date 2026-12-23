@@ -33,6 +33,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -60,6 +61,7 @@ import com.flo.mediaclub.ui.components.MediaClubHeartButton
 import com.flo.mediaclub.ui.components.MediaClubPillButton
 import com.flo.mediaclub.ui.components.MediaClubProgressBar
 import com.flo.mediaclub.ui.components.MediaClubRatingBadge
+import com.flo.mediaclub.ui.components.MediaTypeFilterSegmentedButton
 import com.flo.mediaclub.data.ClubBook
 import com.flo.mediaclub.data.ClubNotification
 import com.flo.mediaclub.data.ClubRepository
@@ -121,6 +123,7 @@ fun LibraryScreen(
     var archiveSearch by rememberSaveable { mutableStateOf("") }
     var archiveSort by rememberSaveable { mutableStateOf(ArchiveSort.RECENT_ACTIVITY) }
     var showArchiveMemberMenu by remember { mutableStateOf(false) }
+    var showArchiveSortMenu by remember { mutableStateOf(false) }
     val now = Instant.now()
     val archiveQuery = ArchiveQuery(
         mediaType = archiveMediaType,
@@ -371,30 +374,19 @@ fun LibraryScreen(
                         )
                     }
                     if (libraryView == LibraryView.CLUB_LIBRARY) {
-                        OutlinedTextField(
-                            value = archiveSearch,
-                            onValueChange = { archiveSearch = it },
-                            placeholder = { Text("Search titles or authors") },
-                            singleLine = true,
+                        Text(
+                            text = "Filters",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        MediaTypeFilterSegmentedButton(
+                            selected = archiveMediaType,
+                            onSelectionChange = { archiveMediaType = it },
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            MediaClubFilterPill(
-                                label = "All types",
-                                selected = archiveMediaType == null,
-                                onClick = { archiveMediaType = null },
-                            )
-                            ClubArchive.sectionOrder.forEach { type ->
-                                MediaClubFilterPill(
-                                    label = archiveSectionLabel(type),
-                                    selected = archiveMediaType == type,
-                                    onClick = { archiveMediaType = type },
-                                )
-                            }
-                        }
-                        FlowRow(
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Box {
@@ -428,27 +420,64 @@ fun LibraryScreen(
                                     }
                                 }
                             }
-                            MediaClubFilterPill(
-                                label = "Recent activity",
-                                selected = archiveSort == ArchiveSort.RECENT_ACTIVITY,
-                                onClick = { archiveSort = ArchiveSort.RECENT_ACTIVITY },
-                            )
-                            MediaClubFilterPill(
-                                label = "Title",
-                                selected = archiveSort == ArchiveSort.TITLE,
-                                onClick = { archiveSort = ArchiveSort.TITLE },
-                            )
+                            Spacer(modifier = Modifier.weight(1f))
+                            if (archiveMediaType != null || archiveMemberId != null ||
+                                archiveSearch.isNotBlank()
+                            ) {
+                                TextButton(
+                                    onClick = {
+                                        archiveMediaType = null
+                                        archiveMemberId = null
+                                        archiveSearch = ""
+                                    },
+                                ) {
+                                    Text("Clear filters")
+                                }
+                            }
                         }
-                        if (!archiveQuery.isDefault) {
-                            MediaClubPillButton(
-                                label = "Clear filters",
-                                onClick = {
-                                    archiveMediaType = null
-                                    archiveMemberId = null
-                                    archiveSearch = ""
-                                    archiveSort = ArchiveSort.RECENT_ACTIVITY
-                                },
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedTextField(
+                                value = archiveSearch,
+                                onValueChange = { archiveSearch = it },
+                                placeholder = { Text("Search titles or authors") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
                             )
+                            Box {
+                                OutlinedButton(
+                                    onClick = { showArchiveSortMenu = true },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                ) {
+                                    Text(
+                                        text = "Sort: ${archiveSortLabel(archiveSort)}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = showArchiveSortMenu,
+                                    onDismissRequest = { showArchiveSortMenu = false },
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Recent activity") },
+                                        onClick = {
+                                            archiveSort = ArchiveSort.RECENT_ACTIVITY
+                                            showArchiveSortMenu = false
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Title") },
+                                        onClick = {
+                                            archiveSort = ArchiveSort.TITLE
+                                            showArchiveSortMenu = false
+                                        },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -718,25 +747,6 @@ fun LibraryScreen(
     }
 }
 
-@Composable
-private fun OwnProgressText(
-    participation: Participation,
-    onClick: () -> Unit,
-) {
-    val clickModifier = Modifier
-        .clip(RoundedCornerShape(8.dp))
-        .clickable(onClick = onClick)
-        .padding(horizontal = 4.dp, vertical = 2.dp)
-    Text(
-        text = ownProgressLabel(participation),
-        style = MaterialTheme.typography.titleLarge,
-        color = MaterialTheme.colorScheme.primary,
-        textAlign = TextAlign.End,
-        maxLines = 2,
-        modifier = clickModifier,
-    )
-}
-
 internal fun ownProgressLabel(participation: Participation): String {
     if (OngoingView.showsIntendingToSkip(participation)) return "Intending to skip"
     val progress = participation.progress
@@ -745,11 +755,16 @@ internal fun ownProgressLabel(participation: Participation): String {
         progress is Progress.SeasonEpisode -> if (progress.currentSeason == 0) {
             "0%"
         } else {
-            "S${progress.currentSeason}E${progress.currentEpisode}"
+            "S${progress.currentSeason} E${progress.currentEpisode}"
         }
         participation.displayPercent != null -> "${participation.displayPercent}%"
         else -> "Start"
     }
+}
+
+internal fun archiveSortLabel(sort: ArchiveSort): String = when (sort) {
+    ArchiveSort.RECENT_ACTIVITY -> "Recent activity"
+    ArchiveSort.TITLE -> "Title"
 }
 
 internal fun cardProgressFraction(
@@ -780,9 +795,13 @@ internal fun cardProgressDetail(
 }
 
 @Composable
-private fun MovieActions(
+private fun ArchiveCardActions(
+    isMovie: Boolean,
     participation: Participation,
-    onToggleWatched: ((Result<Unit>) -> Unit) -> Unit,
+    onEditProgress: () -> Unit,
+    onToggleMovieWatched: ((Result<Unit>) -> Unit) -> Unit,
+    onToggleMovieLiked: (Boolean, (Result<Unit>) -> Unit) -> Unit,
+    onEditMovieRating: ((Result<Unit>) -> Unit) -> Unit,
     onToggleLiked: (Boolean, (Result<Unit>) -> Unit) -> Unit,
     onEditRating: ((Result<Unit>) -> Unit) -> Unit,
 ) {
@@ -790,102 +809,34 @@ private fun MovieActions(
         (participation.progress as? Progress.Tracked)?.let { it.current >= it.total } == true
     var saving by remember { mutableStateOf(false) }
     val shownRating = participation.rating
-    val placeholderLook = shownRating == null
-    val ratingLabel = shownRating?.let(::formatRating) ?: "0.0"
+    val placeholderLook = shownRating == null || (!isMovie && !participation.completed)
+    val progressLabel = if (isMovie) {
+        if (watched) "Watched" else "Unwatched"
+    } else {
+        ownProgressLabel(participation)
+    }
 
     Column(
         horizontalAlignment = Alignment.End,
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = if (watched) "Watched" else "Unwatched",
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (watched) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                maxLines = 1,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(enabled = !saving) {
-                        saving = true
-                        onToggleWatched { saving = false }
-                    }
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
-            )
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .clickable(enabled = !saving) {
-                        saving = true
-                        val targetLiked = if (watched) !participation.liked else true
-                        onToggleLiked(targetLiked) { saving = false }
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = ImageVector.vectorResource(
-                        if (watched && participation.liked) {
-                            R.drawable.favorite
-                        } else {
-                            R.drawable.favorite_border
-                        },
-                    ),
-                    contentDescription = if (watched && participation.liked) {
-                        "Liked"
-                    } else {
-                        "Not liked"
-                    },
-                    tint = if (watched && participation.liked) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-        }
         Text(
-            text = ratingLabel,
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (placeholderLook) {
-                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-            } else {
-                MaterialTheme.colorScheme.primary
-            },
+            text = progressLabel,
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.primary,
+            textAlign = TextAlign.End,
+            maxLines = 2,
             modifier = Modifier
                 .clip(RoundedCornerShape(8.dp))
                 .clickable(enabled = !saving) {
-                    saving = true
-                    onEditRating { saving = false }
+                    if (isMovie) {
+                        saving = true
+                        onToggleMovieWatched { saving = false }
+                    } else {
+                        onEditProgress()
+                    }
                 }
-                .padding(horizontal = 6.dp, vertical = 2.dp),
-        )
-    }
-}
-
-@Composable
-private fun BookShowActions(
-    participation: Participation,
-    onEditProgress: () -> Unit,
-    onToggleLiked: (Boolean, (Result<Unit>) -> Unit) -> Unit,
-    onEditRating: ((Result<Unit>) -> Unit) -> Unit,
-) {
-    var saving by remember { mutableStateOf(false) }
-    val placeholderLook = !participation.completed || participation.rating == null
-    Column(
-        horizontalAlignment = Alignment.End,
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        OwnProgressText(
-            participation = participation,
-            onClick = onEditProgress,
+                .padding(horizontal = 4.dp, vertical = 2.dp),
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -894,7 +845,12 @@ private fun BookShowActions(
                     .clip(RoundedCornerShape(4.dp))
                     .clickable(enabled = !saving) {
                         saving = true
-                        onToggleLiked(!participation.liked) { saving = false }
+                        if (isMovie) {
+                            val targetLiked = if (watched) !participation.liked else true
+                            onToggleMovieLiked(targetLiked) { saving = false }
+                        } else {
+                            onToggleLiked(!participation.liked) { saving = false }
+                        }
                     },
                 contentAlignment = Alignment.Center,
             ) {
@@ -912,7 +868,7 @@ private fun BookShowActions(
                 )
             }
             Text(
-                text = participation.rating?.let(::formatRating) ?: "0.0",
+                text = shownRating?.let(::formatRating) ?: "0.0",
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (placeholderLook) {
                     MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
@@ -923,7 +879,11 @@ private fun BookShowActions(
                     .clip(RoundedCornerShape(8.dp))
                     .clickable(enabled = !saving) {
                         saving = true
-                        onEditRating { saving = false }
+                        if (isMovie) {
+                            onEditMovieRating { saving = false }
+                        } else {
+                            onEditRating { saving = false }
+                        }
                     }
                     .padding(horizontal = 6.dp, vertical = 2.dp),
             )
@@ -1120,21 +1080,16 @@ private fun ItemCard(
                             MissingAnswerDot()
                         }
                     }
-                    if (book.mediaType == MediaType.MOVIE) {
-                        MovieActions(
-                            participation = ownParticipation,
-                            onToggleWatched = onToggleMovieWatched,
-                            onToggleLiked = onToggleMovieLiked,
-                            onEditRating = onEditMovieRating,
-                        )
-                    } else {
-                        BookShowActions(
-                            participation = ownParticipation,
-                            onEditProgress = onEditProgress,
-                            onToggleLiked = onToggleLiked,
-                            onEditRating = onEditRating,
-                        )
-                    }
+                    ArchiveCardActions(
+                        isMovie = book.mediaType == MediaType.MOVIE,
+                        participation = ownParticipation,
+                        onEditProgress = onEditProgress,
+                        onToggleMovieWatched = onToggleMovieWatched,
+                        onToggleMovieLiked = onToggleMovieLiked,
+                        onEditMovieRating = onEditMovieRating,
+                        onToggleLiked = onToggleLiked,
+                        onEditRating = onEditRating,
+                    )
                 }
             }
 

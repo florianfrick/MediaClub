@@ -199,7 +199,7 @@ fun Progress.rawLabel(): String? = when (this) {
         if (currentSeason == 0) {
             "0 / $totalEpisodes episodes"
         } else {
-            "S${currentSeason}E$currentEpisode / S${totalSeasons}E$finalSeasonEpisodes"
+            "S${currentSeason} E$currentEpisode / S${totalSeasons} E$finalSeasonEpisodes"
         }
 }
 

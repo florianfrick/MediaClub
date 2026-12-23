@@ -346,7 +346,7 @@ history preserves the historical “why” for superseded choices.
   signing out (the username chooser keeps its sign-out icon).
 - **Library cards:** Ongoing cards are flat outlined surfaces with cover and
   title/meta/author on top and heart/rating beside the title/meta; the current
-  member's progress text (`N%`, `SxEy`, `0%`/skip, or `Start`, with
+  member's progress text (`N%`, `S1 E2`, `0%`/skip, or `Start`, with
   raw/totals detail) sits below with a fixed-height progress/Questions row so
   the Questions button never changes card height or shifts the progress bar.
   Tapping progress text opens the progress dialog (movies toggle watched state
@@ -369,8 +369,21 @@ history preserves the historical “why” for superseded choices.
   one-line member summaries and no “Hidden from Ongoing” label; the Club
   Archive top bar uses the club name with inbox and rightmost settings cog
   icons (no sign-out icon, no overflow menu); add media uses a single FAB.
-  Archive has Books/Movies/TV sections, media-type/member filters,
-  title/author search, recent-activity/title sort. Own card member rows omit
+  Archive groups items into Books/Movies/TV sections (`All` shows all three
+  sections). Filters sit above search and are labeled `Filters`: media type uses
+  single-choice `MediaTypeFilterSegmentedButton` (`All | Books | Movies | TV
+  shows`), followed by a member filter pill and a `Clear filters` action that
+  resets filters only. Both segmented selectors (`MediaTypeFilterSegmentedButton`
+  and multi-choice `MediaTypeSegmentedButton` used by meeting filter and question
+  editor) share one border color (`outline`) on active and inactive segments so
+  every segment boundary shows a vertical divider line. The search box sits below
+  filters with a Sort dropdown (`Sort: Recent activity` / `Sort: Title`, sorting
+  `ArchiveSort.RECENT_ACTIVITY` or `TITLE`) to its right. Archive compact cards
+  share one action cluster across all media types: progress label in
+  `titleLarge` primary on top (movies show clickable `Watched`/`Unwatched` with
+  the existing confirm-first unwatch logic) above a side-by-side heart and rating
+  row (no heart on the movie progress line). TV season/episode labels always put
+  a space between counts (`S2 E5`, `S2 E5 / S5 E16`) everywhere. Own card member rows omit
   the current member and empty members; Ongoing also omits former
   (`LEFT`/`KICKED`) members while Club Archive retains them. Item-detail member
   rows use progress-filled backgrounds with the current member first and no

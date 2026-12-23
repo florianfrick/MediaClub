@@ -85,7 +85,7 @@ class BookUiTest {
     @Test
     fun `tv raw progress label includes season and episode`() {
         val progress: Progress = Progress.SeasonEpisode(2, 5, listOf(7, 13, 13, 13, 16))
-        assertEquals("S2E5 / S5E16", progress.rawLabel())
+        assertEquals("S2 E5 / S5 E16", progress.rawLabel())
         assertEquals("0 / 62 episodes", Progress.SeasonEpisode(0, 0, listOf(7, 13, 13, 13, 16)).rawLabel())
     }
 
