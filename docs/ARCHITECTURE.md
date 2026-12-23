@@ -321,8 +321,9 @@ history preserves the historical “why” for superseded choices.
   actions (`MediaClubPillButton`), circular heart controls, Watched/Unwatched
   text watch controls (no eye icon), pill rating
   badges, `MediaClubProgressBar`, and compact `MediaClubTag` labels from
-  `ui/components/MediaClubComponents.kt`. Floating action buttons are not used;
-  add/create actions live in top-bar `+` menus or header pill rows. The
+  `ui/components/MediaClubComponents.kt`. Floating action buttons are not used
+  except for a single Add FAB on the club library screen (`LibraryScreen`);
+  other add/create actions live in header pill rows or settings actions. The
   debug-only Style Lab stays in the debug source set (excluded from release)
   for visual experiments.
 - **App mark and launcher icon:** the brand mark lives in the generic
@@ -366,9 +367,8 @@ history preserves the historical “why” for superseded choices.
   item-detail cogwheel menu (“Hide from Ongoing”), and hidden items have a
   persistent “Mark as ongoing” action in that same menu. Archive cards are denser with
   one-line member summaries and no “Hidden from Ongoing” label; the Club
-  Archive top bar uses the club name with inbox, add, and rightmost settings cog
-  icons (no sign-out icon, no overflow menu); meetings are a card entry in the
-  content.
+  Archive top bar uses the club name with inbox and rightmost settings cog
+  icons (no sign-out icon, no overflow menu); add media uses a single FAB.
   Archive has Books/Movies/TV sections, media-type/member filters,
   title/author search, recent-activity/title sort. Own card member rows omit
   the current member and empty members; Ongoing also omits former
@@ -442,9 +442,13 @@ history preserves the historical “why” for superseded choices.
   progress below 100%, or unwatch confirms first when rating/like/answers exist.
   Missing-answer dots appear on completed items with unanswered applicable
   questions. User-facing UI labels the feature “Questions” while routes and
-  payloads remain `/answers`. Add book is a full-screen search flow with a
-  `SearchBar` and optional total-chapters override after selection; a successful
-  add keeps the dialog open with an “added” message so another can be added.
+  payloads remain `/answers`. Add media opens from the library FAB into one
+  full-screen flow with `MediaClubFilterPill` type buttons (Book, Movie, TV
+  show) and a `SearchBar`; Book searches Hardcover (`searchBooks`) and offers an
+  optional total-chapters override after selection, while Movie/TV search TMDB
+  (`searchMedia`) with TMDB attribution visible. Switching types cancels any
+  in-flight search and resets results/selection while keeping the typed query;
+  a successful add keeps the flow open with an “added — add another” message.
 - **Meetings UI:** top bar shows the club name by the back arrow on the
   meetings calendar and the shared compact meeting dialog (no separate
   “Meetings” or “New meeting” title); the calendar-plus-badge (plus at bottom
@@ -457,8 +461,8 @@ history preserves the historical “why” for superseded choices.
   meetings (prefilled Repeat and picker rotation controls); adding a regular
   meeting is an infrequent workflow in club settings alongside question
   management, with repeat (weekly/monthly) and rotation controls added to the
-  compact dialog. Club Library’s add menu only adds books or movie/TV (no Add
-  meeting entry); month calendar
+  compact dialog. Club Library’s Add flow only adds media (no Add meeting
+  entry); month calendar
   (Monday-first six-week grid) with day
   dots, selected day agenda, month navigation/Today, and a month/year jump
   dialog (manual `YYYY-MM-DD` or year/month pickers); the app fetches the

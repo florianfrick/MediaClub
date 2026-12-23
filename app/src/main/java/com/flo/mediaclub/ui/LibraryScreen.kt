@@ -28,6 +28,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -108,13 +109,11 @@ fun LibraryScreen(
     notificationsRepository: NotificationsRepository? = null,
     onNotifications: (() -> Unit)? = null,
 ) {
-    var showAddBook by remember { mutableStateOf(false) }
     var showAddMedia by remember { mutableStateOf(false) }
     var progressBookId by remember { mutableStateOf<String?>(null) }
     var ratingBookId by remember { mutableStateOf<String?>(null) }
     var pendingLikeBookId by remember { mutableStateOf<String?>(null) }
     var pendingClearAction by remember { mutableStateOf<(() -> Unit)?>(null) }
-    var showAddMenu by remember { mutableStateOf(false) }
     var questionsBookId by remember { mutableStateOf<String?>(null) }
     var libraryView by rememberSaveable { mutableStateOf(LibraryView.ONGOING) }
     var archiveMediaType by rememberSaveable { mutableStateOf<MediaType?>(null) }
@@ -313,33 +312,6 @@ fun LibraryScreen(
                             }
                         }
                     }
-                    Box {
-                        IconButton(onClick = { showAddMenu = true }) {
-                            Icon(
-                                imageVector = ImageVector.vectorResource(R.drawable.add),
-                                contentDescription = "Add",
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = showAddMenu,
-                            onDismissRequest = { showAddMenu = false },
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("Add book") },
-                                onClick = {
-                                    showAddMenu = false
-                                    showAddBook = true
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Add movie or TV") },
-                                onClick = {
-                                    showAddMenu = false
-                                    showAddMedia = true
-                                },
-                            )
-                        }
-                    }
                     if (onSettings != null) {
                         IconButton(onClick = onSettings) {
                             Icon(
@@ -351,12 +323,24 @@ fun LibraryScreen(
                 },
             )
         },
+        floatingActionButton = {
+            FloatingActionButton(
+                onClick = { showAddMedia = true },
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+            ) {
+                Icon(
+                    imageVector = ImageVector.vectorResource(R.drawable.add),
+                    contentDescription = "Add",
+                )
+            }
+        },
     ) { innerPadding ->
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 32.dp),
+            contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 88.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
@@ -567,23 +551,17 @@ fun LibraryScreen(
         }
     }
 
-    if (showAddBook) {
-        AddBookDialog(
-            onDismiss = { showAddBook = false },
-            onSearch = { query, onResult -> repository.searchBooks(query, onResult) },
-            onAdd = { candidate, chapters, onResult ->
-                repository.addBook(candidate.hardcoverId, chapters, onResult)
-            },
-        )
-    }
-
     if (showAddMedia) {
         AddMediaDialog(
             onDismiss = { showAddMedia = false },
-            onSearch = { mediaType, query, onResult ->
+            onSearchBooks = { query, onResult -> repository.searchBooks(query, onResult) },
+            onAddBook = { candidate, chapters, onResult ->
+                repository.addBook(candidate.hardcoverId, chapters, onResult)
+            },
+            onSearchMedia = { mediaType, query, onResult ->
                 repository.searchMedia(mediaType, query, onResult)
             },
-            onAdd = { mediaType, tmdbId, onResult ->
+            onAddMedia = { mediaType, tmdbId, onResult ->
                 repository.addMedia(mediaType, tmdbId, onResult)
             },
         )
