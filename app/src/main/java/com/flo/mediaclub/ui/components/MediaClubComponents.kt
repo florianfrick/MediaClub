@@ -21,9 +21,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MultiChoiceSegmentedButtonRow
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -159,19 +159,19 @@ fun MediaClubFilterPill(
 }
 
 /**
- * Compact single-choice media type selector shared by the meeting filter and
- * the club question editor. A null selection means "All media" and callers
- * map it to their own all-media/club-wide meaning.
+ * Compact multi-choice media type selector shared by the meeting filter and
+ * the club question editor. Every media type can be toggled independently;
+ * callers decide how the selected set maps to their own filtering or scope.
  */
 @Composable
 fun MediaTypeSegmentedButton(
-    selected: MediaType?,
-    onSelect: (MediaType?) -> Unit,
+    selected: Set<MediaType>,
+    onSelectionChange: (Set<MediaType>) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val options = listOf(null, MediaType.BOOK, MediaType.MOVIE, MediaType.TV)
+    val options = MediaType.values()
     val colors = SegmentedButtonDefaults.colors(
         activeContainerColor = scheme.primary,
         activeContentColor = scheme.onPrimary,
@@ -186,13 +186,20 @@ fun MediaTypeSegmentedButton(
         disabledInactiveContentColor = scheme.onSurfaceVariant.copy(alpha = 0.38f),
         disabledInactiveBorderColor = scheme.outlineVariant.copy(alpha = 0.38f),
     )
-    SingleChoiceSegmentedButtonRow(
-        modifier = modifier.height(30.dp),
+    MultiChoiceSegmentedButtonRow(
+        modifier = modifier,
     ) {
         options.forEachIndexed { index, option ->
+            val checked = option in selected
             SegmentedButton(
-                selected = selected == option,
-                onClick = { if (enabled) onSelect(option) },
+                checked = checked,
+                onCheckedChange = { isChecked ->
+                    if (enabled) {
+                        onSelectionChange(
+                            if (isChecked) selected + option else selected - option,
+                        )
+                    }
+                },
                 enabled = enabled,
                 shape = SegmentedButtonDefaults.itemShape(
                     index = index,
@@ -203,7 +210,7 @@ fun MediaTypeSegmentedButton(
                 colors = colors,
                 label = {
                     Text(
-                        text = option?.let(::mediaTypePluralLabel) ?: "All media",
+                        text = mediaTypePluralLabel(option),
                         style = MaterialTheme.typography.labelSmall.copy(
                             letterSpacing = 0.sp,
                         ),

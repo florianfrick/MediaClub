@@ -80,7 +80,14 @@ internal class ApiClient(
                 headers["X-Dev-User-Id"] = devUserId
             } else {
                 val token = auth.accessToken(forceRefresh)
-                    ?: throw ClubApiException("Please sign in to continue.", sessionExpired = true)
+                    ?: throw ClubApiException(
+                        if (auth.hasStoredSession) {
+                            "Could not refresh your session. Check your connection and try again."
+                        } else {
+                            "Please sign in to continue."
+                        },
+                        sessionExpired = !auth.hasStoredSession,
+                    )
                 headers["Authorization"] = "Bearer $token"
             }
         }

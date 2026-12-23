@@ -147,7 +147,7 @@ internal fun AddMeetingDialog(
     var showBookMenu by remember { mutableStateOf(false) }
     var mediaSearch by remember { mutableStateOf("") }
     var ongoingOnly by remember { mutableStateOf(true) }
-    var mediaTypeFilter by remember { mutableStateOf<MediaType?>(null) }
+    var mediaTypeFilter by remember { mutableStateOf(MediaType.values().toSet()) }
     val bookFocusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     var selectedTime by remember(
@@ -191,7 +191,7 @@ internal fun AddMeetingDialog(
         filterMeetingLinkedMedia(
             books = linkedBooks,
             query = mediaSearch,
-            mediaType = mediaTypeFilter,
+            mediaTypes = mediaTypeFilter,
             ongoingIds = ongoingIds.takeIf { ongoingOnly },
         )
     }
@@ -350,7 +350,7 @@ internal fun AddMeetingDialog(
                                         if (expanded) {
                                             mediaSearch = ""
                                             ongoingOnly = true
-                                            mediaTypeFilter = null
+                                            mediaTypeFilter = MediaType.values().toSet()
                                         }
                                         showBookMenu = expanded
                                     }
@@ -568,7 +568,7 @@ internal fun AddMeetingDialog(
                                         )
                                         MediaTypeSegmentedButton(
                                             selected = mediaTypeFilter,
-                                            onSelect = { mediaTypeFilter = it },
+                                            onSelectionChange = { mediaTypeFilter = it },
                                             modifier = Modifier.weight(1f),
                                         )
                                     }
@@ -853,13 +853,13 @@ private fun RotationEditor(
 internal fun filterMeetingLinkedMedia(
     books: List<ClubBook>,
     query: String,
-    mediaType: MediaType?,
+    mediaTypes: Set<MediaType>,
     ongoingIds: Set<String>?,
 ): List<ClubBook> {
     val normalizedQuery = query.trim()
     return books.filter { book ->
         val matchesOngoing = ongoingIds == null || book.id in ongoingIds
-        val matchesType = mediaType == null || book.mediaType == mediaType
+        val matchesType = book.mediaType in mediaTypes
         val matchesSearch = normalizedQuery.isEmpty() ||
             book.title.contains(normalizedQuery, ignoreCase = true) ||
             book.authors.any { it.contains(normalizedQuery, ignoreCase = true) }

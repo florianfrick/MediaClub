@@ -121,27 +121,23 @@ class HttpClubsRepository(
     private fun loadCachedClubs() {
         val owner = cacheOwner() ?: return
         val store = cache ?: return
-        val cached = runCatching { store.read(owner, CLUBS_CACHE_KEY) }.getOrNull() ?: return
+        val cached = runCatching { store.read(owner, SnapshotCacheKeys.CLUBS) }.getOrNull() ?: return
         try {
             clubs = parseClubs(cached)
         } catch (_: Exception) {
-            runCatching { store.remove(owner, CLUBS_CACHE_KEY) }
+            runCatching { store.remove(owner, SnapshotCacheKeys.CLUBS) }
         }
     }
 
     private fun cacheClubs(json: String) {
         val owner = cacheOwner() ?: return
         val store = cache ?: return
-        runCatching { store.write(owner, CLUBS_CACHE_KEY, json) }
+        runCatching { store.write(owner, SnapshotCacheKeys.CLUBS, json) }
     }
 
     private fun parseClubs(text: String): List<Club> {
         val array = JSONObject(text).getJSONArray("clubs")
         return (0 until array.length()).map { index -> parseClub(array.getJSONObject(index)) }
-    }
-
-    private companion object {
-        const val CLUBS_CACHE_KEY = "clubs"
     }
 
     private fun parseClub(item: JSONObject): Club = parseClubJson(item)

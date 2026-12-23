@@ -102,10 +102,13 @@ history preserves the historical “why” for superseded choices.
   `mediaclub_auth.xml` and `mediaclub_cache.xml` are excluded from Auto Backup
   and device-to-device transfer.
   Send `Authorization: Bearer <token>`; on `401` force one refresh/retry, then
-  clear state and return to sign-in. Sign-out clears local state and best-effort
-  opens the Cognito logout endpoint. `SharedPrefsTokenStore` discards a stored
-  session issued by a different app client id. Never log tokens or store them
-  world-readably.
+  clear state and return to sign-in. Transient token-refresh failures (AppAuth
+  general/network errors) keep the stored session and cached snapshots and
+  surface a connection error; only an OAuth token/authorization rejection
+  clears state and returns to sign-in. Sign-out clears local state and
+  best-effort opens the Cognito logout endpoint. `SharedPrefsTokenStore`
+  discards a stored session issued by a different app client id. Never log
+  tokens or store them world-readably.
 - **Local snapshot cache:** App-private SharedPreferences `mediaclub_cache`
   (`SharedPrefsSnapshotCache`, schema-tagged keys) store the last successful
   `GET /clubs` response and each club's last successful library response JSON,
@@ -116,10 +119,13 @@ history preserves the historical “why” for superseded choices.
   immediately and revalidates in the background. Successful list/library
   responses and successful list create/join results write through to the
   cache; malformed cached JSON is removed and ignored; a 403/404 library
-  revalidation removes that club's cached snapshot. The cache only supplies
-  read-only UI state: all mutations still require a successful server response
-  and there is no offline mutation queue or conflict handling yet. Sign-out
-  clears the cache.
+  revalidation removes and clears the club's cached snapshot, and a newer
+  library mutation prevents an in-flight refresh response from overwriting it.
+  Club privacy/permission/ownership updates refresh the cached club metadata,
+  and leaving or deleting a club removes it from the cached clubs list (delete
+  also drops the library snapshot). The cache only supplies read-only UI state:
+  all mutations still require a successful server response and there is no
+  offline mutation queue or conflict handling yet. Sign-out clears the cache.
 - **Build config:** API base URL, Cognito domain, client ID, redirect URI, club
   ID, dev auth mode come from Gradle properties/env. Debug defaults to the local
   dev path and can opt into Cognito; release is always Cognito, requires HTTPS,
@@ -462,8 +468,10 @@ history preserves the historical “why” for superseded choices.
   wording remains "Proposals" in current UI, showing only proposals the caller
   may see (owner sees all, other members see their own) with owner
   approve/reject and creator cancel actions; custom questions are added/edited
-  from club settings, where new questions pick All media (club-wide) or a media
-  type via the same compact segmented selector used by the meeting filter; an
+  from club settings, where new questions use the same multi-select media-type
+  segmented selector as the meeting filter (all three media types selected =
+  club-wide; exactly one selected = that media type; other subsets are rejected
+  on save); an
   item's "Add club question" button below its member list adds an item-scoped
   question for that item; adding a regular meeting lives in club settings;
   notifications screen and

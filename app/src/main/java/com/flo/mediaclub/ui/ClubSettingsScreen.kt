@@ -959,6 +959,19 @@ fun ClubSettingsScreen(
     }
 }
 
+/**
+ * Maps the multi-select media type selector to a question scope: all media
+ * types selected means club-wide, and exactly one selected means that media
+ * type. Other subsets cannot be represented by the question API.
+ */
+internal fun questionScopeForMediaTypes(
+    selected: Set<MediaType>,
+): Pair<QuestionScope, MediaType?>? = when {
+    selected == MediaType.values().toSet() -> QuestionScope.CLUB to null
+    selected.size == 1 -> QuestionScope.MEDIA_TYPE to selected.single()
+    else -> null
+}
+
 private sealed interface QuestionDialogState {
     data object New : QuestionDialogState
     data class Edit(val question: Question) : QuestionDialogState
@@ -1003,7 +1016,7 @@ private fun QuestionEditorDialog(
     onUpdate: (String, String, (Result<Unit>) -> Unit) -> Unit,
 ) {
     var prompt by remember { mutableStateOf(editing?.prompt.orEmpty()) }
-    var selectedMediaType by remember { mutableStateOf(editing?.mediaType) }
+    var selectedMediaTypes by remember { mutableStateOf(MediaType.values().toSet()) }
     var error by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
 
@@ -1034,13 +1047,18 @@ private fun QuestionEditorDialog(
                         style = MaterialTheme.typography.labelLarge,
                     )
                     MediaTypeSegmentedButton(
-                        selected = selectedMediaType,
-                        onSelect = {
-                            selectedMediaType = it
+                        selected = selectedMediaTypes,
+                        onSelectionChange = {
+                            selectedMediaTypes = it
                             error = null
                         },
                         enabled = !saving,
                         modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        text = "All three selected applies to every item; one selected applies only to that media type.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 } else {
                     val bookTitle = editing.bookId?.let { id ->
@@ -1072,6 +1090,15 @@ private fun QuestionEditorDialog(
                         error = e.message ?: "Enter a question prompt."
                         return@TextButton
                     }
+                    val newSelection = if (editing == null) {
+                        questionScopeForMediaTypes(selectedMediaTypes)
+                    } else {
+                        null
+                    }
+                    if (editing == null && newSelection == null) {
+                        error = "Select all media or exactly one media type."
+                        return@TextButton
+                    }
                     saving = true
                     error = null
                     val onResult: (Result<Unit>) -> Unit = { result ->
@@ -1081,16 +1108,12 @@ private fun QuestionEditorDialog(
                         }
                     }
                     if (editing == null) {
-                        val scope = if (selectedMediaType == null) {
-                            QuestionScope.CLUB
-                        } else {
-                            QuestionScope.MEDIA_TYPE
-                        }
+                        val (scope, mediaType) = newSelection ?: return@TextButton
                         onCreate(
                             normalizedPrompt,
                             scope,
                             null,
-                            selectedMediaType,
+                            mediaType,
                             onResult,
                         )
                     } else {

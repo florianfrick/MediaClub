@@ -76,27 +76,62 @@ internal fun parseClubPermissions(item: JSONObject?): ClubPermissions {
 internal fun parseInviteKind(raw: String?): InviteKind =
     raw?.let { runCatching { InviteKind.valueOf(it) }.getOrNull() } ?: InviteKind.REQUEST
 
+internal fun encodeClubJson(club: Club): JSONObject {
+    val permissions = JSONObject()
+        .put("deleteItem", club.permissions.deleteItem.name)
+        .put("deleteQuestion", club.permissions.deleteQuestion.name)
+        .put("kickMember", club.permissions.kickMember.name)
+        .put("revokeMemberData", club.permissions.revokeMemberData.name)
+        .put("deleteClub", club.permissions.deleteClub.name)
+        .put("linkPermission", club.permissions.linkPermission.name)
+    return JSONObject()
+        .put("id", club.id)
+        .put("name", club.name)
+        .put("privacy", club.privacy)
+        .put("ownerId", club.ownerId)
+        .put("permissions", permissions)
+}
+
 /** Serializes the clubs list in the `GET /clubs` response shape for local cache write-through. */
 internal fun encodeClubsJson(clubs: List<Club>): String {
     val array = JSONArray()
-    clubs.forEach { club ->
-        val permissions = JSONObject()
-            .put("deleteItem", club.permissions.deleteItem.name)
-            .put("deleteQuestion", club.permissions.deleteQuestion.name)
-            .put("kickMember", club.permissions.kickMember.name)
-            .put("revokeMemberData", club.permissions.revokeMemberData.name)
-            .put("deleteClub", club.permissions.deleteClub.name)
-            .put("linkPermission", club.permissions.linkPermission.name)
-        array.put(
-            JSONObject()
-                .put("id", club.id)
-                .put("name", club.name)
-                .put("privacy", club.privacy)
-                .put("ownerId", club.ownerId)
-                .put("permissions", permissions),
-        )
-    }
+    clubs.forEach { array.put(encodeClubJson(it)) }
     return JSONObject().put("clubs", array).toString()
+}
+
+/** Rewrites one club entry in cached `GET /clubs` JSON; null when the club is absent. */
+internal fun replaceClubInClubsJson(text: String, club: Club): String? {
+    val root = JSONObject(text)
+    val array = root.optJSONArray("clubs") ?: return null
+    val updated = JSONArray()
+    var changed = false
+    for (index in 0 until array.length()) {
+        val item = array.getJSONObject(index)
+        if (item.optString("id") == club.id) {
+            updated.put(encodeClubJson(club))
+            changed = true
+        } else {
+            updated.put(item)
+        }
+    }
+    return if (changed) root.put("clubs", updated).toString() else null
+}
+
+/** Removes one club entry from cached `GET /clubs` JSON; null when the club is absent. */
+internal fun removeClubFromClubsJson(text: String, clubId: String): String? {
+    val root = JSONObject(text)
+    val array = root.optJSONArray("clubs") ?: return null
+    val updated = JSONArray()
+    var changed = false
+    for (index in 0 until array.length()) {
+        val item = array.getJSONObject(index)
+        if (item.optString("id") == clubId) {
+            changed = true
+        } else {
+            updated.put(item)
+        }
+    }
+    return if (changed) root.put("clubs", updated).toString() else null
 }
 
 internal fun parsePublicClub(text: String): PublicClub {

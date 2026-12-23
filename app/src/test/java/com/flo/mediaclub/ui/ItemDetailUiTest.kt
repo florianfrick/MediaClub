@@ -3,6 +3,7 @@ package com.flo.mediaclub.ui
 import com.flo.mediaclub.data.ClubBook
 import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.MediaType
+import com.flo.mediaclub.domain.QuestionScope
 import com.flo.mediaclub.domain.Rating
 import java.time.LocalDate
 import java.time.LocalTime
@@ -54,18 +55,41 @@ class ItemDetailUiTest {
             mediaType = MediaType.MOVIE,
         )
         val books = listOf(book, movie)
+        val allTypes = MediaType.values().toSet()
 
         assertEquals(
             listOf(book),
-            filterMeetingLinkedMedia(books, "rowling", null, setOf("book-1")),
+            filterMeetingLinkedMedia(books, "rowling", allTypes, setOf("book-1")),
         )
         assertEquals(
             emptyList<ClubBook>(),
-            filterMeetingLinkedMedia(books, "", MediaType.MOVIE, setOf("book-1")),
+            filterMeetingLinkedMedia(books, "", setOf(MediaType.MOVIE), setOf("book-1")),
         )
         assertEquals(
             listOf(movie),
-            filterMeetingLinkedMedia(books, "fight", MediaType.MOVIE, null),
+            filterMeetingLinkedMedia(books, "fight", setOf(MediaType.MOVIE), null),
+        )
+        assertEquals(
+            emptyList<ClubBook>(),
+            filterMeetingLinkedMedia(books, "", emptySet(), null),
+        )
+    }
+
+    @Test
+    fun `question scope maps all media types to club-wide and one type to media type`() {
+        val allTypes = MediaType.values().toSet()
+        assertEquals(
+            QuestionScope.CLUB to null,
+            questionScopeForMediaTypes(allTypes),
+        )
+        assertEquals(
+            QuestionScope.MEDIA_TYPE to MediaType.MOVIE,
+            questionScopeForMediaTypes(setOf(MediaType.MOVIE)),
+        )
+        assertEquals(null, questionScopeForMediaTypes(emptySet()))
+        assertEquals(
+            null,
+            questionScopeForMediaTypes(setOf(MediaType.BOOK, MediaType.MOVIE)),
         )
     }
 

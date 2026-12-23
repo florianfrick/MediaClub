@@ -26,8 +26,11 @@ internal data class TestResponse(
  * `HttpURLConnection` transport used by ApiClient.
  */
 internal class TestHttpServer(
+    private val concurrentConnections: Boolean = false,
     private val handler: (RecordedRequest) -> TestResponse,
 ) : Closeable {
+    constructor(handler: (RecordedRequest) -> TestResponse) : this(false, handler)
+
     private val socket = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
     private val lock = Any()
     private val recorded = mutableListOf<RecordedRequest>()
@@ -49,13 +52,24 @@ internal class TestHttpServer(
             } catch (_: Exception) {
                 break
             }
-            try {
-                handle(client)
-            } catch (_: Exception) {
-                // Keep serving other requests; tests assert on recorded requests.
-            } finally {
-                runCatching { client.close() }
+            if (concurrentConnections) {
+                Thread({ handleConnection(client) }, "mediaclub-test-http-conn").apply {
+                    isDaemon = true
+                    start()
+                }
+            } else {
+                handleConnection(client)
             }
+        }
+    }
+
+    private fun handleConnection(client: Socket) {
+        try {
+            handle(client)
+        } catch (_: Exception) {
+            // Keep serving other requests; tests assert on recorded requests.
+        } finally {
+            runCatching { client.close() }
         }
     }
 

@@ -923,6 +923,33 @@ class HttpRepositoriesContractTest {
         }
     }
 
+    @Test
+    fun api_client_keeps_session_when_token_refresh_fails_transiently() {
+        val auth = object : ApiAuth {
+            override val devUserId: String? = null
+            override val hasStoredSession: Boolean = true
+            var unauthorizedCalls = 0
+
+            override fun displayName(): String = "Alex"
+
+            override suspend fun accessToken(forceRefresh: Boolean): String? = null
+
+            override fun onUnauthorized() {
+                unauthorizedCalls += 1
+            }
+        }
+        TestHttpServer { TestResponse(200, ApiContractFixtures.CLUBS_JSON) }.use { server ->
+            val repository = HttpClubsRepository(server.baseUrl, auth)
+            waitUntil("transient refresh error surfaces") { repository.errorMessage != null }
+            assertEquals(
+                "Could not refresh your session. Check your connection and try again.",
+                repository.errorMessage,
+            )
+            assertEquals(0, auth.unauthorizedCalls)
+            assertTrue(server.requests.isEmpty())
+        }
+    }
+
     private fun <T> awaitCallback(
         timeoutSeconds: Long = 5,
         block: (((Result<T>) -> Unit)) -> Unit,

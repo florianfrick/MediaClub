@@ -17,6 +17,13 @@ interface SnapshotCache {
     fun clear()
 }
 
+/** Shared cache entry keys so repositories can invalidate each other's entries. */
+internal object SnapshotCacheKeys {
+    const val CLUBS = "clubs"
+
+    fun library(clubId: String): String = "library:$clubId"
+}
+
 /**
  * App-private SharedPreferences snapshot cache (`mediaclub_cache`). The file is
  * excluded from Auto Backup and device-to-device transfer in `res/xml`.

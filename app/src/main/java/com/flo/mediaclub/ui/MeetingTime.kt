@@ -13,7 +13,6 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
-import java.time.temporal.WeekFields
 import java.util.Locale
 
 internal val MEETING_TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")

@@ -28,6 +28,14 @@ import java.net.URL
 import java.util.Base64
 import kotlin.coroutines.resume
 
+/**
+ * AppAuth reports transport/server failures while refreshing tokens as
+ * [AuthorizationException.TYPE_GENERAL_ERROR]; OAuth token errors (such as
+ * `invalid_grant`) reject the stored session.
+ */
+internal fun isTransientTokenRefreshFailure(exception: AuthorizationException?): Boolean =
+    exception?.type == AuthorizationException.TYPE_GENERAL_ERROR
+
 sealed interface AuthUiState {
     data object Loading : AuthUiState
     data object SignedOut : AuthUiState
@@ -63,6 +71,9 @@ class AuthManager(
         private set
 
     override val devUserId: String? = null
+
+    override val hasStoredSession: Boolean
+        get() = hasSession()
 
     override val cacheOwnerId: String?
         get() = idTokenClaims()
@@ -215,7 +226,13 @@ class AuthManager(
             is UsernameResult.Valid -> validation.username
         }
         val token = accessToken() ?: return Result.failure(
-            IllegalStateException("You are signed out. Sign in again."),
+            IllegalStateException(
+                if (hasStoredSession) {
+                    "Could not refresh your session. Check your connection and try again."
+                } else {
+                    "You are signed out. Sign in again."
+                },
+            ),
         )
         val update = withContext(Dispatchers.IO) { updatePreferredUsername(token, username) }
         if (update.isFailure) {
@@ -230,7 +247,13 @@ class AuthManager(
         }
         val refreshed = accessToken(forceRefresh = true)
             ?: return Result.failure(
-                IllegalStateException("Could not refresh your session. Sign in again."),
+                IllegalStateException(
+                    if (hasStoredSession) {
+                        "Could not refresh your session. Check your connection and try again."
+                    } else {
+                        "Could not refresh your session. Sign in again."
+                    },
+                ),
             )
         val nextState = if (refreshed.isNotBlank()) sessionState(authState) else AuthUiState.SignedOut
         uiState = nextState
@@ -322,8 +345,13 @@ class AuthManager(
                     tokenStore.write(state)
                     continuation.resume(accessToken)
                 } else {
-                    clearSession()
-                    uiState = AuthUiState.SignedOut
+                    // Keep the stored session on transient transport/server failures so
+                    // cached snapshots remain usable offline. Only an actual token or
+                    // authorization rejection clears the session.
+                    if (!isTransientTokenRefreshFailure(exception)) {
+                        clearSession()
+                        uiState = AuthUiState.SignedOut
+                    }
                     continuation.resume(null)
                 }
             }

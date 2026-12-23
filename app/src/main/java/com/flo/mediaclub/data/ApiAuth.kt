@@ -20,6 +20,12 @@ interface ApiAuth {
     /** Returns a Bearer access token, refreshing when [forceRefresh] is true. */
     suspend fun accessToken(forceRefresh: Boolean = false): String?
 
+    /**
+     * True while a local session still exists, even if a token refresh failed
+     * transiently (for example while offline).
+     */
+    val hasStoredSession: Boolean get() = devUserId != null
+
     /** Called when the API rejects the session; real auth returns to sign-in. */
     fun onUnauthorized()
 
