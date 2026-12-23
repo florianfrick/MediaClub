@@ -132,21 +132,25 @@ history preserves the historical “why” for superseded choices.
   tokens or store them world-readably.
 - **Local snapshot cache:** App-private SharedPreferences `mediaclub_cache`
   (`SharedPrefsSnapshotCache`, schema-tagged keys) store the last successful
-  `GET /clubs` response and each club's last successful library response JSON,
-  scoped by `ApiAuth.cacheOwnerId` (`dev:<userId>` in local dev,
-  `cognito:<sub>` from the ID token in real auth). `HttpClubsRepository` and
-  `HttpClubRepository` synchronously apply a cached snapshot in their
-  constructor and still call `refresh()`, so the UI renders cached data
-  immediately and revalidates in the background. Successful list/library
-  responses and successful list create/join results write through to the
-  cache; malformed cached JSON is removed and ignored; a 403/404 library
-  revalidation removes and clears the club's cached snapshot, and a newer
-  library mutation prevents an in-flight refresh response from overwriting it.
-  Club privacy/permission/ownership updates refresh the cached club metadata,
-  and leaving or deleting a club removes it from the cached clubs list (delete
-  also drops the library snapshot). The cache only supplies read-only UI state:
-  all mutations still require a successful server response and there is no
-  offline mutation queue or conflict handling yet. Sign-out clears the cache.
+  responses for `GET /clubs`, each club library, default meetings, the last
+  calendar-range meetings response keyed by exact `from`/`to` bounds, proposals,
+  join requests, the personal library, notifications inbox, and notification
+  preferences, all scoped by `ApiAuth.cacheOwnerId` (`dev:<userId>` in local
+  dev, `cognito:<sub>` from the ID token in real auth).
+  `HttpClubsRepository`, `HttpClubRepository`, `HttpPersonalLibraryRepository`,
+  and `HttpNotificationsRepository` synchronously apply cached snapshots before
+  calling `refresh()`, so the UI renders saved data immediately and revalidates
+  in the background. Successful reads and mutations write through to the cache;
+  malformed cached JSON is removed and ignored; a newer library mutation
+  prevents an in-flight refresh response from overwriting it. A `403`/`404`
+  library revalidation removes all cached club snapshots and the cached clubs
+  entry; meetings/proposals/join-request `403`/`404` responses drop their
+  respective cached snapshot; leaving or deleting a club clears all club caches;
+  ownership transfer drops cached join requests; and sign-out clears the whole
+  cache. Club privacy/permission/ownership updates refresh cached club metadata.
+  The cache is read-only UI state: all mutations still require a successful
+  server response and there is no offline mutation queue or conflict handling
+  yet. Public invite previews and search results are intentionally not cached.
 - **Build config:** API base URL, Cognito domain, client ID, redirect URI, club
   ID, dev auth mode come from Gradle properties/env. Debug defaults to the local
   dev path and can opt into Cognito; release is always Cognito, requires HTTPS,

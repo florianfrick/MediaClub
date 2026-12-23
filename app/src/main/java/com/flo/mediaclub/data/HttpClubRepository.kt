@@ -101,6 +101,7 @@ class HttpClubRepository(
 
     init {
         loadCachedLibrary()
+        loadCachedMeetings()
         refresh()
     }
 
@@ -119,8 +120,7 @@ class HttpClubRepository(
                         (e.status == 403 || e.status == 404) &&
                         libraryRequestGeneration == libraryGeneration
                     ) {
-                        removeCachedLibrary()
-                        removeCachedClubFromList()
+                        removeAllCachedClubData()
                         clearClubState()
                     }
                     throw e
@@ -128,8 +128,19 @@ class HttpClubRepository(
                 if (libraryRequestGeneration == libraryGeneration) {
                     applyLibraryResponse(libraryText)
                 }
-                val snapshot = parseMeetingsSnapshot(api.request("GET", meetingsUrl()))
-                if (requestId == meetingsRequestId) applyMeetings(snapshot)
+                val meetingsText = try {
+                    api.request("GET", meetingsUrl())
+                } catch (e: Exception) {
+                    if (e is ClubApiException && (e.status == 403 || e.status == 404)) {
+                        removeCachedMeetings()
+                    }
+                    throw e
+                }
+                val snapshot = parseMeetingsSnapshot(meetingsText)
+                if (requestId == meetingsRequestId) {
+                    cacheMeetingsResponse(meetingsText)
+                    applyMeetings(snapshot)
+                }
                 errorMessage = null
             } catch (e: Exception) {
                 errorMessage = e.message ?: "Could not reach the club server."
@@ -142,15 +153,21 @@ class HttpClubRepository(
     override fun loadCalendar(from: Instant, to: Instant) {
         calendarFrom = from
         calendarTo = to
+        loadCachedMeetingsRange(from, to)
         val requestId = ++meetingsRequestId
         scope.launch {
             try {
-                val snapshot = parseMeetingsSnapshot(api.request("GET", meetingsUrl()))
+                val text = api.request("GET", meetingsUrl())
                 if (requestId == meetingsRequestId) {
+                    val snapshot = parseMeetingsSnapshot(text)
+                    cacheMeetingsRange(from, to, text)
                     applyMeetings(snapshot)
                     errorMessage = null
                 }
             } catch (e: Exception) {
+                if (e is ClubApiException && (e.status == 403 || e.status == 404)) {
+                    removeCachedMeetings()
+                }
                 if (requestId == meetingsRequestId) {
                     errorMessage = e.message ?: "Could not load meetings."
                 }
@@ -161,15 +178,21 @@ class HttpClubRepository(
     override fun loadMeetings() {
         calendarFrom = null
         calendarTo = null
+        loadCachedMeetings()
         val requestId = ++meetingsRequestId
         scope.launch {
             try {
-                val snapshot = parseMeetingsSnapshot(api.request("GET", meetingsUrl()))
+                val text = api.request("GET", meetingsUrl())
                 if (requestId == meetingsRequestId) {
+                    val snapshot = parseMeetingsSnapshot(text)
+                    cacheMeetings(text)
                     applyMeetings(snapshot)
                     errorMessage = null
                 }
             } catch (e: Exception) {
+                if (e is ClubApiException && (e.status == 403 || e.status == 404)) {
+                    removeCachedMeetings()
+                }
                 if (requestId == meetingsRequestId) {
                     errorMessage = e.message ?: "Could not load meetings."
                 }
@@ -191,7 +214,9 @@ class HttpClubRepository(
 
     /** Re-fetches the visible calendar range (or the default snapshot) after a mutation. */
     private suspend fun reloadMeetings() {
-        val snapshot = parseMeetingsSnapshot(api.request("GET", meetingsUrl()))
+        val text = api.request("GET", meetingsUrl())
+        val snapshot = parseMeetingsSnapshot(text)
+        cacheMeetingsResponse(text)
         applyMeetings(snapshot)
     }
 
@@ -410,9 +435,14 @@ class HttpClubRepository(
         scope.launch {
             try {
                 val body = JSONObject().put("ownerId", memberId).toString()
-                applyClubUpdate(
-                    parseClubJson(JSONObject(api.request("PUT", "/clubs/$clubId/owner", body))),
+                val updated = parseClubJson(
+                    JSONObject(api.request("PUT", "/clubs/$clubId/owner", body)),
                 )
+                applyClubUpdate(updated)
+                if (updated.ownerId != currentMemberId) {
+                    joinRequests = emptyList()
+                    removeCachedJoinRequests()
+                }
                 errorMessage = null
                 onResult(Result.success(Unit))
             } catch (e: Exception) {
@@ -422,13 +452,18 @@ class HttpClubRepository(
     }
 
     override fun loadJoinRequests() {
+        loadCachedJoinRequests()
         scope.launch {
             try {
-                joinRequests = parseJoinRequestsSnapshot(
+                applyJoinRequestsResponse(
                     api.request("GET", "/clubs/$clubId/join-requests"),
                 )
                 errorMessage = null
             } catch (e: Exception) {
+                if (e is ClubApiException && (e.status == 403 || e.status == 404)) {
+                    joinRequests = emptyList()
+                    removeCachedJoinRequests()
+                }
                 errorMessage = e.message ?: "Could not load join requests."
             }
         }
@@ -438,7 +473,7 @@ class HttpClubRepository(
         scope.launch {
             try {
                 val encoded = URLEncoder.encode(userId, "UTF-8")
-                joinRequests = parseJoinRequestsSnapshot(
+                applyJoinRequestsResponse(
                     api.request("POST", "/clubs/$clubId/join-requests/$encoded/approve"),
                 )
                 refresh()
@@ -454,7 +489,7 @@ class HttpClubRepository(
         scope.launch {
             try {
                 val encoded = URLEncoder.encode(userId, "UTF-8")
-                joinRequests = parseJoinRequestsSnapshot(
+                applyJoinRequestsResponse(
                     api.request("POST", "/clubs/$clubId/join-requests/$encoded/reject"),
                 )
                 errorMessage = null
@@ -944,7 +979,7 @@ class HttpClubRepository(
             try {
                 val body = newOwnerId?.let { JSONObject().put("newOwnerId", it).toString() }
                 api.request("POST", "/clubs/$clubId/leave", body)
-                removeCachedClubFromList()
+                removeAllCachedClubData()
                 errorMessage = null
                 onResult(Result.success(Unit))
             } catch (e: Exception) {
@@ -1090,11 +1125,15 @@ class HttpClubRepository(
     }
 
     override fun loadProposals() {
+        loadCachedProposals()
         scope.launch {
             try {
-                applyProposals(parseProposalsSnapshot(api.request("GET", "/clubs/$clubId/proposals")))
+                applyProposalsResponse(api.request("GET", "/clubs/$clubId/proposals"))
                 errorMessage = null
             } catch (e: Exception) {
+                if (e is ClubApiException && (e.status == 403 || e.status == 404)) {
+                    removeCachedProposals()
+                }
                 errorMessage = e.message ?: "Could not load proposals."
             }
         }
@@ -1118,8 +1157,9 @@ class HttpClubRepository(
                     }
                     .toString()
                 val existingIds = proposals.map { it.id }.toSet()
-                val snapshot = parseProposalsSnapshot(api.request("POST", "/clubs/$clubId/proposals", body))
-                applyProposals(snapshot)
+                val snapshot = applyProposalsResponse(
+                    api.request("POST", "/clubs/$clubId/proposals", body),
+                )
                 val createdApproved = snapshot.proposals.any {
                     it.id !in existingIds && it.outcome == Outcome.APPROVED
                 }
@@ -1135,10 +1175,9 @@ class HttpClubRepository(
     override fun approveProposal(proposalId: String, onResult: (Result<Unit>) -> Unit) {
         scope.launch {
             try {
-                val snapshot = parseProposalsSnapshot(
+                val snapshot = applyProposalsResponse(
                     api.request("POST", "/clubs/$clubId/proposals/$proposalId/approve"),
                 )
-                applyProposals(snapshot)
                 if (!clubDeleted && snapshot.proposals.any {
                         it.id == proposalId && it.outcome == Outcome.APPROVED
                     }
@@ -1156,10 +1195,8 @@ class HttpClubRepository(
     override fun rejectProposal(proposalId: String, onResult: (Result<Unit>) -> Unit) {
         scope.launch {
             try {
-                applyProposals(
-                    parseProposalsSnapshot(
-                        api.request("POST", "/clubs/$clubId/proposals/$proposalId/reject"),
-                    ),
+                applyProposalsResponse(
+                    api.request("POST", "/clubs/$clubId/proposals/$proposalId/reject"),
                 )
                 errorMessage = null
                 onResult(Result.success(Unit))
@@ -1172,10 +1209,8 @@ class HttpClubRepository(
     override fun cancelProposal(proposalId: String, onResult: (Result<Unit>) -> Unit) {
         scope.launch {
             try {
-                applyProposals(
-                    parseProposalsSnapshot(
-                        api.request("POST", "/clubs/$clubId/proposals/$proposalId/cancel"),
-                    ),
+                applyProposalsResponse(
+                    api.request("POST", "/clubs/$clubId/proposals/$proposalId/cancel"),
                 )
                 errorMessage = null
                 onResult(Result.success(Unit))
@@ -1185,9 +1220,27 @@ class HttpClubRepository(
         }
     }
 
-    private fun applyProposals(snapshot: ProposalsSnapshot) {
-        members = snapshot.members
-        currentMemberId = snapshot.currentMemberId
+    private fun applyProposalsResponse(text: String): ProposalsSnapshot {
+        val snapshot = parseProposalsSnapshot(text)
+        cacheProposals(text)
+        applyProposals(snapshot)
+        return snapshot
+    }
+
+    private fun applyJoinRequestsResponse(text: String) {
+        val snapshot = parseJoinRequestsSnapshot(text)
+        cacheJoinRequests(text)
+        joinRequests = snapshot
+    }
+
+    private fun applyProposals(
+        snapshot: ProposalsSnapshot,
+        bumpLibraryGeneration: Boolean = true,
+    ) {
+        if (bumpLibraryGeneration || members.isEmpty()) members = snapshot.members
+        if (bumpLibraryGeneration || currentMemberId.isBlank()) {
+            currentMemberId = snapshot.currentMemberId
+        }
         proposals = snapshot.proposals
         val deletedQuestionIds = snapshot.proposals
             .filter { it.kind == ProposalKind.DELETE_QUESTION && it.outcome == Outcome.APPROVED }
@@ -1203,14 +1256,13 @@ class HttpClubRepository(
         if (deletedSeriesIds.isNotEmpty()) {
             series = series.filterNot { it.id in deletedSeriesIds }
         }
-        libraryGeneration++
+        if (bumpLibraryGeneration) libraryGeneration++
         if (snapshot.proposals.any {
                 it.kind == ProposalKind.DELETE_CLUB && it.outcome == Outcome.APPROVED
             }
         ) {
             clubDeleted = true
-            removeCachedLibrary()
-            removeCachedClubFromList()
+            removeAllCachedClubData()
         }
     }
 
@@ -1224,9 +1276,9 @@ class HttpClubRepository(
         }
     }
 
-    private fun applyMeetings(snapshot: MeetingsSnapshot) {
-        members = snapshot.members
-        currentMemberId = snapshot.currentMemberId
+    private fun applyMeetings(snapshot: MeetingsSnapshot, updateMembers: Boolean = true) {
+        if (updateMembers || members.isEmpty()) members = snapshot.members
+        if (updateMembers || currentMemberId.isBlank()) currentMemberId = snapshot.currentMemberId
         meetings = snapshot.meetings
         series = snapshot.series
     }
@@ -1324,6 +1376,126 @@ class HttpClubRepository(
                 }
             }
         }
+    }
+
+    private fun loadCachedMeetings() {
+        val owner = cacheOwner() ?: return
+        val store = cache ?: return
+        val cached = runCatching { store.read(owner, SnapshotCacheKeys.meetings(clubId)) }.getOrNull()
+            ?: return
+        try {
+            applyMeetings(parseMeetingsSnapshot(cached), updateMembers = false)
+        } catch (_: Exception) {
+            runCatching { store.remove(owner, SnapshotCacheKeys.meetings(clubId)) }
+        }
+    }
+
+    private fun loadCachedMeetingsRange(from: Instant, to: Instant) {
+        val owner = cacheOwner() ?: return
+        val store = cache ?: return
+        val cached = runCatching {
+            store.read(owner, SnapshotCacheKeys.meetingsRange(clubId))
+        }.getOrNull() ?: return
+        try {
+            val range = parseMeetingsRangeCache(cached)
+            if (range.from == from && range.to == to) {
+                applyMeetings(parseMeetingsSnapshot(range.payload), updateMembers = false)
+            }
+        } catch (_: Exception) {
+            runCatching { store.remove(owner, SnapshotCacheKeys.meetingsRange(clubId)) }
+        }
+    }
+
+    private fun loadCachedProposals() {
+        val owner = cacheOwner() ?: return
+        val store = cache ?: return
+        val cached = runCatching { store.read(owner, SnapshotCacheKeys.proposals(clubId)) }.getOrNull()
+            ?: return
+        try {
+            applyProposals(parseProposalsSnapshot(cached), bumpLibraryGeneration = false)
+        } catch (_: Exception) {
+            runCatching { store.remove(owner, SnapshotCacheKeys.proposals(clubId)) }
+        }
+    }
+
+    private fun loadCachedJoinRequests() {
+        val owner = cacheOwner() ?: return
+        val store = cache ?: return
+        val cached = runCatching {
+            store.read(owner, SnapshotCacheKeys.joinRequests(clubId))
+        }.getOrNull() ?: return
+        try {
+            joinRequests = parseJoinRequestsSnapshot(cached)
+        } catch (_: Exception) {
+            runCatching { store.remove(owner, SnapshotCacheKeys.joinRequests(clubId)) }
+        }
+    }
+
+    private fun cacheMeetings(text: String) {
+        val owner = cacheOwner() ?: return
+        val store = cache ?: return
+        runCatching { store.write(owner, SnapshotCacheKeys.meetings(clubId), text) }
+    }
+
+    private fun cacheMeetingsResponse(text: String) {
+        val from = calendarFrom
+        val to = calendarTo
+        if (from != null && to != null) {
+            cacheMeetingsRange(from, to, text)
+        } else {
+            cacheMeetings(text)
+        }
+    }
+
+    private fun cacheMeetingsRange(from: Instant, to: Instant, text: String) {
+        val owner = cacheOwner() ?: return
+        val store = cache ?: return
+        runCatching {
+            store.write(
+                owner,
+                SnapshotCacheKeys.meetingsRange(clubId),
+                encodeMeetingsRangeCache(from, to, text),
+            )
+        }
+    }
+
+    private fun cacheProposals(text: String) {
+        val owner = cacheOwner() ?: return
+        val store = cache ?: return
+        runCatching { store.write(owner, SnapshotCacheKeys.proposals(clubId), text) }
+    }
+
+    private fun cacheJoinRequests(text: String) {
+        val owner = cacheOwner() ?: return
+        val store = cache ?: return
+        runCatching { store.write(owner, SnapshotCacheKeys.joinRequests(clubId), text) }
+    }
+
+    private fun removeCachedMeetings() {
+        val owner = cacheOwner() ?: return
+        val store = cache ?: return
+        runCatching { store.remove(owner, SnapshotCacheKeys.meetings(clubId)) }
+        runCatching { store.remove(owner, SnapshotCacheKeys.meetingsRange(clubId)) }
+    }
+
+    private fun removeCachedProposals() {
+        val owner = cacheOwner() ?: return
+        val store = cache ?: return
+        runCatching { store.remove(owner, SnapshotCacheKeys.proposals(clubId)) }
+    }
+
+    private fun removeCachedJoinRequests() {
+        val owner = cacheOwner() ?: return
+        val store = cache ?: return
+        runCatching { store.remove(owner, SnapshotCacheKeys.joinRequests(clubId)) }
+    }
+
+    private fun removeAllCachedClubData() {
+        removeCachedLibrary()
+        removeCachedMeetings()
+        removeCachedProposals()
+        removeCachedJoinRequests()
+        removeCachedClubFromList()
     }
 
     private fun applySnapshot(snapshot: LibrarySnapshot) {

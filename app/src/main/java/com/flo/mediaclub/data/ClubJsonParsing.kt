@@ -367,5 +367,28 @@ internal fun parseJoinRequestsSnapshot(text: String): List<ClubJoinRequest> {
     }
 }
 
+internal data class CachedMeetingsRange(
+    val from: Instant,
+    val to: Instant,
+    val payload: String,
+)
+
+/** Wraps one calendar-range meetings response with the exact queried bounds. */
+internal fun encodeMeetingsRangeCache(from: Instant, to: Instant, payload: String): String =
+    JSONObject()
+        .put("from", from.toString())
+        .put("to", to.toString())
+        .put("payload", payload)
+        .toString()
+
+internal fun parseMeetingsRangeCache(text: String): CachedMeetingsRange {
+    val root = JSONObject(text)
+    return CachedMeetingsRange(
+        from = Instant.parse(root.getString("from")),
+        to = Instant.parse(root.getString("to")),
+        payload = root.getString("payload"),
+    )
+}
+
 internal fun JSONObject.optNullableInstant(name: String): Instant? =
     optNullableString(name)?.let { runCatching { Instant.parse(it) }.getOrNull() }

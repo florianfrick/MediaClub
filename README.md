@@ -309,15 +309,17 @@ and a scheduled FCM HTTP v1 push worker with retries/backoff, partial-delivery
 tracking, dead-letter rows, invalid-token cleanup, and SNS-wired alarms; a
 separate 15-minute sweep handles meeting reminders, picker turns, and
 post-completion follow-ups (`docs/ARCHITECTURE.md`). The app also ships a
-read-only local snapshot cache for the clubs list and club library.
+read-only local snapshot cache for the clubs list, club library, default and
+last-viewed-range meetings, proposals, join requests, personal library,
+notifications inbox, and notification preferences.
 
 Not yet implemented or still open: targeted invite-received notifications
 (deferred), push RSVP action buttons (deferred), Firebase Installation ID
 registration, optional goal-date-specific meeting UI, queued offline mutations,
-conflict handling and sync status (read-only snapshot caching exists, but
-offline meetings/proposals/notifications caching is not implemented), UI polish,
-iOS client, Apple sign-in enablement, and Play Store listing/upload setup (signed
-APK release signing is in place; see [RELEASE.md](RELEASE.md)).
+conflict handling and sync status (the read-only local snapshot cache covers
+the main reading screens), UI polish, iOS client, Apple sign-in enablement, and
+Play Store listing/upload setup (signed APK release signing is in place; see
+[RELEASE.md](RELEASE.md)).
 `docs/DESIGN.md` was finalized and reconciled with the accepted decisions on
 Dec. 20, 2026, updated for ownership, permissions, and join-request links on
 Dec. 21, 2026, and updated through the destructive-action/question-deletion

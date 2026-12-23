@@ -20,8 +20,19 @@ interface SnapshotCache {
 /** Shared cache entry keys so repositories can invalidate each other's entries. */
 internal object SnapshotCacheKeys {
     const val CLUBS = "clubs"
+    const val PERSONAL_LIBRARY = "personalLibrary"
+    const val NOTIFICATIONS = "notifications"
+    const val NOTIFICATION_PREFERENCES = "notificationPreferences"
 
     fun library(clubId: String): String = "library:$clubId"
+
+    fun meetings(clubId: String): String = "meetings:$clubId"
+
+    fun meetingsRange(clubId: String): String = "meetingsRange:$clubId"
+
+    fun proposals(clubId: String): String = "proposals:$clubId"
+
+    fun joinRequests(clubId: String): String = "joinRequests:$clubId"
 }
 
 /**

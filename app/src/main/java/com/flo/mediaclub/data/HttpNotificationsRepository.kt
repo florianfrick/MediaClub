@@ -18,10 +18,12 @@ import java.time.Instant
 /** HTTP-backed notification inbox shared across clubs. */
 class HttpNotificationsRepository(
     baseUrl: String,
-    auth: ApiAuth,
+    private val auth: ApiAuth,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+    private val cache: SnapshotCache? = null,
 ) : NotificationsRepository {
     private val api = ApiClient(baseUrl, auth)
+    private var resolvedCacheOwner: String? = null
 
     override var notifications by mutableStateOf<List<ClubNotification>>(emptyList())
         private set
@@ -47,12 +49,17 @@ class HttpNotificationsRepository(
     override var preferencesError by mutableStateOf<String?>(null)
         private set
 
+    init {
+        loadCachedNotifications()
+        loadCachedPreferences()
+    }
+
     override fun refreshPreferences() {
         scope.launch {
             if (isLoadingPreferences) return@launch
             isLoadingPreferences = true
             try {
-                applyPreferences(parsePreferences(api.request("GET", "/notifications/preferences")))
+                applyPreferencesResponse(api.request("GET", "/notifications/preferences"))
                 preferencesLoaded = true
                 preferencesError = null
             } catch (e: Exception) {
@@ -111,7 +118,8 @@ class HttpNotificationsRepository(
                 val array = JSONArray()
                 ordered.forEach { array.put(it.name) }
                 val body = JSONObject().put("enabledKinds", array).toString()
-                applyPreferences(parsePreferences(api.request("PUT", "/notifications/preferences", body)))
+                applyPreferencesResponse(api.request("PUT", "/notifications/preferences", body))
+                preferencesLoaded = true
                 preferencesError = null
             } catch (e: Exception) {
                 preferencesError = e.message ?: "Could not save notification preferences."
@@ -126,7 +134,7 @@ class HttpNotificationsRepository(
             if (isLoading) return@launch
             isLoading = true
             try {
-                apply(parse(api.request("GET", "/notifications")))
+                applyNotificationsResponse(api.request("GET", "/notifications"))
                 errorMessage = null
             } catch (e: Exception) {
                 errorMessage = e.message ?: "Could not load notifications."
@@ -141,7 +149,7 @@ class HttpNotificationsRepository(
         scope.launch {
             val encoded = URLEncoder.encode(notificationId, "UTF-8")
             try {
-                apply(parse(api.request("PUT", "/notifications/$encoded/read")))
+                applyNotificationsResponse(api.request("PUT", "/notifications/$encoded/read"))
                 errorMessage = null
             } catch (e: ClubApiException) {
                 if (e.status == 404) {
@@ -181,19 +189,65 @@ class HttpNotificationsRepository(
 
     private suspend fun runMutation(block: suspend () -> String) {
         try {
-            apply(parse(block()))
+            applyNotificationsResponse(block())
             errorMessage = null
         } catch (e: Exception) {
             errorMessage = e.message ?: "Could not update notifications."
         }
     }
 
-    private fun apply(parsed: List<ClubNotification>) {
+    private fun cacheOwner(): String? =
+        resolvedCacheOwner ?: auth.cacheOwnerId?.also { resolvedCacheOwner = it }
+
+    private fun loadCachedNotifications() {
+        val owner = cacheOwner() ?: return
+        val store = cache ?: return
+        val cached = runCatching {
+            store.read(owner, SnapshotCacheKeys.NOTIFICATIONS)
+        }.getOrNull() ?: return
+        try {
+            notifications = parse(cached)
+        } catch (_: Exception) {
+            runCatching { store.remove(owner, SnapshotCacheKeys.NOTIFICATIONS) }
+        }
+    }
+
+    private fun loadCachedPreferences() {
+        val owner = cacheOwner() ?: return
+        val store = cache ?: return
+        val cached = runCatching {
+            store.read(owner, SnapshotCacheKeys.NOTIFICATION_PREFERENCES)
+        }.getOrNull() ?: return
+        try {
+            preferences = parsePreferences(cached)
+            preferencesLoaded = true
+        } catch (_: Exception) {
+            runCatching { store.remove(owner, SnapshotCacheKeys.NOTIFICATION_PREFERENCES) }
+        }
+    }
+
+    private fun applyNotificationsResponse(text: String) {
+        val parsed = parse(text)
+        cacheNotifications(text)
         notifications = parsed
     }
 
-    private fun applyPreferences(parsed: NotificationPreferences) {
+    private fun applyPreferencesResponse(text: String) {
+        val parsed = parsePreferences(text)
+        cachePreferences(text)
         preferences = parsed
+    }
+
+    private fun cacheNotifications(text: String) {
+        val owner = cacheOwner() ?: return
+        val store = cache ?: return
+        runCatching { store.write(owner, SnapshotCacheKeys.NOTIFICATIONS, text) }
+    }
+
+    private fun cachePreferences(text: String) {
+        val owner = cacheOwner() ?: return
+        val store = cache ?: return
+        runCatching { store.write(owner, SnapshotCacheKeys.NOTIFICATION_PREFERENCES, text) }
     }
 
     private fun parsePreferences(text: String): NotificationPreferences {

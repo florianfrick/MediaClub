@@ -1,11 +1,14 @@
 package com.flo.mediaclub.data
 
+import com.flo.mediaclub.domain.NotificationKind
 import com.flo.mediaclub.domain.ProposalKind
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.Instant
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -142,6 +145,18 @@ class RepositorySnapshotCacheTest {
         val cache = InMemorySnapshotCache()
         cache.write("dev:alex", "library:club-1", ApiContractFixtures.LIBRARY_JSON)
         cache.write("dev:alex", "clubs", ApiContractFixtures.CLUBS_JSON)
+        cache.write("dev:alex", "meetings:club-1", ApiContractFixtures.MEETINGS_JSON)
+        cache.write(
+            "dev:alex",
+            "meetingsRange:club-1",
+            encodeMeetingsRangeCache(
+                Instant.parse("2026-04-01T00:00:00Z"),
+                Instant.parse("2026-05-01T00:00:00Z"),
+                ApiContractFixtures.MEETINGS_JSON,
+            ),
+        )
+        cache.write("dev:alex", "proposals:club-1", ApiContractFixtures.PROPOSALS_JSON)
+        cache.write("dev:alex", "joinRequests:club-1", """{"requests":[]}""")
         TestHttpServer {
             TestResponse(403, """{"error":"Not a member"}""")
         }.use { server ->
@@ -156,6 +171,10 @@ class RepositorySnapshotCacheTest {
                 repository.errorMessage == "Not a member"
             }
             assertNull(cache.read("dev:alex", "library:club-1"))
+            assertNull(cache.read("dev:alex", "meetings:club-1"))
+            assertNull(cache.read("dev:alex", "meetingsRange:club-1"))
+            assertNull(cache.read("dev:alex", "proposals:club-1"))
+            assertNull(cache.read("dev:alex", "joinRequests:club-1"))
             assertTrue(repository.books.isEmpty())
             assertEquals("", repository.club.name)
             val cachedClubs = JSONObject(cache.read("dev:alex", "clubs")!!).getJSONArray("clubs")
@@ -171,6 +190,16 @@ class RepositorySnapshotCacheTest {
         val cache = InMemorySnapshotCache()
         val cached = ApiContractFixtures.LIBRARY_JSON.replace("Smoke Club", "Cached Club")
         cache.write("dev:alex", "library:club-1", cached)
+        cache.write("dev:alex", "meetings:club-1", ApiContractFixtures.MEETINGS_JSON)
+        cache.write(
+            "dev:alex",
+            "meetingsRange:club-1",
+            encodeMeetingsRangeCache(
+                Instant.parse("2026-04-01T00:00:00Z"),
+                Instant.parse("2026-05-01T00:00:00Z"),
+                ApiContractFixtures.MEETINGS_JSON,
+            ),
+        )
         TestHttpServer { request ->
             when {
                 request.method == "GET" && request.path == "/clubs/club-1/library" ->
@@ -194,6 +223,8 @@ class RepositorySnapshotCacheTest {
                 ApiContractFixtures.LIBRARY_JSON,
                 cache.read("dev:alex", "library:club-1"),
             )
+            assertNull(cache.read("dev:alex", "meetings:club-1"))
+            assertNull(cache.read("dev:alex", "meetingsRange:club-1"))
             assertEquals(2, repository.books.size)
         }
     }
@@ -259,6 +290,7 @@ class RepositorySnapshotCacheTest {
         val updatedClub = """{"id":"club-1","name":"Smoke Club","privacy":"PUBLIC","ownerId":"maya","permissions":{"deleteItem":"DIRECT","deleteQuestion":"OFF","deleteSeries":"PROPOSE","kickMember":"PROPOSE","revokeMemberData":"PROPOSE","deleteClub":"PROPOSE","linkPermission":"INVITE"}}"""
         cache.write("dev:alex", "library:club-1", privateLibrary)
         cache.write("dev:alex", "clubs", privateClubs)
+        cache.write("dev:alex", "joinRequests:club-1", """{"requests":[]}""")
         TestHttpServer { request ->
             when (request.method to request.path) {
                 "GET" to "/clubs/club-1/library" -> TestResponse(200, privateLibrary)
@@ -289,6 +321,8 @@ class RepositorySnapshotCacheTest {
                 "INVITE",
                 cachedLibraryClub.getJSONObject("permissions").getString("linkPermission"),
             )
+            assertNull(cache.read("dev:alex", "joinRequests:club-1"))
+            assertTrue(repository.joinRequests.isEmpty())
             val cachedClubs = JSONObject(cache.read("dev:alex", "clubs")!!).getJSONArray("clubs")
             val cachedClub = (0 until cachedClubs.length())
                 .map { cachedClubs.getJSONObject(it) }
@@ -302,6 +336,9 @@ class RepositorySnapshotCacheTest {
     fun leaving_club_removes_it_from_cached_clubs_list() {
         val cache = InMemorySnapshotCache()
         cache.write("dev:alex", "clubs", ApiContractFixtures.CLUBS_JSON)
+        cache.write("dev:alex", "meetings:club-1", ApiContractFixtures.MEETINGS_JSON)
+        cache.write("dev:alex", "proposals:club-1", ApiContractFixtures.PROPOSALS_JSON)
+        cache.write("dev:alex", "joinRequests:club-1", """{"requests":[]}""")
         TestHttpServer { request ->
             when (request.method to request.path) {
                 "GET" to "/clubs/club-1/library" -> TestResponse(200, ApiContractFixtures.LIBRARY_JSON)
@@ -320,6 +357,10 @@ class RepositorySnapshotCacheTest {
                 server.requests.any { it.path == "/clubs/club-1/library" } && !repository.isLoading
             }
             assertTrue(awaitCallback { repository.leaveClub(null, it) }.isSuccess)
+            assertNull(cache.read("dev:alex", "library:club-1"))
+            assertNull(cache.read("dev:alex", "meetings:club-1"))
+            assertNull(cache.read("dev:alex", "proposals:club-1"))
+            assertNull(cache.read("dev:alex", "joinRequests:club-1"))
             val cachedClubs = JSONObject(cache.read("dev:alex", "clubs")!!).getJSONArray("clubs")
             assertEquals(
                 listOf("club-2"),
@@ -333,6 +374,8 @@ class RepositorySnapshotCacheTest {
         val cache = InMemorySnapshotCache()
         cache.write("dev:alex", "library:club-1", ApiContractFixtures.LIBRARY_JSON)
         cache.write("dev:alex", "clubs", ApiContractFixtures.CLUBS_JSON)
+        cache.write("dev:alex", "meetings:club-1", ApiContractFixtures.MEETINGS_JSON)
+        cache.write("dev:alex", "joinRequests:club-1", """{"requests":[]}""")
         val deletedClubProposals = """{"members":[{"id":"alex","name":"Alex"}],"currentMemberId":"alex","proposals":[{"id":"p-delete","kind":"DELETE_CLUB","bookId":null,"questionId":null,"targetId":null,"outcome":"APPROVED","decidedBy":"alex","createdBy":"alex","createdAt":"2026-03-01T18:00:00Z","updatedAt":"2026-03-01T18:00:00Z"}]}"""
         TestHttpServer { request ->
             when (request.method to request.path) {
@@ -357,6 +400,9 @@ class RepositorySnapshotCacheTest {
             )
             assertTrue(repository.clubDeleted)
             assertNull(cache.read("dev:alex", "library:club-1"))
+            assertNull(cache.read("dev:alex", "meetings:club-1"))
+            assertNull(cache.read("dev:alex", "proposals:club-1"))
+            assertNull(cache.read("dev:alex", "joinRequests:club-1"))
             val cachedClubs = JSONObject(cache.read("dev:alex", "clubs")!!).getJSONArray("clubs")
             assertEquals(
                 listOf("club-2"),
@@ -445,6 +491,475 @@ class RepositorySnapshotCacheTest {
                     .toSet(),
             )
         }
+    }
+
+    @Test
+    fun club_meetings_cache_shows_before_revalidating_and_updates_cache() {
+        val cache = InMemorySnapshotCache()
+        val cachedMeetings = ApiContractFixtures.MEETINGS_JSON.replace(
+            "\"startsAt\":\"2026-04-01T18:00:00Z\"",
+            "\"startsAt\":\"2027-04-01T18:00:00Z\"",
+        )
+        cache.write("dev:alex", "meetings:club-1", cachedMeetings)
+        val release = CountDownLatch(1)
+        TestHttpServer { request ->
+            when {
+                request.method == "GET" && request.path == "/clubs/club-1/library" ->
+                    TestResponse(200, ApiContractFixtures.LIBRARY_JSON)
+                request.method == "GET" && request.path == "/clubs/club-1/meetings" -> {
+                    release.await(5, TimeUnit.SECONDS)
+                    TestResponse(200, ApiContractFixtures.MEETINGS_JSON)
+                }
+                else -> TestResponse(404, """{"error":"unexpected ${request.method} ${request.path}"}""")
+            }
+        }.use { server ->
+            val repository = HttpClubRepository(
+                server.baseUrl,
+                "club-1",
+                DevApiAuth("alex"),
+                cache = cache,
+            )
+            try {
+                assertEquals(
+                    Instant.parse("2027-04-01T18:00:00Z"),
+                    repository.meetings.first().startsAt,
+                )
+                waitUntil("meetings revalidation reaches server") {
+                    server.requests.any { it.path == "/clubs/club-1/meetings" }
+                }
+                assertEquals(
+                    Instant.parse("2027-04-01T18:00:00Z"),
+                    repository.meetings.first().startsAt,
+                )
+            } finally {
+                release.countDown()
+            }
+            waitUntil("revalidated meetings replace cached data") {
+                repository.meetings.first().startsAt == Instant.parse("2026-04-01T18:00:00Z")
+            }
+            assertEquals(ApiContractFixtures.MEETINGS_JSON, cache.read("dev:alex", "meetings:club-1"))
+        }
+    }
+
+    @Test
+    fun club_calendar_range_cache_requires_matching_bounds_and_updates_cache() {
+        val cache = InMemorySnapshotCache()
+        val from = Instant.parse("2026-04-01T00:00:00Z")
+        val to = Instant.parse("2026-05-01T00:00:00Z")
+        val cachedMeetings = ApiContractFixtures.MEETINGS_JSON.replace(
+            "\"startsAt\":\"2026-04-01T18:00:00Z\"",
+            "\"startsAt\":\"2027-04-01T18:00:00Z\"",
+        )
+        cache.write(
+            "dev:alex",
+            "meetingsRange:club-1",
+            encodeMeetingsRangeCache(from, to, cachedMeetings),
+        )
+        val release = CountDownLatch(1)
+        TestHttpServer { request ->
+            when {
+                request.method == "GET" && request.path == "/clubs/club-1/library" ->
+                    TestResponse(200, ApiContractFixtures.LIBRARY_JSON)
+                request.method == "GET" && request.path == "/clubs/club-1/meetings" ->
+                    TestResponse(200, ApiContractFixtures.MEETINGS_JSON)
+                request.method == "GET" && request.path.startsWith("/clubs/club-1/meetings?") -> {
+                    release.await(5, TimeUnit.SECONDS)
+                    TestResponse(200, ApiContractFixtures.MEETINGS_JSON)
+                }
+                else -> TestResponse(404, """{"error":"unexpected ${request.method} ${request.path}"}""")
+            }
+        }.use { server ->
+            val repository = HttpClubRepository(
+                server.baseUrl,
+                "club-1",
+                DevApiAuth("alex"),
+                cache = cache,
+            )
+            waitUntil("initial refresh completes") {
+                repository.meetings.firstOrNull()?.startsAt == Instant.parse("2026-04-01T18:00:00Z") &&
+                    !repository.isLoading
+            }
+            try {
+                repository.loadCalendar(from, to)
+                assertEquals(
+                    Instant.parse("2027-04-01T18:00:00Z"),
+                    repository.meetings.first().startsAt,
+                )
+                waitUntil("range request reaches server") {
+                    server.requests.any {
+                        it.path == "/clubs/club-1/meetings" +
+                            "?from=2026-04-01T00%3A00%3A00Z&to=2026-05-01T00%3A00%3A00Z"
+                    }
+                }
+                assertEquals(
+                    Instant.parse("2027-04-01T18:00:00Z"),
+                    repository.meetings.first().startsAt,
+                )
+            } finally {
+                release.countDown()
+            }
+            waitUntil("revalidated range replaces cached data") {
+                repository.meetings.first().startsAt == Instant.parse("2026-04-01T18:00:00Z")
+            }
+            val cachedRange = parseMeetingsRangeCache(cache.read("dev:alex", "meetingsRange:club-1")!!)
+            assertEquals(from, cachedRange.from)
+            assertEquals(to, cachedRange.to)
+            assertEquals(ApiContractFixtures.MEETINGS_JSON, cachedRange.payload)
+        }
+    }
+
+    @Test
+    fun club_calendar_range_cache_is_ignored_for_different_bounds() {
+        val cache = InMemorySnapshotCache()
+        val from = Instant.parse("2026-04-01T00:00:00Z")
+        val to = Instant.parse("2026-05-01T00:00:00Z")
+        val cachedMeetings = ApiContractFixtures.MEETINGS_JSON.replace(
+            "\"startsAt\":\"2026-04-01T18:00:00Z\"",
+            "\"startsAt\":\"2027-04-01T18:00:00Z\"",
+        )
+        cache.write(
+            "dev:alex",
+            "meetingsRange:club-1",
+            encodeMeetingsRangeCache(from, to, cachedMeetings),
+        )
+        TestHttpServer { request ->
+            when {
+                request.method == "GET" && request.path == "/clubs/club-1/library" ->
+                    TestResponse(200, ApiContractFixtures.LIBRARY_JSON)
+                request.method == "GET" && request.path == "/clubs/club-1/meetings" ->
+                    TestResponse(200, ApiContractFixtures.MEETINGS_JSON)
+                request.method == "GET" && request.path.startsWith("/clubs/club-1/meetings?") ->
+                    TestResponse(503, """{"error":"Service unavailable"}""")
+                else -> TestResponse(404, """{"error":"unexpected ${request.method} ${request.path}"}""")
+            }
+        }.use { server ->
+            val repository = HttpClubRepository(
+                server.baseUrl,
+                "club-1",
+                DevApiAuth("alex"),
+                cache = cache,
+            )
+            waitUntil("initial refresh completes") {
+                repository.meetings.firstOrNull()?.startsAt == Instant.parse("2026-04-01T18:00:00Z") &&
+                    !repository.isLoading
+            }
+            repository.loadCalendar(from.plusSeconds(60), to)
+            waitUntil("range error surfaces") {
+                repository.errorMessage == "Service unavailable"
+            }
+            assertEquals(
+                Instant.parse("2026-04-01T18:00:00Z"),
+                repository.meetings.first().startsAt,
+            )
+        }
+    }
+
+    @Test
+    fun club_proposals_cache_loads_before_revalidation_and_mutations_write_through() {
+        val cache = InMemorySnapshotCache()
+        val cachedProposals = ApiContractFixtures.PROPOSALS_JSON.replace(
+            "\"id\":\"proposal-1\"",
+            "\"id\":\"proposal-cached\"",
+        )
+        cache.write("dev:alex", "proposals:club-1", cachedProposals)
+        val rejected = JSONObject(ApiContractFixtures.PROPOSALS_JSON).apply {
+            getJSONArray("proposals")
+                .getJSONObject(0)
+                .put("outcome", "REJECTED")
+                .put("decidedBy", "alex")
+        }.toString()
+        val release = CountDownLatch(1)
+        TestHttpServer { request ->
+            when {
+                request.method == "GET" && request.path == "/clubs/club-1/library" ->
+                    TestResponse(200, ApiContractFixtures.LIBRARY_JSON)
+                request.method == "GET" && request.path == "/clubs/club-1/meetings" ->
+                    TestResponse(200, ApiContractFixtures.MEETINGS_JSON)
+                request.method == "GET" && request.path == "/clubs/club-1/proposals" -> {
+                    release.await(5, TimeUnit.SECONDS)
+                    TestResponse(200, ApiContractFixtures.PROPOSALS_JSON)
+                }
+                request.method == "POST" && request.path == "/clubs/club-1/proposals/proposal-1/reject" ->
+                    TestResponse(200, rejected)
+                else -> TestResponse(404, """{"error":"unexpected ${request.method} ${request.path}"}""")
+            }
+        }.use { server ->
+            val repository = HttpClubRepository(
+                server.baseUrl,
+                "club-1",
+                DevApiAuth("alex"),
+                cache = cache,
+            )
+            waitUntil("initial refresh completes") {
+                server.requests.any { it.path == "/clubs/club-1/meetings" } && !repository.isLoading
+            }
+            try {
+                repository.loadProposals()
+                assertEquals("proposal-cached", repository.proposals.first().id)
+                waitUntil("proposals revalidation reaches server") {
+                    server.requests.any { it.path == "/clubs/club-1/proposals" }
+                }
+                assertEquals("proposal-cached", repository.proposals.first().id)
+            } finally {
+                release.countDown()
+            }
+            waitUntil("revalidated proposals replace cached data") {
+                repository.proposals.first().id == "proposal-1"
+            }
+            assertEquals(
+                ApiContractFixtures.PROPOSALS_JSON,
+                cache.read("dev:alex", "proposals:club-1"),
+            )
+            assertTrue(
+                awaitCallback { repository.rejectProposal("proposal-1", it) }.isSuccess,
+            )
+            waitUntil("rejected proposal cached") {
+                cache.read("dev:alex", "proposals:club-1") == rejected
+            }
+            assertEquals("REJECTED", repository.proposals.first().outcome.name)
+        }
+    }
+
+    @Test
+    fun club_join_requests_cache_loads_before_revalidation_and_writes_through() {
+        val cache = InMemorySnapshotCache()
+        val cachedRequest = """{"requests":[{"userId":"cached-zoe","name":"Cached Zoe","requestedAt":"2026-03-01T18:00:00Z"}]}"""
+        val serverRequest = """{"requests":[{"userId":"zoe","name":"Zoe","requestedAt":"2026-03-01T18:00:00Z"}]}"""
+        cache.write("dev:alex", "joinRequests:club-1", cachedRequest)
+        val release = CountDownLatch(1)
+        TestHttpServer { request ->
+            when {
+                request.method == "GET" && request.path == "/clubs/club-1/library" ->
+                    TestResponse(200, ApiContractFixtures.LIBRARY_JSON)
+                request.method == "GET" && request.path == "/clubs/club-1/meetings" ->
+                    TestResponse(200, ApiContractFixtures.MEETINGS_JSON)
+                request.method == "GET" && request.path == "/clubs/club-1/join-requests" -> {
+                    release.await(5, TimeUnit.SECONDS)
+                    TestResponse(200, serverRequest)
+                }
+                request.method == "POST" &&
+                    request.path == "/clubs/club-1/join-requests/zoe/reject" ->
+                    TestResponse(200, """{"requests":[]}""")
+                else -> TestResponse(404, """{"error":"unexpected ${request.method} ${request.path}"}""")
+            }
+        }.use { server ->
+            val repository = HttpClubRepository(
+                server.baseUrl,
+                "club-1",
+                DevApiAuth("alex"),
+                cache = cache,
+            )
+            waitUntil("initial refresh completes") {
+                server.requests.any { it.path == "/clubs/club-1/meetings" } && !repository.isLoading
+            }
+            try {
+                repository.loadJoinRequests()
+                assertEquals("cached-zoe", repository.joinRequests.single().userId)
+                waitUntil("join requests revalidation reaches server") {
+                    server.requests.any { it.path == "/clubs/club-1/join-requests" }
+                }
+                assertEquals("cached-zoe", repository.joinRequests.single().userId)
+            } finally {
+                release.countDown()
+            }
+            waitUntil("revalidated join requests replace cached data") {
+                repository.joinRequests.single().userId == "zoe"
+            }
+            assertEquals(serverRequest, cache.read("dev:alex", "joinRequests:club-1"))
+            assertTrue(
+                awaitCallback { repository.rejectJoinRequest("zoe", it) }.isSuccess,
+            )
+            waitUntil("cleared join requests cached") {
+                cache.read("dev:alex", "joinRequests:club-1") == """{"requests":[]}"""
+            }
+            assertTrue(repository.joinRequests.isEmpty())
+        }
+    }
+
+    @Test
+    fun join_requests_403_drops_cached_requests() {
+        val cache = InMemorySnapshotCache()
+        cache.write(
+            "dev:alex",
+            "joinRequests:club-1",
+            """{"requests":[{"userId":"zoe","name":"Zoe","requestedAt":"2026-03-01T18:00:00Z"}]}""",
+        )
+        TestHttpServer { request ->
+            when {
+                request.method == "GET" && request.path == "/clubs/club-1/library" ->
+                    TestResponse(200, ApiContractFixtures.LIBRARY_JSON)
+                request.method == "GET" && request.path == "/clubs/club-1/meetings" ->
+                    TestResponse(200, ApiContractFixtures.MEETINGS_JSON)
+                request.method == "GET" && request.path == "/clubs/club-1/join-requests" ->
+                    TestResponse(403, """{"error":"Only the owner can see join requests"}""")
+                else -> TestResponse(404, """{"error":"unexpected ${request.method} ${request.path}"}""")
+            }
+        }.use { server ->
+            val repository = HttpClubRepository(
+                server.baseUrl,
+                "club-1",
+                DevApiAuth("alex"),
+                cache = cache,
+            )
+            waitUntil("initial refresh completes") {
+                server.requests.any { it.path == "/clubs/club-1/meetings" } && !repository.isLoading
+            }
+            repository.loadJoinRequests()
+            waitUntil("join request error surfaces") {
+                repository.errorMessage == "Only the owner can see join requests"
+            }
+            assertTrue(repository.joinRequests.isEmpty())
+            assertNull(cache.read("dev:alex", "joinRequests:club-1"))
+        }
+    }
+
+    @Test
+    fun personal_library_cache_shows_before_revalidating_and_mutations_write_through() {
+        val cache = InMemorySnapshotCache()
+        val cachedLibrary = ApiContractFixtures.PERSONAL_LIBRARY_JSON.replace(
+            "\"title\":\"Dune\"",
+            "\"title\":\"Cached Dune\"",
+        )
+        cache.write("dev:alex", "personalLibrary", cachedLibrary)
+        val release = CountDownLatch(1)
+        TestHttpServer { request ->
+            when (request.method to request.path) {
+                "GET" to "/me/library" -> {
+                    release.await(5, TimeUnit.SECONDS)
+                    TestResponse(200, ApiContractFixtures.PERSONAL_LIBRARY_JSON)
+                }
+                "POST" to "/me/clear" ->
+                    TestResponse(200, ApiContractFixtures.EMPTY_PERSONAL_LIBRARY_JSON)
+                else -> TestResponse(404, """{"error":"unexpected ${request.method} ${request.path}"}""")
+            }
+        }.use { server ->
+            val repository = HttpPersonalLibraryRepository(
+                server.baseUrl,
+                DevApiAuth("alex"),
+                cache = cache,
+            )
+            try {
+                assertEquals("Cached Dune", repository.items.single().title)
+                waitUntil("personal library revalidation reaches server") {
+                    server.requests.any { it.path == "/me/library" }
+                }
+                assertEquals("Cached Dune", repository.items.single().title)
+            } finally {
+                release.countDown()
+            }
+            waitUntil("revalidated personal library replaces cache") {
+                repository.items.singleOrNull()?.title == "Dune"
+            }
+            assertEquals(
+                ApiContractFixtures.PERSONAL_LIBRARY_JSON,
+                cache.read("dev:alex", "personalLibrary"),
+            )
+            assertTrue(
+                awaitCallback { repository.clearAll(DataScope.PERSONAL, it) }.isSuccess,
+            )
+            waitUntil("cleared personal library cached") {
+                cache.read("dev:alex", "personalLibrary") ==
+                    ApiContractFixtures.EMPTY_PERSONAL_LIBRARY_JSON
+            }
+            assertTrue(repository.items.isEmpty())
+        }
+    }
+
+    @Test
+    fun notifications_and_preferences_cache_show_immediately_and_write_through() {
+        val cache = InMemorySnapshotCache()
+        val cachedNotifications = ApiContractFixtures.NOTIFICATIONS_JSON.replace(
+            "Smoke Club",
+            "Cached Club",
+        )
+        cache.write("dev:alex", "notifications", cachedNotifications)
+        cache.write("dev:alex", "notificationPreferences", """{"enabledKinds":["COMPLETED"]}""")
+        val release = CountDownLatch(1)
+        TestHttpServer { request ->
+            when (request.method to request.path) {
+                "GET" to "/notifications" -> {
+                    release.await(5, TimeUnit.SECONDS)
+                    TestResponse(200, ApiContractFixtures.NOTIFICATIONS_JSON)
+                }
+                "PUT" to "/notifications/notification-1/read" ->
+                    TestResponse(200, ApiContractFixtures.READ_NOTIFICATION_JSON)
+                "GET" to "/notifications/preferences" ->
+                    TestResponse(200, ApiContractFixtures.PREFERENCES_JSON)
+                "PUT" to "/notifications/preferences" ->
+                    TestResponse(200, ApiContractFixtures.UPDATED_PREFERENCES_JSON)
+                else -> TestResponse(404, """{"error":"unexpected ${request.method} ${request.path}"}""")
+            }
+        }.use { server ->
+            val repository = HttpNotificationsRepository(
+                server.baseUrl,
+                DevApiAuth("alex"),
+                cache = cache,
+            )
+            assertEquals("Cached Club", repository.notifications.single().clubName)
+            assertTrue(repository.preferencesLoaded)
+            assertEquals(setOf(NotificationKind.COMPLETED), repository.preferences.enabledKinds)
+            repository.refresh()
+            try {
+                waitUntil("notifications revalidation reaches server") {
+                    server.requests.any { it.path == "/notifications" }
+                }
+                assertEquals("Cached Club", repository.notifications.single().clubName)
+            } finally {
+                release.countDown()
+            }
+            waitUntil("revalidated notifications replace cache") {
+                repository.notifications.single().clubName == "Smoke Club"
+            }
+            assertEquals(
+                ApiContractFixtures.NOTIFICATIONS_JSON,
+                cache.read("dev:alex", "notifications"),
+            )
+            repository.markRead("notification-1")
+            waitUntil("read notification cached") {
+                cache.read("dev:alex", "notifications") ==
+                    ApiContractFixtures.READ_NOTIFICATION_JSON
+            }
+            assertTrue(repository.notifications.single().read)
+            repository.refreshPreferences()
+            waitUntil("preferences revalidate") {
+                repository.preferences.enabledKinds ==
+                    setOf(NotificationKind.COMPLETED, NotificationKind.MEETING_SCHEDULED) &&
+                    cache.read("dev:alex", "notificationPreferences") ==
+                    ApiContractFixtures.PREFERENCES_JSON
+            }
+            repository.setNotificationKindEnabled(NotificationKind.MEMBER_JOINED, true)
+            waitUntil("updated preferences cached") {
+                cache.read("dev:alex", "notificationPreferences") ==
+                    ApiContractFixtures.UPDATED_PREFERENCES_JSON
+            }
+            assertTrue(NotificationKind.MEMBER_JOINED in repository.preferences.enabledKinds)
+        }
+    }
+
+    @Test
+    fun corrupt_personal_library_and_notification_caches_are_removed() {
+        val cache = InMemorySnapshotCache()
+        cache.write("dev:alex", "personalLibrary", "{not-json")
+        cache.write("dev:alex", "notifications", "{not-json")
+        cache.write("dev:alex", "notificationPreferences", "{not-json")
+
+        val personal = HttpPersonalLibraryRepository(
+            "http://127.0.0.1:1",
+            DevApiAuth("alex"),
+            cache = cache,
+        )
+        assertTrue(personal.items.isEmpty())
+        assertNull(cache.read("dev:alex", "personalLibrary"))
+
+        val notifications = HttpNotificationsRepository(
+            "http://127.0.0.1:1",
+            DevApiAuth("alex"),
+            cache = cache,
+        )
+        assertTrue(notifications.notifications.isEmpty())
+        assertFalse(notifications.preferencesLoaded)
+        assertNull(cache.read("dev:alex", "notifications"))
+        assertNull(cache.read("dev:alex", "notificationPreferences"))
     }
 
     private fun <T> awaitCallback(

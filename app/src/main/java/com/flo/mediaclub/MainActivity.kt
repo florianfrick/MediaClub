@@ -111,12 +111,14 @@ class MainActivity : ComponentActivity() {
                             HttpPersonalLibraryRepository(
                                 baseUrl = BuildConfig.API_BASE_URL,
                                 auth = auth,
+                                cache = snapshotCache,
                             )
                         }
                         val notificationsRepository = remember {
                             HttpNotificationsRepository(
                                 baseUrl = BuildConfig.API_BASE_URL,
                                 auth = auth,
+                                cache = snapshotCache,
                             )
                         }
                         MediaClub(
@@ -254,12 +256,14 @@ private fun CognitoGate(
                 HttpPersonalLibraryRepository(
                     baseUrl = BuildConfig.API_BASE_URL,
                     auth = authManager,
+                    cache = snapshotCache,
                 )
             }
             val notificationsRepository = remember {
                 HttpNotificationsRepository(
                     baseUrl = BuildConfig.API_BASE_URL,
                     auth = authManager,
+                    cache = snapshotCache,
                 )
             }
             MediaClub(
