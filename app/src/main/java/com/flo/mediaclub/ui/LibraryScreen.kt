@@ -313,6 +313,14 @@ fun LibraryScreen(
                             }
                         }
                     }
+                    if (onMeetings != null) {
+                        IconButton(onClick = onMeetings) {
+                            Icon(
+                                imageVector = ImageVector.vectorResource(R.drawable.event),
+                                contentDescription = "Meetings",
+                            )
+                        }
+                    }
                     if (onSettings != null) {
                         IconButton(onClick = onSettings) {
                             Icon(
@@ -475,38 +483,6 @@ fun LibraryScreen(
                                         },
                                     )
                                 }
-                            }
-                        }
-                    }
-                }
-            }
-            if (onMeetings != null) {
-                item(key = "meetings-card") {
-                    MediaClubCard(onClick = onMeetings) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                imageVector = ImageVector.vectorResource(R.drawable.event),
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(24.dp),
-                            )
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                Text(
-                                    text = "Meetings",
-                                    style = MaterialTheme.typography.titleMedium,
-                                )
-                                Text(
-                                    text = "Calendar and regular meetings",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
                             }
                         }
                     }

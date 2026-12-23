@@ -58,9 +58,9 @@ history preserves the historical “why” for superseded choices.
   and apply `DeleteSeriesEffect` (conditional series delete, future stored
   occurrences, RSVPs, and `MEETING_CANCELLED` notification writes) atomically
   with proposal creation (owner/`DIRECT`) or approval. Club settings exposes the
-  permission row and maps series titles in proposal rows; Meetings hides the
-  series delete action for `OFF`, submits a proposal for `PROPOSE`, and deletes
-  directly for owner/`DIRECT`.
+  permission row, lists regular meetings with recurrence/time summary, edits
+  series via the shared compact dialog, and owns Delete/Propose delete (hidden
+  for non-owner `OFF`); Meetings regular-meeting rows only edit.
 - **Pre-release data:** legacy/dev rows are disposable; no migrations are written
   for old per-club `PARTICIPATION#` rows, legacy `COMPLETION#` rows, or
   superseded fields.
@@ -378,8 +378,9 @@ history preserves the historical “why” for superseded choices.
   item-detail cogwheel menu (“Hide from Ongoing”), and hidden items have a
   persistent “Mark as ongoing” action in that same menu. Archive cards are denser with
   one-line member summaries and no “Hidden from Ongoing” label; the Club
-  Archive top bar uses the club name with inbox and rightmost settings cog
-  icons (no sign-out icon, no overflow menu); add media uses a single FAB.
+  Archive top bar uses the club name with inbox, a plain calendar (`event`)
+  Meetings icon, and rightmost settings cog icons (no sign-out icon, no overflow
+  menu); meetings are no longer a library card, and add media uses a single FAB.
   Archive groups items into Books/Movies/TV sections (`All` shows all three
   sections). Filters sit above search and are labeled `Filters`: media type uses
   single-choice `MediaTypeFilterSegmentedButton` (`All | Books | Movies | TV
@@ -494,12 +495,12 @@ history preserves the historical “why” for superseded choices.
   the selected start date; regular meetings called “Regular meetings” in UI;
   deleting/canceling uses “Delete” UI wording while backend cancel is terminal;
   RSVP is a pair of selectable Yes/No filter pills where tapping the selected
-  option clears, and the selected option responds optimistically. Deleting a
-  regular meeting follows the club `deleteSeries` permission: owner/`DIRECT`
-  shows “Delete regular meeting” and deletes directly, `PROPOSE` shows “Propose
-  delete” and submits a `DELETE_SERIES` proposal, and `OFF` hides the action.
-  Current meeting/target-date presentation stays in place; visual redesign is
-  deferred.
+  option clears, and the selected option responds optimistically. Agenda
+  meeting rows and regular-meeting rows use the calendar-pencil
+  `CalendarEditIcon` instead of Edit text pills; regular-meeting deletion and
+  proposal creation live in Club settings (`owner`/`DIRECT` Delete, `PROPOSE`
+  Propose delete, `OFF` hidden) rather than on Meetings. Current
+  meeting/target-date presentation stays in place; visual redesign is deferred.
 - **Settings/navigation:** home and club settings top bars have their sign-out
   icon at the top right; club settings top bar has error-colored Leave club
   action (moved from library); a leaving owner must pick an active replacement
@@ -523,7 +524,9 @@ history preserves the historical “why” for superseded choices.
   club-wide; exactly one selected = that media type; other subsets are rejected
   on save); an
   item's "Add club question" button below its member list adds an item-scoped
-  question for that item; adding a regular meeting lives in club settings;
+  question for that item; Club settings lists regular meetings with
+  recurrence/time summary, calendar-pencil Edit through the compact
+  `AddMeetingDialog`, and Delete / Propose delete (hidden for non-owner `OFF`);
   notifications screen and
   preferences are reachable from library; personal library and club
   notifications UI follow the current route shapes in `docs/API.md`.

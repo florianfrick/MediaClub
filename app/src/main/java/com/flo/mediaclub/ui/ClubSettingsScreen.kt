@@ -41,6 +41,7 @@ import com.flo.mediaclub.data.ClubBook
 import com.flo.mediaclub.data.ClubProposal
 import com.flo.mediaclub.data.ClubRepository
 import com.flo.mediaclub.data.ClubSeries
+import com.flo.mediaclub.data.Member
 import com.flo.mediaclub.data.InviteInfo
 import com.flo.mediaclub.domain.ActionPermission
 import com.flo.mediaclub.domain.ClubPermissions
@@ -95,10 +96,16 @@ fun ClubSettingsScreen(
     var permissionsError by remember { mutableStateOf<String?>(null) }
     var showTransferPicker by remember { mutableStateOf(false) }
     var showAddRegularMeetingDialog by remember { mutableStateOf(false) }
+    var editingSeries by remember { mutableStateOf<ClubSeries?>(null) }
+    var deleteSeriesTarget by remember { mutableStateOf<ClubSeries?>(null) }
     val isOwner = repository.club.ownerId == repository.currentMemberId
     val activeOthers = repository.members.filter {
         it.id != repository.currentMemberId && !it.isFormer
     }
+    val seriesDeleteMode = seriesDeleteAction(
+        isOwner = isOwner,
+        permission = repository.club.permissions.deleteSeries,
+    )
 
     LaunchedEffect(Unit) {
         repository.loadProposals()
@@ -502,7 +509,7 @@ fun ClubSettingsScreen(
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Text(
-                        text = "Regular meetings repeat weekly or monthly with no end date and can use a picker rotation. They are edited from Meetings.",
+                        text = "Regular meetings repeat weekly or monthly with no end date and can use a picker rotation. They are edited or deleted here.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -517,6 +524,15 @@ fun ClubSettingsScreen(
                     fillWidth = true,
                     enabled = !busy,
                     onClick = { showAddRegularMeetingDialog = true },
+                )
+            }
+            items(repository.series, key = { "series-${it.id}" }) { series ->
+                SeriesSettingsCard(
+                    series = series,
+                    members = repository.members,
+                    deleteAction = seriesDeleteMode,
+                    onEdit = { editingSeries = series },
+                    onDelete = { deleteSeriesTarget = series },
                 )
             }
             item {
@@ -771,6 +787,79 @@ fun ClubSettingsScreen(
             onDismiss = { showAddRegularMeetingDialog = false },
             regularMeeting = true,
         )
+    }
+
+    editingSeries?.let { series ->
+        AddMeetingDialog(
+            repository = repository,
+            initialDate = series.startDate,
+            onDismiss = { editingSeries = null },
+            editingSeries = series,
+        )
+    }
+
+    deleteSeriesTarget?.let { series ->
+        val action = seriesDeleteAction(
+            isOwner = isOwner,
+            permission = repository.club.permissions.deleteSeries,
+        )
+        if (action != SeriesDeleteAction.HIDDEN) {
+            AlertDialog(
+                onDismissRequest = { if (!busy) deleteSeriesTarget = null },
+                title = {
+                    Text(
+                        if (action == SeriesDeleteAction.PROPOSE) {
+                            "Propose deleting regular meeting?"
+                        } else {
+                            "Delete regular meeting?"
+                        },
+                    )
+                },
+                text = {
+                    Text(
+                        if (action == SeriesDeleteAction.PROPOSE) {
+                            "The owner must approve deleting this regular meeting and its future occurrences. Past meetings stay."
+                        } else {
+                            "This deletes the regular meeting and removes its future occurrences. Past meetings stay."
+                        },
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = !busy,
+                        onClick = {
+                            if (busy) return@TextButton
+                            val seriesId = series.id
+                            deleteSeriesTarget = null
+                            runAction { done ->
+                                repository.createProposal(
+                                    ProposalKind.DELETE_SERIES,
+                                    targetId = seriesId,
+                                    onResult = done,
+                                )
+                            }
+                        },
+                    ) {
+                        Text(
+                            text = if (action == SeriesDeleteAction.PROPOSE) {
+                                "Propose delete"
+                            } else {
+                                "Delete regular meeting"
+                            },
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        enabled = !busy,
+                        onClick = { deleteSeriesTarget = null },
+                    ) {
+                        Text("Keep")
+                    }
+                },
+            )
+        }
     }
 
     if (showDeleteClubDialog) {
@@ -1395,6 +1484,75 @@ private fun proposalTitle(
     ProposalKind.DELETE_SERIES -> {
         val series = repository.series.firstOrNull { it.id == proposal.targetId }
         deleteSeriesProposalTitle(series)
+    }
+}
+
+internal enum class SeriesDeleteAction { HIDDEN, PROPOSE, DIRECT }
+
+internal fun seriesDeleteAction(
+    isOwner: Boolean,
+    permission: ActionPermission,
+): SeriesDeleteAction {
+    val effective = if (isOwner) ActionPermission.DIRECT else permission
+    return when (effective) {
+        ActionPermission.OFF -> SeriesDeleteAction.HIDDEN
+        ActionPermission.PROPOSE -> SeriesDeleteAction.PROPOSE
+        ActionPermission.DIRECT -> SeriesDeleteAction.DIRECT
+    }
+}
+
+@Composable
+private fun SeriesSettingsCard(
+    series: ClubSeries,
+    members: List<Member>,
+    deleteAction: SeriesDeleteAction,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val names = members.associate { it.id to it.name }
+    val rotationLabel = if (series.rotation.isEmpty()) {
+        "No picker rotation"
+    } else {
+        series.rotation.joinToString(" → ") { id -> names[id] ?: id }
+    }
+    val recurrenceText = series.recurrenceLabel()
+    MediaClubCard {
+        Text(
+            text = if (series.hasTime) {
+                "$recurrenceText at ${series.localTime.format(MEETING_TIME_FORMAT)}"
+            } else {
+                recurrenceText
+            },
+            style = MaterialTheme.typography.titleMedium,
+        )
+        Text(
+            text = "Timezone: ${series.timeZone}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = "Picker order: $rotationLabel",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onEdit) {
+                CalendarEditIcon(contentDescription = "Edit regular meeting")
+            }
+            if (deleteAction != SeriesDeleteAction.HIDDEN) {
+                MediaClubPillButton(
+                    label = if (deleteAction == SeriesDeleteAction.PROPOSE) {
+                        "Propose delete"
+                    } else {
+                        "Delete regular meeting"
+                    },
+                    contentColor = MaterialTheme.colorScheme.error,
+                    onClick = onDelete,
+                )
+            }
+        }
     }
 }
 
