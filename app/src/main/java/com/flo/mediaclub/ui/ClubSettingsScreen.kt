@@ -2,8 +2,6 @@ package com.flo.mediaclub.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,7 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -23,7 +20,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -38,7 +34,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.flo.mediaclub.R
 import com.flo.mediaclub.data.ClubBook
@@ -60,6 +55,7 @@ import com.flo.mediaclub.ui.components.MediaClubCard
 import com.flo.mediaclub.ui.components.MediaClubFilterPill
 import com.flo.mediaclub.ui.components.MediaClubPillButton
 import com.flo.mediaclub.ui.components.MediaClubTag
+import com.flo.mediaclub.ui.components.MediaTypeSegmentedButton
 import java.time.LocalDate
 
 /**
@@ -68,7 +64,7 @@ import java.time.LocalDate
  * revoking a member's data, or deleting the club. Voting/outcomes and
  * questions follow `docs/DESIGN.md` and `docs/API.md`.
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ClubSettingsScreen(
     repository: ClubRepository,
@@ -461,7 +457,7 @@ fun ClubSettingsScreen(
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Text(
-                        text = "Questions appear when a member completes an item. Club-wide questions apply to every item; media-type questions apply to one media type; item questions apply only to that item.",
+                        text = "Questions appear when a member completes an item. All media questions apply to every item; media-type questions apply only to that media type; item questions are added from an item.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1007,9 +1003,7 @@ private fun QuestionEditorDialog(
     onUpdate: (String, String, (Result<Unit>) -> Unit) -> Unit,
 ) {
     var prompt by remember { mutableStateOf(editing?.prompt.orEmpty()) }
-    var scope by remember { mutableStateOf(editing?.scope ?: QuestionScope.CLUB) }
-    var selectedBookId by remember { mutableStateOf(editing?.bookId.orEmpty()) }
-    var selectedMediaType by remember { mutableStateOf(editing?.mediaType ?: MediaType.BOOK) }
+    var selectedMediaType by remember { mutableStateOf(editing?.mediaType) }
     var error by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
 
@@ -1039,103 +1033,15 @@ private fun QuestionEditorDialog(
                         text = "Applies to",
                         style = MaterialTheme.typography.labelLarge,
                     )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        MediaClubFilterPill(
-                            label = "Club-wide",
-                            selected = scope == QuestionScope.CLUB,
-                            enabled = !saving,
-                            onClick = {
-                                scope = QuestionScope.CLUB
-                                error = null
-                            },
-                        )
-                        MediaClubFilterPill(
-                            label = "Media type",
-                            selected = scope == QuestionScope.MEDIA_TYPE,
-                            enabled = !saving,
-                            onClick = {
-                                scope = QuestionScope.MEDIA_TYPE
-                                error = null
-                            },
-                        )
-                        MediaClubFilterPill(
-                            label = "One item",
-                            selected = scope == QuestionScope.ITEM,
-                            enabled = !saving,
-                            onClick = {
-                                scope = QuestionScope.ITEM
-                                error = null
-                            },
-                        )
-                    }
-                    if (scope == QuestionScope.MEDIA_TYPE) {
-                        Text(
-                            text = "Media type",
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            MediaType.values().forEach { mediaType ->
-                                MediaClubFilterPill(
-                                    label = mediaTypePluralLabel(mediaType),
-                                    selected = selectedMediaType == mediaType,
-                                    enabled = !saving,
-                                    onClick = {
-                                        selectedMediaType = mediaType
-                                        error = null
-                                    },
-                                )
-                            }
-                        }
-                    }
-                    if (scope == QuestionScope.ITEM) {
-                        if (books.isEmpty()) {
-                            Text(
-                                text = "There are no items in the club library.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        } else {
-                            Text(
-                                text = "Item",
-                                style = MaterialTheme.typography.labelLarge,
-                            )
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                books.forEach { book ->
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .selectable(
-                                                selected = selectedBookId == book.id,
-                                                enabled = !saving,
-                                                role = Role.RadioButton,
-                                                onClick = {
-                                                    selectedBookId = book.id
-                                                    error = null
-                                                },
-                                            )
-                                            .padding(vertical = 2.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        RadioButton(
-                                            selected = selectedBookId == book.id,
-                                            onClick = null,
-                                            enabled = !saving,
-                                        )
-                                        Text(
-                                            text = book.title,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    MediaTypeSegmentedButton(
+                        selected = selectedMediaType,
+                        onSelect = {
+                            selectedMediaType = it
+                            error = null
+                        },
+                        enabled = !saving,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 } else {
                     val bookTitle = editing.bookId?.let { id ->
                         books.firstOrNull { it.id == id }?.title ?: id
@@ -1166,10 +1072,6 @@ private fun QuestionEditorDialog(
                         error = e.message ?: "Enter a question prompt."
                         return@TextButton
                     }
-                    if (editing == null && scope == QuestionScope.ITEM && selectedBookId.isBlank()) {
-                        error = "Choose an item."
-                        return@TextButton
-                    }
                     saving = true
                     error = null
                     val onResult: (Result<Unit>) -> Unit = { result ->
@@ -1179,11 +1081,16 @@ private fun QuestionEditorDialog(
                         }
                     }
                     if (editing == null) {
+                        val scope = if (selectedMediaType == null) {
+                            QuestionScope.CLUB
+                        } else {
+                            QuestionScope.MEDIA_TYPE
+                        }
                         onCreate(
                             normalizedPrompt,
                             scope,
-                            selectedBookId.takeIf { scope == QuestionScope.ITEM },
-                            selectedMediaType.takeIf { scope == QuestionScope.MEDIA_TYPE },
+                            null,
+                            selectedMediaType,
                             onResult,
                         )
                     } else {

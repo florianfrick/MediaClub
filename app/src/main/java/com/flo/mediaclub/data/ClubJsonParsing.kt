@@ -76,6 +76,29 @@ internal fun parseClubPermissions(item: JSONObject?): ClubPermissions {
 internal fun parseInviteKind(raw: String?): InviteKind =
     raw?.let { runCatching { InviteKind.valueOf(it) }.getOrNull() } ?: InviteKind.REQUEST
 
+/** Serializes the clubs list in the `GET /clubs` response shape for local cache write-through. */
+internal fun encodeClubsJson(clubs: List<Club>): String {
+    val array = JSONArray()
+    clubs.forEach { club ->
+        val permissions = JSONObject()
+            .put("deleteItem", club.permissions.deleteItem.name)
+            .put("deleteQuestion", club.permissions.deleteQuestion.name)
+            .put("kickMember", club.permissions.kickMember.name)
+            .put("revokeMemberData", club.permissions.revokeMemberData.name)
+            .put("deleteClub", club.permissions.deleteClub.name)
+            .put("linkPermission", club.permissions.linkPermission.name)
+        array.put(
+            JSONObject()
+                .put("id", club.id)
+                .put("name", club.name)
+                .put("privacy", club.privacy)
+                .put("ownerId", club.ownerId)
+                .put("permissions", permissions),
+        )
+    }
+    return JSONObject().put("clubs", array).toString()
+}
+
 internal fun parsePublicClub(text: String): PublicClub {
     val root = JSONObject(text)
     val library = parseLibrarySnapshot(text)

@@ -57,6 +57,8 @@ import com.flo.mediaclub.data.JoinStatus
 import com.flo.mediaclub.data.NotificationsRepository
 import com.flo.mediaclub.data.PersonalLibraryRepository
 import com.flo.mediaclub.data.PublicClub
+import com.flo.mediaclub.data.SharedPrefsSnapshotCache
+import com.flo.mediaclub.data.SnapshotCache
 import com.flo.mediaclub.ui.ClubSettingsScreen
 import com.flo.mediaclub.ui.ClubsScreen
 import com.flo.mediaclub.ui.HomeSettingsScreen
@@ -94,6 +96,7 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             MediaClubTheme {
+                val snapshotCache = remember { SharedPrefsSnapshotCache(applicationContext) }
                 LocalNetworkGate {
                     if (useDevAuth) {
                         val auth = remember { DevApiAuth(BuildConfig.DEV_USER_ID) }
@@ -101,6 +104,7 @@ class MainActivity : ComponentActivity() {
                             HttpClubsRepository(
                                 baseUrl = BuildConfig.API_BASE_URL,
                                 auth = auth,
+                                cache = snapshotCache,
                             )
                         }
                         val personalLibraryRepository = remember {
@@ -124,6 +128,7 @@ class MainActivity : ComponentActivity() {
                                     baseUrl = BuildConfig.API_BASE_URL,
                                     clubId = clubId,
                                     auth = auth,
+                                    cache = snapshotCache,
                                 )
                             },
                             pendingInviteCode = pendingInviteCode,
@@ -136,6 +141,7 @@ class MainActivity : ComponentActivity() {
                             CognitoGate(
                                 authManager = manager,
                                 activity = this@MainActivity,
+                                snapshotCache = snapshotCache,
                                 pendingInviteCode = pendingInviteCode,
                                 onInviteCodeConsumed = { clearPendingInvite() },
                                 pendingNotificationTarget = pendingNotificationTarget,
@@ -204,6 +210,7 @@ class MainActivity : ComponentActivity() {
 private fun CognitoGate(
     authManager: AuthManager,
     activity: MainActivity,
+    snapshotCache: SnapshotCache,
     pendingInviteCode: String?,
     onInviteCodeConsumed: () -> Unit,
     pendingNotificationTarget: NotificationTarget? = null,
@@ -226,6 +233,7 @@ private fun CognitoGate(
     val state = authManager.uiState
     LaunchedEffect(state) {
         if (state == AuthUiState.SignedOut) {
+            snapshotCache.clear()
             if (PushTokenStore.get(activity) != null) {
                 PushTokenStore.invalidate(activity)
             } else {
@@ -239,6 +247,7 @@ private fun CognitoGate(
                 HttpClubsRepository(
                     baseUrl = BuildConfig.API_BASE_URL,
                     auth = authManager,
+                    cache = snapshotCache,
                 )
             }
             val personalLibraryRepository = remember {
@@ -262,9 +271,11 @@ private fun CognitoGate(
                         baseUrl = BuildConfig.API_BASE_URL,
                         clubId = clubId,
                         auth = authManager,
+                        cache = snapshotCache,
                     )
                 },
                 onSignOut = {
+                    snapshotCache.clear()
                     val pushToken = PushTokenStore.get(activity)
                     // Invalidate FCM immediately so a slow/failed server removal
                     // cannot leave this signed-out device receiving pushes.

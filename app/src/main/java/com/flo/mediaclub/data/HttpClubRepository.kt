@@ -49,8 +49,10 @@ class HttpClubRepository(
     private val clubId: String,
     private val auth: ApiAuth,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+    private val cache: SnapshotCache? = null,
 ) : ClubRepository {
     private val api = ApiClient(baseUrl, auth)
+    private var resolvedCacheOwner: String? = null
     private var calendarFrom: Instant? = null
     private var calendarTo: Instant? = null
     private var meetingsRequestId = 0
@@ -98,6 +100,7 @@ class HttpClubRepository(
             ?: Member(currentMemberId, currentMemberId)
 
     init {
+        loadCachedLibrary()
         refresh()
     }
 
@@ -107,11 +110,14 @@ class HttpClubRepository(
             isLoading = true
             try {
                 val requestId = ++meetingsRequestId
-                applySnapshot(parseLibrarySnapshot(api.request("GET", "/clubs/$clubId/library")))
+                applyLibraryResponse(api.request("GET", "/clubs/$clubId/library"))
                 val snapshot = parseMeetingsSnapshot(api.request("GET", meetingsUrl()))
                 if (requestId == meetingsRequestId) applyMeetings(snapshot)
                 errorMessage = null
             } catch (e: Exception) {
+                if (e is ClubApiException && (e.status == 403 || e.status == 404)) {
+                    removeCachedLibrary()
+                }
                 errorMessage = e.message ?: "Could not reach the club server."
             } finally {
                 isLoading = false
@@ -214,7 +220,7 @@ class HttpClubRepository(
                         if (totalChapters != null) put("totalChapters", totalChapters)
                     }
                     .toString()
-                applySnapshot(parseLibrarySnapshot(api.request("POST", "/clubs/$clubId/books", body)))
+                applyLibraryResponse(api.request("POST", "/clubs/$clubId/books", body))
                 errorMessage = null
                 onResult(Result.success(Unit))
             } catch (e: Exception) {
@@ -272,7 +278,7 @@ class HttpClubRepository(
                     .put("mediaType", mediaType.name)
                     .put("tmdbId", tmdbId)
                     .toString()
-                applySnapshot(parseLibrarySnapshot(api.request("POST", "/clubs/$clubId/media", body)))
+                applyLibraryResponse(api.request("POST", "/clubs/$clubId/media", body))
                 errorMessage = null
                 onResult(Result.success(Unit))
             } catch (e: Exception) {
@@ -312,12 +318,10 @@ class HttpClubRepository(
     ) {
         scope.launch {
             try {
-                applySnapshot(
-                    parseLibrarySnapshot(
-                        api.request(
-                            "POST",
-                            "/clubs/$clubId/books/$bookId/complete-before-joining",
-                        ),
+                applyLibraryResponse(
+                    api.request(
+                        "POST",
+                        "/clubs/$clubId/books/$bookId/complete-before-joining",
                     ),
                 )
                 errorMessage = null
@@ -332,10 +336,8 @@ class HttpClubRepository(
     override fun deleteUntouchedItem(bookId: String, onResult: (Result<Unit>) -> Unit) {
         scope.launch {
             try {
-                applySnapshot(
-                    parseLibrarySnapshot(
-                        api.request("DELETE", "/clubs/$clubId/books/$bookId"),
-                    ),
+                applyLibraryResponse(
+                    api.request("DELETE", "/clubs/$clubId/books/$bookId"),
                 )
                 errorMessage = null
                 onResult(Result.success(Unit))
@@ -464,7 +466,7 @@ class HttpClubRepository(
             try {
                 setLocalParticipation(bookId, Completion.markComplete(current, now), now)
                 lastSnapshot = api.request("POST", "/clubs/$clubId/books/$bookId/complete")
-                applySnapshot(parseLibrarySnapshot(lastSnapshot))
+                applyLibraryResponse(lastSnapshot)
                 errorMessage = null
                 onResult(Result.success(Unit))
             } catch (e: Exception) {
@@ -505,7 +507,7 @@ class HttpClubRepository(
                 }
                 val body = JSONObject().put("liked", liked).toString()
                 lastSnapshot = api.request("PUT", "/clubs/$clubId/books/$bookId/liked", body)
-                applySnapshot(parseLibrarySnapshot(lastSnapshot))
+                applyLibraryResponse(lastSnapshot)
                 errorMessage = null
                 onResult(Result.success(Unit))
             } catch (e: Exception) {
@@ -561,7 +563,7 @@ class HttpClubRepository(
                     lastSnapshot = api.request("PUT", "/clubs/$clubId/books/$bookId/rating", body)
                 }
                 if (lastSnapshot != null) {
-                    applySnapshot(parseLibrarySnapshot(lastSnapshot))
+                    applyLibraryResponse(lastSnapshot)
                 }
                 errorMessage = null
                 onResult(Result.success(Unit))
@@ -615,7 +617,7 @@ class HttpClubRepository(
                     )
                 }
                 if (lastSnapshot != null) {
-                    applySnapshot(parseLibrarySnapshot(lastSnapshot!!))
+                    applyLibraryResponse(lastSnapshot!!)
                 }
                 errorMessage = null
                 onResult(Result.success(Unit))
@@ -659,7 +661,7 @@ class HttpClubRepository(
                     "/clubs/$clubId/books/$bookId/liked",
                     body,
                 )
-                applySnapshot(parseLibrarySnapshot(lastSnapshot!!))
+                applyLibraryResponse(lastSnapshot!!)
                 errorMessage = null
                 onResult(Result.success(Unit))
             } catch (e: Exception) {
@@ -691,7 +693,7 @@ class HttpClubRepository(
     private fun restoreLocalMovieState(previousBooks: List<ClubBook>, lastSnapshot: String?) {
         if (lastSnapshot != null) {
             try {
-                applySnapshot(parseLibrarySnapshot(lastSnapshot))
+                applyLibraryResponse(lastSnapshot)
                 return
             } catch (_: Exception) {
                 // Fall back to the pre-mutation list below.
@@ -711,8 +713,8 @@ class HttpClubRepository(
             try {
                 val book = books.firstOrNull { it.id == bookId }
                 if (book == null || !book.participationOf(currentMemberId).completed) {
-                    applySnapshot(
-                        parseLibrarySnapshot(api.request("POST", "/clubs/$clubId/books/$bookId/complete")),
+                    applyLibraryResponse(
+                        api.request("POST", "/clubs/$clubId/books/$bookId/complete"),
                     )
                 }
                 val current = books.firstOrNull { it.id == bookId }
@@ -721,20 +723,16 @@ class HttpClubRepository(
                     val ratingBody = JSONObject()
                         .put("rating", rating?.value ?: JSONObject.NULL)
                         .toString()
-                    applySnapshot(
-                        parseLibrarySnapshot(
-                            api.request("PUT", "/clubs/$clubId/books/$bookId/rating", ratingBody),
-                        ),
+                    applyLibraryResponse(
+                        api.request("PUT", "/clubs/$clubId/books/$bookId/rating", ratingBody),
                     )
                 }
                 if (liked != null && (current == null || liked != current.liked)) {
                     val likedBody = JSONObject()
                         .put("liked", liked)
                         .toString()
-                    applySnapshot(
-                        parseLibrarySnapshot(
-                            api.request("PUT", "/clubs/$clubId/books/$bookId/liked", likedBody),
-                        ),
+                    applyLibraryResponse(
+                        api.request("PUT", "/clubs/$clubId/books/$bookId/liked", likedBody),
                     )
                 }
                 if (answers.isNotEmpty()) {
@@ -743,13 +741,11 @@ class HttpClubRepository(
                         answerFields.put(questionId, answer ?: JSONObject.NULL)
                     }
                     val body = JSONObject().put("answers", answerFields).toString()
-                    applySnapshot(
-                        parseLibrarySnapshot(
-                            api.request(
-                                "PUT",
-                                "/clubs/$clubId/books/$bookId/answers",
-                                body,
-                            ),
+                    applyLibraryResponse(
+                        api.request(
+                            "PUT",
+                            "/clubs/$clubId/books/$bookId/answers",
+                            body,
                         ),
                     )
                 }
@@ -799,9 +795,7 @@ class HttpClubRepository(
                         if (mediaType != null) put("mediaType", mediaType.name)
                     }
                     .toString()
-                applySnapshot(
-                    parseLibrarySnapshot(api.request("POST", "/clubs/$clubId/questions", body)),
-                )
+                applyLibraryResponse(api.request("POST", "/clubs/$clubId/questions", body))
                 errorMessage = null
                 onResult(Result.success(Unit))
             } catch (e: Exception) {
@@ -818,10 +812,8 @@ class HttpClubRepository(
         scope.launch {
             try {
                 val body = JSONObject().put("prompt", prompt).toString()
-                applySnapshot(
-                    parseLibrarySnapshot(
-                        api.request("PUT", "/clubs/$clubId/questions/$questionId", body),
-                    ),
+                applyLibraryResponse(
+                    api.request("PUT", "/clubs/$clubId/questions/$questionId", body),
                 )
                 errorMessage = null
                 onResult(Result.success(Unit))
@@ -858,13 +850,11 @@ class HttpClubRepository(
                     answerFields.put(questionId, answer ?: JSONObject.NULL)
                 }
                 val body = JSONObject().put("answers", answerFields).toString()
-                applySnapshot(
-                    parseLibrarySnapshot(
-                        api.request(
-                            "PUT",
-                            "/clubs/$clubId/books/$bookId/answers",
-                            body,
-                        ),
+                applyLibraryResponse(
+                    api.request(
+                        "PUT",
+                        "/clubs/$clubId/books/$bookId/answers",
+                        body,
                     ),
                 )
                 errorMessage = null
@@ -884,10 +874,8 @@ class HttpClubRepository(
         scope.launch {
             try {
                 val body = JSONObject().put("hidden", hidden).toString()
-                applySnapshot(
-                    parseLibrarySnapshot(
-                        api.request("PUT", "/clubs/$clubId/books/$bookId/hidden", body),
-                    ),
+                applyLibraryResponse(
+                    api.request("PUT", "/clubs/$clubId/books/$bookId/hidden", body),
                 )
                 errorMessage = null
                 onResult(Result.success(Unit))
@@ -1218,11 +1206,44 @@ class HttpClubRepository(
 
     private suspend fun runMutation(block: suspend () -> String) {
         try {
-            applySnapshot(parseLibrarySnapshot(block()))
+            applyLibraryResponse(block())
             errorMessage = null
         } catch (e: Exception) {
             errorMessage = e.message ?: "Request failed."
         }
+    }
+
+    private fun cacheOwner(): String? =
+        resolvedCacheOwner ?: auth.cacheOwnerId?.also { resolvedCacheOwner = it }
+
+    private fun loadCachedLibrary() {
+        val owner = cacheOwner() ?: return
+        val store = cache ?: return
+        val cached = runCatching { store.read(owner, libraryCacheKey(clubId)) }.getOrNull()
+            ?: return
+        try {
+            applySnapshot(parseLibrarySnapshot(cached))
+        } catch (_: Exception) {
+            runCatching { store.remove(owner, libraryCacheKey(clubId)) }
+        }
+    }
+
+    private fun applyLibraryResponse(text: String) {
+        val snapshot = parseLibrarySnapshot(text)
+        cacheLibrary(text)
+        applySnapshot(snapshot)
+    }
+
+    private fun cacheLibrary(text: String) {
+        val owner = cacheOwner() ?: return
+        val store = cache ?: return
+        runCatching { store.write(owner, libraryCacheKey(clubId), text) }
+    }
+
+    private fun removeCachedLibrary() {
+        val owner = cacheOwner() ?: return
+        val store = cache ?: return
+        runCatching { store.remove(owner, libraryCacheKey(clubId)) }
     }
 
     private fun applySnapshot(snapshot: LibrarySnapshot) {
@@ -1231,6 +1252,10 @@ class HttpClubRepository(
         books = snapshot.books
         currentMemberId = snapshot.currentMemberId
         questions = snapshot.questions
+    }
+
+    private companion object {
+        fun libraryCacheKey(clubId: String): String = "library:$clubId"
     }
 
 }

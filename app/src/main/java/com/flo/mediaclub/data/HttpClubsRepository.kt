@@ -14,10 +14,12 @@ class HttpClubsRepository(
     baseUrl: String,
     private val auth: ApiAuth,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+    private val cache: SnapshotCache? = null,
 ) : ClubsRepository {
     private val api = ApiClient(baseUrl, auth)
     /** Invalidates in-flight refreshes when a local create/join changes the list. */
     private var generation = 0
+    private var resolvedCacheOwner: String? = null
 
     override var clubs by mutableStateOf<List<Club>>(emptyList())
         private set
@@ -32,6 +34,7 @@ class HttpClubsRepository(
         get() = auth.devUserId != null
 
     init {
+        loadCachedClubs()
         refresh()
     }
 
@@ -41,9 +44,11 @@ class HttpClubsRepository(
             val requestId = ++generation
             isLoading = true
             try {
-                val refreshed = parseClubs(api.request("GET", "/clubs"))
+                val text = api.request("GET", "/clubs")
+                val refreshed = parseClubs(text)
                 if (requestId == generation) {
                     clubs = refreshed
+                    cacheClubs(text)
                     errorMessage = null
                 }
             } catch (e: Exception) {
@@ -72,6 +77,7 @@ class HttpClubsRepository(
                 generation++
                 clubs = (clubs.filterNot { it.id == created.id } + created)
                     .sortedWith(compareBy({ it.name }, { it.id }))
+                cacheClubs(encodeClubsJson(clubs))
                 errorMessage = null
                 onResult(Result.success(created))
             } catch (e: Exception) {
@@ -96,6 +102,7 @@ class HttpClubsRepository(
                     generation++
                     clubs = (clubs.filterNot { it.id == joined.id } + joined)
                         .sortedWith(compareBy({ it.name }, { it.id }))
+                    cacheClubs(encodeClubsJson(clubs))
                 }
                 errorMessage = null
                 onResult(Result.success(JoinResult(status, joined)))
@@ -108,9 +115,33 @@ class HttpClubsRepository(
     private fun memberName(): String =
         auth.displayName()?.trim()?.takeIf { it.isNotEmpty() } ?: "Member"
 
+    private fun cacheOwner(): String? =
+        resolvedCacheOwner ?: auth.cacheOwnerId?.also { resolvedCacheOwner = it }
+
+    private fun loadCachedClubs() {
+        val owner = cacheOwner() ?: return
+        val store = cache ?: return
+        val cached = runCatching { store.read(owner, CLUBS_CACHE_KEY) }.getOrNull() ?: return
+        try {
+            clubs = parseClubs(cached)
+        } catch (_: Exception) {
+            runCatching { store.remove(owner, CLUBS_CACHE_KEY) }
+        }
+    }
+
+    private fun cacheClubs(json: String) {
+        val owner = cacheOwner() ?: return
+        val store = cache ?: return
+        runCatching { store.write(owner, CLUBS_CACHE_KEY, json) }
+    }
+
     private fun parseClubs(text: String): List<Club> {
         val array = JSONObject(text).getJSONArray("clubs")
         return (0 until array.length()).map { index -> parseClub(array.getJSONObject(index)) }
+    }
+
+    private companion object {
+        const val CLUBS_CACHE_KEY = "clubs"
     }
 
     private fun parseClub(item: JSONObject): Club = parseClubJson(item)

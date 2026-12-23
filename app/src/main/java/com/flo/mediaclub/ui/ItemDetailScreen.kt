@@ -72,6 +72,7 @@ import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
 import com.flo.mediaclub.domain.Question
+import com.flo.mediaclub.domain.QuestionScope
 import com.flo.mediaclub.domain.Questions
 import com.flo.mediaclub.domain.Rating
 import com.flo.mediaclub.domain.SYSTEM_ACTOR_ID
@@ -106,6 +107,7 @@ fun ItemDetailScreen(
     var showProgressDialog by remember { mutableStateOf(false) }
     var showRatingDialog by remember { mutableStateOf(false) }
     var showQuestionsDialog by remember { mutableStateOf(false) }
+    var showAddQuestionDialog by remember { mutableStateOf(false) }
     var showLikeConfirm by remember { mutableStateOf(false) }
     var editMenuExpanded by remember { mutableStateOf(false) }
     var actionSaving by remember { mutableStateOf(false) }
@@ -543,6 +545,15 @@ fun ItemDetailScreen(
                 }
             }
 
+            MediaClubPillButton(
+                label = "Add club question",
+                iconRes = R.drawable.add,
+                primary = true,
+                centered = true,
+                fillWidth = true,
+                onClick = { showAddQuestionDialog = true },
+            )
+
             HorizontalDivider()
 
             repository.errorMessage?.let { message ->
@@ -693,6 +704,21 @@ fun ItemDetailScreen(
                         onResult(result)
                     }
                 }
+            },
+        )
+    }
+
+    if (showAddQuestionDialog) {
+        AddItemQuestionDialog(
+            bookTitle = book.title,
+            onDismiss = { showAddQuestionDialog = false },
+            onCreate = { prompt, onResult ->
+                repository.createQuestion(
+                    prompt = prompt,
+                    scope = QuestionScope.ITEM,
+                    bookId = book.id,
+                    onResult = onResult,
+                )
             },
         )
     }
@@ -2165,6 +2191,79 @@ internal fun RatingDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
+}
+
+@Composable
+private fun AddItemQuestionDialog(
+    bookTitle: String,
+    onDismiss: () -> Unit,
+    onCreate: (String, (Result<Unit>) -> Unit) -> Unit,
+) {
+    var prompt by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = { if (!saving) onDismiss() },
+        title = { Text("Add club question") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Applies only to $bookTitle.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = prompt,
+                    onValueChange = { input ->
+                        prompt = input
+                        error = null
+                    },
+                    label = { Text("Prompt") },
+                    enabled = !saving,
+                    minLines = 2,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                error?.let { message ->
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !saving,
+                onClick = {
+                    if (saving) return@TextButton
+                    val normalizedPrompt = try {
+                        Questions.normalizePrompt(prompt)
+                    } catch (e: IllegalArgumentException) {
+                        error = e.message ?: "Enter a question prompt."
+                        return@TextButton
+                    }
+                    saving = true
+                    error = null
+                    onCreate(normalizedPrompt) { result ->
+                        saving = false
+                        result.onFailure { failure ->
+                            error = failure.message ?: "Could not add the question."
+                        }
+                        if (result.isSuccess) onDismiss()
+                    }
+                },
+            ) {
+                Text(if (saving) "Saving..." else "Save")
+            }
+        },
+        dismissButton = {
+            TextButton(enabled = !saving, onClick = onDismiss) {
                 Text("Cancel")
             }
         },

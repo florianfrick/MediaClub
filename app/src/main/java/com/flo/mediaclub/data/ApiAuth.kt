@@ -22,6 +22,13 @@ interface ApiAuth {
 
     /** Called when the API rejects the session; real auth returns to sign-in. */
     fun onUnauthorized()
+
+    /**
+     * Stable per-account namespace for app-private snapshot caches, or null when
+     * no account is available. Never used for access control.
+     */
+    val cacheOwnerId: String?
+        get() = devUserId?.let { "dev:$it" }
 }
 
 /** Local-development stub: sends `X-Dev-User-Id` to the local backend only. */

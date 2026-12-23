@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -20,6 +21,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -37,7 +41,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.flo.mediaclub.R
+import com.flo.mediaclub.domain.MediaType
+import com.flo.mediaclub.ui.mediaTypePluralLabel
 import com.flo.mediaclub.ui.theme.LocalMediaClubDarkTheme
 
 /** Flat Editorial Carbon surface card with a 1 dp outline and no elevation. */
@@ -146,6 +153,64 @@ fun MediaClubFilterPill(
                 color = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/**
+ * Compact single-choice media type selector shared by the meeting filter and
+ * the club question editor. A null selection means "All media" and callers
+ * map it to their own all-media/club-wide meaning.
+ */
+@Composable
+fun MediaTypeSegmentedButton(
+    selected: MediaType?,
+    onSelect: (MediaType?) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val options = listOf(null, MediaType.BOOK, MediaType.MOVIE, MediaType.TV)
+    val colors = SegmentedButtonDefaults.colors(
+        activeContainerColor = scheme.primary,
+        activeContentColor = scheme.onPrimary,
+        activeBorderColor = scheme.primary,
+        inactiveContainerColor = scheme.surfaceContainerHigh,
+        inactiveContentColor = scheme.onSurfaceVariant,
+        inactiveBorderColor = scheme.outlineVariant,
+        disabledActiveContainerColor = scheme.primary.copy(alpha = 0.38f),
+        disabledActiveContentColor = scheme.onPrimary.copy(alpha = 0.38f),
+        disabledActiveBorderColor = scheme.primary.copy(alpha = 0.38f),
+        disabledInactiveContainerColor = scheme.surfaceContainerHigh.copy(alpha = 0.38f),
+        disabledInactiveContentColor = scheme.onSurfaceVariant.copy(alpha = 0.38f),
+        disabledInactiveBorderColor = scheme.outlineVariant.copy(alpha = 0.38f),
+    )
+    SingleChoiceSegmentedButtonRow(
+        modifier = modifier.height(30.dp),
+    ) {
+        options.forEachIndexed { index, option ->
+            SegmentedButton(
+                selected = selected == option,
+                onClick = { if (enabled) onSelect(option) },
+                enabled = enabled,
+                shape = SegmentedButtonDefaults.itemShape(
+                    index = index,
+                    count = options.size,
+                ),
+                icon = {},
+                contentPadding = PaddingValues(0.dp),
+                colors = colors,
+                label = {
+                    Text(
+                        text = option?.let(::mediaTypePluralLabel) ?: "All media",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            letterSpacing = 0.sp,
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
             )
         }
     }

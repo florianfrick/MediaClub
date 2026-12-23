@@ -1,5 +1,8 @@
 package com.flo.mediaclub.ui
 
+import com.flo.mediaclub.data.ClubBook
+import com.flo.mediaclub.domain.ItemActivity
+import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.Rating
 import java.time.LocalDate
 import java.time.LocalTime
@@ -27,6 +30,43 @@ class ItemDetailUiTest {
         assertEquals(Rating.fromTenths(70), ratingForStarTap(3, 49f, 100f))
         assertEquals(Rating.fromTenths(80), ratingForStarTap(3, 50f, 100f))
         assertEquals(Rating.fromTenths(100), ratingForStarTap(4, 99f, 100f))
+    }
+
+    @Test
+    fun `linked media filter applies search, type, and ongoing filters`() {
+        val now = java.time.Instant.now()
+        val activity = ItemActivity(lastActivityAt = now)
+        val book = ClubBook(
+            id = "book-1",
+            title = "Harry Potter",
+            authors = listOf("J.K. Rowling"),
+            totalPages = 300,
+            totalChapters = null,
+            activity = activity,
+        )
+        val movie = ClubBook(
+            id = "movie-1",
+            title = "Fight Club",
+            authors = emptyList(),
+            totalPages = null,
+            totalChapters = null,
+            activity = activity,
+            mediaType = MediaType.MOVIE,
+        )
+        val books = listOf(book, movie)
+
+        assertEquals(
+            listOf(book),
+            filterMeetingLinkedMedia(books, "rowling", null, setOf("book-1")),
+        )
+        assertEquals(
+            emptyList<ClubBook>(),
+            filterMeetingLinkedMedia(books, "", MediaType.MOVIE, setOf("book-1")),
+        )
+        assertEquals(
+            listOf(movie),
+            filterMeetingLinkedMedia(books, "fight", MediaType.MOVIE, null),
+        )
     }
 
     @Test

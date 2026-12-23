@@ -99,12 +99,27 @@ history preserves the historical “why” for superseded choices.
 - **Android AppAuth/token handling:** AppAuth + Custom Tabs; persist AppAuth
   `AuthState` JSON (access, refresh, ID tokens and responses) in app-private
   SharedPreferences `mediaclub_auth`. Tokens are not copied into the Keystore;
-  `mediaclub_auth.xml` is excluded from Auto Backup and device-to-device transfer.
+  `mediaclub_auth.xml` and `mediaclub_cache.xml` are excluded from Auto Backup
+  and device-to-device transfer.
   Send `Authorization: Bearer <token>`; on `401` force one refresh/retry, then
   clear state and return to sign-in. Sign-out clears local state and best-effort
   opens the Cognito logout endpoint. `SharedPrefsTokenStore` discards a stored
   session issued by a different app client id. Never log tokens or store them
   world-readably.
+- **Local snapshot cache:** App-private SharedPreferences `mediaclub_cache`
+  (`SharedPrefsSnapshotCache`, schema-tagged keys) store the last successful
+  `GET /clubs` response and each club's last successful library response JSON,
+  scoped by `ApiAuth.cacheOwnerId` (`dev:<userId>` in local dev,
+  `cognito:<sub>` from the ID token in real auth). `HttpClubsRepository` and
+  `HttpClubRepository` synchronously apply a cached snapshot in their
+  constructor and still call `refresh()`, so the UI renders cached data
+  immediately and revalidates in the background. Successful list/library
+  responses and successful list create/join results write through to the
+  cache; malformed cached JSON is removed and ignored; a 403/404 library
+  revalidation removes that club's cached snapshot. The cache only supplies
+  read-only UI state: all mutations still require a successful server response
+  and there is no offline mutation queue or conflict handling yet. Sign-out
+  clears the cache.
 - **Build config:** API base URL, Cognito domain, client ID, redirect URI, club
   ID, dev auth mode come from Gradle properties/env. Debug defaults to the local
   dev path and can opt into Cognito; release is always Cognito, requires HTTPS,
@@ -415,8 +430,10 @@ history preserves the historical “why” for superseded choices.
   “Meetings” or “New meeting” title); the calendar-plus-badge (plus at bottom
   right) button opens the compact add-meeting dialog used on item detail
   (read-only selected date above the calendar, optional time picker, no repeat
-  option) with an optional linked-book dropdown. The same compact dialog edits
-  existing one-off meetings (prefilled linked-book dropdown) and regular
+  option) with an optional searchable linked-media dropdown (“No linked media
+  (optional)”, filtering Ongoing items only by default and a media-type filter
+  defaulting to all). The same compact dialog edits existing one-off meetings
+  (prefilled linked-media dropdown) and regular
   meetings (prefilled Repeat and picker rotation controls); adding a regular
   meeting is an infrequent workflow in club settings alongside question
   management, with repeat (weekly/monthly) and rotation controls added to the
@@ -444,9 +461,12 @@ history preserves the historical “why” for superseded choices.
   `DELETE_ITEM == DIRECT`, while `PROPOSE` creates a pending proposal; proposal
   wording remains "Proposals" in current UI, showing only proposals the caller
   may see (owner sees all, other members see their own) with owner
-  approve/reject and creator cancel actions; custom club-wide/media-type/item
-  questions can be added/edited via proposals; adding a regular meeting lives
-  in club settings; notifications screen and
+  approve/reject and creator cancel actions; custom questions are added/edited
+  from club settings, where new questions pick All media (club-wide) or a media
+  type via the same compact segmented selector used by the meeting filter; an
+  item's "Add club question" button below its member list adds an item-scoped
+  question for that item; adding a regular meeting lives in club settings;
+  notifications screen and
   preferences are reachable from library; personal library and club
   notifications UI follow the current route shapes in `docs/API.md`.
 - **Auth/account UI:** post-sign-in username chooser, device notification

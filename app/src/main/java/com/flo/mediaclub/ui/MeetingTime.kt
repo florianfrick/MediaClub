@@ -13,6 +13,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
+import java.time.temporal.WeekFields
 import java.util.Locale
 
 internal val MEETING_TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
@@ -114,3 +115,9 @@ internal fun pickerMillisToLocalDate(millis: Long): LocalDate =
 /** Compact date headline used in the add/edit meeting dialog, e.g. "Dec 22, 2026". */
 internal fun formatMeetingDialogDate(date: LocalDate): String =
     date.format(DateTimeFormatter.ofPattern("MMM d, uuuu", Locale.US))
+
+/** Number of week rows needed to display [monthStart]'s calendar grid. */
+internal fun calendarWeekRows(monthStart: LocalDate, firstDayOfWeek: DayOfWeek): Int {
+    val leadingDays = (monthStart.dayOfWeek.value - firstDayOfWeek.value + 7) % 7
+    return (leadingDays + monthStart.lengthOfMonth() + 6) / 7
+}

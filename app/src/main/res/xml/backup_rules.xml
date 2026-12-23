@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Keep AppAuth tokens out of Android Auto Backup (API 30 and below). -->
+<!-- Keep AppAuth tokens and cached club snapshots out of Auto Backup. -->
 <full-backup-content>
     <exclude domain="sharedpref" path="mediaclub_auth.xml" />
+    <exclude domain="sharedpref" path="mediaclub_cache.xml" />
 </full-backup-content>

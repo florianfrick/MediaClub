@@ -64,6 +64,13 @@ class AuthManager(
 
     override val devUserId: String? = null
 
+    override val cacheOwnerId: String?
+        get() = idTokenClaims()
+            ?.optString("sub")
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { "cognito:$it" }
+
     /**
      * Display name used when creating or joining a club: the member's chosen
      * username (`preferred_username`) first, then the Google-mapped ID token

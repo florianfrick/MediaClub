@@ -1,49 +1,81 @@
 package com.flo.mediaclub.ui
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.flo.mediaclub.R
 import com.flo.mediaclub.data.ClubBook
 import com.flo.mediaclub.data.ClubMeeting
 import com.flo.mediaclub.data.ClubRepository
 import com.flo.mediaclub.data.ClubSeries
 import com.flo.mediaclub.data.Member
+import com.flo.mediaclub.domain.MediaType
+import com.flo.mediaclub.domain.OngoingView
 import com.flo.mediaclub.domain.SeriesFrequency
+import com.flo.mediaclub.ui.components.MediaClubFilterPill
 import com.flo.mediaclub.ui.components.MediaClubPillButton
+import com.flo.mediaclub.ui.components.MediaTypeSegmentedButton
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.time.temporal.WeekFields
+import java.util.Locale
 
 /**
  * Add-to-calendar picker opened from an item's top bar. The new meeting is
@@ -113,6 +145,11 @@ internal fun AddMeetingDialog(
         mutableStateOf(fixedBook?.id ?: editingMeeting?.bookId)
     }
     var showBookMenu by remember { mutableStateOf(false) }
+    var mediaSearch by remember { mutableStateOf("") }
+    var ongoingOnly by remember { mutableStateOf(true) }
+    var mediaTypeFilter by remember { mutableStateOf<MediaType?>(null) }
+    val bookFocusRequester = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
     var selectedTime by remember(
         effectiveInitialDate,
         fixedBook?.id,
@@ -136,11 +173,42 @@ internal fun AddMeetingDialog(
     val selectedDate = dateState.selectedDateMillis?.let(::pickerMillisToLocalDate)
         ?: effectiveInitialDate
     val linkedBooks = repository.books
+    val ongoingIds = remember(linkedBooks, repository.currentMemberId) {
+        OngoingView.filter(
+            items = linkedBooks,
+            now = Instant.now(),
+            activityOf = { it.activity },
+            viewerParticipationOf = { it.participationOf(repository.currentMemberId) },
+        ).mapTo(mutableSetOf()) { it.id }
+    }
+    val visibleLinkedBooks = remember(
+        linkedBooks,
+        mediaSearch,
+        mediaTypeFilter,
+        ongoingOnly,
+        ongoingIds,
+    ) {
+        filterMeetingLinkedMedia(
+            books = linkedBooks,
+            query = mediaSearch,
+            mediaType = mediaTypeFilter,
+            ongoingIds = ongoingIds.takeIf { ongoingOnly },
+        )
+    }
     val dialogTitle = when {
         editingSeries != null -> "Edit regular meeting"
         regularMeeting -> "Add regular meeting"
         editingMeeting != null -> "Edit meeting"
         else -> "Add meeting"
+    }
+
+    LaunchedEffect(showBookMenu) {
+        if (showBookMenu) {
+            bookFocusRequester.requestFocus()
+        } else {
+            mediaSearch = ""
+            focusManager.clearFocus()
+        }
     }
 
     fun save() {
@@ -272,83 +340,318 @@ internal fun AddMeetingDialog(
                                 modifier = Modifier.padding(horizontal = 24.dp),
                             )
                         } else {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 24.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            val selectedMediaTitle = linkedBooks
+                                .firstOrNull { it.id == linkedBookId }
+                                ?.title
+                            ExposedDropdownMenuBox(
+                                expanded = showBookMenu && !saving,
+                                onExpandedChange = { expanded ->
+                                    if (!saving) {
+                                        if (expanded) {
+                                            mediaSearch = ""
+                                            ongoingOnly = true
+                                            mediaTypeFilter = null
+                                        }
+                                        showBookMenu = expanded
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 24.dp),
                             ) {
-                                Text(
-                                    text = "Linked book (optional)",
-                                    style = MaterialTheme.typography.labelLarge,
+                                val menuOpen = showBookMenu && !saving
+                                OutlinedTextField(
+                                    value = if (showBookMenu) {
+                                        mediaSearch
+                                    } else {
+                                        selectedMediaTitle.orEmpty()
+                                    },
+                                    onValueChange = { input ->
+                                        if (showBookMenu) mediaSearch = input
+                                    },
+                                    readOnly = !showBookMenu,
+                                    singleLine = true,
+                                    enabled = !saving,
+                                    placeholder = {
+                                        Text(
+                                            text = selectedMediaTitle ?: "No linked media (optional)",
+                                            style = MaterialTheme.typography.titleMedium,
+                                        )
+                                    },
+                                    textStyle = MaterialTheme.typography.titleMedium,
+                                    shape = if (showBookMenu) {
+                                        RoundedCornerShape(
+                                            topStart = 14.dp,
+                                            topEnd = 14.dp,
+                                        )
+                                    } else {
+                                        MaterialTheme.shapes.large
+                                    },
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedContainerColor = if (showBookMenu) {
+                                            MaterialTheme.colorScheme.surfaceContainerHigh
+                                        } else {
+                                            Color.Transparent
+                                        },
+                                        unfocusedContainerColor = Color.Transparent,
+                                        disabledContainerColor = Color.Transparent,
+                                        focusedBorderColor = if (showBookMenu) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            Color.Transparent
+                                        },
+                                        unfocusedBorderColor = Color.Transparent,
+                                        disabledBorderColor = Color.Transparent,
+                                        focusedTextColor = if (!showBookMenu) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                        unfocusedTextColor = if (!showBookMenu) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                        disabledTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        focusedPlaceholderColor = if (!showBookMenu) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        unfocusedPlaceholderColor = if (!showBookMenu) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        focusedTrailingIconColor = MaterialTheme.colorScheme.primary,
+                                        unfocusedTrailingIconColor = if (!showBookMenu) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        cursorColor = MaterialTheme.colorScheme.primary,
+                                    ),
+                                    trailingIcon = {
+                                        ExposedDropdownMenuDefaults.TrailingIcon(
+                                            expanded = showBookMenu,
+                                            modifier = Modifier.size(28.dp),
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .menuAnchor(
+                                            ExposedDropdownMenuAnchorType.PrimaryEditable,
+                                            enabled = !saving,
+                                        )
+                                        .focusRequester(bookFocusRequester)
+                                        .fillMaxWidth(),
                                 )
-                                val selectedBookTitle = linkedBooks
-                                    .firstOrNull { it.id == linkedBookId }
-                                    ?.title
-                                    ?: "No linked book"
-                                Box {
-                                    MediaClubPillButton(
-                                        label = selectedBookTitle,
-                                        centered = true,
-                                        fillWidth = true,
-                                        enabled = !saving,
-                                        onClick = { showBookMenu = true },
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                    DropdownMenu(
-                                        expanded = showBookMenu,
-                                        onDismissRequest = { showBookMenu = false },
+                                ExposedDropdownMenu(
+                                    expanded = menuOpen,
+                                    onDismissRequest = {
+                                        showBookMenu = false
+                                    },
+                                    shape = RoundedCornerShape(
+                                        topStart = 0.dp,
+                                        topEnd = 0.dp,
+                                        bottomStart = 14.dp,
+                                        bottomEnd = 14.dp,
+                                    ),
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+                                    tonalElevation = 0.dp,
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(max = 220.dp)
+                                            .verticalScroll(rememberScrollState()),
                                     ) {
                                         DropdownMenuItem(
-                                            text = { Text("No linked book") },
+                                            text = { Text("No linked media (optional)") },
                                             onClick = {
                                                 linkedBookId = null
                                                 showBookMenu = false
                                                 error = null
                                             },
+                                            trailingIcon = if (linkedBookId == null) {
+                                                {
+                                                    Icon(
+                                                        imageVector = ImageVector.vectorResource(
+                                                            R.drawable.check,
+                                                        ),
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                    )
+                                                }
+                                            } else {
+                                                null
+                                            },
                                         )
-                                        linkedBooks.forEach { book ->
+                                        visibleLinkedBooks.forEach { book ->
                                             DropdownMenuItem(
-                                                text = { Text(book.title) },
+                                                text = {
+                                                    Column(
+                                                        verticalArrangement = Arrangement.spacedBy(
+                                                            2.dp,
+                                                        ),
+                                                    ) {
+                                                        Text(
+                                                            text = book.title,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                        val subtitle = buildList {
+                                                            add(mediaTypeLabel(book.mediaType))
+                                                            book.releaseYear?.let {
+                                                                add(it.toString())
+                                                            }
+                                                            if (book.authors.isNotEmpty()) {
+                                                                add(book.authorsLabel())
+                                                            }
+                                                        }.joinToString(" · ")
+                                                        Text(
+                                                            text = subtitle,
+                                                            style = MaterialTheme.typography
+                                                                .bodySmall,
+                                                            color = MaterialTheme.colorScheme
+                                                                .onSurfaceVariant,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                    }
+                                                },
                                                 onClick = {
                                                     linkedBookId = book.id
                                                     showBookMenu = false
                                                     error = null
                                                 },
+                                                trailingIcon = if (linkedBookId == book.id) {
+                                                    {
+                                                        Icon(
+                                                            imageVector = ImageVector.vectorResource(
+                                                                R.drawable.check,
+                                                            ),
+                                                            contentDescription = null,
+                                                            tint = MaterialTheme.colorScheme.primary,
+                                                        )
+                                                    }
+                                                } else {
+                                                    null
+                                                },
                                             )
                                         }
+                                        if (visibleLinkedBooks.isEmpty()) {
+                                            Text(
+                                                text = "No matching media.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(
+                                                    horizontal = 16.dp,
+                                                    vertical = 12.dp,
+                                                ),
+                                            )
+                                        }
+                                    }
+                                    HorizontalDivider()
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        MediaClubFilterPill(
+                                            label = "Ongoing",
+                                            selected = ongoingOnly,
+                                            onClick = { ongoingOnly = !ongoingOnly },
+                                            modifier = Modifier.height(30.dp),
+                                        )
+                                        MediaTypeSegmentedButton(
+                                            selected = mediaTypeFilter,
+                                            onSelect = { mediaTypeFilter = it },
+                                            modifier = Modifier.weight(1f),
+                                        )
                                     }
                                 }
                             }
                         }
                     }
-                    DatePicker(
-                        state = dateState,
-                        title = null,
-                        headline = {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 12.dp),
-                                contentAlignment = Alignment.Center,
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(
+                                    enabled = !saving,
+                                    role = Role.Button,
+                                    onClick = { showTimePicker = true },
+                                )
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            Text(
+                                text = selectedTime?.format(MEETING_TIME_12H)
+                                    ?: "Pick a time (optional)",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        if (selectedTime != null) {
+                            TextButton(
+                                enabled = !saving,
+                                onClick = {
+                                    selectedTime = null
+                                    error = null
+                                },
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(48.dp)
-                                        .padding(horizontal = 24.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = formatMeetingDialogDate(selectedDate),
-                                        style = MaterialTheme.typography.headlineSmall,
-                                        textAlign = TextAlign.Center,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                }
+                                Text("Clear")
                             }
-                        },
-                        showModeToggle = false,
-                        modifier = Modifier.fillMaxWidth(),
+                        }
+                    }
+                    val displayedMonth = pickerMillisToLocalDate(dateState.displayedMonthMillis)
+                    val weekRows = calendarWeekRows(
+                        monthStart = displayedMonth,
+                        firstDayOfWeek = WeekFields.of(Locale.getDefault()).firstDayOfWeek,
                     )
+                    // Month/year header (56 dp) + weekday row (48 dp) + one row per
+                    // week actually needed, so short months don't leave empty calendar
+                    // rows between the grid and the dialog actions. Measure the picker
+                    // unbounded so its internal 6-row grid isn't compressed or shifted
+                    // into the weekday header; the box clips the unused bottom rows.
+                    val datePickerHeight = 104.dp + 48.dp * weekRows
+                    Text(
+                        text = formatMeetingDialogDate(selectedDate),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 40.dp, top = 16.dp, end = 24.dp),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(datePickerHeight)
+                            .clipToBounds(),
+                    ) {
+                        DatePicker(
+                            state = dateState,
+                            title = null,
+                            headline = null,
+                            showModeToggle = false,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .wrapContentHeight(
+                                    unbounded = true,
+                                    align = Alignment.Top,
+                                ),
+                        )
+                    }
                     if (regularMode) {
                         Column(
                             modifier = Modifier.padding(horizontal = 24.dp),
@@ -393,33 +696,6 @@ internal fun AddMeetingDialog(
                             )
                         }
                     }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 24.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        MediaClubPillButton(
-                            label = selectedTime?.format(MEETING_TIME_12H) ?: "Pick a time",
-                            centered = true,
-                            fillWidth = true,
-                            enabled = !saving,
-                            onClick = { showTimePicker = true },
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (selectedTime != null) {
-                            TextButton(
-                                enabled = !saving,
-                                onClick = {
-                                    selectedTime = null
-                                    error = null
-                                },
-                            ) {
-                                Text("Clear")
-                            }
-                        }
-                    }
                     if (regularMode) {
                         Text(
                             text = "Timezone: ${editingSeries?.timeZone ?: zone.id}",
@@ -456,7 +732,10 @@ internal fun AddMeetingDialog(
                             enabled = !saving,
                             onClick = onDismiss,
                         ) {
-                            Text("Cancel")
+                            Text(
+                                text = "Cancel",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                         TextButton(
                             enabled = !saving,
@@ -568,6 +847,23 @@ private fun RotationEditor(
                 }
             }
         }
+    }
+}
+
+internal fun filterMeetingLinkedMedia(
+    books: List<ClubBook>,
+    query: String,
+    mediaType: MediaType?,
+    ongoingIds: Set<String>?,
+): List<ClubBook> {
+    val normalizedQuery = query.trim()
+    return books.filter { book ->
+        val matchesOngoing = ongoingIds == null || book.id in ongoingIds
+        val matchesType = mediaType == null || book.mediaType == mediaType
+        val matchesSearch = normalizedQuery.isEmpty() ||
+            book.title.contains(normalizedQuery, ignoreCase = true) ||
+            book.authors.any { it.contains(normalizedQuery, ignoreCase = true) }
+        matchesOngoing && matchesType && matchesSearch
     }
 }
 

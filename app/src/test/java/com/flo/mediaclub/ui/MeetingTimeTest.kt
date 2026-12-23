@@ -51,6 +51,16 @@ class MeetingTimeTest {
     }
 
     @Test
+    fun `calendar week rows match the leading days and month length`() {
+        val december2026 = LocalDate.of(2026, 12, 1)
+        assertEquals(5, calendarWeekRows(december2026, DayOfWeek.SUNDAY))
+        assertEquals(5, calendarWeekRows(december2026, DayOfWeek.MONDAY))
+        val february2026 = LocalDate.of(2026, 2, 1)
+        assertEquals(4, calendarWeekRows(february2026, DayOfWeek.SUNDAY))
+        assertEquals(5, calendarWeekRows(february2026, DayOfWeek.MONDAY))
+    }
+
+    @Test
     fun `editing a timed series occurrence to date-only uses the series timezone`() {
         val denver = ZoneId.of("America/Denver")
         val series = ClubSeries(
