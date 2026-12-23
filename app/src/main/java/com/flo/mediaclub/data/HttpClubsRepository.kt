@@ -20,6 +20,7 @@ class HttpClubsRepository(
     /** Invalidates in-flight refreshes when a local create/join changes the list. */
     private var generation = 0
     private var resolvedCacheOwner: String? = null
+    private val cacheGeneration = cache?.generation ?: 0L
 
     override var clubs by mutableStateOf<List<Club>>(emptyList())
         private set
@@ -118,9 +119,14 @@ class HttpClubsRepository(
     private fun cacheOwner(): String? =
         resolvedCacheOwner ?: auth.cacheOwnerId?.also { resolvedCacheOwner = it }
 
+    private fun activeCache(): SnapshotCache? {
+        val store = cache ?: return null
+        return store.takeIf { it.generation == cacheGeneration }
+    }
+
     private fun loadCachedClubs() {
         val owner = cacheOwner() ?: return
-        val store = cache ?: return
+        val store = activeCache() ?: return
         val cached = runCatching { store.read(owner, SnapshotCacheKeys.CLUBS) }.getOrNull() ?: return
         try {
             clubs = parseClubs(cached)
@@ -131,7 +137,7 @@ class HttpClubsRepository(
 
     private fun cacheClubs(json: String) {
         val owner = cacheOwner() ?: return
-        val store = cache ?: return
+        val store = activeCache() ?: return
         runCatching { store.write(owner, SnapshotCacheKeys.CLUBS, json) }
     }
 

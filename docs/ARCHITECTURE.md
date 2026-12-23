@@ -141,13 +141,23 @@ history preserves the historical “why” for superseded choices.
   and `HttpNotificationsRepository` synchronously apply cached snapshots before
   calling `refresh()`, so the UI renders saved data immediately and revalidates
   in the background. Successful reads and mutations write through to the cache;
-  malformed cached JSON is removed and ignored; a newer library mutation
-  prevents an in-flight refresh response from overwriting it. A `403`/`404`
+  a mutation that changes meetings updates its active meetings cache flavor and
+  drops the other flavor, club library mutations drop the cached personal
+  library, personal library revoke/share/clear mutations drop cached per-club
+  snapshots, and approved meeting-affecting proposals or direct item deletion
+  drop cached meetings. Malformed cached JSON is removed and ignored; stale
+  in-flight responses cannot overwrite newer mutations for meetings, proposals,
+  join requests, personal library, or notifications (and library mutations
+  prevent an in-flight refresh response from overwriting them). A `403`/`404`
   library revalidation removes all cached club snapshots and the cached clubs
-  entry; meetings/proposals/join-request `403`/`404` responses drop their
-  respective cached snapshot; leaving or deleting a club clears all club caches;
-  ownership transfer drops cached join requests; and sign-out clears the whole
-  cache. Club privacy/permission/ownership updates refresh cached club metadata.
+  entry and clears all club state; meetings/proposals/join-request `403`/`404`
+  responses drop their respective cached snapshot and in-memory state;
+  personal-library `403`/`404` does the same and leaving or deleting a club
+  clears all club caches; ownership transfer drops cached join requests; and
+  sign-out clears the whole cache. Repositories capture `SnapshotCache.generation`
+  and stop writing after a `clear()`, so responses that were in flight during
+  sign-out cannot repopulate the cache. Club privacy/permission/ownership updates
+  refresh cached club metadata.
   The cache is read-only UI state: all mutations still require a successful
   server response and there is no offline mutation queue or conflict handling
   yet. Public invite previews and search results are intentionally not cached.

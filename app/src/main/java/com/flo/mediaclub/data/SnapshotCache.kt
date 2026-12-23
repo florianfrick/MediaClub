@@ -14,7 +14,17 @@ interface SnapshotCache {
 
     fun remove(ownerId: String, key: String)
 
+    /** Removes every entry for [ownerId] whose key begins with [prefix]. */
+    fun removePrefix(ownerId: String, prefix: String) {}
+
     fun clear()
+
+    /**
+     * Monotonic counter bumped by [clear]. Repositories capture it when created
+     * so a response that was in flight during sign-out cannot write the cache
+     * back after it was cleared.
+     */
+    val generation: Long get() = 0L
 }
 
 /** Shared cache entry keys so repositories can invalidate each other's entries. */
@@ -33,6 +43,21 @@ internal object SnapshotCacheKeys {
     fun proposals(clubId: String): String = "proposals:$clubId"
 
     fun joinRequests(clubId: String): String = "joinRequests:$clubId"
+
+    val CLUB_DATA_PREFIXES = listOf(
+        "library:",
+        "meetings:",
+        "meetingsRange:",
+        "proposals:",
+        "joinRequests:",
+    )
+}
+
+/** Drops every cached per-club snapshot for an owner after member-data changes. */
+internal fun SnapshotCache.removeClubSnapshots(ownerId: String) {
+    SnapshotCacheKeys.CLUB_DATA_PREFIXES.forEach { prefix ->
+        removePrefix(ownerId, prefix)
+    }
 }
 
 /**
@@ -42,6 +67,11 @@ internal object SnapshotCacheKeys {
 class SharedPrefsSnapshotCache(context: Context) : SnapshotCache {
     private val prefs = context.applicationContext
         .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    @Volatile
+    private var clearGeneration = 0L
+
+    override val generation: Long
+        get() = clearGeneration
 
     override fun read(ownerId: String, key: String): String? =
         prefs.getString(entryKey(ownerId, key), null)
@@ -54,7 +84,21 @@ class SharedPrefsSnapshotCache(context: Context) : SnapshotCache {
         prefs.edit().remove(entryKey(ownerId, key)).apply()
     }
 
+    override fun removePrefix(ownerId: String, prefix: String) {
+        val keyPrefix = entryKey(ownerId, prefix)
+        val editor = prefs.edit()
+        var changed = false
+        prefs.all.keys.forEach { key ->
+            if (key != null && key.startsWith(keyPrefix)) {
+                editor.remove(key)
+                changed = true
+            }
+        }
+        if (changed) editor.apply()
+    }
+
     override fun clear() {
+        clearGeneration++
         prefs.edit().clear().apply()
     }
 

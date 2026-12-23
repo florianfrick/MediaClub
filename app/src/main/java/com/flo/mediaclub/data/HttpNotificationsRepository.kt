@@ -24,6 +24,9 @@ class HttpNotificationsRepository(
 ) : NotificationsRepository {
     private val api = ApiClient(baseUrl, auth)
     private var resolvedCacheOwner: String? = null
+    private val cacheGeneration = cache?.generation ?: 0L
+    private var notificationsRequestId = 0
+    private var preferencesRequestId = 0
 
     override var notifications by mutableStateOf<List<ClubNotification>>(emptyList())
         private set
@@ -58,12 +61,18 @@ class HttpNotificationsRepository(
         scope.launch {
             if (isLoadingPreferences) return@launch
             isLoadingPreferences = true
+            val requestId = ++preferencesRequestId
             try {
-                applyPreferencesResponse(api.request("GET", "/notifications/preferences"))
-                preferencesLoaded = true
-                preferencesError = null
+                val text = api.request("GET", "/notifications/preferences")
+                if (requestId == preferencesRequestId) {
+                    applyPreferencesResponse(text)
+                    preferencesLoaded = true
+                    preferencesError = null
+                }
             } catch (e: Exception) {
-                preferencesError = e.message ?: "Could not load notification preferences."
+                if (requestId == preferencesRequestId) {
+                    preferencesError = e.message ?: "Could not load notification preferences."
+                }
             } finally {
                 isLoadingPreferences = false
             }
@@ -113,16 +122,22 @@ class HttpNotificationsRepository(
         }
         val ordered = NotificationKind.entries.filter { it in next }
         scope.launch {
+            val requestId = ++preferencesRequestId
             isSavingPreferences = true
             try {
                 val array = JSONArray()
                 ordered.forEach { array.put(it.name) }
                 val body = JSONObject().put("enabledKinds", array).toString()
-                applyPreferencesResponse(api.request("PUT", "/notifications/preferences", body))
-                preferencesLoaded = true
-                preferencesError = null
+                val text = api.request("PUT", "/notifications/preferences", body)
+                if (requestId == preferencesRequestId) {
+                    applyPreferencesResponse(text)
+                    preferencesLoaded = true
+                    preferencesError = null
+                }
             } catch (e: Exception) {
-                preferencesError = e.message ?: "Could not save notification preferences."
+                if (requestId == preferencesRequestId) {
+                    preferencesError = e.message ?: "Could not save notification preferences."
+                }
             } finally {
                 isSavingPreferences = false
             }
@@ -133,11 +148,17 @@ class HttpNotificationsRepository(
         scope.launch {
             if (isLoading) return@launch
             isLoading = true
+            val requestId = ++notificationsRequestId
             try {
-                applyNotificationsResponse(api.request("GET", "/notifications"))
-                errorMessage = null
+                val text = api.request("GET", "/notifications")
+                if (requestId == notificationsRequestId) {
+                    applyNotificationsResponse(text)
+                    errorMessage = null
+                }
             } catch (e: Exception) {
-                errorMessage = e.message ?: "Could not load notifications."
+                if (requestId == notificationsRequestId) {
+                    errorMessage = e.message ?: "Could not load notifications."
+                }
             } finally {
                 isLoading = false
             }
@@ -147,20 +168,28 @@ class HttpNotificationsRepository(
     override fun markRead(notificationId: String) {
         if (notifications.firstOrNull { it.id == notificationId }?.read == true) return
         scope.launch {
+            val requestId = ++notificationsRequestId
             val encoded = URLEncoder.encode(notificationId, "UTF-8")
             try {
-                applyNotificationsResponse(api.request("PUT", "/notifications/$encoded/read"))
-                errorMessage = null
-            } catch (e: ClubApiException) {
-                if (e.status == 404) {
-                    // A stale push may reference an already-removed row; refresh quietly.
+                val text = api.request("PUT", "/notifications/$encoded/read")
+                if (requestId == notificationsRequestId) {
+                    applyNotificationsResponse(text)
                     errorMessage = null
-                    refresh()
-                } else {
-                    errorMessage = e.message ?: "Could not update notifications."
+                }
+            } catch (e: ClubApiException) {
+                if (requestId == notificationsRequestId) {
+                    if (e.status == 404) {
+                        // A stale push may reference an already-removed row; refresh quietly.
+                        errorMessage = null
+                        refresh()
+                    } else {
+                        errorMessage = e.message ?: "Could not update notifications."
+                    }
                 }
             } catch (e: Exception) {
-                errorMessage = e.message ?: "Could not update notifications."
+                if (requestId == notificationsRequestId) {
+                    errorMessage = e.message ?: "Could not update notifications."
+                }
             }
         }
     }
@@ -188,20 +217,31 @@ class HttpNotificationsRepository(
     }
 
     private suspend fun runMutation(block: suspend () -> String) {
+        val requestId = ++notificationsRequestId
         try {
-            applyNotificationsResponse(block())
-            errorMessage = null
+            val text = block()
+            if (requestId == notificationsRequestId) {
+                applyNotificationsResponse(text)
+                errorMessage = null
+            }
         } catch (e: Exception) {
-            errorMessage = e.message ?: "Could not update notifications."
+            if (requestId == notificationsRequestId) {
+                errorMessage = e.message ?: "Could not update notifications."
+            }
         }
     }
 
     private fun cacheOwner(): String? =
         resolvedCacheOwner ?: auth.cacheOwnerId?.also { resolvedCacheOwner = it }
 
+    private fun activeCache(): SnapshotCache? {
+        val store = cache ?: return null
+        return store.takeIf { it.generation == cacheGeneration }
+    }
+
     private fun loadCachedNotifications() {
         val owner = cacheOwner() ?: return
-        val store = cache ?: return
+        val store = activeCache() ?: return
         val cached = runCatching {
             store.read(owner, SnapshotCacheKeys.NOTIFICATIONS)
         }.getOrNull() ?: return
@@ -214,7 +254,7 @@ class HttpNotificationsRepository(
 
     private fun loadCachedPreferences() {
         val owner = cacheOwner() ?: return
-        val store = cache ?: return
+        val store = activeCache() ?: return
         val cached = runCatching {
             store.read(owner, SnapshotCacheKeys.NOTIFICATION_PREFERENCES)
         }.getOrNull() ?: return
@@ -240,13 +280,13 @@ class HttpNotificationsRepository(
 
     private fun cacheNotifications(text: String) {
         val owner = cacheOwner() ?: return
-        val store = cache ?: return
+        val store = activeCache() ?: return
         runCatching { store.write(owner, SnapshotCacheKeys.NOTIFICATIONS, text) }
     }
 
     private fun cachePreferences(text: String) {
         val owner = cacheOwner() ?: return
-        val store = cache ?: return
+        val store = activeCache() ?: return
         runCatching { store.write(owner, SnapshotCacheKeys.NOTIFICATION_PREFERENCES, text) }
     }
 

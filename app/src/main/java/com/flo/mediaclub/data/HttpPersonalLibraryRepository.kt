@@ -27,6 +27,8 @@ class HttpPersonalLibraryRepository(
 ) : PersonalLibraryRepository {
     private val api = ApiClient(baseUrl, auth)
     private var resolvedCacheOwner: String? = null
+    private val cacheGeneration = cache?.generation ?: 0L
+    private var requestGeneration = 0
 
     override var items by mutableStateOf<List<PersonalItem>>(emptyList())
         private set
@@ -49,14 +51,21 @@ class HttpPersonalLibraryRepository(
         coroutineScope.launch {
             if (isLoading) return@launch
             isLoading = true
+            val requestId = ++requestGeneration
             try {
-                applyResponse(api.request("GET", "/me/library"))
-                errorMessage = null
-            } catch (e: Exception) {
-                if (e is ClubApiException && (e.status == 403 || e.status == 404)) {
-                    removeCachedPersonalLibrary()
+                val text = api.request("GET", "/me/library")
+                if (requestId == requestGeneration) {
+                    applyResponse(text)
+                    errorMessage = null
                 }
-                errorMessage = e.message ?: "Could not reach the club server."
+            } catch (e: Exception) {
+                if (requestId == requestGeneration) {
+                    if (e is ClubApiException && (e.status == 403 || e.status == 404)) {
+                        items = emptyList()
+                        removeCachedPersonalLibrary()
+                    }
+                    errorMessage = e.message ?: "Could not reach the club server."
+                }
             } finally {
                 isLoading = false
             }
@@ -69,15 +78,20 @@ class HttpPersonalLibraryRepository(
         onResult: (Result<Unit>) -> Unit,
     ) {
         coroutineScope.launch {
+            val requestId = ++requestGeneration
             try {
                 val body = JSONObject().put("scope", scope.name).toString()
-                applyResponse(
-                    api.request("POST", "/me/items/${encode(mediaId)}/revoke", body),
-                )
-                errorMessage = null
+                val text = api.request("POST", "/me/items/${encode(mediaId)}/revoke", body)
+                invalidateClubCaches()
+                if (requestId == requestGeneration) {
+                    applyResponse(text)
+                    errorMessage = null
+                }
                 onResult(Result.success(Unit))
             } catch (e: Exception) {
-                errorMessage = e.message ?: "Could not change the item's sharing."
+                if (requestId == requestGeneration) {
+                    errorMessage = e.message ?: "Could not change the item's sharing."
+                }
                 onResult(Result.failure(e))
             }
         }
@@ -85,14 +99,19 @@ class HttpPersonalLibraryRepository(
 
     override fun shareItem(mediaId: String, onResult: (Result<Unit>) -> Unit) {
         coroutineScope.launch {
+            val requestId = ++requestGeneration
             try {
-                applyResponse(
-                    api.request("POST", "/me/items/${encode(mediaId)}/share"),
-                )
-                errorMessage = null
+                val text = api.request("POST", "/me/items/${encode(mediaId)}/share")
+                invalidateClubCaches()
+                if (requestId == requestGeneration) {
+                    applyResponse(text)
+                    errorMessage = null
+                }
                 onResult(Result.success(Unit))
             } catch (e: Exception) {
-                errorMessage = e.message ?: "Could not share the item again."
+                if (requestId == requestGeneration) {
+                    errorMessage = e.message ?: "Could not share the item again."
+                }
                 onResult(Result.failure(e))
             }
         }
@@ -100,13 +119,20 @@ class HttpPersonalLibraryRepository(
 
     override fun clearAll(scope: DataScope, onResult: (Result<Unit>) -> Unit) {
         coroutineScope.launch {
+            val requestId = ++requestGeneration
             try {
                 val body = JSONObject().put("scope", scope.name).toString()
-                applyResponse(api.request("POST", "/me/clear", body))
-                errorMessage = null
+                val text = api.request("POST", "/me/clear", body)
+                invalidateClubCaches()
+                if (requestId == requestGeneration) {
+                    applyResponse(text)
+                    errorMessage = null
+                }
                 onResult(Result.success(Unit))
             } catch (e: Exception) {
-                errorMessage = e.message ?: "Could not clear your data."
+                if (requestId == requestGeneration) {
+                    errorMessage = e.message ?: "Could not clear your data."
+                }
                 onResult(Result.failure(e))
             }
         }
@@ -115,9 +141,14 @@ class HttpPersonalLibraryRepository(
     private fun cacheOwner(): String? =
         resolvedCacheOwner ?: auth.cacheOwnerId?.also { resolvedCacheOwner = it }
 
+    private fun activeCache(): SnapshotCache? {
+        val store = cache ?: return null
+        return store.takeIf { it.generation == cacheGeneration }
+    }
+
     private fun loadCachedPersonalLibrary() {
         val owner = cacheOwner() ?: return
-        val store = cache ?: return
+        val store = activeCache() ?: return
         val cached = runCatching {
             store.read(owner, SnapshotCacheKeys.PERSONAL_LIBRARY)
         }.getOrNull() ?: return
@@ -136,14 +167,20 @@ class HttpPersonalLibraryRepository(
 
     private fun cachePersonalLibrary(text: String) {
         val owner = cacheOwner() ?: return
-        val store = cache ?: return
+        val store = activeCache() ?: return
         runCatching { store.write(owner, SnapshotCacheKeys.PERSONAL_LIBRARY, text) }
     }
 
     private fun removeCachedPersonalLibrary() {
         val owner = cacheOwner() ?: return
-        val store = cache ?: return
+        val store = activeCache() ?: return
         runCatching { store.remove(owner, SnapshotCacheKeys.PERSONAL_LIBRARY) }
+    }
+
+    private fun invalidateClubCaches() {
+        val owner = cacheOwner() ?: return
+        val store = activeCache() ?: return
+        runCatching { store.removeClubSnapshots(owner) }
     }
 
     private fun apply(snapshot: PersonalLibrarySnapshot) {
