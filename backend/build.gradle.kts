@@ -52,6 +52,13 @@ tasks.register<JavaExec>("backfillGenres") {
     classpath = sourceSets["main"].runtimeClasspath
 }
 
+tasks.register<JavaExec>("backfillClub") {
+    group = "application"
+    description = "Apply a one-time club backfill JSON plan (BACKFILL_PLAN_PATH; DEV_SEED_TARGET=local|aws)"
+    mainClass.set("com.flo.mediaclub.backend.BackfillClubKt")
+    classpath = sourceSets["main"].runtimeClasspath
+}
+
 /**
  * Stages the unpacked Lambda deployment contents at `build/lambda/`: backend
  * runtime classes at the root and every runtime dependency jar (including

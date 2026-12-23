@@ -154,7 +154,7 @@ class MediaApiTest {
 
         val books = library.books.filter { it.mediaType == "BOOK" }
         assertEquals(3, books.size)
-        assertNull(books.first().overview)
+        assertEquals("An envoy journeys to an icy world.", books.first().overview)
 
         val callsAfterFirst = tmdb.fetchCalls
         val duplicate = api.send(addMedia("alex", """{"mediaType":"MOVIE","tmdbId":" 0550 "}"""))
