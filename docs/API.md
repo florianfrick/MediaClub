@@ -754,7 +754,7 @@ Body: `{ "hardcoverId": "44767458", "totalChapters": 24? }`
 
 - `hardcoverId` is required (trimmed, non-empty). `totalChapters`, when
   present, must be positive and acts as an optional manual override; the
-  Android add-book dialog offers an optional field for it alongside automatic
+  Android Add media flow offers an optional field for it alongside automatic
   chapter metadata.
 - If the shared `MEDIA#hardcover:<id>` row already exists, the server reuses it
   directly without calling Hardcover or Open Library, so repeated adds across
