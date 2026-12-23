@@ -1,9 +1,8 @@
 package com.flo.mediaclub.ui.components
 
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -21,13 +20,12 @@ fun AppLogo(
     modifier: Modifier = Modifier,
     contentDescription: String? = null,
 ) {
-    val shape = CircleShape
+    val shape = RoundedCornerShape(percent = 28)
     Image(
         painter = painterResource(R.drawable.ic_app_logo),
         contentDescription = contentDescription,
         modifier = modifier
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surface)
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape),
     )
 }

@@ -348,10 +348,10 @@ history preserves the historical “why” for superseded choices.
   debug-only Style Lab stays in the debug source set (excluded from release)
   for visual experiments.
 - **App mark and launcher icon:** the brand mark lives in the generic
-  `ic_app_logo` vector (white disc with the brick horizontal filmstrip
+  `ic_app_logo` vector (carbon squircle with the salmon diagonal filmstrip
   bookmark) and renders through `ui/components/AppLogo.kt` in the home and
   home-settings top bars and on the sign-in card. The adaptive launcher icon
-  uses generic `ic_launcher_background` (white), `ic_launcher_foreground`
+  uses generic `ic_launcher_background` (carbon), `ic_launcher_foreground`
   (mark scaled into the safe zone), and `ic_launcher_monochrome`; legacy
   `mipmap-*` PNGs mirror the mark. Keep these resource names generic so the
   logo can be swapped without touching call sites.
