@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
@@ -41,6 +42,7 @@ import com.flo.mediaclub.data.ClubsRepository
 import com.flo.mediaclub.data.JoinStatus
 import com.flo.mediaclub.domain.ClubCreation
 import com.flo.mediaclub.domain.Invites
+import com.flo.mediaclub.ui.components.AppLogo
 import com.flo.mediaclub.ui.components.MediaClubCard
 import com.flo.mediaclub.ui.components.MediaClubFilterPill
 import com.flo.mediaclub.ui.components.MediaClubPillButton
@@ -65,7 +67,15 @@ fun ClubsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.app_name)) },
+                title = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        AppLogo(modifier = Modifier.size(28.dp))
+                        Text(stringResource(R.string.app_name))
+                    }
+                },
                 actions = {
                     if (onSettings != null) {
                         IconButton(onClick = onSettings) {

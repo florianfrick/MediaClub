@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -16,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.flo.mediaclub.auth.AuthUiState
+import com.flo.mediaclub.ui.components.AppLogo
 import com.flo.mediaclub.ui.components.MediaClubCard
 import com.flo.mediaclub.ui.components.MediaClubPillButton
 
@@ -39,6 +41,7 @@ fun SignInScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                AppLogo(modifier = Modifier.size(72.dp))
                 Text(
                     text = "Media Club",
                     style = MaterialTheme.typography.headlineLarge,

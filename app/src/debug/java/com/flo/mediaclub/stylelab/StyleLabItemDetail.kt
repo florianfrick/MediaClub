@@ -769,11 +769,6 @@ internal fun ItemDetailLabPrototype() {
                         onValueChange = { draftProgress = it },
                         valueRange = 0f..1f,
                     )
-                    Text(
-                        text = "Saving below 100% clears completion and its rating, like, and answers in the real app.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onSurfaceVariant,
-                    )
                 }
             },
             confirmButton = {

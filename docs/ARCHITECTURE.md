@@ -185,7 +185,9 @@ history preserves the historical “why” for superseded choices.
   calling Hardcover/Open Library; a manual `totalChapters` club-item override
   wins over automatic metadata. Provider genres are trimmed, deduplicated
   case-insensitively in first-seen order, and capped at 3 for both Hardcover
-  and TMDB metadata.
+  and TMDB metadata. Offline `:backend:backfillGenres` fills missing genres
+  from Hardcover/TMDB and normalizes legacy over-cap rows in place without
+  touching club or member data.
 - **Open Library chapter metadata:** best-effort, tokenless Books API lookup on
   first shared media creation tries ISBN-13 then ISBN-10. When neither yields a
   table of contents and title/author metadata is available, it falls back to a
@@ -323,6 +325,14 @@ history preserves the historical “why” for superseded choices.
   add/create actions live in top-bar `+` menus or header pill rows. The
   debug-only Style Lab stays in the debug source set (excluded from release)
   for visual experiments.
+- **App mark and launcher icon:** the brand mark lives in the generic
+  `ic_app_logo` vector (white disc with the brick horizontal filmstrip
+  bookmark) and renders through `ui/components/AppLogo.kt` in the home and
+  home-settings top bars and on the sign-in card. The adaptive launcher icon
+  uses generic `ic_launcher_background` (white), `ic_launcher_foreground`
+  (mark scaled into the safe zone), and `ic_launcher_monochrome`; legacy
+  `mipmap-*` PNGs mirror the mark. Keep these resource names generic so the
+  logo can be swapped without touching call sites.
 - **Compose/Material3, package `com.flo.mediaclub`; test logic in JVM JUnit.**
   The app uses a shared repository boundary with in-memory fakes for tests.
 - **Home screen:** top bar title is the app name with the settings cog at the
@@ -405,14 +415,18 @@ history preserves the historical “why” for superseded choices.
   Watched/Unwatched progress label. `Mark in progress` restarts progress from
   the beginning and confirms first
   when rating, like, or answers would be cleared; movie unwatch does the same.
-  Update progress uses a slider with a clickable summary; pressing the pencil
-  toggles exact entry fields and the book method picker (pages, chapters, or
-  audio; season/episode for shows), showing only the selected method's fields
-  (Chapters hides Pages and shows its slider). Percent appears parenthesized on
-  the left of the summary so the pencil sits next to the unit, and the “Drag
-  to set progress…” hint text is omitted. Movie progress keeps the
-  Watched/Unwatched choice. The progress dialog contains only Cancel/Save, not
-  skip/complete shortcuts, since those live on the card and cogwheel menu.
+  Update progress shows the current value above a thin-handle slider; while
+  dragging, the percentage appears in a tooltip near the handle. Below the
+  slider, a right-aligned row holds the total, the book method dropdown (pages,
+  chapters, or audio), and a pencil that opens a popup for editing that
+  method's total; shows use the same slider and total editor for
+  seasons/episodes. When a method has no total, the slider is disabled until
+  one is entered. Switching methods carries the remembered percentage across,
+  while editing a known total within the same method keeps the current
+  absolute position. The “Drag to set progress…” hint text is omitted. Movie
+  progress keeps the Watched/Unwatched choice. The progress dialog contains
+  only Cancel/Save, not skip/complete shortcuts, since those live on the card
+  and cogwheel menu.
   `Questions` opens the questions dialog for both incomplete and completed
   items; the popup contains only the built-in default question first and
   applicable custom questions, with no rating or like fields. On an incomplete
