@@ -498,8 +498,14 @@ history preserves the historical “why” for superseded choices.
   `DELETE_ITEM == DIRECT`, while `PROPOSE` creates a pending proposal; proposal
   wording remains "Proposals" in current UI, showing only proposals the caller
   may see (owner sees all, other members see their own) with owner
-  approve/reject and creator cancel actions; custom questions are added/edited
-  from club settings, where new questions use the same multi-select media-type
+  approve/reject and creator cancel actions; custom question rows use a pencil
+  icon to open `QuestionEditorDialog`, which also holds the question's Delete
+  (owner/`DIRECT`) or Propose delete (non-owner `PROPOSE`, disabled with a hint
+  while a `DELETE_QUESTION` proposal is already pending) action below a divider.
+  Both go through `createProposal(DELETE_QUESTION, questionId = ...)` (backend
+  auto-approves and executes for owner/`DIRECT`); hidden entirely for non-owner
+  `OFF`, and the old "Delete a question" entry was removed from the Actions card.
+  New questions use the same multi-select media-type
   segmented selector as the meeting filter (all three media types selected =
   club-wide; exactly one selected = that media type; other subsets are rejected
   on save); an

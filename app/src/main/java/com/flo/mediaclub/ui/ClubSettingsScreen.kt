@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -60,9 +61,9 @@ import java.time.LocalDate
 
 /**
  * Club settings: members, custom questions, proposals, leaving the club, and
- * the actions to propose deleting a book or question, kicking a member,
- * revoking a member's data, or deleting the club. Voting/outcomes and
- * questions follow `docs/DESIGN.md` and `docs/API.md`.
+ * the actions to propose deleting an item, kicking a member, revoking a
+ * member's data, or deleting the club. Voting/outcomes and questions follow
+ * `docs/DESIGN.md` and `docs/API.md`.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -606,9 +607,6 @@ fun ClubSettingsScreen(
                         actionLabel("delete an item", ProposalKind.DELETE_ITEM)?.let { label ->
                             add(Triple(label, ProposalKind.DELETE_ITEM, false))
                         }
-                        actionLabel("delete a question", ProposalKind.DELETE_QUESTION)?.let { label ->
-                            add(Triple(label, ProposalKind.DELETE_QUESTION, false))
-                        }
                         actionLabel("kick a member", ProposalKind.KICK_MEMBER)?.let { label ->
                             add(Triple(label, ProposalKind.KICK_MEMBER, false))
                         }
@@ -657,13 +655,6 @@ fun ClubSettingsScreen(
                 emptyText = "There are no items in the club library."
                 options = repository.books.map { it.id to it.title }
             }
-            ProposalKind.DELETE_QUESTION -> {
-                title = "Choose a question to delete"
-                emptyText = "There are no custom questions to delete."
-                options = repository.questions
-                    .filter { !it.default }
-                    .map { it.id to it.prompt }
-            }
             ProposalKind.KICK_MEMBER -> {
                 title = "Choose a member to kick"
                 emptyText = "There are no other active members."
@@ -711,8 +702,6 @@ fun ClubSettingsScreen(
                         when (kind) {
                             ProposalKind.DELETE_ITEM ->
                                 repository.createProposal(kind, bookId = id, onResult = done)
-                            ProposalKind.DELETE_QUESTION ->
-                                repository.createProposal(kind, questionId = id, onResult = done)
                             else ->
                                 repository.createProposal(kind, targetId = id, onResult = done)
                         }
@@ -727,6 +716,18 @@ fun ClubSettingsScreen(
         QuestionEditorDialog(
             editing = editing,
             books = repository.books,
+            deleteLabel = if (editing != null) {
+                questionDeleteLabel(
+                    permission = repository.club.permissions.deleteQuestion,
+                    isOwner = isOwner,
+                    questionDefault = editing.default,
+                )
+            } else {
+                null
+            },
+            hasPendingDelete = editing?.let {
+                hasPendingQuestionDeleteProposal(repository.proposals, it.id)
+            } ?: false,
             onDismiss = { questionDialog = null },
             onCreate = { prompt, scope, bookId, mediaType, onResult ->
                 repository.createQuestion(prompt, scope, bookId, mediaType) { result ->
@@ -739,6 +740,18 @@ fun ClubSettingsScreen(
                     if (result.isSuccess) questionDialog = null
                     onResult(result)
                 }
+            },
+            onDelete = { questionId, onResult ->
+                // Backend records APPROVED immediately (and executes) for owner/DIRECT,
+                // and creates a PENDING owner-approval proposal for PROPOSE.
+                repository.createProposal(
+                    ProposalKind.DELETE_QUESTION,
+                    questionId = questionId,
+                    onResult = { result ->
+                        if (result.isSuccess) questionDialog = null
+                        onResult(result)
+                    },
+                )
             },
         )
     }
@@ -960,6 +973,35 @@ fun ClubSettingsScreen(
 }
 
 /**
+ * Label for deleting a custom question from its edit dialog, or null when
+ * deletion is unavailable (built-in default question, or non-owner OFF).
+ * Owner and DIRECT show Delete; non-owner PROPOSE shows Propose delete.
+ */
+internal fun questionDeleteLabel(
+    permission: ActionPermission,
+    isOwner: Boolean,
+    questionDefault: Boolean,
+): String? {
+    if (questionDefault) return null
+    val effective = if (isOwner) ActionPermission.DIRECT else permission
+    return when (effective) {
+        ActionPermission.OFF -> null
+        ActionPermission.PROPOSE -> "Propose delete"
+        ActionPermission.DIRECT -> "Delete"
+    }
+}
+
+/** True when a DELETE_QUESTION proposal for [questionId] is still awaiting owner decision. */
+internal fun hasPendingQuestionDeleteProposal(
+    proposals: List<ClubProposal>,
+    questionId: String,
+): Boolean = proposals.any { proposal ->
+    proposal.kind == ProposalKind.DELETE_QUESTION &&
+        proposal.questionId == questionId &&
+        proposal.outcome == Outcome.PENDING
+}
+
+/**
  * Maps the multi-select media type selector to a question scope: all media
  * types selected means club-wide, and exactly one selected means that media
  * type. Other subsets cannot be represented by the question API.
@@ -1001,7 +1043,17 @@ private fun QuestionCard(
                 },
             )
             if (!question.default) {
-                MediaClubPillButton(label = "Edit", onClick = onEdit)
+                IconButton(
+                    onClick = onEdit,
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Icon(
+                        imageVector = ImageVector.vectorResource(R.drawable.edit),
+                        contentDescription = "Edit question",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
         }
     }
@@ -1011,17 +1063,23 @@ private fun QuestionCard(
 private fun QuestionEditorDialog(
     editing: Question?,
     books: List<ClubBook>,
+    deleteLabel: String? = null,
+    hasPendingDelete: Boolean = false,
     onDismiss: () -> Unit,
     onCreate: (String, QuestionScope, String?, MediaType?, (Result<Unit>) -> Unit) -> Unit,
     onUpdate: (String, String, (Result<Unit>) -> Unit) -> Unit,
+    onDelete: (String, (Result<Unit>) -> Unit) -> Unit = { _, _ -> },
 ) {
     var prompt by remember { mutableStateOf(editing?.prompt.orEmpty()) }
     var selectedMediaTypes by remember { mutableStateOf(MediaType.values().toSet()) }
     var error by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    val busy = saving || deleting
 
     AlertDialog(
-        onDismissRequest = { if (!saving) onDismiss() },
+        onDismissRequest = { if (!busy) onDismiss() },
         title = { Text(if (editing == null) "Add question" else "Edit question") },
         text = {
             Column(
@@ -1037,7 +1095,7 @@ private fun QuestionEditorDialog(
                         error = null
                     },
                     label = { Text("Prompt") },
-                    enabled = !saving,
+                    enabled = !busy,
                     minLines = 2,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -1052,7 +1110,7 @@ private fun QuestionEditorDialog(
                             selectedMediaTypes = it
                             error = null
                         },
-                        enabled = !saving,
+                        enabled = !busy,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Text(
@@ -1077,13 +1135,38 @@ private fun QuestionEditorDialog(
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
+                if (editing != null && deleteLabel != null) {
+                    HorizontalDivider(modifier = Modifier.padding(top = 4.dp))
+                    val proposeBlocked = hasPendingDelete && deleteLabel == "Propose delete"
+                    TextButton(
+                        onClick = { showDeleteConfirm = true },
+                        enabled = !busy && !proposeBlocked,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = if (deleting) "$deleteLabel..." else deleteLabel,
+                            color = if (proposeBlocked || busy) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.error
+                            },
+                        )
+                    }
+                    if (proposeBlocked) {
+                        Text(
+                            text = "A deletion proposal for this question is already waiting for owner approval.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
             TextButton(
-                enabled = !saving,
+                enabled = !busy,
                 onClick = {
-                    if (saving) return@TextButton
+                    if (busy) return@TextButton
                     val normalizedPrompt = try {
                         Questions.normalizePrompt(prompt)
                     } catch (e: IllegalArgumentException) {
@@ -1125,11 +1208,58 @@ private fun QuestionEditorDialog(
             }
         },
         dismissButton = {
-            TextButton(enabled = !saving, onClick = onDismiss) {
+            TextButton(enabled = !busy, onClick = onDismiss) {
                 Text("Cancel")
             }
         },
     )
+
+    if (showDeleteConfirm && editing != null && deleteLabel != null) {
+        val isDirect = deleteLabel == "Delete"
+        AlertDialog(
+            onDismissRequest = { if (!deleting) showDeleteConfirm = false },
+            title = { Text(if (isDirect) "Delete question?" else "Propose deleting question?") },
+            text = {
+                Text(
+                    text = if (isDirect) {
+                        "Delete \"${editing.prompt}\"? It will stop appearing on items and answer prompts."
+                    } else {
+                        "Ask the club owner to approve deleting \"${editing.prompt}\"?"
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !deleting,
+                    onClick = {
+                        if (deleting) return@TextButton
+                        deleting = true
+                        error = null
+                        onDelete(editing.id) { result ->
+                            deleting = false
+                            showDeleteConfirm = false
+                            result.onFailure { failure ->
+                                error = failure.message ?: "Could not delete the question."
+                            }
+                        }
+                    },
+                ) {
+                    Text(
+                        text = if (deleting) "Working..." else deleteLabel,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !deleting,
+                    onClick = { showDeleteConfirm = false },
+                ) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
 }
 
 @Composable
