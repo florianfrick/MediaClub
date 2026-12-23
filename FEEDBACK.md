@@ -1,5 +1,19 @@
 ﻿# Feedback
 
+## 12/23/2026
+
+- Consolidate add book, movie, tv show into one screen, or even dialog, with buttons to select the type (like movie and tv show already have)
+- Maybe bring back fab for the add, since it is only one option now.
+- Remove meeting card/button from club archive.
+- Make the segmented media type selector buttons have a vertical border line between each section, so users realize you can press them separately. Use this button in club archive. Are there any other places where media type is selected?
+- In club archive, make it clear what is a filter and what is a sort. Add sort dropdown. Search box should be below filters maybe, and sort should be to the right of search box. The compact cards for movies are different than books and shows - text style and heart location
+- Add a space between season and episode counts for TV show progress everywhere.
+- Allow the default question to be deleted, not just custom ones .
+- In meetings page, instead of "edit" button use the pencil calendar icon.
+- In club settings, show regular meetings, with option to delete or propose delete.
+- Add delete or propose delete to custom questions edit. Use pencil icon for the edit button.
+- Another page in club library for super condensed, and/or aggregated data.
+
 ## 12/22/2026
 
 - Home screen should have app name as title instead of "my clubs", a settings cog wheel, make my library into a card at the top, and then the my clubs with buttons and club cards beneath. Draw and show me a quick sketch, just for the positions of these elements mainly to see if you understand.
