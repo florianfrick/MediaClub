@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -123,6 +124,11 @@ class HardcoverClient(
                 }
                 .orEmpty(),
         )
+        val providerRating = MetadataRatings.normalize(
+            value = book.doubleOrNull("rating"),
+            count = book.intOrNull("ratings_count"),
+            maxValue = 5.0,
+        )
 
         return BookMetadata(
             provider = MediaRecord.PROVIDER_HARDCOVER,
@@ -135,6 +141,8 @@ class HardcoverClient(
             releaseYear = releaseDate?.take(4)?.toIntOrNull(),
             description = book.stringOrNull("description")?.trim()?.takeIf { it.isNotEmpty() },
             genres = genres,
+            providerRatingTenths = providerRating?.tenths,
+            providerRatingCount = providerRating?.count,
             isbn13 = defaultPhysical?.stringOrNull("isbn_13")?.trim()?.takeIf { it.isNotEmpty() },
             isbn10 = defaultPhysical?.stringOrNull("isbn_10")?.trim()?.takeIf { it.isNotEmpty() },
         )
@@ -226,6 +234,8 @@ class HardcoverClient(
                 pages
                 audio_seconds
                 release_date
+                rating
+                ratings_count
                 image { url }
                 contributions(where: {contributor_role: {slug: {_eq: "author"}}}) {
                   author { name }
@@ -356,3 +366,6 @@ private fun JsonElement.jsonPrimitiveOrNull(): JsonPrimitive? =
 private fun JsonObject.stringOrNull(name: String): String? = this[name]?.jsonPrimitiveOrNull()?.contentOrNull
 
 private fun JsonObject.intOrNull(name: String): Int? = this[name]?.jsonPrimitiveOrNull()?.intOrNull
+
+private fun JsonObject.doubleOrNull(name: String): Double? =
+    this[name]?.jsonPrimitiveOrNull()?.doubleOrNull

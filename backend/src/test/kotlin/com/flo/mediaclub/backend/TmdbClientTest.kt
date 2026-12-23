@@ -134,6 +134,7 @@ class TmdbClientTest {
                 200,
                 """{"id":550,"title":"Fight Club","overview":"First rule.",
                    "poster_path":"/poster.jpg","release_date":"1999-10-15",
+                   "vote_average":8.8,"vote_count":31000,
                    "genres":[{"id":18,"name":"Drama"},{"id":53,"name":"Thriller"}]}""",
             )
         }
@@ -144,6 +145,8 @@ class TmdbClientTest {
         assertEquals("https://image.tmdb.org/t/p/w500/poster.jpg", movie.coverUrl)
         assertEquals(1999, movie.releaseYear)
         assertEquals(listOf("Drama", "Thriller"), movie.genres)
+        assertEquals(88, movie.providerRatingTenths)
+        assertEquals(31000, movie.providerRatingCount)
         assertTrue(detailsTransport.url.orEmpty().endsWith("/movie/550?language=en-US"))
 
         val notFound = FakeTransport { MetadataHttpResponse(404, """{"status_code":34}""") }
@@ -185,6 +188,31 @@ class TmdbClientTest {
         assertEquals(listOf("Drama", "Crime"), show.genres)
         assertEquals(MediaTypesProvider.TV, show.provider)
         assertTrue(transport.url.orEmpty().endsWith("/tv/1396?language=en-US"))
+    }
+
+    @Test
+    fun `fetch treats zero vote counts and invalid ratings as unavailable`() {
+        val zeroVotes = FakeTransport {
+            MetadataHttpResponse(
+                200,
+                """{"id":550,"title":"Fight Club","vote_average":0,"vote_count":0}""",
+            )
+        }
+        val movie = TmdbClient(tokenProvider = { "token" }, transport = zeroVotes)
+            .fetch(MediaType.MOVIE, "550")!!
+        assertNull(movie.providerRatingTenths)
+        assertNull(movie.providerRatingCount)
+
+        val outOfRange = FakeTransport {
+            MetadataHttpResponse(
+                200,
+                """{"id":1396,"name":"Show","vote_average":11,"vote_count":5}""",
+            )
+        }
+        val show = TmdbClient(tokenProvider = { "token" }, transport = outOfRange)
+            .fetch(MediaType.TV, "1396")!!
+        assertNull(show.providerRatingTenths)
+        assertNull(show.providerRatingCount)
     }
 
     @Test

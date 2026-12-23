@@ -55,8 +55,12 @@ data class MediaRecord(
     val seasonEpisodeCounts: List<Int>? = null,
     /** Genre labels from the metadata provider (Hardcover tags or TMDB genres). */
     val genres: List<String> = emptyList(),
+    /** Provider overall rating normalized to 0.0-10.0 tenths, or null when unavailable. */
+    val providerRatingTenths: Int? = null,
+    val providerRatingCount: Int? = null,
 ) {
     val mediaId: String get() = "${provider.lowercase()}:$providerId"
+    val providerRating: Double? get() = providerRatingTenths?.let { it / 10.0 }
 
     companion object {
         const val PROVIDER_HARDCOVER = "HARDCOVER"
@@ -96,7 +100,12 @@ data class BookRecord(
     val totalEpisodes: Int? = null,
     val seasonEpisodeCounts: List<Int>? = null,
     val genres: List<String> = emptyList(),
-)
+    /** Provider overall rating normalized to 0.0-10.0 tenths, or null when unavailable. */
+    val providerRatingTenths: Int? = null,
+    val providerRatingCount: Int? = null,
+) {
+    val providerRating: Double? get() = providerRatingTenths?.let { it / 10.0 }
+}
 
 data class ParticipationRecord(
     val bookId: String,

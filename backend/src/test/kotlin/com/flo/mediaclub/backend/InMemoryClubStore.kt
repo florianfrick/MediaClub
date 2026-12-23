@@ -82,6 +82,8 @@ class InMemoryClubStore : ClubStore {
                     totalSeasons = found.totalSeasons,
                     totalEpisodes = found.totalEpisodes,
                     seasonEpisodeCounts = found.seasonEpisodeCounts,
+                    providerRatingTenths = found.providerRatingTenths,
+                    providerRatingCount = found.providerRatingCount,
                 )
             }
             .sortedWith(compareBy({ it.createdAt }, { it.id }))
@@ -897,6 +899,8 @@ class InMemoryClubStore : ClubStore {
                     totalSeasons = book.totalSeasons,
                     totalEpisodes = book.totalEpisodes,
                     seasonEpisodeCounts = book.seasonEpisodeCounts,
+                    providerRatingTenths = book.providerRatingTenths,
+                    providerRatingCount = book.providerRatingCount,
                 )
                 book.id to BookItemRecord(
                     id = book.id,

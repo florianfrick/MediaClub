@@ -106,6 +106,8 @@ class HardcoverClientTest {
               "pages":null,
               "audio_seconds":null,
               "release_date":"2021-05-04",
+              "rating":4.2,
+              "ratings_count":321,
               "image":{"url":"https://example.com/cover.jpg"},
               "contributions":[
                 {"author":{"name":"Andy Weir"}},
@@ -131,10 +133,45 @@ class HardcoverClientTest {
         assertEquals(listOf("Science Fiction", "Adventure"), book.genres)
         assertEquals("9780593135204", book.isbn13)
         assertEquals("0593135202", book.isbn10)
+        assertEquals(84, book.providerRatingTenths)
+        assertEquals(321, book.providerRatingCount)
         assertTrue(transport.body.orEmpty().contains("description"))
         assertTrue(transport.body.orEmpty().contains("cached_tags"))
         assertTrue(transport.body.orEmpty().contains("isbn_13"))
         assertTrue(transport.body.orEmpty().contains("isbn_10"))
+        assertTrue(transport.body.orEmpty().contains("ratings_count"))
+    }
+
+    @Test
+    fun `fetchBook ignores missing or zero-count ratings`() {
+        val response = """
+            {"data":{"books":[{
+              "id":7,
+              "title":"Unrated",
+              "rating":null,
+              "ratings_count":0,
+              "contributions":[]
+            }]}}
+        """.trimIndent()
+        val client = HardcoverClient(
+            tokenProvider = { "token" },
+            transport = FakeTransport { MetadataHttpResponse(200, response) },
+        )
+        val book = client.fetchBook("7")!!
+        assertNull(book.providerRatingTenths)
+        assertNull(book.providerRatingCount)
+
+        val zeroCount = HardcoverClient(
+            tokenProvider = { "token" },
+            transport = FakeTransport {
+                MetadataHttpResponse(
+                    200,
+                    """{"data":{"books":[{"id":8,"title":"Zero","rating":4.5,"ratings_count":0,"contributions":[]}]}}""",
+                )
+            },
+        ).fetchBook("8")!!
+        assertNull(zeroCount.providerRatingTenths)
+        assertNull(zeroCount.providerRatingCount)
     }
 
     @Test

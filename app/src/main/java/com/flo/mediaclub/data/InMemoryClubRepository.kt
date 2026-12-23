@@ -1714,6 +1714,11 @@ class InMemoryClubRepository(
                     totalPages = 304,
                     totalChapters = 20,
                     releaseYear = 1969,
+                    providerRating = 8.4,
+                    providerRatingCount = 4821,
+                    overview = "An envoy journeys to an icy world.",
+                    coverUrl = "https://covers.openlibrary.org/b/isbn/9780441478125-M.jpg",
+                    genres = listOf("Science Fiction", "Classic"),
                     activity = ItemActivity(lastActivityAt = now.minus(Duration.ofDays(2))),
                     participation = mapOf(
                         alex.id to Participation(
@@ -1732,6 +1737,11 @@ class InMemoryClubRepository(
                     totalPages = 272,
                     totalChapters = 44,
                     releaseYear = 2020,
+                    providerRating = 8.1,
+                    providerRatingCount = 3152,
+                    overview = "A man explores an infinite house of statues and tides.",
+                    coverUrl = "https://covers.openlibrary.org/b/isbn/9781635575637-M.jpg",
+                    genres = listOf("Fantasy", "Mystery"),
                     activity = ItemActivity(
                         lastActivityAt = now.minus(Duration.ofDays(10)),
                         window = ActivityWindow.AFTER_ACTIVITY,
@@ -1759,6 +1769,11 @@ class InMemoryClubRepository(
                     totalChapters = 30,
                     audioSeconds = 58253,
                     releaseYear = 2021,
+                    providerRating = 9.0,
+                    providerRatingCount = 8940,
+                    overview = "A lone astronaut wakes up with amnesia.",
+                    coverUrl = "https://covers.openlibrary.org/b/isbn/9780593135204-M.jpg",
+                    genres = listOf("Science Fiction", "Adventure"),
                     activity = ItemActivity(
                         lastActivityAt = now.minus(Duration.ofDays(3)),
                         window = ActivityWindow.AFTER_ACTIVITY,

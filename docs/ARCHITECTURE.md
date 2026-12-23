@@ -215,7 +215,9 @@ history preserves the historical “why” for superseded choices.
   never image files. Re-adding the same provider title to a club is idempotent
   (`201`/`200`).
 - **Hardcover books:** Hardcover-only search and metadata fetch (title, authors,
-  cover, pages, audio duration, release year, description, genres, ISBNs).
+  cover, pages, audio duration, release year, description, genres, ISBNs, and
+  the book `rating` (0–5) + `ratings_count`, normalized to 0–10 tenths on the
+  shared row).
   Shared `MEDIA#hardcover:<id>` rows are reused directly when present without
   calling Hardcover/Open Library; a manual `totalChapters` club-item override
   wins over automatic metadata. Provider genres are trimmed, deduplicated
@@ -236,8 +238,10 @@ history preserves the historical “why” for superseded choices.
   uses the same title/author-aware lookup and upgrades existing rows without
   request-path migration.
 - **TMDB movies/TV:** server-side provider for search and metadata (poster,
-  release year, overview, genres, TV season/episode counts; genres capped at 3
-  like Hardcover). TMDB movie/TV ids keep type prefixes because id spaces
+  release year, overview, genres, TV season/episode counts, and
+  `vote_average`/`vote_count` normalized to 0–10 tenths on the shared row;
+  genres capped at 3 like Hardcover). Missing, non-finite, out-of-range, or
+  zero-count provider ratings are stored as null. TMDB movie/TV ids keep type prefixes because id spaces
   overlap. Enforce the six-month metadata cache limit: fresh shared rows are
   reused; stale rows refetch and replace.
   TMDB is used non-commercially with the required attribution and logo wherever
@@ -406,7 +410,17 @@ history preserves the historical “why” for superseded choices.
   Meetings icon, and rightmost settings cog icons (no sign-out icon, no overflow
   menu); meetings are no longer a library card, and add media uses a single FAB.
   Archive groups items into Books/Movies/TV sections (`All` shows all three
-  sections). Filters sit above search and are labeled `Filters`: media type uses
+  sections). A third `Scores` library pill shows a Compose-Canvas scatter plot
+  of club rating vs general rating (both 0–10) with axis titles along the axes
+  (`Club rating` on X, `General rating` on Y), snapped grid lines/layer caching
+  to avoid scroll shimmer, media-type colors with a legend, y=x reference line,
+  comparable/excluded counts, and a tap-selected item card showing cover art,
+  genres, a primary-color clickable title (opens item details), average/general
+  rating lines (`8.1 · 3,152 Hardcover ratings` or `8.8 · 31,000 TMDB votes`),
+  and all member scores; the Add FAB is hidden on that tab.
+  `ClubRatingComparison` (domain) averages all club-visible non-null member
+  ratings per item and plots only items with both ratings. Filters sit above
+  search and are labeled `Filters`: media type uses
   single-choice `MediaTypeFilterSegmentedButton` (`All | Books | Movies | TV
   shows`), followed by a member filter pill and a `Clear filters` action that
   resets filters only. Both segmented selectors (`MediaTypeFilterSegmentedButton`

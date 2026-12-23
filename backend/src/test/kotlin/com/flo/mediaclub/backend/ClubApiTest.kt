@@ -114,6 +114,8 @@ class ClubApiTest {
         assertEquals(listOf("Ursula K. Le Guin"), first.authors)
         assertEquals(304, first.totalPages)
         assertEquals(20, first.totalChapters)
+        assertEquals(8.4, first.providerRating!!, 0.0)
+        assertEquals(4821, first.providerRatingCount)
         assertEquals(start.minus(Duration.ofDays(2)).toString(), first.activity.lastActivityAt)
         assertEquals(30, first.activity.windowDays)
         val alexFirst = first.participation.getValue("alex")

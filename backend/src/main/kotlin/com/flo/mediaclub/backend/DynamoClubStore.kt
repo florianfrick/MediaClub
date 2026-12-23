@@ -145,6 +145,8 @@ class DynamoClubStore(
                 totalSeasons = media.totalSeasons,
                 totalEpisodes = media.totalEpisodes,
                 seasonEpisodeCounts = media.seasonEpisodeCounts,
+                providerRatingTenths = media.providerRatingTenths,
+                providerRatingCount = media.providerRatingCount,
             )
         }.sortedWith(compareBy({ it.createdAt }, { it.id }))
 
@@ -1741,6 +1743,8 @@ class DynamoClubStore(
                 totalSeasons = book.totalSeasons,
                 totalEpisodes = book.totalEpisodes,
                 seasonEpisodeCounts = book.seasonEpisodeCounts,
+                providerRatingTenths = book.providerRatingTenths,
+                providerRatingCount = book.providerRatingCount,
             )
             client.putItem(
                 PutItemRequest.builder()
@@ -2832,6 +2836,8 @@ class DynamoClubStore(
             totalSeasons = item.optionalInt(row, "totalSeasons"),
             totalEpisodes = item.optionalInt(row, "totalEpisodes"),
             seasonEpisodeCounts = item.optionalIntList(row, "seasonEpisodeCounts"),
+            providerRatingTenths = item.optionalInt(row, "providerRatingTenths"),
+            providerRatingCount = item.optionalInt(row, "providerRatingCount"),
         )
     }
 
@@ -3638,6 +3644,8 @@ class DynamoClubStore(
         }
         media.totalSeasons?.let { put("totalSeasons", n(it.toString())) }
         media.totalEpisodes?.let { put("totalEpisodes", n(it.toString())) }
+        media.providerRatingTenths?.let { put("providerRatingTenths", n(it.toString())) }
+        media.providerRatingCount?.let { put("providerRatingCount", n(it.toString())) }
         media.seasonEpisodeCounts?.let { counts ->
             put(
                 "seasonEpisodeCounts",

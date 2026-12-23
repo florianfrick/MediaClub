@@ -65,6 +65,8 @@ class MediaApiTest {
                     coverUrl = "https://image.tmdb.org/t/p/w500/fight.jpg",
                     releaseYear = 1999,
                     genres = listOf("Drama", "Thriller"),
+                    providerRatingTenths = 88,
+                    providerRatingCount = 31000,
                 ),
                 (MediaType.TV to "1396") to MovieTvMetadata(
                     provider = "TMDB_TV",
@@ -144,6 +146,8 @@ class MediaApiTest {
         assertEquals("https://image.tmdb.org/t/p/w500/fight.jpg", added.coverUrl)
         assertEquals(1999, added.releaseYear)
         assertEquals(listOf("Drama", "Thriller"), added.genres)
+        assertEquals(8.8, added.providerRating!!, 0.0)
+        assertEquals(31000, added.providerRatingCount)
         assertEquals(30, added.activity.windowDays)
         assertEquals(start.toString(), added.activity.lastActivityAt)
         assertTrue(added.participation.isEmpty())

@@ -135,6 +135,9 @@ data class BookDto(
     val totalSeasons: Int? = null,
     val totalEpisodes: Int? = null,
     val seasonEpisodeCounts: List<Int>? = null,
+    /** Provider overall rating normalized to 0.0-10.0, rounded to one decimal. */
+    val providerRating: Double? = null,
+    val providerRatingCount: Int? = null,
     val activity: ActivityDto,
     val participation: Map<String, ParticipationDto>,
 )

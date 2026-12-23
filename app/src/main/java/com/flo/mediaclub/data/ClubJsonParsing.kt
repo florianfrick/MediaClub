@@ -222,6 +222,8 @@ internal fun parseLibrarySnapshot(text: String): LibrarySnapshot {
             totalSeasons = item.optNullableInt("totalSeasons"),
             totalEpisodes = item.optNullableInt("totalEpisodes"),
             seasonEpisodeCounts = item.optNullableIntList("seasonEpisodeCounts"),
+            providerRating = item.optNullableDouble("providerRating"),
+            providerRatingCount = item.optNullableInt("providerRatingCount"),
         )
     }
     val questionsJson = root.optJSONArray("questions") ?: JSONArray()
@@ -389,6 +391,9 @@ internal fun parseMeetingsRangeCache(text: String): CachedMeetingsRange {
         payload = root.getString("payload"),
     )
 }
+
+internal fun JSONObject.optNullableDouble(name: String): Double? =
+    if (!has(name) || isNull(name)) null else optDouble(name).takeIf { it.isFinite() }
 
 internal fun JSONObject.optNullableInstant(name: String): Instant? =
     optNullableString(name)?.let { runCatching { Instant.parse(it) }.getOrNull() }

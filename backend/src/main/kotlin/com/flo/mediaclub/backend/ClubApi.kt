@@ -1513,6 +1513,8 @@ class ClubApi(
                     totalChapters = chapterMetadata?.totalChapters,
                     chapterStartPages = chapterMetadata?.chapterStartPages.orEmpty(),
                     genres = metadata.genres,
+                    providerRatingTenths = metadata.providerRatingTenths,
+                    providerRatingCount = metadata.providerRatingCount,
                 ),
             )
         }
@@ -1589,6 +1591,8 @@ class ClubApi(
                 totalSeasons = metadata.totalSeasons,
                 totalEpisodes = metadata.totalEpisodes,
                 seasonEpisodeCounts = metadata.seasonEpisodeCounts,
+                providerRatingTenths = metadata.providerRatingTenths,
+                providerRatingCount = metadata.providerRatingCount,
             )
             val stored = store.putMediaIfAbsent(fetched)
             if (MediaCache.isStale(stored.fetchedAt, now)) {
@@ -3583,6 +3587,8 @@ class ClubApi(
                     totalSeasons = book.totalSeasons,
                     totalEpisodes = book.totalEpisodes,
                     seasonEpisodeCounts = book.seasonEpisodeCounts,
+                    providerRating = book.providerRating,
+                    providerRatingCount = book.providerRatingCount,
                     activity = ActivityDto(
                         lastActivityAt = book.activity.lastActivityAt.toString(),
                         windowDays = book.activity.window.toDays().toInt(),

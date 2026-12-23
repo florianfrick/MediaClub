@@ -1,6 +1,30 @@
 package com.flo.mediaclub.backend
 
 import com.flo.mediaclub.domain.MediaType
+import kotlin.math.roundToInt
+
+/** Provider overall rating normalized to tenths on the shared 0.0-10.0 scale. */
+data class MetadataRating(
+    val tenths: Int,
+    val count: Int,
+) {
+    val value: Double get() = tenths / 10.0
+}
+
+internal object MetadataRatings {
+    /**
+     * Normalizes a provider rating such as TMDB's 0-10 average or Hardcover's
+     * 0-5 average to tenths on the 0-10 club scale. Missing, non-finite,
+     * out-of-range, or zero-vote ratings are treated as absent.
+     */
+    fun normalize(value: Double?, count: Int?, maxValue: Double): MetadataRating? {
+        if (value == null || count == null || count <= 0) return null
+        if (!value.isFinite() || value < 0.0 || value > maxValue) return null
+        val scaled = value * (10.0 / maxValue)
+        val tenths = (scaled * 10.0).roundToInt().coerceIn(0, 100)
+        return MetadataRating(tenths = tenths, count = count)
+    }
+}
 
 /** A single Hardcover-backed title. Same shape for search candidates and add-by-id lookups. */
 data class BookMetadata(
@@ -14,6 +38,9 @@ data class BookMetadata(
     val releaseYear: Int? = null,
     val description: String? = null,
     val genres: List<String> = emptyList(),
+    /** Provider overall rating normalized to 0-10 tenths, or null when unavailable. */
+    val providerRatingTenths: Int? = null,
+    val providerRatingCount: Int? = null,
     /** Preferred physical-edition ISBNs, used only for server-side chapter lookup. */
     val isbn13: String? = null,
     val isbn10: String? = null,
@@ -90,6 +117,9 @@ data class MovieTvMetadata(
     val totalEpisodes: Int? = null,
     val seasonEpisodeCounts: List<Int>? = null,
     val genres: List<String> = emptyList(),
+    /** Provider overall rating normalized to 0-10 tenths, or null when unavailable. */
+    val providerRatingTenths: Int? = null,
+    val providerRatingCount: Int? = null,
 )
 
 /**

@@ -160,6 +160,8 @@ LibraryResponse = {
       "totalSeasons": 5 | null,
       "totalEpisodes": 62 | null,
       "seasonEpisodeCounts": [7, 13, 13, 13, 16] | null,
+      "providerRating": 8.4 | null,
+      "providerRatingCount": 4821 | null,
       "activity": { "lastActivityAt": "<instant>", "windowDays": 30 },
       "participation": {
         "<memberId>": {
@@ -405,7 +407,11 @@ omit/miss `genres` and read as `[]`, and omit/miss chapter metadata as
 `totalPages`, `totalChapters`, `chapterStartPages`, `audioSeconds`,
 `coverUrl`, `releaseYear`, `overview`, `genres`, `totalSeasons`,
 `totalEpisodes`, `seasonEpisodeCounts`, `progress`, and `rating` may be
-`null` or empty when unset. `authors` is a list of author names (empty only if
+`null` or empty when unset. `providerRating` is the provider overall rating
+normalized to `0.0`–`10.0` (Hardcover 0–5 ratings multiplied by two; TMDB
+`vote_average` as-is), rounded to one decimal, and `providerRatingCount` is the
+provider vote/rating count; both are `null` when the provider has no rating or
+zero votes. `authors` is a list of author names (empty only if
 the provider has none; empty for TMDB items).
 `progress` is `null` when untracked (displayed blank, not 0%). Methods are
 media-type specific: books use `PAGES`, `CHAPTERS`, or `AUDIO_POSITION`

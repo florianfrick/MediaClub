@@ -9,6 +9,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -138,6 +139,11 @@ class TmdbClient(
                 }
                 .orEmpty(),
         )
+        val providerRating = MetadataRatings.normalize(
+            value = item.doubleOrNull("vote_average"),
+            count = item.intOrNull("vote_count"),
+            maxValue = 10.0,
+        )
         return MovieTvMetadata(
             provider = MediaTypes.provider(mediaType),
             providerId = id,
@@ -150,6 +156,8 @@ class TmdbClient(
             totalEpisodes = totalEpisodes,
             seasonEpisodeCounts = seasonEpisodeCounts,
             genres = genres,
+            providerRatingTenths = providerRating?.tenths,
+            providerRatingCount = providerRating?.count,
         )
     }
 
@@ -242,3 +250,6 @@ private fun JsonElement.jsonPrimitiveOrNull(): JsonPrimitive? =
 private fun JsonObject.stringOrNull(name: String): String? = this[name]?.jsonPrimitiveOrNull()?.contentOrNull
 
 private fun JsonObject.intOrNull(name: String): Int? = this[name]?.jsonPrimitiveOrNull()?.intOrNull
+
+private fun JsonObject.doubleOrNull(name: String): Double? =
+    this[name]?.jsonPrimitiveOrNull()?.doubleOrNull

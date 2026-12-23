@@ -81,7 +81,7 @@ import com.flo.mediaclub.domain.Rating
 import com.flo.mediaclub.domain.SYSTEM_ACTOR_ID
 import java.time.Instant
 
-private enum class LibraryView { ONGOING, CLUB_LIBRARY }
+private enum class LibraryView { ONGOING, CLUB_LIBRARY, SCORES }
 
 internal fun unreadItemActivityByBook(
     notifications: List<ClubNotification>,
@@ -333,15 +333,17 @@ fun LibraryScreen(
             )
         },
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = { showAddMedia = true },
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-            ) {
-                Icon(
-                    imageVector = ImageVector.vectorResource(R.drawable.add),
-                    contentDescription = "Add",
-                )
+            if (libraryView != LibraryView.SCORES) {
+                FloatingActionButton(
+                    onClick = { showAddMedia = true },
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                ) {
+                    Icon(
+                        imageVector = ImageVector.vectorResource(R.drawable.add),
+                        contentDescription = "Add",
+                    )
+                }
             }
         },
     ) { innerPadding ->
@@ -368,6 +370,11 @@ fun LibraryScreen(
                             label = "Club Archive",
                             selected = libraryView == LibraryView.CLUB_LIBRARY,
                             onClick = { libraryView = LibraryView.CLUB_LIBRARY },
+                        )
+                        MediaClubFilterPill(
+                            label = "Scores",
+                            selected = libraryView == LibraryView.SCORES,
+                            onClick = { libraryView = LibraryView.SCORES },
                         )
                     }
                     if (repository.currentMemberId.isNotBlank()) {
@@ -514,8 +521,12 @@ fun LibraryScreen(
                     }
                 }
             }
-            val visibleBooks = if (libraryView == LibraryView.ONGOING) ongoingBooks else archiveItems
-            if (visibleBooks.isEmpty() && !repository.isLoading) {
+            val visibleBooks = when (libraryView) {
+                LibraryView.ONGOING -> ongoingBooks
+                LibraryView.CLUB_LIBRARY -> archiveItems
+                LibraryView.SCORES -> emptyList()
+            }
+            if (libraryView != LibraryView.SCORES && visibleBooks.isEmpty() && !repository.isLoading) {
                 item {
                     Text(
                         text = when {
@@ -528,8 +539,8 @@ fun LibraryScreen(
                     )
                 }
             }
-            if (libraryView == LibraryView.CLUB_LIBRARY) {
-                archiveSections.forEach { section ->
+            when (libraryView) {
+                LibraryView.CLUB_LIBRARY -> archiveSections.forEach { section ->
                     item(key = "archive-header-${section.mediaType}") {
                         Text(
                             text = "${archiveSectionLabel(section.mediaType)} (${section.items.size})",
@@ -541,12 +552,20 @@ fun LibraryScreen(
                         renderCard(book, true)
                     }
                 }
-            } else {
-                items(ongoingBooks, key = { it.id }) { book ->
+                LibraryView.ONGOING -> items(ongoingBooks, key = { it.id }) { book ->
                     renderCard(book, false)
                 }
+                LibraryView.SCORES -> item(key = "scores-tab") {
+                    ClubScoresTab(
+                        books = repository.books,
+                        members = repository.members,
+                        onBookClick = onBookClick,
+                    )
+                }
             }
-            if (visibleBooks.any { it.mediaType != MediaType.BOOK }) {
+            if (libraryView != LibraryView.SCORES &&
+                visibleBooks.any { it.mediaType != MediaType.BOOK }
+            ) {
                 item {
                     TmdbAttribution(modifier = Modifier.padding(top = 4.dp))
                 }

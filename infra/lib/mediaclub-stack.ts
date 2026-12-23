@@ -149,6 +149,14 @@ export class MediaClubStack extends cdk.Stack {
 
     const callbackUrl = props.callbackUrl ?? DEFAULT_CALLBACK_URL;
     const logoutUrl = props.logoutUrl ?? callbackUrl;
+    // Google's OAuth ID tokens carry the canonical `*.apps.googleusercontent.com`
+    // audience even when the authorize request used the bare prefix. Cognito
+    // compares the configured client id to that audience, so normalize here to
+    // avoid "bad id_token aud" failures after Google sign-in.
+    const trimmedGoogleClientId = props.googleClientId.trim();
+    const googleClientId = trimmedGoogleClientId.endsWith(".apps.googleusercontent.com")
+      ? trimmedGoogleClientId
+      : `${trimmedGoogleClientId}.apps.googleusercontent.com`;
     const googleSecretParam =
       props.googleClientSecretParamName ?? DEFAULT_GOOGLE_CLIENT_SECRET_PARAM;
     const googleSecretVersion = props.googleClientSecretVersion ?? "1";
@@ -472,7 +480,7 @@ export class MediaClubStack extends cdk.Stack {
         ProviderName: "Google",
         ProviderType: "Google",
         UserPoolId: this.userPool.userPoolId,
-        ClientId: props.googleClientId,
+        ClientId: googleClientId,
         SecretParameterName: googleSecretParam,
         SecretParameterVersion: googleSecretVersion,
         Scopes: "openid email profile",

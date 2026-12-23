@@ -40,6 +40,8 @@ internal object ApiContractFixtures {
           "releaseYear":1965,
           "mediaType":"BOOK",
           "overview":null,
+          "providerRating":8.4,
+          "providerRatingCount":4821,
           "activity":{"lastActivityAt":"2026-03-01T18:00:00Z","windowDays":7},
           "participation":{
             "alex":{
@@ -76,6 +78,8 @@ internal object ApiContractFixtures {
           "releaseYear":1999,
           "mediaType":"MOVIE",
           "overview":"A movie overview.",
+          "providerRating":8.8,
+          "providerRatingCount":31000,
           "activity":{"lastActivityAt":"2026-02-25T18:00:00Z","windowDays":30},
           "participation":{}
         }

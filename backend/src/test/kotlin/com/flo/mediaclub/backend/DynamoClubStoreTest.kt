@@ -733,17 +733,25 @@ class DynamoClubStoreTest {
                 fetchedAt = start,
                 totalChapters = 2,
                 chapterStartPages = listOf(1, 50),
+                providerRatingTenths = 84,
+                providerRatingCount = 1234,
             ),
         )
 
         val stored = store.loadClub("test")!!.books.single()
         assertEquals(2, stored.totalChapters)
+        assertEquals(84, stored.providerRatingTenths)
+        assertEquals(1234, stored.providerRatingCount)
         assertEquals(listOf(1, 50), stored.chapterStartPages)
         val persisted = fake.items.values.single { it["PK"]?.s() == "MEDIA#hardcover:1" }
         assertEquals(2, persisted["totalChapters"]?.n()?.toInt())
+        assertEquals(84, persisted["providerRatingTenths"]?.n()?.toInt())
+        assertEquals(1234, persisted["providerRatingCount"]?.n()?.toInt())
         assertEquals(listOf("1", "50"), persisted["chapterStartPages"]?.l()?.map { it.n() })
         val found = store.findMedia("hardcover:1")!!
         assertEquals(2, found.totalChapters)
+        assertEquals(84, found.providerRatingTenths)
+        assertEquals(1234, found.providerRatingCount)
         assertEquals(listOf(1, 50), found.chapterStartPages)
         assertEquals(listOf("hardcover:1"), store.loadAllMedia().map { it.mediaId })
     }

@@ -32,6 +32,7 @@ afterAll(() => {
 function synthStack(
   options: {
     apple?: boolean;
+    googleClientId?: string;
     hardcoverApiTokenKmsKeyArn?: string;
     tmdbApiTokenKmsKeyArn?: string;
     firebaseServiceAccountParamName?: string;
@@ -52,7 +53,7 @@ function synthStack(
         };
   const stack = new MediaClubStack(app, "TestMediaClubStack", {
     env: { account: "123456789012", region: "us-east-1" },
-    googleClientId: "google-client-id.apps.googleusercontent.com",
+    googleClientId: options.googleClientId ?? "google-client-id.apps.googleusercontent.com",
     ...appleProps,
     cognitoDomainPrefix: "mediaclub-test-domain",
     callbackUrl: "com.flo.mediaclub://callback",
@@ -434,6 +435,18 @@ describe("MediaClubStack", () => {
     const templateJson = JSON.stringify(template.toJSON());
     expect(templateJson).not.toContain("resolve:ssm-secure");
     expect(templateJson).not.toContain("{{resolve:");
+  });
+
+  test("normalizes a bare Google client id to the canonical audience suffix", () => {
+    const { template } = synthStack({
+      googleClientId: "448786220138-ogbgphckr04vg5i29rpq7cdp4plum3kf",
+    });
+    const providers = template.findResources("Custom::CognitoIdentityProvider");
+    const resources = Object.values(providers) as any[];
+    const google = resources.find((r) => r.Properties.ProviderType === "Google")!.Properties;
+    expect(google.ClientId).toBe(
+      "448786220138-ogbgphckr04vg5i29rpq7cdp4plum3kf.apps.googleusercontent.com",
+    );
   });
 
   test("IdP secret parameter versions flow through to the custom resources", () => {
