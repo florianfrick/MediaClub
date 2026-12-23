@@ -24,6 +24,11 @@ export default {
     h.equal(club.privacy, "PRIVATE", "club starts private");
     h.equal(club.ownerId, alexSub, "creator starts as the single owner");
     h.equal(club.permissions?.linkPermission, "REQUEST", "default non-owner links are request links");
+    h.equal(
+      club.permissions?.deleteSeries,
+      "PROPOSE",
+      "default regular-meeting delete permission is PROPOSE",
+    );
 
     let response = await h.request("GET", "/clubs", { as: alex });
     h.expectStatus(response, 200, "list clubs");
@@ -145,6 +150,7 @@ export default {
     const permissionBody = {
       deleteItem: "PROPOSE",
       deleteQuestion: "PROPOSE",
+      deleteSeries: "PROPOSE",
       kickMember: "PROPOSE",
       revokeMemberData: "PROPOSE",
       deleteClub: "PROPOSE",

@@ -66,6 +66,7 @@ internal fun parseClubPermissions(item: JSONObject?): ClubPermissions {
     return ClubPermissions(
         deleteItem = action("deleteItem", ActionPermission.PROPOSE),
         deleteQuestion = action("deleteQuestion", ActionPermission.PROPOSE),
+        deleteSeries = action("deleteSeries", ActionPermission.PROPOSE),
         kickMember = action("kickMember", ActionPermission.PROPOSE),
         revokeMemberData = action("revokeMemberData", ActionPermission.PROPOSE),
         deleteClub = action("deleteClub", ActionPermission.PROPOSE),
@@ -80,6 +81,7 @@ internal fun encodeClubJson(club: Club): JSONObject {
     val permissions = JSONObject()
         .put("deleteItem", club.permissions.deleteItem.name)
         .put("deleteQuestion", club.permissions.deleteQuestion.name)
+        .put("deleteSeries", club.permissions.deleteSeries.name)
         .put("kickMember", club.permissions.kickMember.name)
         .put("revokeMemberData", club.permissions.revokeMemberData.name)
         .put("deleteClub", club.permissions.deleteClub.name)

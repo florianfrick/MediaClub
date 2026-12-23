@@ -257,8 +257,8 @@ interface ClubRepository {
 
     /**
      * Creates a proposal: [bookId] for `DELETE_ITEM`, [questionId] for
-     * `DELETE_QUESTION`, [targetId] for `KICK_MEMBER` / `REVOKE_MEMBER_DATA`,
-     * none for `DELETE_CLUB`.
+     * `DELETE_QUESTION`, [targetId] for `KICK_MEMBER` / `REVOKE_MEMBER_DATA`
+     * / `DELETE_SERIES`, none for `DELETE_CLUB`.
      */
     fun createProposal(
         kind: ProposalKind,

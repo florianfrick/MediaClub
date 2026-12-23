@@ -104,6 +104,7 @@ Club = {
   "permissions": {
     "deleteItem": "OFF" | "PROPOSE" | "DIRECT",
     "deleteQuestion": "OFF" | "PROPOSE" | "DIRECT",
+    "deleteSeries": "OFF" | "PROPOSE" | "DIRECT",
     "kickMember": "OFF" | "PROPOSE" | "DIRECT",
     "revokeMemberData": "OFF" | "PROPOSE" | "DIRECT",
     "deleteClub": "OFF" | "PROPOSE" | "DIRECT",
@@ -299,11 +300,11 @@ MeetingsResponse = {
 
 Proposal = {
   "id": "proposal-<uuid>",
-  "kind": "DELETE_ITEM" | "DELETE_QUESTION" | "KICK_MEMBER" |
-          "REVOKE_MEMBER_DATA" | "DELETE_CLUB",
+  "kind": "DELETE_ITEM" | "DELETE_QUESTION" | "DELETE_SERIES" |
+          "KICK_MEMBER" | "REVOKE_MEMBER_DATA" | "DELETE_CLUB",
   "bookId": "book-hardcover-44767458" | null,
   "questionId": "question-<uuid>" | null,
-  "targetId": "<userId>" | null,
+  "targetId": "<userId> | <seriesId> | null",
   "outcome": "PENDING" | "APPROVED" | "REJECTED",
   "decidedBy": "<userId>" | null,
   "createdBy": "<userId>",
@@ -490,17 +491,18 @@ Body: `{ "privacy": "PRIVATE" | "PUBLIC" }`
 
 ### PUT /clubs/{clubId}/permissions
 
-Body: `{ "deleteItem": "OFF"|"PROPOSE"|"DIRECT", "deleteQuestion": ..., "kickMember": ..., "revokeMemberData": ..., "deleteClub": ..., "linkPermission": "NONE"|"REQUEST"|"INVITE" }`
+Body: `{ "deleteItem": "OFF"|"PROPOSE"|"DIRECT", "deleteQuestion": ..., "deleteSeries": ..., "kickMember": ..., "revokeMemberData": ..., "deleteClub": ..., "linkPermission": "NONE"|"REQUEST"|"INVITE" }`
 
-- All six fields are required and must use the allowed enum values (`400`
+- All seven fields are required and must use the allowed enum values (`400`
   otherwise). Only the club owner may update permissions (`403` otherwise);
   records the owner's `lastWriteAt`. Returns `200` with the updated `Club`.
 - Permissions govern non-owner `ACTIVE` members: `OFF` forbids proposals/actions,
   `PROPOSE` submits a pending owner-approval proposal, and `DIRECT` records an
   immediately `APPROVED` action. The owner always acts `DIRECT` and may create
   either link kind regardless of `linkPermission`.
-- Defaults for a new club: all five actions `PROPOSE`, `linkPermission: "REQUEST"`
-  (request links only; no automatic non-owner auto-join invite links).
+- Defaults for a new club: all six actions `PROPOSE`, `linkPermission: "REQUEST"`
+  (request links only; no automatic non-owner auto-join invite links). Stored
+  club rows without `deleteSeries` (pre-release only) read as `PROPOSE`.
 
 ### PUT /clubs/{clubId}/owner
 
@@ -1147,8 +1149,11 @@ Body: `{ "startDate"?: "YYYY-MM-DD", "frequency"?: "WEEKLY" | "MONTHLY", "dayOfW
 
 - Stops the series: deletes the series row and its future stored occurrences
   and their RSVPs; past occurrences stay until cleaned up. No item activity is
-  refreshed. `403` non-member/inactive; `404` unknown club/series; `409`
-  concurrent change. Returns `200` `MeetingsResponse`.
+  refreshed. Direct deletion requires the club owner or non-owner
+  `DELETE_SERIES == DIRECT` (`403` otherwise); one-off meeting cancellation is
+  unchanged. Emits `MEETING_CANCELLED` to other active members atomically.
+  `403` non-member/inactive or insufficient permission; `404` unknown
+  club/series; `409` concurrent change. Returns `200` `MeetingsResponse`.
 
 ### GET /clubs/{clubId}/proposals
 
@@ -1157,38 +1162,43 @@ membership row, like the library). Proposals are private: the owner sees all
 proposals, while any other caller sees only proposals they created. `403`
 non-member; `404` unknown club. A decided proposal carries its `decidedBy`;
 approved effects are already applied (`DELETE_ITEM` archive/cascade,
-`DELETE_QUESTION` archive, `KICK_MEMBER`, `REVOKE_MEMBER_DATA`, or
+`DELETE_QUESTION` archive, `DELETE_SERIES` series/future-occurrence deletion,
+`KICK_MEMBER`, `REVOKE_MEMBER_DATA`, or
 `DELETE_CLUB`; an approved `DELETE_CLUB` returns the final snapshot and later
 routes are `404`).
 
 ### POST /clubs/{clubId}/proposals
 
-Body: `{ "kind": "<kind>", "bookId": "<bookId>"?, "targetId": "<userId>"?, "questionId": "<questionId>"? }`
+Body: `{ "kind": "<kind>", "bookId": "<bookId>"?, "targetId": "<userId> | <seriesId>"?, "questionId": "<questionId>"? }`
 
 - Supported kinds: `DELETE_ITEM` (requires `bookId`, rejects `targetId` and
   `questionId`), `DELETE_QUESTION` (requires `questionId`, rejects `bookId` and
-  `targetId`), `KICK_MEMBER` and `REVOKE_MEMBER_DATA` (require `targetId`,
-  reject `bookId` and `questionId`), and `DELETE_CLUB` (takes none).
+  `targetId`), `KICK_MEMBER` and `REVOKE_MEMBER_DATA` (require `targetId` of a
+  member, reject `bookId` and `questionId`), `DELETE_SERIES` (requires
+  `targetId` of a series, rejects `bookId` and `questionId`), and `DELETE_CLUB`
+  (takes none).
   Missing/unknown `kind`, unknown keys, wrong or blank ids, deleting the
   built-in default question, and self-kick are `400`; unknown book, target
-  member, or question is `404`; an archived question is `404`. Targeting the
-  owner with `KICK_MEMBER` or `REVOKE_MEMBER_DATA` is `409` (owners are
-  protected). `KICK_MEMBER` requires an `ACTIVE` non-owner target (`409`
-  otherwise); `REVOKE_MEMBER_DATA` rejects an already-revoked or data-deleted
-  target (`409`).
+  member, question, or series is `404`; an archived question is `404`.
+  Targeting the owner with `KICK_MEMBER` or `REVOKE_MEMBER_DATA` is `409`
+  (owners are protected). `KICK_MEMBER` requires an `ACTIVE` non-owner target
+  (`409` otherwise); `REVOKE_MEMBER_DATA` rejects an already-revoked or
+  data-deleted target (`409`).
 - The acting member's permission for the kind comes from the club permissions
   matrix, with the owner always `DIRECT`: `OFF` returns `403`;
   `DIRECT` creates and applies the action as `APPROVED` immediately with
   `decidedBy` set to the actor; `PROPOSE` creates a `PENDING` proposal for owner
   approval and queues a `PROPOSAL_SUBMITTED` notification to the owner.
 - A pending proposal for the same action target (same book, same question, same
-  member, or any pending `DELETE_CLUB`) is `409`.
+  member, same series, or any pending `DELETE_CLUB`) is `409`.
 - Requires an `ACTIVE` membership (`403` otherwise) and records the caller's
   `lastWriteAt`. Returns `201` `ProposalsResponse` (an approved
-  `DELETE_ITEM`, `DELETE_QUESTION`, `KICK_MEMBER`, `REVOKE_MEMBER_DATA`, or
-  `DELETE_CLUB` applies its effect in the same transaction; archiving an item
-  removes its linked stored meetings/RSVPs while leaving member-owned rows and
-  the shared catalogue intact; `DELETE_CLUB` hard-deletes club-owned rows while
+  `DELETE_ITEM`, `DELETE_QUESTION`, `DELETE_SERIES`, `KICK_MEMBER`,
+  `REVOKE_MEMBER_DATA`, or `DELETE_CLUB` applies its effect in the same
+  transaction; archiving an item removes its linked stored meetings/RSVPs while
+  leaving member-owned rows and the shared catalogue intact; deleting a series
+  removes future stored occurrences/RSVPs and emits `MEETING_CANCELLED` to
+  other active members; `DELETE_CLUB` hard-deletes club-owned rows while
   keeping member-owned rows, memberships, and the shared catalogue).
 
 ### POST /clubs/{clubId}/proposals/{proposalId}/approve
@@ -1198,7 +1208,9 @@ the owner as `decidedBy` and updates `updatedAt`, and applies its effect in the
 same transaction: `DELETE_ITEM` archives the book and removes its linked stored
 meetings/RSVPs; `DELETE_QUESTION` archives the question row (it leaves
 `LibraryResponse.questions`, cannot be edited or answered, and its answers stay
-on member-owned participation rows); `KICK_MEMBER` marks the target `KICKED`
+on member-owned participation rows); `DELETE_SERIES` removes the series and its
+future stored occurrences/RSVPs and emits `MEETING_CANCELLED` to other active
+members (past occurrences stay); `KICK_MEMBER` marks the target `KICKED`
 without revoking data access; `REVOKE_MEMBER_DATA` sets `clubDataHiddenAt` and
 archives items with no other club-readable member still sharing data (the
 member's own row is untouched); `DELETE_CLUB` hard-deletes club-owned rows
@@ -1207,8 +1219,8 @@ club `META` row is deleted in the transaction and remaining club-owned rows are
 cleaned up best-effort). Records the owner's `lastWriteAt` and returns `200`
 `ProposalsResponse` (an approved `DELETE_CLUB` still returns the updated
 snapshot). Unknown proposal `404`; already decided `409`; stale targets are
-`409` (the item/question is gone, the target is no longer active, or the target
-is now the club owner).
+`409` (the item/question/series is gone, the target is no longer active, or the
+target is now the club owner).
 
 ### POST /clubs/{clubId}/proposals/{proposalId}/reject
 

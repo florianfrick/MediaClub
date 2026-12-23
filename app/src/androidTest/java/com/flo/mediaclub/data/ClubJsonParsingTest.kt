@@ -216,7 +216,7 @@ class ClubJsonParsingTest {
         val snapshot = parseProposalsSnapshot(ApiContractFixtures.PROPOSALS_JSON)
 
         assertEquals("alex", snapshot.currentMemberId)
-        assertEquals(2, snapshot.proposals.size)
+        assertEquals(3, snapshot.proposals.size)
         val pending = snapshot.proposals[0]
         assertEquals("proposal-1", pending.id)
         assertEquals(ProposalKind.DELETE_QUESTION, pending.kind)
@@ -230,6 +230,12 @@ class ClubJsonParsingTest {
         assertEquals("book-hardcover-101", approved.bookId)
         assertEquals(Outcome.APPROVED, approved.outcome)
         assertEquals("alex", approved.decidedBy)
+
+        val seriesProposal = snapshot.proposals[2]
+        assertEquals(ProposalKind.DELETE_SERIES, seriesProposal.kind)
+        assertEquals("series-1", seriesProposal.targetId)
+        assertEquals(Outcome.PENDING, seriesProposal.outcome)
+        assertNull(seriesProposal.decidedBy)
     }
 
     @Test
@@ -249,17 +255,22 @@ class ClubJsonParsingTest {
     fun club_parser_reads_owner_and_permissions_and_defaults_missing_fields() {
         val club = parseClubJson(
             org.json.JSONObject(
-                """{"id":"club-1","name":"Club","privacy":"PRIVATE","ownerId":"alex","permissions":{"deleteItem":"DIRECT","deleteQuestion":"OFF","kickMember":"PROPOSE","revokeMemberData":"PROPOSE","deleteClub":"OFF","linkPermission":"NONE"}}""",
+                """{"id":"club-1","name":"Club","privacy":"PRIVATE","ownerId":"alex","permissions":{"deleteItem":"DIRECT","deleteQuestion":"OFF","deleteSeries":"DIRECT","kickMember":"PROPOSE","revokeMemberData":"PROPOSE","deleteClub":"OFF","linkPermission":"NONE"}}""",
             ),
         )
         assertEquals("alex", club.ownerId)
         assertEquals(com.flo.mediaclub.domain.ActionPermission.DIRECT, club.permissions.deleteItem)
         assertEquals(com.flo.mediaclub.domain.ActionPermission.OFF, club.permissions.deleteQuestion)
+        assertEquals(com.flo.mediaclub.domain.ActionPermission.DIRECT, club.permissions.deleteSeries)
         assertEquals(com.flo.mediaclub.domain.LinkPermission.NONE, club.permissions.linkPermission)
 
         val legacy = parseClubJson(org.json.JSONObject("""{"id":"club-2","name":"Old","privacy":"PRIVATE"}"""))
         assertEquals("", legacy.ownerId)
         assertEquals(com.flo.mediaclub.domain.ClubPermissions(), legacy.permissions)
+        assertEquals(
+            com.flo.mediaclub.domain.ActionPermission.PROPOSE,
+            legacy.permissions.deleteSeries,
+        )
     }
 
     @Test

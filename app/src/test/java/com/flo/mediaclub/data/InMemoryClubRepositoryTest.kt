@@ -795,6 +795,59 @@ class InMemoryClubRepositoryTest {
     }
 
     @Test
+    fun `delete series proposals gate on permission and clean up on owner approval`() {
+        val now = Instant.now()
+        val seeded = InMemoryClubRepository.seeded(now)
+        val ownerRepository = InMemoryClubRepository(
+            initialMembers = seeded.members,
+            initialBooks = seeded.books,
+            currentMemberId = "alex",
+            initialClub = Club("book-club", "Book Club", ownerId = "alex"),
+        )
+        ownerRepository.createSeries(
+            startDate = LocalDate.now().plusDays(1),
+            frequency = SeriesFrequency.WEEKLY,
+            localTime = LocalTime.of(19, 30),
+            timeZone = "America/Denver",
+            rotation = listOf("alex"),
+        ) { assertTrue(it.isSuccess) }
+        val seriesId = ownerRepository.series.single().id
+        var missingFailure: Throwable? = null
+        ownerRepository.createProposal(ProposalKind.DELETE_SERIES) {
+            missingFailure = it.exceptionOrNull()
+        }
+        assertNotNull(missingFailure)
+        var unknownFailure: Throwable? = null
+        ownerRepository.createProposal(ProposalKind.DELETE_SERIES, targetId = "series-missing") {
+            unknownFailure = it.exceptionOrNull()
+        }
+        assertNotNull(unknownFailure)
+        ownerRepository.createProposal(ProposalKind.DELETE_SERIES, targetId = seriesId) {
+            assertTrue(it.isSuccess)
+        }
+        assertTrue(ownerRepository.series.isEmpty())
+        assertTrue(ownerRepository.meetings.none { it.seriesId == seriesId })
+        assertEquals(Outcome.APPROVED, ownerRepository.proposals.single().outcome)
+
+        val offRepository = InMemoryClubRepository(
+            initialMembers = seeded.members,
+            initialBooks = seeded.books,
+            currentMemberId = "sam",
+            initialClub = Club(
+                id = "book-club",
+                name = "Book Club",
+                ownerId = "alex",
+                permissions = ClubPermissions(deleteSeries = ActionPermission.OFF),
+            ),
+        )
+        var offFailure: Throwable? = null
+        offRepository.createProposal(ProposalKind.DELETE_SERIES, targetId = seriesId) {
+            offFailure = it.exceptionOrNull()
+        }
+        assertNotNull(offFailure)
+    }
+
+    @Test
     fun `owner direct kick removes the target and protects the owner`() {
         val alex = Member("alex", "Alex")
         val maya = Member("maya", "Maya")

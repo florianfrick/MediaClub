@@ -256,7 +256,7 @@ class RepositorySnapshotCacheTest {
             "{\"id\":\"club-1\",\"name\":\"Smoke Club\",\"privacy\":\"PUBLIC\"}",
             "{\"id\":\"club-1\",\"name\":\"Smoke Club\",\"privacy\":\"PRIVATE\"}",
         )
-        val updatedClub = """{"id":"club-1","name":"Smoke Club","privacy":"PUBLIC","ownerId":"maya","permissions":{"deleteItem":"DIRECT","deleteQuestion":"OFF","kickMember":"PROPOSE","revokeMemberData":"PROPOSE","deleteClub":"PROPOSE","linkPermission":"INVITE"}}"""
+        val updatedClub = """{"id":"club-1","name":"Smoke Club","privacy":"PUBLIC","ownerId":"maya","permissions":{"deleteItem":"DIRECT","deleteQuestion":"OFF","deleteSeries":"PROPOSE","kickMember":"PROPOSE","revokeMemberData":"PROPOSE","deleteClub":"PROPOSE","linkPermission":"INVITE"}}"""
         cache.write("dev:alex", "library:club-1", privateLibrary)
         cache.write("dev:alex", "clubs", privateClubs)
         TestHttpServer { request ->

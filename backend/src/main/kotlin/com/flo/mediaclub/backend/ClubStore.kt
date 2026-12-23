@@ -276,6 +276,17 @@ data class DeleteQuestionEffect(
     val archiveQuestion: Boolean,
 ) : ProposalEffect
 
+/**
+ * Approval stops a regular meeting series, hard-deletes its future stored
+ * occurrences and their RSVPs, and notifies the club. Past occurrences stay.
+ */
+data class DeleteSeriesEffect(
+    val seriesId: String,
+    val expectedVersion: Int,
+    val meetingIds: List<String>,
+    val rsvpKeys: List<Pair<String, String>>,
+) : ProposalEffect
+
 /** Side effects applied atomically with an approved proposal. */
 sealed interface ProposalEffect
 
@@ -758,7 +769,8 @@ interface ClubStore {
         memberId: String?,
         now: Instant,
         requireOwner: Boolean = false,
-    ) = updateProposals(clubId, listOf(update), memberId, now, requireOwner)
+        notificationWrites: NotificationWrites = NotificationWrites(),
+    ) = updateProposals(clubId, listOf(update), memberId, now, requireOwner, notificationWrites)
 
     /** Applies proposal updates and their effects in one transaction. */
     fun updateProposals(
@@ -767,6 +779,7 @@ interface ClubStore {
         memberId: String?,
         now: Instant,
         requireOwner: Boolean = false,
+        notificationWrites: NotificationWrites = NotificationWrites(),
     )
 
     /**

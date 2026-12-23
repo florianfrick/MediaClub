@@ -1180,11 +1180,7 @@ class InMemoryClubRepository(
     }
 
     override fun deleteSeries(seriesId: String) {
-        val existing = domainSeries.firstOrNull { it.id == seriesId } ?: return
-        val stored = storedMeetings.filter { it.seriesId == seriesId }.map { it.toDomain() }
-        val futureIds = Recurrence.futureStoredIds(existing, stored, Instant.now()).toSet()
-        storedMeetings = storedMeetings.filter { it.id !in futureIds }
-        domainSeries = domainSeries.filter { it.id != seriesId }
+        removeSeries(seriesId)
     }
 
     override fun loadProposals() = Unit
@@ -1300,6 +1296,36 @@ class InMemoryClubRepository(
                 }
                 Proposal(kind = kind, targetId = targetId, outcome = outcome, decidedBy = decidedBy)
             }
+            ProposalKind.DELETE_SERIES -> {
+                if (bookId != null) {
+                    onResult(Result.failure(IllegalArgumentException("DELETE_SERIES does not take a bookId")))
+                    return
+                }
+                if (questionId != null) {
+                    onResult(Result.failure(IllegalArgumentException("DELETE_SERIES does not take a questionId")))
+                    return
+                }
+                if (targetId == null || domainSeries.none { it.id == targetId }) {
+                    onResult(Result.failure(IllegalArgumentException("Series not found")))
+                    return
+                }
+                if (pending && storedProposals.any {
+                        it.proposal.outcome == Outcome.PENDING &&
+                            it.proposal.kind == kind &&
+                            it.proposal.targetId == targetId
+                    }
+                ) {
+                    onResult(
+                        Result.failure(
+                            IllegalStateException(
+                                "A deletion proposal for this regular meeting is already pending",
+                            ),
+                        ),
+                    )
+                    return
+                }
+                Proposal(kind = kind, targetId = targetId, outcome = outcome, decidedBy = decidedBy)
+            }
             ProposalKind.DELETE_CLUB -> {
                 if (pending && storedProposals.any {
                         it.proposal.outcome == Outcome.PENDING && it.proposal.kind == kind
@@ -1399,6 +1425,12 @@ class InMemoryClubRepository(
             }
             if (exists) null else "The question no longer exists"
         }
+        ProposalKind.DELETE_SERIES ->
+            if (domainSeries.none { it.id == proposal.targetId }) {
+                "The regular meeting no longer exists"
+            } else {
+                null
+            }
         ProposalKind.KICK_MEMBER -> {
             val target = members.firstOrNull { it.id == proposal.targetId }
             when {
@@ -1463,7 +1495,19 @@ class InMemoryClubRepository(
                     }
                 }
             }
+            ProposalKind.DELETE_SERIES -> {
+                val seriesId = proposal.targetId ?: return
+                removeSeries(seriesId)
+            }
         }
+    }
+
+    private fun removeSeries(seriesId: String) {
+        val existing = domainSeries.firstOrNull { it.id == seriesId } ?: return
+        val stored = storedMeetings.filter { it.seriesId == seriesId }.map { it.toDomain() }
+        val futureIds = Recurrence.futureStoredIds(existing, stored, Instant.now()).toSet()
+        storedMeetings = storedMeetings.filter { it.id !in futureIds }
+        domainSeries = domainSeries.filter { it.id != seriesId }
     }
 
     private data class StoredProposal(

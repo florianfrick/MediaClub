@@ -50,6 +50,17 @@ history preserves the historical “why” for superseded choices.
   updates are conditional transactions that record the acting member's
   `lastWriteAt`. An auto-join invite clears the user's pending join request in
   the same transaction.
+- **Series deletion governance:** `deleteSeries` is the sixth non-owner action
+  permission, persisted as `permDeleteSeries` on `META` (missing reads as
+  `PROPOSE`); `PUT /permissions` requires all six action fields plus
+  `linkPermission`. `DELETE /clubs/{id}/series/{id}` requires the owner or
+  `deleteSeries == DIRECT`; `DELETE_SERIES` proposals target `targetId = seriesId`
+  and apply `DeleteSeriesEffect` (conditional series delete, future stored
+  occurrences, RSVPs, and `MEETING_CANCELLED` notification writes) atomically
+  with proposal creation (owner/`DIRECT`) or approval. Club settings exposes the
+  permission row and maps series titles in proposal rows; Meetings hides the
+  series delete action for `OFF`, submits a proposal for `PROPOSE`, and deletes
+  directly for owner/`DIRECT`.
 - **Pre-release data:** legacy/dev rows are disposable; no migrations are written
   for old per-club `PARTICIPATION#` rows, legacy `COMPLETION#` rows, or
   superseded fields.
@@ -484,9 +495,11 @@ history preserves the historical “why” for superseded choices.
   deleting/canceling uses “Delete” UI wording while backend cancel is terminal;
   RSVP is a pair of selectable Yes/No filter pills where tapping the selected
   option clears, and the selected option responds optimistically. Deleting a
-  regular meeting is labelled “Delete regular meeting” (previously “Stop
-  regular meeting”). Current meeting/target-date presentation stays in place;
-  visual redesign is deferred.
+  regular meeting follows the club `deleteSeries` permission: owner/`DIRECT`
+  shows “Delete regular meeting” and deletes directly, `PROPOSE` shows “Propose
+  delete” and submits a `DELETE_SERIES` proposal, and `OFF` hides the action.
+  Current meeting/target-date presentation stays in place; visual redesign is
+  deferred.
 - **Settings/navigation:** home and club settings top bars have their sign-out
   icon at the top right; club settings top bar has error-colored Leave club
   action (moved from library); a leaving owner must pick an active replacement

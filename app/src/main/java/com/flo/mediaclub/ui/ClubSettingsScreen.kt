@@ -40,6 +40,7 @@ import com.flo.mediaclub.R
 import com.flo.mediaclub.data.ClubBook
 import com.flo.mediaclub.data.ClubProposal
 import com.flo.mediaclub.data.ClubRepository
+import com.flo.mediaclub.data.ClubSeries
 import com.flo.mediaclub.data.InviteInfo
 import com.flo.mediaclub.domain.ActionPermission
 import com.flo.mediaclub.domain.ClubPermissions
@@ -101,6 +102,7 @@ fun ClubSettingsScreen(
 
     LaunchedEffect(Unit) {
         repository.loadProposals()
+        repository.loadMeetings()
         if (repository.club.ownerId == repository.currentMemberId) {
             repository.loadJoinRequests()
         }
@@ -382,6 +384,12 @@ fun ClubSettingsScreen(
                             selected = currentPermissions.deleteQuestion,
                             enabled = !permissionsSaving,
                             onSelect = { savePermissions(currentPermissions.copy(deleteQuestion = it)) },
+                        )
+                        PermissionRow(
+                            label = "Delete a regular meeting",
+                            selected = currentPermissions.deleteSeries,
+                            enabled = !permissionsSaving,
+                            onSelect = { savePermissions(currentPermissions.copy(deleteSeries = it)) },
                         )
                         PermissionRow(
                             label = "Kick a member",
@@ -1384,6 +1392,21 @@ private fun proposalTitle(
         val prompt = repository.questions.firstOrNull { it.id == proposal.questionId }?.prompt
         if (prompt != null) "Delete question \"$prompt\"" else "Delete question"
     }
+    ProposalKind.DELETE_SERIES -> {
+        val series = repository.series.firstOrNull { it.id == proposal.targetId }
+        deleteSeriesProposalTitle(series)
+    }
+}
+
+internal fun deleteSeriesProposalTitle(series: ClubSeries?): String {
+    if (series == null) return "Delete regular meeting"
+    val recurrence = series.recurrenceLabel()
+    val summary = if (series.hasTime) {
+        "$recurrence at ${series.localTime.format(MEETING_TIME_FORMAT)}"
+    } else {
+        recurrence
+    }
+    return "Delete regular meeting ($summary)"
 }
 
 @Composable

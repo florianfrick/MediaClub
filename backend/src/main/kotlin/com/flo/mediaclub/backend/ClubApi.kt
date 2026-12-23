@@ -521,6 +521,7 @@ class ClubApi(
         permissions = ClubPermissionsDto(
             deleteItem = permissions.deleteItem.name,
             deleteQuestion = permissions.deleteQuestion.name,
+            deleteSeries = permissions.deleteSeries.name,
             kickMember = permissions.kickMember.name,
             revokeMemberData = permissions.revokeMemberData.name,
             deleteClub = permissions.deleteClub.name,
@@ -576,6 +577,7 @@ class ClubApi(
         }
         val deleteItem = parseAction(payload.deleteItem)
         val deleteQuestion = parseAction(payload.deleteQuestion)
+        val deleteSeries = parseAction(payload.deleteSeries)
         val kickMember = parseAction(payload.kickMember)
         val revokeMemberData = parseAction(payload.revokeMemberData)
         val deleteClub = parseAction(payload.deleteClub)
@@ -585,18 +587,20 @@ class ClubApi(
             "INVITE" -> LinkPermission.INVITE
             else -> null
         }
-        if (deleteItem == null || deleteQuestion == null || kickMember == null ||
-            revokeMemberData == null || deleteClub == null || linkPermission == null
+        if (deleteItem == null || deleteQuestion == null || deleteSeries == null ||
+            kickMember == null || revokeMemberData == null || deleteClub == null ||
+            linkPermission == null
         ) {
             return error(
                 400,
-                "Permissions require deleteItem, deleteQuestion, kickMember, " +
+                "Permissions require deleteItem, deleteQuestion, deleteSeries, kickMember, " +
                     "revokeMemberData, deleteClub, and linkPermission",
             )
         }
         val permissions = ClubPermissions(
             deleteItem = deleteItem,
             deleteQuestion = deleteQuestion,
+            deleteSeries = deleteSeries,
             kickMember = kickMember,
             revokeMemberData = revokeMemberData,
             deleteClub = deleteClub,
@@ -2714,30 +2718,27 @@ class ClubApi(
         seriesId: String,
         userId: String,
     ): ApiResponse {
-        val record = records.series.firstOrNull { it.series.id == seriesId }
-            ?: return error(404, "Series not found")
+        val canDelete = isOwner(records, userId) ||
+            records.club.permissions.deleteSeries == ActionPermission.DIRECT
+        if (!canDelete) {
+            return error(403, "You do not have permission to delete regular meetings directly")
+        }
         val now = Instant.now(clock)
-        val stored = records.meetings
-            .filter { it.meeting.seriesId == seriesId }
-            .map { it.meeting }
-        val futureIds = Recurrence.futureStoredIds(record.series, stored, now)
-        val futureIdSet = futureIds.toSet()
-        val rsvpKeys = records.rsvps
-            .filter { it.meetingId in futureIdSet }
-            .map { it.meetingId to it.memberId }
+        val effect = seriesDeleteEffect(records, seriesId, now)
+            ?: return error(404, "Series not found")
         val notificationExtras = notificationWrites(
             records,
             userId,
             NotificationKind.MEETING_CANCELLED,
-            baseTransactionItems = 2 + futureIds.size + rsvpKeys.size,
+            baseTransactionItems = 2 + effect.meetingIds.size + effect.rsvpKeys.size,
         )
         return try {
             store.deleteSeries(
                 records.club.id,
-                seriesId,
-                record.version,
-                futureIds,
-                rsvpKeys,
+                effect.seriesId,
+                effect.expectedVersion,
+                effect.meetingIds,
+                effect.rsvpKeys,
                 userId,
                 now,
                 notificationWrites = notificationExtras,
@@ -2746,6 +2747,28 @@ class ClubApi(
         } catch (e: MeetingConflictException) {
             error(409, "Series changed concurrently; reload and retry")
         }
+    }
+
+    private fun seriesDeleteEffect(
+        records: ClubRecords,
+        seriesId: String,
+        now: Instant,
+    ): DeleteSeriesEffect? {
+        val record = records.series.firstOrNull { it.series.id == seriesId } ?: return null
+        val stored = records.meetings
+            .filter { it.meeting.seriesId == seriesId }
+            .map { it.meeting }
+        val futureIds = Recurrence.futureStoredIds(record.series, stored, now)
+        val futureIdSet = futureIds.toSet()
+        val rsvpKeys = records.rsvps
+            .filter { it.meetingId in futureIdSet }
+            .map { it.meetingId to it.memberId }
+        return DeleteSeriesEffect(
+            seriesId = seriesId,
+            expectedVersion = record.version,
+            meetingIds = futureIds,
+            rsvpKeys = rsvpKeys,
+        )
     }
 
     private fun listProposals(records: ClubRecords, userId: String): ApiResponse =
@@ -2769,6 +2792,7 @@ class ClubApi(
             ProposalKind.REVOKE_MEMBER_DATA.name -> ProposalKind.REVOKE_MEMBER_DATA
             ProposalKind.DELETE_CLUB.name -> ProposalKind.DELETE_CLUB
             ProposalKind.DELETE_QUESTION.name -> ProposalKind.DELETE_QUESTION
+            ProposalKind.DELETE_SERIES.name -> ProposalKind.DELETE_SERIES
             else -> return error(400, "Unsupported proposal kind")
         }
         if (payload.bookId != null && payload.bookId.trim().isEmpty()) {
@@ -2938,6 +2962,35 @@ class ClubApi(
                     decidedBy = decidedBy,
                 )
             }
+            ProposalKind.DELETE_SERIES -> {
+                if (payload.bookId != null) {
+                    return error(400, "DELETE_SERIES does not take a bookId")
+                }
+                if (payload.questionId != null) {
+                    return error(400, "DELETE_SERIES does not take a questionId")
+                }
+                val id = targetId ?: return error(400, "targetId is required")
+                if (records.series.none { it.series.id == id }) {
+                    return error(404, "Series not found")
+                }
+                if (pending && records.proposals.any { record ->
+                        record.proposal.kind == ProposalKind.DELETE_SERIES &&
+                            record.proposal.targetId == id &&
+                            record.proposal.outcome == Outcome.PENDING
+                    }
+                ) {
+                    return error(
+                        409,
+                        "A deletion proposal for this regular meeting is already pending",
+                    )
+                }
+                Proposal(
+                    kind = kind,
+                    targetId = id,
+                    outcome = outcome,
+                    decidedBy = decidedBy,
+                )
+            }
         }
 
         val record = ProposalRecord(
@@ -2963,7 +3016,12 @@ class ClubApi(
                 bookId = proposal.bookId,
             )
         } else {
-            NotificationWrites()
+            seriesDeletedNotificationWrites(
+                records = records,
+                actorId = userId,
+                effects = effects,
+                baseTransactionItems = 3,
+            )
         }
         try {
             store.createProposal(
@@ -3008,6 +3066,12 @@ class ClubApi(
             version = record.version + 1,
         )
         val effects = effectsForApproved(records, proposal, now)
+        val notificationWrites = seriesDeletedNotificationWrites(
+            records = records,
+            actorId = userId,
+            effects = effects,
+            baseTransactionItems = 4,
+        )
         return try {
             store.updateProposal(
                 clubId = records.club.id,
@@ -3019,6 +3083,7 @@ class ClubApi(
                 memberId = userId,
                 now = now,
                 requireOwner = true,
+                notificationWrites = notificationWrites,
             )
             if (effects.any { it is DeleteClubEffect }) {
                 val snapshot = records.copy(
@@ -3122,6 +3187,10 @@ class ClubApi(
                 }
                 if (!exists) "The question no longer exists" else null
             }
+            ProposalKind.DELETE_SERIES -> {
+                val exists = records.series.any { it.series.id == proposal.targetId }
+                if (!exists) "The regular meeting no longer exists" else null
+            }
             ProposalKind.KICK_MEMBER -> {
                 val targetId = proposal.targetId!!
                 if (targetId == records.club.ownerId) {
@@ -3202,6 +3271,27 @@ class ClubApi(
                 ),
             )
         }
+        ProposalKind.DELETE_SERIES -> listOf(
+            checkNotNull(seriesDeleteEffect(records, proposal.targetId!!, now)) {
+                "The regular meeting no longer exists"
+            },
+        )
+    }
+
+    private fun seriesDeletedNotificationWrites(
+        records: ClubRecords,
+        actorId: String,
+        effects: List<ProposalEffect>,
+        baseTransactionItems: Int,
+    ): NotificationWrites {
+        val effect = effects.filterIsInstance<DeleteSeriesEffect>().singleOrNull()
+            ?: return NotificationWrites()
+        return notificationWrites(
+            records = records,
+            actorId = actorId,
+            kind = NotificationKind.MEETING_CANCELLED,
+            baseTransactionItems = baseTransactionItems + effect.meetingIds.size + effect.rsvpKeys.size,
+        )
     }
 
     private fun deleteItemEffect(

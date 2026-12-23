@@ -1319,6 +1319,126 @@ class DynamoClubStoreTest {
         )
     }
     @Test
+    fun `updateProposals applies delete series effect transactionally`() {
+        val fake = FakeDynamoClient()
+        fake.putRaw(clubRow("test"))
+        fake.putRaw(memberRow("test", "alex"))
+        val store = DynamoClubStore(fake.client, tableName)
+        val series = MeetingSeries(
+            id = "series-1",
+            dayOfWeek = DayOfWeek.FRIDAY,
+            localTime = LocalTime.of(19, 30),
+            timeZone = ZoneId.of("America/Denver"),
+            rotation = listOf("alex"),
+            rotationOrder = listOf("alex"),
+            rotationStartSlot = start.plusSeconds(3600),
+            createdAt = start,
+            updatedAt = start,
+        )
+        store.createSeries("test", series, "alex", start)
+        fake.putRaw(
+            mapOf(
+                "PK" to s("CLUB#test"),
+                "SK" to s("MEETING#meeting-future"),
+                "entity" to s("MEETING"),
+                "meetingId" to s("meeting-future"),
+                "startsAt" to s(start.plusSeconds(7200).toString()),
+                "status" to s("ACTIVE"),
+                "seriesId" to s("series-1"),
+                "createdAt" to s(start.toString()),
+                "updatedAt" to s(start.toString()),
+                "version" to n(1),
+            ),
+        )
+        fake.putRaw(
+            mapOf(
+                "PK" to s("CLUB#test"),
+                "SK" to s("RSVP#meeting-future#maya"),
+                "entity" to s("RSVP"),
+                "meetingId" to s("meeting-future"),
+                "memberId" to s("maya"),
+                "response" to s("YES"),
+            ),
+        )
+        val now = start.plusSeconds(120)
+        val proposal = Proposal(ProposalKind.DELETE_SERIES, targetId = "series-1")
+        val record = ProposalRecord(
+            id = "proposal-series",
+            proposal = proposal,
+            createdBy = "alex",
+            createdAt = now,
+            updatedAt = now,
+            version = 1,
+        )
+        store.createProposal("test", record, "alex", now)
+        val row = fake.items["CLUB#test|PROPOSAL#proposal-series"]!!
+        assertEquals("DELETE_SERIES", row["kind"]?.s())
+        assertEquals("series-1", row["targetId"]?.s())
+
+        store.updateProposals(
+            "test",
+            listOf(
+                ProposalUpdate(
+                    proposal = record.copy(
+                        proposal = proposal.approve("alex"),
+                        updatedAt = now.plusSeconds(60),
+                        version = 2,
+                    ),
+                    expectedVersion = 1,
+                    effects = listOf(
+                        DeleteSeriesEffect(
+                            seriesId = "series-1",
+                            expectedVersion = 1,
+                            meetingIds = listOf("meeting-future"),
+                            rsvpKeys = listOf("meeting-future" to "maya"),
+                        ),
+                    ),
+                ),
+            ),
+            memberId = "alex",
+            now = now.plusSeconds(60),
+        )
+        val after = store.loadClub("test")!!
+        assertTrue(after.series.isEmpty())
+        assertTrue(after.meetings.isEmpty())
+        assertTrue(after.rsvps.isEmpty())
+        assertEquals(Outcome.APPROVED, after.proposals.single().proposal.outcome)
+
+        // A stale expected series version rolls back the whole proposal update.
+        val staleFake = FakeDynamoClient()
+        staleFake.putRaw(clubRow("test"))
+        staleFake.putRaw(memberRow("test", "alex"))
+        val staleStore = DynamoClubStore(staleFake.client, tableName)
+        staleStore.createProposal("test", record, "alex", now)
+        assertThrows(ProposalConflictException::class.java) {
+            staleStore.updateProposals(
+                "test",
+                listOf(
+                    ProposalUpdate(
+                        proposal = record.copy(
+                            proposal = proposal.approve("alex"),
+                            updatedAt = now.plusSeconds(60),
+                            version = 2,
+                        ),
+                        expectedVersion = 1,
+                        effects = listOf(
+                            DeleteSeriesEffect(
+                                seriesId = "series-missing",
+                                expectedVersion = 1,
+                                meetingIds = emptyList(),
+                                rsvpKeys = emptyList(),
+                            ),
+                        ),
+                    ),
+                ),
+                memberId = "alex",
+                now = now.plusSeconds(60),
+            )
+        }
+        assertEquals(1, staleStore.loadClub("test")!!.proposals.single().version)
+    }
+
+    @Test
     fun `updateProposals applies kick and revoke effects and delete club keeps member-owned rows`() {
         val fake = FakeDynamoClient()
         fake.putRaw(clubRow("test"))
@@ -2277,6 +2397,7 @@ class DynamoClubStoreTest {
         val permissions = ClubPermissions(
             deleteItem = ActionPermission.DIRECT,
             deleteQuestion = ActionPermission.OFF,
+            deleteSeries = ActionPermission.DIRECT,
             kickMember = ActionPermission.PROPOSE,
             revokeMemberData = ActionPermission.PROPOSE,
             deleteClub = ActionPermission.OFF,
@@ -2288,6 +2409,7 @@ class DynamoClubStoreTest {
         val meta = fake.items["CLUB#test|META"]!!
         assertEquals("DIRECT", meta["permDeleteItem"]?.s())
         assertEquals("OFF", meta["permDeleteQuestion"]?.s())
+        assertEquals("DIRECT", meta["permDeleteSeries"]?.s())
         assertEquals("INVITE", meta["permLink"]?.s())
         assertEquals(now.toString(), fake.items["CLUB#test|MEMBER#alex"]!!["lastWriteAt"]?.s())
         assertEquals(permissions, store.loadClub("test")!!.club.permissions)

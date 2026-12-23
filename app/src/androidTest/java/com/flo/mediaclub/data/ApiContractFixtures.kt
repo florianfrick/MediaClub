@@ -196,6 +196,18 @@ internal object ApiContractFixtures {
           "createdBy":"alex",
           "createdAt":"2026-03-02T18:00:00Z",
           "updatedAt":"2026-03-02T18:00:00Z"
+        },
+        {
+          "id":"proposal-3",
+          "kind":"DELETE_SERIES",
+          "bookId":null,
+          "questionId":null,
+          "targetId":"series-1",
+          "outcome":"PENDING",
+          "decidedBy":null,
+          "createdBy":"maya",
+          "createdAt":"2026-03-03T18:00:00Z",
+          "updatedAt":"2026-03-03T18:00:00Z"
         }
       ]
     }"""

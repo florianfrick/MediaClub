@@ -54,9 +54,16 @@ class VotingTest {
             Proposal(ProposalKind.REVOKE_MEMBER_DATA)
         }
         assertThrows(IllegalArgumentException::class.java) {
+            Proposal(ProposalKind.DELETE_SERIES)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Proposal(ProposalKind.DELETE_SERIES, targetId = " ")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
             Proposal(ProposalKind.DELETE_CLUB, targetId = "maya")
         }
         assertEquals("maya", Proposal(ProposalKind.KICK_MEMBER, targetId = "maya").targetId)
+        assertEquals("series-1", Proposal(ProposalKind.DELETE_SERIES, targetId = "series-1").targetId)
     }
 
     @Test
@@ -101,6 +108,7 @@ class VotingTest {
         val allOff = ClubPermissions(
             deleteItem = ActionPermission.OFF,
             deleteQuestion = ActionPermission.OFF,
+            deleteSeries = ActionPermission.OFF,
             kickMember = ActionPermission.OFF,
             revokeMemberData = ActionPermission.OFF,
             deleteClub = ActionPermission.OFF,
@@ -162,6 +170,27 @@ class VotingTest {
                 false, permissions, ProposalKind.KICK_MEMBER, ActionPermission.OFF,
             ),
         )
+        val seriesPermissions = ClubPermissions(
+            deleteSeries = ActionPermission.PROPOSE,
+        )
+        assertTrue(
+            ProposalPermissions.allows(
+                false, seriesPermissions, ProposalKind.DELETE_SERIES, ActionPermission.PROPOSE,
+            ),
+        )
+        assertFalse(
+            ProposalPermissions.allows(
+                false, seriesPermissions, ProposalKind.DELETE_SERIES, ActionPermission.DIRECT,
+            ),
+        )
+        assertFalse(
+            ProposalPermissions.allows(
+                false,
+                ClubPermissions(deleteSeries = ActionPermission.OFF),
+                ProposalKind.DELETE_SERIES,
+                ActionPermission.PROPOSE,
+            ),
+        )
     }
 
     @Test
@@ -170,12 +199,14 @@ class VotingTest {
 
         assertEquals(ActionPermission.PROPOSE, defaults.deleteItem)
         assertEquals(ActionPermission.PROPOSE, defaults.deleteQuestion)
+        assertEquals(ActionPermission.PROPOSE, defaults.deleteSeries)
         assertEquals(ActionPermission.PROPOSE, defaults.kickMember)
         assertEquals(ActionPermission.PROPOSE, defaults.revokeMemberData)
         assertEquals(ActionPermission.PROPOSE, defaults.deleteClub)
         assertEquals(LinkPermission.REQUEST, defaults.linkPermission)
         assertEquals(ActionPermission.PROPOSE, defaults.forKind(ProposalKind.DELETE_ITEM))
         assertEquals(ActionPermission.PROPOSE, defaults.forKind(ProposalKind.DELETE_QUESTION))
+        assertEquals(ActionPermission.PROPOSE, defaults.forKind(ProposalKind.DELETE_SERIES))
         assertEquals(ActionPermission.PROPOSE, defaults.forKind(ProposalKind.KICK_MEMBER))
         assertEquals(ActionPermission.PROPOSE, defaults.forKind(ProposalKind.REVOKE_MEMBER_DATA))
         assertEquals(ActionPermission.PROPOSE, defaults.forKind(ProposalKind.DELETE_CLUB))

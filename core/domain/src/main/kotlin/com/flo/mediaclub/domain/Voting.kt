@@ -6,15 +6,18 @@ enum class ProposalKind {
     REVOKE_MEMBER_DATA,
     DELETE_ITEM,
     DELETE_QUESTION,
+    DELETE_SERIES,
     DELETE_CLUB,
 }
 
 /** Lifecycle of a proposal: pending owner approval, approved, or rejected/cancelled. */
 enum class Outcome { PENDING, APPROVED, REJECTED }
 
-/** Kinds whose proposal names the member it is about. */
+/** Kinds whose proposal names the target it is about (a member or series). */
 val ProposalKind.hasTarget: Boolean
-    get() = this == ProposalKind.KICK_MEMBER || this == ProposalKind.REVOKE_MEMBER_DATA
+    get() = this == ProposalKind.KICK_MEMBER ||
+        this == ProposalKind.REVOKE_MEMBER_DATA ||
+        this == ProposalKind.DELETE_SERIES
 
 /**
  * A proposed destructive action. Non-owner proposals are visible only to their

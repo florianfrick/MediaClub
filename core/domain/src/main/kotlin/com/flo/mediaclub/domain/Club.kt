@@ -19,6 +19,7 @@ enum class LinkPermission { NONE, REQUEST, INVITE }
 data class ClubPermissions(
     val deleteItem: ActionPermission = ActionPermission.PROPOSE,
     val deleteQuestion: ActionPermission = ActionPermission.PROPOSE,
+    val deleteSeries: ActionPermission = ActionPermission.PROPOSE,
     val kickMember: ActionPermission = ActionPermission.PROPOSE,
     val revokeMemberData: ActionPermission = ActionPermission.PROPOSE,
     val deleteClub: ActionPermission = ActionPermission.PROPOSE,
@@ -27,6 +28,7 @@ data class ClubPermissions(
     fun forKind(kind: ProposalKind): ActionPermission = when (kind) {
         ProposalKind.DELETE_ITEM -> deleteItem
         ProposalKind.DELETE_QUESTION -> deleteQuestion
+        ProposalKind.DELETE_SERIES -> deleteSeries
         ProposalKind.KICK_MEMBER -> kickMember
         ProposalKind.REVOKE_MEMBER_DATA -> revokeMemberData
         ProposalKind.DELETE_CLUB -> deleteClub

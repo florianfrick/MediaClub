@@ -50,7 +50,9 @@ import com.flo.mediaclub.data.ClubMeeting
 import com.flo.mediaclub.data.ClubRepository
 import com.flo.mediaclub.data.ClubSeries
 import com.flo.mediaclub.data.Member
+import com.flo.mediaclub.domain.ActionPermission
 import com.flo.mediaclub.domain.MeetingStatus
+import com.flo.mediaclub.domain.ProposalKind
 import com.flo.mediaclub.domain.Rsvp
 import com.flo.mediaclub.ui.components.MediaClubCard
 import com.flo.mediaclub.ui.components.MediaClubFilterPill
@@ -64,6 +66,20 @@ import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
 import java.time.temporal.ChronoUnit
 import java.util.Locale
+
+internal enum class SeriesDeleteAction { HIDDEN, PROPOSE, DIRECT }
+
+internal fun seriesDeleteAction(
+    isOwner: Boolean,
+    permission: ActionPermission,
+): SeriesDeleteAction {
+    val effective = if (isOwner) ActionPermission.DIRECT else permission
+    return when (effective) {
+        ActionPermission.OFF -> SeriesDeleteAction.HIDDEN
+        ActionPermission.PROPOSE -> SeriesDeleteAction.PROPOSE
+        ActionPermission.DIRECT -> SeriesDeleteAction.DIRECT
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -80,7 +96,12 @@ fun MeetingsScreen(
     var editingSeries by remember { mutableStateOf<ClubSeries?>(null) }
     var deleteMeetingTarget by remember { mutableStateOf<ClubMeeting?>(null) }
     var deleteSeriesTarget by remember { mutableStateOf<ClubSeries?>(null) }
+    var deleteSeriesError by remember { mutableStateOf<String?>(null) }
     var showAddMeetingDialog by remember { mutableStateOf(false) }
+    val seriesDeleteMode = seriesDeleteAction(
+        isOwner = repository.club.ownerId == repository.currentMemberId,
+        permission = repository.club.permissions.deleteSeries,
+    )
 
     LaunchedEffect(displayedMonth) {
         repository.loadCalendar(
@@ -217,8 +238,12 @@ fun MeetingsScreen(
                     SeriesCard(
                         series = series,
                         members = repository.members,
+                        deleteAction = seriesDeleteMode,
                         onEdit = { editingSeries = series },
-                        onDelete = { deleteSeriesTarget = series },
+                        onDelete = {
+                            deleteSeriesError = null
+                            deleteSeriesTarget = series
+                        },
                     )
                 }
             }
@@ -269,25 +294,77 @@ fun MeetingsScreen(
 
     deleteSeriesTarget?.let { series ->
         AlertDialog(
-            onDismissRequest = { deleteSeriesTarget = null },
-            title = { Text("Delete regular meeting?") },
-            text = {
+            onDismissRequest = {
+                deleteSeriesTarget = null
+                deleteSeriesError = null
+            },
+            title = {
                 Text(
-                    "This deletes the regular meeting and removes its future occurrences. Past meetings stay.",
+                    if (seriesDeleteMode == SeriesDeleteAction.PROPOSE) {
+                        "Propose deleting regular meeting?"
+                    } else {
+                        "Delete regular meeting?"
+                    },
                 )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        if (seriesDeleteMode == SeriesDeleteAction.PROPOSE) {
+                            "The owner must approve deleting this regular meeting and its future occurrences. Past meetings stay."
+                        } else {
+                            "This deletes the regular meeting and removes its future occurrences. Past meetings stay."
+                        },
+                    )
+                    deleteSeriesError?.let { message ->
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
             },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        repository.deleteSeries(series.id)
-                        deleteSeriesTarget = null
+                        val seriesId = series.id
+                        if (seriesDeleteMode == SeriesDeleteAction.PROPOSE) {
+                            repository.createProposal(
+                                ProposalKind.DELETE_SERIES,
+                                targetId = seriesId,
+                            ) { result ->
+                                result.onSuccess {
+                                    deleteSeriesError = null
+                                    deleteSeriesTarget = null
+                                }.onFailure { failure ->
+                                    deleteSeriesError = failure.message
+                                        ?: "Could not propose deleting this regular meeting."
+                                }
+                            }
+                        } else {
+                            repository.deleteSeries(seriesId)
+                            deleteSeriesTarget = null
+                        }
                     },
                 ) {
-                    Text("Delete regular meeting", color = MaterialTheme.colorScheme.error)
+                    Text(
+                        text = if (seriesDeleteMode == SeriesDeleteAction.PROPOSE) {
+                            "Propose delete"
+                        } else {
+                            "Delete regular meeting"
+                        },
+                        color = MaterialTheme.colorScheme.error,
+                    )
                 }
             },
             dismissButton = {
-                TextButton(onClick = { deleteSeriesTarget = null }) {
+                TextButton(
+                    onClick = {
+                        deleteSeriesTarget = null
+                        deleteSeriesError = null
+                    },
+                ) {
                     Text("Keep")
                 }
             },
@@ -547,6 +624,7 @@ private fun JumpToDateDialog(
 private fun SeriesCard(
     series: ClubSeries,
     members: List<Member>,
+    deleteAction: SeriesDeleteAction,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -580,11 +658,17 @@ private fun SeriesCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             MediaClubPillButton(label = "Edit", onClick = onEdit)
-            MediaClubPillButton(
-                label = "Delete regular meeting",
-                contentColor = MaterialTheme.colorScheme.error,
-                onClick = onDelete,
-            )
+            if (deleteAction != SeriesDeleteAction.HIDDEN) {
+                MediaClubPillButton(
+                    label = if (deleteAction == SeriesDeleteAction.PROPOSE) {
+                        "Propose delete"
+                    } else {
+                        "Delete regular meeting"
+                    },
+                    contentColor = MaterialTheme.colorScheme.error,
+                    onClick = onDelete,
+                )
+            }
         }
     }
 }

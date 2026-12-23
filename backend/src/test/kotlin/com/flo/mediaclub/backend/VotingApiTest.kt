@@ -269,6 +269,18 @@ class VotingApiTest {
                 ApiRequest("PUT", "/clubs/book-club/permissions", headers("alex"), """{"deleteItem":"BAD"}"""),
             ).status,
         )
+        assertEquals(
+            400,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/book-club/permissions",
+                    headers("alex"),
+                    """{"deleteItem":"PROPOSE","deleteQuestion":"PROPOSE","kickMember":"PROPOSE",""" +
+                        """"revokeMemberData":"PROPOSE","deleteClub":"PROPOSE","linkPermission":"REQUEST"}""",
+                ),
+            ).status,
+        )
 
         val updated = api.send(
             ApiRequest(
@@ -278,6 +290,7 @@ class VotingApiTest {
                 permissionsBody(
                     deleteItem = "DIRECT",
                     deleteQuestion = "OFF",
+                    deleteSeries = "DIRECT",
                     kickMember = "PROPOSE",
                     linkPermission = "INVITE",
                 ),
@@ -287,6 +300,7 @@ class VotingApiTest {
         val club = json.decodeFromString(ClubDto.serializer(), updated.body)
         assertEquals("DIRECT", club.permissions.deleteItem)
         assertEquals("OFF", club.permissions.deleteQuestion)
+        assertEquals("DIRECT", club.permissions.deleteSeries)
         assertEquals("INVITE", club.permissions.linkPermission)
         assertEquals(clock.now, store.loadClub("book-club")!!.members.first { it.id == "alex" }.membership.lastWriteAt)
 
@@ -684,13 +698,16 @@ class VotingApiTest {
     private fun permissionsBody(
         deleteItem: String = "PROPOSE",
         deleteQuestion: String = "PROPOSE",
+        deleteSeries: String = "PROPOSE",
         kickMember: String = "PROPOSE",
         revokeMemberData: String = "PROPOSE",
         deleteClub: String = "PROPOSE",
         linkPermission: String = "REQUEST",
     ): String =
-        """{"deleteItem":"$deleteItem","deleteQuestion":"$deleteQuestion","kickMember":"$kickMember",""" +
-            """"revokeMemberData":"$revokeMemberData","deleteClub":"$deleteClub","linkPermission":"$linkPermission"}"""
+        """{"deleteItem":"$deleteItem","deleteQuestion":"$deleteQuestion",""" +
+            """"deleteSeries":"$deleteSeries","kickMember":"$kickMember",""" +
+            """"revokeMemberData":"$revokeMemberData","deleteClub":"$deleteClub",""" +
+            """"linkPermission":"$linkPermission"}"""
 
     private fun createProposal(userId: String, bookId: String): ApiResponse =
         api.send(createProposalRequest(userId, """{"kind":"DELETE_ITEM","bookId":"$bookId"}"""))

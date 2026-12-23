@@ -341,6 +341,7 @@ class HttpRepositoriesContractTest {
                         ClubPermissions(
                             deleteItem = ActionPermission.DIRECT,
                             deleteQuestion = ActionPermission.OFF,
+                            deleteSeries = ActionPermission.DIRECT,
                             kickMember = ActionPermission.PROPOSE,
                             revokeMemberData = ActionPermission.PROPOSE,
                             deleteClub = ActionPermission.OFF,
@@ -355,6 +356,7 @@ class HttpRepositoriesContractTest {
             }.bodyJson()
             assertEquals("DIRECT", permissionsBody.getString("deleteItem"))
             assertEquals("OFF", permissionsBody.getString("deleteQuestion"))
+            assertEquals("DIRECT", permissionsBody.getString("deleteSeries"))
             assertEquals("NONE", permissionsBody.getString("linkPermission"))
 
             assertTrue(
@@ -565,6 +567,25 @@ class HttpRepositoriesContractTest {
             assertEquals("q-club", createBody.getString("questionId"))
             assertFalse(createBody.has("bookId"))
             assertFalse(createBody.has("targetId"))
+
+            assertTrue(
+                awaitCallback { callback ->
+                    repository.createProposal(
+                        ProposalKind.DELETE_SERIES,
+                        bookId = null,
+                        targetId = "series-1",
+                        questionId = null,
+                        onResult = callback,
+                    )
+                }.isSuccess,
+            )
+            val seriesProposalBody = waitForRequest(server) {
+                it.method == "POST" && it.path == "/clubs/club-1/proposals"
+            }.bodyJson()
+            assertEquals("DELETE_SERIES", seriesProposalBody.getString("kind"))
+            assertEquals("series-1", seriesProposalBody.getString("targetId"))
+            assertFalse(seriesProposalBody.has("bookId"))
+            assertFalse(seriesProposalBody.has("questionId"))
 
             assertTrue(
                 awaitCallback { callback -> repository.approveProposal("proposal-1", callback) }.isSuccess,

@@ -539,6 +539,230 @@ class SeriesApiTest {
     }
 
     @Test
+    fun `series deletion route requires direct permission and emits cancellation notifications`() {
+        val seriesId = createSeries()
+        val occ1 = occurrenceId(seriesId, "20260306")
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/book-club/meetings/$occ1/rsvp",
+                    headers("maya"),
+                    """{"response":"YES"}""",
+                ),
+            ).status,
+        )
+        // The default non-owner permission is PROPOSE, so the direct route is blocked.
+        assertEquals(
+            403,
+            api.send(ApiRequest("DELETE", "/clubs/book-club/series/$seriesId", headers("sam"))).status,
+        )
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/book-club/permissions",
+                    headers("alex"),
+                    permissionsBody(deleteSeries = "OFF"),
+                ),
+            ).status,
+        )
+        assertEquals(
+            403,
+            api.send(ApiRequest("DELETE", "/clubs/book-club/series/$seriesId", headers("sam"))).status,
+        )
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/book-club/permissions",
+                    headers("alex"),
+                    permissionsBody(deleteSeries = "DIRECT"),
+                ),
+            ).status,
+        )
+        val deleted = api.send(ApiRequest("DELETE", "/clubs/book-club/series/$seriesId", headers("sam")))
+        assertEquals(200, deleted.status)
+        assertTrue(decodeMeetings(deleted).series.isEmpty())
+        val records = store.loadClub("book-club")!!
+        assertTrue(records.meetings.none { it.meeting.seriesId == seriesId })
+        assertTrue(records.rsvps.none { it.meetingId == occ1 })
+        assertTrue(
+            store.loadNotifications("maya").any {
+                it.kind == com.flo.mediaclub.domain.NotificationKind.MEETING_CANCELLED &&
+                    it.actorId == "sam"
+            },
+        )
+    }
+
+    @Test
+    fun `series deletion proposals require approval, reject duplicates, and clean up on approval`() {
+        val seriesId = createSeries()
+        val occ1 = occurrenceId(seriesId, "20260306")
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/book-club/meetings/$occ1/rsvp",
+                    headers("maya"),
+                    """{"response":"YES"}""",
+                ),
+            ).status,
+        )
+        val base = "/clubs/book-club/proposals"
+        fun createProposal(userId: String, body: String): ApiResponse =
+            api.send(ApiRequest("POST", base, headers(userId), body))
+
+        assertEquals(400, createProposal("sam", """{"kind":"DELETE_SERIES"}""").status)
+        assertEquals(
+            400,
+            createProposal("sam", """{"kind":"DELETE_SERIES","targetId":"$seriesId","bookId":"book-1"}""").status,
+        )
+        assertEquals(
+            400,
+            createProposal(
+                "sam",
+                """{"kind":"DELETE_SERIES","targetId":"$seriesId","questionId":"question-1"}""",
+            ).status,
+        )
+        assertEquals(
+            404,
+            createProposal("sam", """{"kind":"DELETE_SERIES","targetId":"series-missing"}""").status,
+        )
+
+        val created = createProposal(
+            "sam",
+            """{"kind":"DELETE_SERIES","targetId":"$seriesId"}""",
+        )
+        assertEquals(201, created.status)
+        val pending = decodeProposals(created).proposals.single()
+        assertEquals("DELETE_SERIES", pending.kind)
+        assertEquals(seriesId, pending.targetId)
+        assertEquals("PENDING", pending.outcome)
+        assertTrue(store.loadClub("book-club")!!.series.any { it.series.id == seriesId })
+        assertEquals(
+            409,
+            createProposal("maya", """{"kind":"DELETE_SERIES","targetId":"$seriesId"}""").status,
+        )
+
+        // The creator can cancel; a pending proposal does not delete the series.
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest("POST", "$base/${pending.id}/cancel", headers("sam")),
+            ).status,
+        )
+        assertTrue(store.loadClub("book-club")!!.series.any { it.series.id == seriesId })
+
+        val second = decodeProposals(
+            createProposal("sam", """{"kind":"DELETE_SERIES","targetId":"$seriesId"}"""),
+        ).proposals.last {
+            it.kind == "DELETE_SERIES" && it.targetId == seriesId && it.outcome == "PENDING"
+        }
+        val approved = api.send(
+            ApiRequest("POST", "$base/${second.id}/approve", headers("alex")),
+        )
+        assertEquals(approved.body, 200, approved.status)
+        val after = store.loadClub("book-club")!!
+        assertTrue(after.series.none { it.series.id == seriesId })
+        assertTrue(after.meetings.none { it.meeting.seriesId == seriesId })
+        assertTrue(after.rsvps.none { it.meetingId == occ1 })
+        assertTrue(
+            store.loadNotifications("maya").any {
+                it.kind == com.flo.mediaclub.domain.NotificationKind.MEETING_CANCELLED &&
+                    it.actorId == "alex"
+            },
+        )
+
+        // Stale proposal approval is a conflict once the series is gone.
+        val staleSeriesId = createSeries()
+        val stale = decodeProposals(
+            createProposal("sam", """{"kind":"DELETE_SERIES","targetId":"$staleSeriesId"}"""),
+        ).proposals.last {
+            it.kind == "DELETE_SERIES" && it.targetId == staleSeriesId && it.outcome == "PENDING"
+        }
+        assertEquals(
+            200,
+            api.send(ApiRequest("DELETE", "/clubs/book-club/series/$staleSeriesId", headers("alex"))).status,
+        )
+        assertEquals(
+            409,
+            api.send(ApiRequest("POST", "$base/${stale.id}/approve", headers("alex"))).status,
+        )
+
+        // Owner direct proposal applies immediately and notifies other members.
+        val directSeriesId = createSeries()
+        val direct = createProposal(
+            "alex",
+            """{"kind":"DELETE_SERIES","targetId":"$directSeriesId"}""",
+        )
+        assertEquals(201, direct.status)
+        assertEquals(
+            "APPROVED",
+            decodeProposals(direct).proposals.last {
+                it.kind == "DELETE_SERIES" && it.targetId == directSeriesId
+            }.outcome,
+        )
+        assertTrue(
+            store.loadClub("book-club")!!.series.none { it.series.id == directSeriesId },
+        )
+        assertTrue(
+            store.loadNotifications("maya").any {
+                it.kind == com.flo.mediaclub.domain.NotificationKind.MEETING_CANCELLED &&
+                    it.actorId == "alex"
+            },
+        )
+    }
+
+    @Test
+    fun `series delete permission off blocks proposals and direct route blocks unknown series`() {
+        assertEquals(
+            404,
+            api.send(ApiRequest("DELETE", "/clubs/book-club/series/series-missing", headers("alex"))).status,
+        )
+        val seriesId = createSeries()
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    "PUT",
+                    "/clubs/book-club/permissions",
+                    headers("alex"),
+                    permissionsBody(deleteSeries = "OFF"),
+                ),
+            ).status,
+        )
+        assertEquals(
+            403,
+            api.send(ApiRequest("DELETE", "/clubs/book-club/series/$seriesId", headers("sam"))).status,
+        )
+        assertEquals(
+            403,
+            api.send(
+                ApiRequest(
+                    "POST",
+                    "/clubs/book-club/proposals",
+                    headers("sam"),
+                    """{"kind":"DELETE_SERIES","targetId":"$seriesId"}""",
+                ),
+            ).status,
+        )
+    }
+
+    private fun permissionsBody(
+        deleteSeries: String = "PROPOSE",
+    ): String =
+        """{"deleteItem":"PROPOSE","deleteQuestion":"PROPOSE","deleteSeries":"$deleteSeries",""" +
+            """"kickMember":"PROPOSE","revokeMemberData":"PROPOSE","deleteClub":"PROPOSE","linkPermission":"REQUEST"}"""
+
+    private fun decodeProposals(response: ApiResponse): ProposalsResponse =
+        json.decodeFromString(ProposalsResponse.serializer(), response.body)
+
+    @Test
     fun `date-only series projects materializes and updates hasTime including hasTime-only edits`() {
         val created = api.send(
             ApiRequest(

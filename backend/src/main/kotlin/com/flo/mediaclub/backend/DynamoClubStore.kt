@@ -196,6 +196,7 @@ class DynamoClubStore(
         ClubPermissions(
             deleteItem = parseActionPermission(item.string("permDeleteItem")),
             deleteQuestion = parseActionPermission(item.string("permDeleteQuestion")),
+            deleteSeries = parseActionPermission(item.string("permDeleteSeries")),
             kickMember = parseActionPermission(item.string("permKickMember")),
             revokeMemberData = parseActionPermission(item.string("permRevokeMemberData")),
             deleteClub = parseActionPermission(item.string("permDeleteClub")),
@@ -1229,7 +1230,8 @@ class DynamoClubStore(
             .key(key(clubPk, "META"))
             .updateExpression(
                 "SET permDeleteItem = :deleteItem, permDeleteQuestion = :deleteQuestion, " +
-                    "permKickMember = :kickMember, permRevokeMemberData = :revokeMemberData, " +
+                    "permDeleteSeries = :deleteSeries, permKickMember = :kickMember, " +
+                    "permRevokeMemberData = :revokeMemberData, " +
                     "permDeleteClub = :deleteClub, permLink = :link",
             )
             .conditionExpression("attribute_exists(PK) AND entity = :club AND ownerId = :owner")
@@ -1237,6 +1239,7 @@ class DynamoClubStore(
                 mapOf(
                     ":deleteItem" to s(permissions.deleteItem.name),
                     ":deleteQuestion" to s(permissions.deleteQuestion.name),
+                    ":deleteSeries" to s(permissions.deleteSeries.name),
                     ":kickMember" to s(permissions.kickMember.name),
                     ":revokeMemberData" to s(permissions.revokeMemberData.name),
                     ":deleteClub" to s(permissions.deleteClub.name),
@@ -1919,6 +1922,7 @@ class DynamoClubStore(
         memberId: String?,
         now: Instant,
         requireOwner: Boolean,
+        notificationWrites: NotificationWrites,
     ) {
         if (requireOwner && memberId == null) {
             throw ProposalConflictException("An owner must approve or reject the proposal")
@@ -1926,7 +1930,7 @@ class DynamoClubStore(
         val builder = ProposalTxBuilder(clubId, now, if (requireOwner) memberId else null)
         if (memberId != null) builder.addCallerLastWrite(memberId, now)
         updates.forEach { builder.addProposalUpdate(it) }
-        val writes = builder.build()
+        val writes = builder.build() + notificationWriteItems(notificationWrites)
         if (writes.isEmpty()) return
         try {
             client.transactWriteItems(
@@ -1979,6 +1983,7 @@ class DynamoClubStore(
         private val indexSpecs = linkedMapOf<String, IndexSpec>()
         private val proposalPuts = linkedMapOf<String, TransactWriteItem>()
         private val deletes = linkedMapOf<String, Map<String, AttributeValue>>()
+        private val conditionalDeletes = mutableListOf<TransactWriteItem>()
         private val archiveBooks = linkedSetOf<String>()
         private val archiveQuestions = linkedSetOf<String>()
         private val forbiddenOwnerIds = linkedSetOf<String>()
@@ -2061,6 +2066,22 @@ class DynamoClubStore(
                     is DeleteQuestionEffect -> if (effect.archiveQuestion) {
                         archiveQuestions += effect.questionId
                     }
+                    is DeleteSeriesEffect -> {
+                        val delete = Delete.builder()
+                            .tableName(tableName)
+                            .key(key(clubPk, "SERIES#${effect.seriesId}"))
+                            .conditionExpression("attribute_exists(PK) AND #version = :expectedVersion")
+                            .expressionAttributeNames(mapOf("#version" to "version"))
+                            .expressionAttributeValues(
+                                mapOf(":expectedVersion" to n(effect.expectedVersion.toString())),
+                            )
+                            .build()
+                        conditionalDeletes += TransactWriteItem.builder().delete(delete).build()
+                        effect.meetingIds.forEach { addDelete("MEETING#$it") }
+                        effect.rsvpKeys.forEach { (meetingId, memberId) ->
+                            addDelete("RSVP#$meetingId#$memberId")
+                        }
+                    }
                     is DeleteClubEffect -> deleteClub = true
                 }
             }
@@ -2138,6 +2159,7 @@ class DynamoClubStore(
                 }
                 writes += TransactWriteItem.builder().delete(deleteBuilder.build()).build()
             }
+            writes += conditionalDeletes
             return writes
         }
 
@@ -2873,6 +2895,7 @@ class DynamoClubStore(
         "ownerId" to s(club.ownerId),
         "permDeleteItem" to s(club.permissions.deleteItem.name),
         "permDeleteQuestion" to s(club.permissions.deleteQuestion.name),
+        "permDeleteSeries" to s(club.permissions.deleteSeries.name),
         "permKickMember" to s(club.permissions.kickMember.name),
         "permRevokeMemberData" to s(club.permissions.revokeMemberData.name),
         "permDeleteClub" to s(club.permissions.deleteClub.name),

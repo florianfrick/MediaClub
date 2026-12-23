@@ -6,6 +6,7 @@ import kotlinx.serialization.Serializable
 data class ClubPermissionsDto(
     val deleteItem: String = "PROPOSE",
     val deleteQuestion: String = "PROPOSE",
+    val deleteSeries: String = "PROPOSE",
     val kickMember: String = "PROPOSE",
     val revokeMemberData: String = "PROPOSE",
     val deleteClub: String = "PROPOSE",
@@ -42,6 +43,7 @@ data class UpdateClubPrivacyRequest(
 data class UpdateClubPermissionsRequest(
     val deleteItem: String? = null,
     val deleteQuestion: String? = null,
+    val deleteSeries: String? = null,
     val kickMember: String? = null,
     val revokeMemberData: String? = null,
     val deleteClub: String? = null,

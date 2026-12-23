@@ -388,6 +388,7 @@ class HttpClubRepository(
                 val body = JSONObject()
                     .put("deleteItem", permissions.deleteItem.name)
                     .put("deleteQuestion", permissions.deleteQuestion.name)
+                    .put("deleteSeries", permissions.deleteSeries.name)
                     .put("kickMember", permissions.kickMember.name)
                     .put("revokeMemberData", permissions.revokeMemberData.name)
                     .put("deleteClub", permissions.deleteClub.name)
@@ -1195,6 +1196,13 @@ class HttpClubRepository(
             .toSet()
         if (deletedQuestionIds.isNotEmpty()) {
             questions = questions.filterNot { it.id in deletedQuestionIds }
+        }
+        val deletedSeriesIds = snapshot.proposals
+            .filter { it.kind == ProposalKind.DELETE_SERIES && it.outcome == Outcome.APPROVED }
+            .mapNotNull { it.targetId }
+            .toSet()
+        if (deletedSeriesIds.isNotEmpty()) {
+            series = series.filterNot { it.id in deletedSeriesIds }
         }
         libraryGeneration++
         if (snapshot.proposals.any {

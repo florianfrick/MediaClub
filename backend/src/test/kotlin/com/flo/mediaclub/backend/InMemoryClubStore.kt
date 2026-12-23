@@ -1201,6 +1201,7 @@ class InMemoryClubStore : ClubStore {
         memberId: String?,
         now: Instant,
         requireOwner: Boolean,
+        notificationWrites: NotificationWrites,
     ) {
         synchronized(lock) {
             try {
@@ -1210,6 +1211,7 @@ class InMemoryClubStore : ClubStore {
                 }
                 if (memberId != null) recordMemberWrite(clubId, memberId, now)
                 applyProposalUpdates(clubId, updates, now)
+                applyNotificationWrites(notificationWrites)
             } catch (e: MeetingConflictException) {
                 throw ProposalConflictException(e.message ?: "Member is not active", e)
             }
@@ -1346,8 +1348,24 @@ class InMemoryClubStore : ClubStore {
                 effect.archivedItems.forEach { applyDeleteItemEffect(clubId, it) }
             }
             is DeleteQuestionEffect -> applyDeleteQuestionEffect(clubId, effect)
+            is DeleteSeriesEffect -> applyDeleteSeriesEffect(clubId, effect)
             is DeleteClubEffect -> Unit
         }
+    }
+
+    private fun applyDeleteSeriesEffect(clubId: String, effect: DeleteSeriesEffect) {
+        val clubSeries = series[clubId]
+            ?: throw ProposalConflictException("Club $clubId not found")
+        val existing = clubSeries[effect.seriesId]
+            ?: throw ProposalConflictException("Series ${effect.seriesId} not found")
+        if (existing.version != effect.expectedVersion) {
+            throw ProposalConflictException("Series ${effect.seriesId} version conflict")
+        }
+        clubSeries.remove(effect.seriesId)
+        val clubMeetings = meetings[clubId]
+        effect.meetingIds.forEach { clubMeetings?.remove(it) }
+        val clubRsvps = rsvps[clubId]
+        effect.rsvpKeys.forEach { clubRsvps?.remove(it) }
     }
 
     private fun applyDeleteQuestionEffect(clubId: String, effect: DeleteQuestionEffect) {
