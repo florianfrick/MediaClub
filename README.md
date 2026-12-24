@@ -37,6 +37,9 @@ Run from the repo root (Windows shown; use `./gradlew` on macOS/Linux):
 .\gradlew.bat :backend:backfillChapters     # offline backfill of chapter metadata on shared MEDIA rows (DEV_SEED_TARGET=aws for cloud)
 npm --prefix infra test                # CDK assertion tests (needs npm install in infra/; the asset-layout test also needs :backend:buildLambdaArtifact, which CI stages)
 .\gradlew.bat :app:connectedDebugAndroidTest # app JSON/HTTP contract + Compose UI tests (needs device/emulator)
+node scripts/device-matrix/matrix.mjs --dry-run # sequential emulator matrix plan; see scripts/device-matrix/README.md
+node scripts/device-matrix/matrix.mjs --profiles compact_api34 # one-profile UI screenshot + test pass (one emulator at a time)
+node scripts/device-matrix/review.mjs --run screenshots/device-matrix/<runId> --open # manual Pass/Fail screenshot queue
 node scripts/smoke.mjs baseline --target local   # scripted smoke journey (see scripts/smoke/README.md)
 ```
 

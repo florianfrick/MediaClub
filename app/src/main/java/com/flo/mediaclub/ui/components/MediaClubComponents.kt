@@ -40,6 +40,7 @@ import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -124,6 +125,7 @@ fun MediaClubFilterPill(
     shape: Shape = RoundedCornerShape(50),
     fillWidth: Boolean = false,
     alignStart: Boolean = false,
+    showDropdownArrow: Boolean = false,
 ) {
     val scheme = MaterialTheme.colorScheme
     val contentAlignment = if (alignStart) Alignment.CenterStart else Alignment.Center
@@ -153,13 +155,38 @@ fun MediaClubFilterPill(
                 .padding(horizontal = 14.dp, vertical = 8.dp),
             contentAlignment = contentAlignment,
         ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            val labelColor = if (selected) scheme.onPrimary else scheme.onSurfaceVariant
+            if (showDropdownArrow) {
+                Row(
+                    modifier = Modifier.then(if (fillWidth) Modifier.fillMaxWidth() else Modifier),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = labelColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = if (alignStart) TextAlign.Start else TextAlign.Center,
+                        modifier = if (fillWidth) Modifier.weight(1f) else Modifier,
+                    )
+                    Text(
+                        text = "▾",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = labelColor,
+                        maxLines = 1,
+                    )
+                }
+            } else {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = labelColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }

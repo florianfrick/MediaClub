@@ -1,0 +1,811 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Media Club visual review</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #111310;
+    --panel: #1a1d19;
+    --panel-2: #222620;
+    --border: #343a31;
+    --text: #edf0e8;
+    --muted: #a5ad9f;
+    --accent: #9fc7b3;
+    --pass: #2f9e63;
+    --pass-bg: #163724;
+    --fail: #e06c64;
+    --fail-bg: #3b1c1a;
+    --unsure: #e0ad55;
+    --unsure-bg: #3b2e17;
+    --focus: #f0d58c;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: 14px;
+    line-height: 1.45;
+  }
+  button, textarea, select { font: inherit; }
+  button {
+    color: var(--text);
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 7px 12px;
+    cursor: pointer;
+  }
+  button:hover:not(:disabled) { border-color: var(--muted); background: #2b3028; }
+  button:focus-visible, textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+  button:disabled { opacity: 0.45; cursor: default; }
+  kbd {
+    font-family: var(--mono);
+    font-size: 11px;
+    border: 1px solid currentColor;
+    border-radius: 4px;
+    padding: 0 4px;
+    opacity: 0.8;
+  }
+  .hidden { display: none !important; }
+
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 10px 16px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+  }
+  header h1 { margin: 0; font-size: 16px; font-weight: 650; letter-spacing: 0.01em; }
+  .run-meta { margin-top: 2px; color: var(--muted); font-size: 12px; }
+  .progress-wrap { min-width: 260px; text-align: right; }
+  .progress { height: 6px; background: var(--panel-2); border-radius: 999px; overflow: hidden; margin-bottom: 4px; }
+  .progress-bar { height: 100%; width: 0; background: var(--accent); transition: width 0.15s ease; }
+  .progress-text { color: var(--muted); font-size: 12px; white-space: nowrap; }
+
+  .banner {
+    margin: 8px 16px 0;
+    padding: 8px 12px;
+    border: 1px solid #6b4a2e;
+    background: #2a1e12;
+    border-radius: 8px;
+    color: #f0cda6;
+    font-size: 12px;
+  }
+  .banner summary { cursor: pointer; font-weight: 600; }
+  .banner ul { margin: 6px 0 0; padding-left: 18px; }
+
+  nav.filters {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 16px;
+    background: var(--bg);
+    border-bottom: 1px solid var(--border);
+    overflow-x: auto;
+  }
+  nav.filters button { white-space: nowrap; border-radius: 999px; padding: 5px 12px; font-size: 12px; }
+  nav.filters button.active { background: var(--accent); color: #122018; border-color: var(--accent); font-weight: 650; }
+  .filter-spacer { flex: 1; }
+  .summary-links { display: flex; gap: 8px; font-size: 12px; }
+  .summary-links a { color: var(--accent); text-decoration: none; }
+  .summary-links a:hover { text-decoration: underline; }
+
+  main.layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 380px;
+    height: calc(100vh - 128px);
+    min-height: 420px;
+  }
+  .viewer {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    padding: 12px 16px 10px;
+    gap: 8px;
+  }
+  .viewer-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .shot-title { font-size: 15px; font-weight: 650; }
+  .shot-position { margin-left: 10px; color: var(--muted); font-family: var(--mono); font-size: 12px; }
+  .stage {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #0b0c0a;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: auto;
+    padding: 10px;
+  }
+  .stage img {
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+    border-radius: 4px;
+    cursor: zoom-in;
+    box-shadow: 0 4px 24px rgba(0, 0, 0, 0.45);
+  }
+  .stage.zoomed { align-items: flex-start; justify-content: flex-start; }
+  .stage.zoomed img { max-width: none; max-height: none; cursor: zoom-out; }
+  .missing-image { color: var(--muted); text-align: center; padding: 24px; }
+  .viewer-nav { display: flex; justify-content: space-between; align-items: center; }
+  .viewer-hint { color: var(--muted); font-size: 12px; }
+
+  aside.details {
+    background: var(--panel);
+    border-left: 1px solid var(--border);
+    padding: 14px 16px 20px;
+    overflow-y: auto;
+    min-height: 0;
+  }
+  .flags-box {
+    border: 1px solid var(--border);
+    background: var(--panel-2);
+    border-radius: 8px;
+    padding: 9px 11px;
+    margin-bottom: 12px;
+  }
+  .flags-box.flagged { border-color: #805b2d; background: #251d12; }
+  .flags-box .flags-title { font-size: 12px; font-weight: 650; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .flags-box ul { margin: 5px 0 0; padding-left: 18px; }
+  .flags-box li { color: #f2ce9b; margin: 2px 0; }
+  .flags-box .ok { margin-top: 4px; color: var(--muted); }
+  dl.metadata {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 5px 10px;
+    margin: 0 0 14px;
+    font-size: 12px;
+  }
+  dl.metadata dt { color: var(--muted); }
+  dl.metadata dd { margin: 0; overflow-wrap: anywhere; }
+  dl.metadata code { font-family: var(--mono); font-size: 11px; }
+
+  .verdicts { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin: 12px 0 10px; }
+  .verdicts button { padding: 9px 8px; font-weight: 650; }
+  .verdicts button.pass.active { background: var(--pass-bg); border-color: var(--pass); color: #9ee6bc; }
+  .verdicts button.fail.active { background: var(--fail-bg); border-color: var(--fail); color: #ffb3ad; }
+  .verdicts button.unsure.active { background: var(--unsure-bg); border-color: var(--unsure); color: #ffd997; }
+
+  label.note-label { display: block; color: var(--muted); font-size: 12px; margin-bottom: 4px; }
+  textarea#note {
+    width: 100%;
+    min-height: 105px;
+    resize: vertical;
+    background: #11130f;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 10px;
+    line-height: 1.4;
+  }
+  .note-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 6px; }
+  .save-status { color: var(--muted); font-size: 12px; }
+  .clear-btn { font-size: 12px; padding: 4px 8px; }
+  .help { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; }
+
+  .empty-state {
+    height: calc(100vh - 128px);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    color: var(--muted);
+    gap: 8px;
+    padding: 24px;
+    text-align: center;
+  }
+  .empty-state strong { color: var(--text); font-size: 16px; }
+
+  #toast {
+    position: fixed;
+    right: 18px;
+    bottom: 18px;
+    max-width: 420px;
+    background: #2b3028;
+    border: 1px solid #596456;
+    border-radius: 8px;
+    padding: 9px 12px;
+    box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5);
+    z-index: 10;
+  }
+  #toast.error { border-color: var(--fail); color: #ffd2ce; }
+
+  @media (max-width: 920px) {
+    body { overflow: auto; }
+    main.layout { grid-template-columns: 1fr; height: auto; }
+    aside.details { border-left: 0; border-top: 1px solid var(--border); overflow: visible; }
+    .stage { min-height: 55vh; }
+    .empty-state { height: auto; min-height: 50vh; }
+    .progress-wrap { min-width: 150px; }
+    header { flex-wrap: wrap; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Media Club visual review</h1>
+    <div class="run-meta" id="runMeta">Loading…</div>
+  </div>
+  <div class="progress-wrap">
+    <div class="progress"><div class="progress-bar" id="progressBar"></div></div>
+    <div class="progress-text" id="progressText"></div>
+  </div>
+</header>
+
+<details class="banner hidden" id="issueBanner">
+  <summary id="issueSummary"></summary>
+  <ul id="issueList"></ul>
+</details>
+
+<nav class="filters" id="filters"></nav>
+
+<main class="layout" id="layout">
+  <section class="viewer">
+    <div class="viewer-toolbar">
+      <div>
+        <span class="shot-title" id="shotTitle"></span>
+        <span class="shot-position" id="shotPosition"></span>
+      </div>
+      <button id="zoomBtn" type="button" title="Toggle fit / actual pixels (Z)">Zoom 1:1 <kbd>Z</kbd></button>
+    </div>
+    <div class="stage" id="imageStage">
+      <img id="shotImage" alt="" draggable="false">
+      <div class="missing-image hidden" id="missingImage">Screenshot file is missing or was not captured.</div>
+    </div>
+    <div class="viewer-nav">
+      <button id="prevBtn" type="button">← Previous</button>
+      <span class="viewer-hint"><kbd>←</kbd> / <kbd>→</kbd> browse · <kbd>P</kbd> pass &amp; next · <kbd>F</kbd> fail · <kbd>U</kbd> unsure</span>
+      <button id="nextBtn" type="button">Next →</button>
+    </div>
+  </section>
+
+  <aside class="details" id="detailsPanel">
+    <div class="flags-box" id="flagsBox">
+      <div class="flags-title">Automated review</div>
+      <ul id="flagList"></ul>
+      <div class="ok hidden" id="noFlags">No automated flags for this screenshot.</div>
+    </div>
+    <dl class="metadata" id="metadata"></dl>
+
+    <div class="verdicts">
+      <button id="passBtn" type="button" class="pass">Pass <kbd>P</kbd></button>
+      <button id="failBtn" type="button" class="fail">Fail <kbd>F</kbd></button>
+      <button id="unsureBtn" type="button" class="unsure">Unsure <kbd>U</kbd></button>
+    </div>
+    <label class="note-label" for="note">Review note</label>
+    <textarea id="note" placeholder="What looks wrong or notable? (optional, saved automatically)"></textarea>
+    <div class="note-row">
+      <span class="save-status" id="saveStatus"></span>
+      <button id="clearBtn" type="button" class="clear-btn">Clear verdict</button>
+    </div>
+    <div class="help">
+      <strong>Pass</strong> saves and advances to the next item. <strong>Fail</strong> and <strong>Unsure</strong> stay on the item so you can add a note.
+      Notes are saved automatically; use <kbd>Ctrl</kbd>+<kbd>Enter</kbd> in the note to save immediately. Verdicts persist in
+      <code>review-state.json</code> and <code>review-summary.md</code>.
+    </div>
+  </aside>
+</main>
+
+<div class="empty-state hidden" id="emptyState">
+  <strong id="emptyTitle">Nothing in this queue</strong>
+  <div id="emptyText">Choose another filter above.</div>
+</div>
+
+<div id="toast" class="hidden" role="status" aria-live="polite"></div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const app = {
+    data: null,
+    entries: [],
+    verdicts: {},
+    profilesById: new Map(),
+    filter: "all",
+    currentId: null,
+    zoomed: false,
+    noteTimer: null,
+    pendingNote: null,
+    saveChain: Promise.resolve(),
+    toastTimer: null,
+  };
+  const FILTERS = [
+    { id: "flagged", label: (n) => `Flagged (${n})` },
+    { id: "pending", label: (n) => `Pending (${n})` },
+    { id: "all", label: (n) => `All (${n})` },
+    { id: "failed", label: (n) => `Failed (${n})` },
+    { id: "unsure", label: (n) => `Unsure (${n})` },
+    { id: "passed", label: (n) => `Passed (${n})` },
+  ];
+
+  function reviewOf(id) {
+    return app.verdicts[id] || { verdict: null, note: "" };
+  }
+  function currentEntry() {
+    return app.entries.find((entry) => entry.id === app.currentId) || null;
+  }
+  function matches(entry, filter) {
+    const verdict = reviewOf(entry.id).verdict;
+    if (filter === "flagged") return Boolean(entry.flagged);
+    if (filter === "pending") return !verdict;
+    if (filter === "failed") return verdict === "fail";
+    if (filter === "passed") return verdict === "pass";
+    if (filter === "unsure") return verdict === "unsure";
+    return true;
+  }
+  function queueEntries() {
+    return app.entries.filter((entry) => matches(entry, app.filter));
+  }
+  function queueCounts() {
+    const counts = { flagged: 0, pending: 0, all: 0, failed: 0, unsure: 0, passed: 0 };
+    for (const entry of app.entries) {
+      const verdict = reviewOf(entry.id).verdict;
+      counts.all += 1;
+      if (entry.flagged) counts.flagged += 1;
+      if (!verdict) counts.pending += 1;
+      if (verdict === "fail") counts.failed += 1;
+      if (verdict === "pass") counts.passed += 1;
+      if (verdict === "unsure") counts.unsure += 1;
+    }
+    return counts;
+  }
+
+  function showToast(message, isError = false) {
+    const toast = $("toast");
+    toast.textContent = message;
+    toast.classList.toggle("error", isError);
+    toast.classList.remove("hidden");
+    clearTimeout(app.toastTimer);
+    app.toastTimer = setTimeout(() => toast.classList.add("hidden"), 3500);
+  }
+  function setSaveStatus(text) {
+    $("saveStatus").textContent = text;
+  }
+
+  function renderMeta() {
+    const { run, manifest } = app.data;
+    const parts = [`Run ${run.id}`];
+    if (manifest.appVersionName) parts.push(`app ${manifest.appVersionName}${manifest.appVersionCode ? ` (${manifest.appVersionCode})` : ""}`);
+    parts.push(`${manifest.profiles.length} profile(s)`);
+    if (manifest.baselineRunId) parts.push(`baseline ${manifest.baselineRunId}`);
+    $("runMeta").textContent = parts.join(" · ");
+  }
+
+  function renderIssues() {
+    const issues = app.data.manifest.issues || [];
+    const skipped = (app.data.manifest.profiles || []).filter((p) => p.status === "skipped");
+    const banner = $("issueBanner");
+    const list = $("issueList");
+    list.textContent = "";
+    if (!issues.length && !skipped.length) {
+      banner.classList.add("hidden");
+      return;
+    }
+    banner.classList.remove("hidden");
+    const parts = [];
+    if (issues.length) parts.push(`${issues.length} run issue(s)`);
+    if (skipped.length) parts.push(`${skipped.length} skipped profile(s)`);
+    $("issueSummary").textContent = parts.join(" · ");
+    for (const issue of issues) {
+      const li = document.createElement("li");
+      li.textContent = `${issue.profileId || "run"} — ${issue.kind}: ${issue.message}`;
+      list.appendChild(li);
+    }
+    for (const profile of skipped) {
+      const li = document.createElement("li");
+      li.textContent = `${profile.id} — skipped: ${profile.skipReason || "unknown reason"}`;
+      list.appendChild(li);
+    }
+  }
+
+  function renderFilters() {
+    const counts = queueCounts();
+    const nav = $("filters");
+    nav.textContent = "";
+    for (const filter of FILTERS) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = filter.label(counts[filter.id]);
+      button.classList.toggle("active", app.filter === filter.id);
+      button.addEventListener("click", () => setFilter(filter.id));
+      nav.appendChild(button);
+    }
+    const spacer = document.createElement("div");
+    spacer.className = "filter-spacer";
+    nav.appendChild(spacer);
+    const links = document.createElement("div");
+    links.className = "summary-links";
+    const summaryLink = document.createElement("a");
+    summaryLink.href = "/review-summary.md";
+    summaryLink.target = "_blank";
+    summaryLink.rel = "noopener";
+    summaryLink.textContent = "review-summary.md";
+    links.appendChild(summaryLink);
+    nav.appendChild(links);
+    updateHeader();
+  }
+
+  function updateHeader() {
+    const counts = queueCounts();
+    const reviewed = counts.all - counts.pending;
+    const pct = counts.all ? Math.round((reviewed / counts.all) * 100) : 0;
+    $("progressBar").style.width = `${pct}%`;
+    $("progressText").textContent =
+      `Reviewed ${reviewed}/${counts.all} · ${counts.passed} pass · ${counts.failed} fail · ${counts.unsure} unsure · ${counts.pending} pending`;
+    document.title = `Visual review (${reviewed}/${counts.all}) — Media Club`;
+  }
+
+  function setFilter(filter) {
+    flushPendingNote();
+    app.filter = filter;
+    const queue = queueEntries();
+    if (!queue.some((entry) => entry.id === app.currentId)) {
+      app.currentId = queue[0]?.id || null;
+    }
+    renderFilters();
+    renderCurrent();
+  }
+
+  function metadataRow(dl, label, value) {
+    const dt = document.createElement("dt");
+    dt.textContent = label;
+    const dd = document.createElement("dd");
+    if (value instanceof Node) dd.appendChild(value);
+    else dd.textContent = value ?? "—";
+    dl.appendChild(dt);
+    dl.appendChild(dd);
+  }
+
+  function renderFlags(entry) {
+    const box = $("flagsBox");
+    const list = $("flagList");
+    const noFlags = $("noFlags");
+    list.textContent = "";
+    const messages = entry.flagMessages && entry.flagMessages.length
+      ? entry.flagMessages
+      : (entry.flags || []);
+    box.classList.toggle("flagged", messages.length > 0);
+    if (!messages.length) {
+      noFlags.classList.remove("hidden");
+    } else {
+      noFlags.classList.add("hidden");
+      for (const message of messages) {
+        const li = document.createElement("li");
+        li.textContent = message;
+        list.appendChild(li);
+      }
+    }
+  }
+
+  function renderMetadata(entry) {
+    const dl = $("metadata");
+    dl.textContent = "";
+    const profile = app.profilesById.get(entry.profileId);
+    const device = profile?.device || {};
+    const deviceLine = [device.manufacturer, device.model].filter(Boolean).join(" ") || "Unknown device";
+    metadataRow(dl, "Profile", profile ? `${entry.profileId} — ${profile.description || ""}` : entry.profileId);
+    metadataRow(
+      dl,
+      "Device",
+      `${deviceLine}${device.release ? ` · Android ${device.release}` : ""}${device.sdk ? ` (API ${device.sdk})` : ""}`,
+    );
+    if (profile) {
+      metadataRow(
+        dl,
+        "Config",
+        `orientation ${profile.orientation} · font scale ${profile.requestedFontScale ?? "?"}${device.fontScale ? ` (device reports ${device.fontScale})` : ""}`,
+      );
+    }
+    metadataRow(dl, "Screenshot", `${entry.width}×${entry.height} px`);
+    metadataRow(dl, "Screen", `${entry.screenLabel || entry.screenId} · ${entry.theme} theme`);
+    metadataRow(dl, "File", entry.file);
+    if (entry.baseline) {
+      const changed = entry.baseline.changed ? "Changed" : "Identical";
+      const distance = entry.baseline.visualDistance != null ? ` · fingerprint Δ ${entry.baseline.visualDistance}` : "";
+      metadataRow(dl, "Baseline", `${changed} vs ${entry.baseline.runId}${distance}`);
+    } else {
+      metadataRow(dl, "Baseline", "No matching previous screenshot");
+    }
+    metadataRow(dl, "Flags", entry.flagged ? `${(entry.flags || []).length} automated flag(s)` : "None");
+  }
+
+  function renderVerdictUI(entry) {
+    const rec = reviewOf(entry.id);
+    $("passBtn").classList.toggle("active", rec.verdict === "pass");
+    $("failBtn").classList.toggle("active", rec.verdict === "fail");
+    $("unsureBtn").classList.toggle("active", rec.verdict === "unsure");
+    $("clearBtn").disabled = !rec.verdict && !rec.note;
+  }
+
+  function renderEmpty() {
+    const queue = queueEntries();
+    $("layout").classList.add("hidden");
+    const empty = $("emptyState");
+    empty.classList.remove("hidden");
+    if (!app.entries.length) {
+      $("emptyTitle").textContent = "No screenshots captured";
+      $("emptyText").textContent = "Check run-report.md and logs for why the visual tour failed.";
+    } else if (!queue.length) {
+      $("emptyTitle").textContent = "Nothing in this queue";
+      $("emptyText").textContent = "Choose another filter above to see other screenshots.";
+    }
+    $("prevBtn").disabled = true;
+    $("nextBtn").disabled = true;
+  }
+
+  function renderCurrent() {
+    const queue = queueEntries();
+    const entry = currentEntry();
+    if (!entry || !queue.some((item) => item.id === entry.id)) {
+      if (queue.length) {
+        app.currentId = queue[0].id;
+        renderCurrent();
+        return;
+      }
+      app.currentId = null;
+      renderEmpty();
+      return;
+    }
+    $("emptyState").classList.add("hidden");
+    $("layout").classList.remove("hidden");
+    const index = queue.findIndex((item) => item.id === entry.id);
+    $("shotTitle").textContent = entry.screenLabel || entry.screenId;
+    $("shotPosition").textContent = `${index + 1} / ${queue.length} · ${entry.id}`;
+
+    app.zoomed = false;
+    const stage = $("imageStage");
+    stage.classList.remove("zoomed");
+    $("zoomBtn").textContent = "Zoom 1:1 (Z)";
+    const img = $("shotImage");
+    const missing = $("missingImage");
+    missing.classList.add("hidden");
+    if (entry.hasImage) {
+      img.classList.remove("hidden");
+      img.alt = `${entry.screenLabel || entry.screenId} (${entry.theme})`;
+      img.src = `${entry.imageUrl}&v=${encodeURIComponent(entry.sha256 || "")}`;
+    } else {
+      img.classList.add("hidden");
+      img.removeAttribute("src");
+      missing.classList.remove("hidden");
+    }
+
+    renderFlags(entry);
+    renderMetadata(entry);
+    renderVerdictUI(entry);
+    const rec = reviewOf(entry.id);
+    $("note").value = rec.note || "";
+    setSaveStatus("");
+    $("prevBtn").disabled = queue.length <= 1;
+    $("nextBtn").disabled = queue.length <= 1;
+  }
+
+  function chooseNextId(oldQueue, entryId, newQueue) {
+    const index = oldQueue.indexOf(entryId);
+    if (index < 0) return null;
+    if (!newQueue.length) return null;
+    for (let step = 1; step <= oldQueue.length; step += 1) {
+      const candidate = oldQueue[(index + step) % oldQueue.length];
+      if (candidate !== entryId && newQueue.includes(candidate)) return candidate;
+    }
+    return newQueue.find((id) => id !== entryId) || newQueue[0];
+  }
+
+  function enqueueSave(fn) {
+    const run = () => fn().catch((error) => {
+      showToast(`Save failed: ${error.message}`, true);
+      setSaveStatus("Save failed");
+      return false;
+    });
+    app.saveChain = app.saveChain.then(run, run);
+    return app.saveChain;
+  }
+
+  function persist(entryId, verdict, note, quiet = false) {
+    return enqueueSave(async () => {
+      if (!quiet) setSaveStatus("Saving…");
+      const response = await fetch("/api/verdict", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: entryId, verdict, note }),
+      });
+      let payload = {};
+      try { payload = await response.json(); } catch { /* ignore */ }
+      if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
+      if (currentEntry()?.id === entryId) {
+        setSaveStatus(quiet ? "Saved" : "Saved");
+      }
+      if (currentEntry() && payload.verdicts) {
+        // Server is canonical; usually identical to local optimistic state.
+        for (const [id, rec] of Object.entries(payload.verdicts)) {
+          if (!app.verdicts[id] || app.verdicts[id].updatedAt === rec.updatedAt) app.verdicts[id] = rec;
+        }
+        updateHeader();
+        renderFilters();
+        renderVerdictUI(currentEntry());
+      }
+      return true;
+    });
+  }
+
+  function flushPendingNote() {
+    if (!app.pendingNote) return;
+    clearTimeout(app.noteTimer);
+    app.noteTimer = null;
+    const { id, note, verdict } = app.pendingNote;
+    app.pendingNote = null;
+    persist(id, verdict ?? reviewOf(id).verdict ?? null, note, true);
+  }
+
+  function updateNoteLocal(entryId, note) {
+    const rec = reviewOf(entryId);
+    app.verdicts[entryId] = { ...rec, note, updatedAt: new Date().toISOString() };
+    const entry = currentEntry();
+    if (entry?.id === entryId) {
+      $("clearBtn").disabled = !rec.verdict && !note;
+    }
+  }
+
+  async function setVerdict(verdict, advance) {
+    const entry = currentEntry();
+    if (!entry) return;
+    flushPendingNote();
+    const note = $("note").value;
+    const oldQueue = queueEntries().map((item) => item.id);
+    app.verdicts[entry.id] = { verdict, note, updatedAt: new Date().toISOString() };
+    updateHeader();
+    renderFilters();
+    if (advance) {
+      const newQueue = queueEntries().map((item) => item.id);
+      app.currentId = chooseNextId(oldQueue, entry.id, newQueue);
+      renderCurrent();
+    } else {
+      renderVerdictUI(entry);
+      setSaveStatus("Saving…");
+    }
+    await persist(entry.id, verdict, note, !advance);
+    if (!advance && currentEntry()?.id === entry.id) renderVerdictUI(entry);
+  }
+
+  async function clearVerdict() {
+    const entry = currentEntry();
+    if (!entry) return;
+    clearTimeout(app.noteTimer);
+    app.pendingNote = null;
+    app.verdicts[entry.id] = { verdict: null, note: "", updatedAt: new Date().toISOString() };
+    $("note").value = "";
+    renderVerdictUI(entry);
+    updateHeader();
+    renderFilters();
+    setSaveStatus("Saving…");
+    await persist(entry.id, null, "", true);
+    if (currentEntry()?.id === entry.id) {
+      renderVerdictUI(entry);
+      setSaveStatus("Cleared");
+    }
+  }
+
+  function goNext(delta) {
+    const queue = queueEntries();
+    if (queue.length <= 1) return;
+    flushPendingNote();
+    const index = queue.findIndex((entry) => entry.id === app.currentId);
+    const next = queue[(index + delta + queue.length) % queue.length];
+    if (next && next.id !== app.currentId) {
+      app.currentId = next.id;
+      renderCurrent();
+    }
+  }
+
+  function toggleZoom() {
+    const entry = currentEntry();
+    if (!entry || !entry.hasImage) return;
+    app.zoomed = !app.zoomed;
+    $("imageStage").classList.toggle("zoomed", app.zoomed);
+    $("zoomBtn").textContent = app.zoomed ? "Fit to window (Z)" : "Zoom 1:1 (Z)";
+  }
+
+  function onKeyDown(event) {
+    if (event.key === "Escape") {
+      if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+      return;
+    }
+    const target = event.target;
+    const typing = target && (target.tagName === "TEXTAREA" || target.tagName === "INPUT" || target.isContentEditable);
+    if (typing) {
+      if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+        event.preventDefault();
+        flushPendingNote();
+        target.blur();
+      }
+      return;
+    }
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key === "ArrowRight" || event.key === "n" || event.key === "N") {
+      event.preventDefault();
+      goNext(1);
+    } else if (event.key === "ArrowLeft" || event.key === "b" || event.key === "B") {
+      event.preventDefault();
+      goNext(-1);
+    } else if (event.key === "p" || event.key === "P") {
+      event.preventDefault();
+      setVerdict("pass", true);
+    } else if (event.key === "f" || event.key === "F") {
+      event.preventDefault();
+      setVerdict("fail", false);
+    } else if (event.key === "u" || event.key === "U") {
+      event.preventDefault();
+      setVerdict("unsure", false);
+    } else if (event.key === "z" || event.key === "Z") {
+      event.preventDefault();
+      toggleZoom();
+    }
+  }
+
+  function wireEvents() {
+    $("prevBtn").addEventListener("click", () => goNext(-1));
+    $("nextBtn").addEventListener("click", () => goNext(1));
+    $("zoomBtn").addEventListener("click", toggleZoom);
+    $("shotImage").addEventListener("click", toggleZoom);
+    $("passBtn").addEventListener("click", () => setVerdict("pass", true));
+    $("failBtn").addEventListener("click", () => setVerdict("fail", false));
+    $("unsureBtn").addEventListener("click", () => setVerdict("unsure", false));
+    $("clearBtn").addEventListener("click", clearVerdict);
+    $("note").addEventListener("input", () => {
+      const entry = currentEntry();
+      if (!entry) return;
+      const note = $("note").value;
+      updateNoteLocal(entry.id, note);
+      setSaveStatus("Unsaved…");
+      app.pendingNote = { id: entry.id, note, verdict: reviewOf(entry.id).verdict ?? null };
+      clearTimeout(app.noteTimer);
+      app.noteTimer = setTimeout(flushPendingNote, 700);
+    });
+    $("note").addEventListener("blur", flushPendingNote);
+    $("shotImage").addEventListener("error", () => {
+      $("shotImage").classList.add("hidden");
+      $("missingImage").classList.remove("hidden");
+    });
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("beforeunload", flushPendingNote);
+  }
+
+  async function boot() {
+    wireEvents();
+    try {
+      const response = await fetch("/api/run", { cache: "no-store" });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
+      app.data = payload;
+      app.entries = payload.entries || [];
+      app.verdicts = payload.verdicts || {};
+      app.profilesById = new Map((payload.manifest.profiles || []).map((profile) => [profile.id, profile]));
+      renderMeta();
+      renderIssues();
+      const flaggedCount = app.entries.filter((entry) => entry.flagged).length;
+      app.filter = flaggedCount > 0 ? "flagged" : (app.entries.some((entry) => !reviewOf(entry.id).verdict) ? "pending" : "all");
+      const queue = queueEntries();
+      app.currentId = queue[0]?.id || null;
+      renderFilters();
+      renderCurrent();
+    } catch (error) {
+      document.body.innerHTML = `<div style="padding:24px;color:#ffb3ad">Could not load review run: ${String(error.message).replace(/</g, "&lt;")}</div>`;
+    }
+  }
+
+  boot();
+})();
+</script>
+</body>
+</html>

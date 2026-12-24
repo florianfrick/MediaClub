@@ -140,6 +140,7 @@ fun MediaClubDropdownFilterPill(
                 shape = RoundedCornerShape(10.dp),
                 fillWidth = fillWidth,
                 alignStart = alignStart,
+                showDropdownArrow = true,
             )
         },
         content = content,

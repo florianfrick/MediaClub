@@ -47,6 +47,8 @@ Run from the repository root:
 | Android lint      | `.\gradlew.bat :app:lint`                            |
 | App instrumentation tests | `.\gradlew.bat :app:connectedDebugAndroidTest` (needs device/emulator; JSON/HTTP contract + Compose UI tests) |
 | Scripted smoke    | `node scripts/smoke.mjs baseline --target local\|lambda` (custom feature: `node scripts/smoke.mjs run <module.mjs> --target ...`; see `scripts/smoke/README.md`) |
+| Device matrix UI pass | `node scripts/device-matrix/matrix.mjs --profiles compact_api34` (sequential; add profiles in `profiles.json`; see `scripts/device-matrix/README.md`) |
+| Manual screenshot review | `node scripts/device-matrix/review.mjs --run screenshots/device-matrix/<runId> --open` (one-at-a-time Pass/Fail/Unsure queue) |
 | Infra tests       | `npm --prefix infra test`                            |
 | CDK synth         | `cd infra && npx cdk synth -c googleClientId=... [-c appleClientId=... -c appleTeamId=... -c appleKeyId=...]` |
 | Screenshot        | `adb exec-out screencap -p > screenshots/shot.png`   |
@@ -66,6 +68,12 @@ output rather than summarizing it as passing.
   `adb install -r app/build/outputs/apk/debug/app-debug.apk`  
   `adb shell am start -W -n com.flo.mediaclub/.MainActivity`  
   (`monkey` can launch Compose's `PreviewActivity` instead of `MainActivity`.)
+- Leave the app ready for the owner to inspect when finishing emulator work:
+  the cloud-configured debug APK installed and `MainActivity` in the
+  foreground. `:app:connectedDebugAndroidTest` installs the default local-dev
+  debug build and can clear/uninstall the app; rebuilding the cloud debug build
+  with the quoted `-Pmediaclub.*` flags and reinstalling/launching it as the
+  final step keeps the owner's session and app available.
 - Tap with `adb shell input tap <x> <y>` using physical pixels (check  
   `adb shell wm size`); go back with `adb shell input keyevent 4`.
 - Store screenshots in the git-ignored `screenshots/` folder and inspect them  
