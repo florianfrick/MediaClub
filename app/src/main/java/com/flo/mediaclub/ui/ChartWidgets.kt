@@ -331,6 +331,105 @@ internal fun ClubVsProviderChart(items: List<ChartItem>) {
 }
 
 @Composable
+internal fun MemberVsPublicChart(items: List<ChartItem>, members: List<Member>) {
+    val memberIds = remember(members) { members.map { it.id } }
+    val rows = remember(items, memberIds) { ClubCharts.memberVsPublic(items, memberIds) }
+    if (rows.isEmpty()) {
+        ChartEmptyCard("Need items rated by club members that also have a general rating.")
+        return
+    }
+    val nameById = remember(members) { members.associate { it.id to it.name } }
+    val maxAbsDelta = remember(rows) { rows.maxOf { abs(it.delta) }.coerceAtLeast(1.0) }
+    val scheme = MaterialTheme.colorScheme
+
+    MediaClubCard {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Spacer(Modifier.width(104.dp))
+                Box(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "More critical",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant,
+                        modifier = Modifier.align(Alignment.CenterStart),
+                    )
+                    Text(
+                        text = "More positive",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant,
+                        modifier = Modifier.align(Alignment.CenterEnd),
+                    )
+                }
+                Spacer(Modifier.width(48.dp))
+            }
+            rows.forEach { row ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.width(104.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = nameById[row.memberId] ?: row.memberId,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = "${row.comparedCount} compared",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
+                    Canvas(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(24.dp),
+                    ) {
+                        val middle = size.width / 2f
+                        val centerY = size.height / 2f
+                        drawLine(
+                            color = scheme.outlineVariant,
+                            start = Offset(middle, 2.dp.toPx()),
+                            end = Offset(middle, size.height - 2.dp.toPx()),
+                            strokeWidth = 1.dp.toPx(),
+                        )
+                        val fraction = (abs(row.delta) / maxAbsDelta).toFloat().coerceIn(0f, 1f)
+                        val endX = if (row.delta >= 0.0) {
+                            middle + fraction * middle
+                        } else {
+                            middle - fraction * middle
+                        }
+                        if (fraction > 0f) {
+                            drawLine(
+                                color = if (row.delta >= 0.0) scheme.primary else scheme.tertiary,
+                                start = Offset(middle, centerY),
+                                end = Offset(endX, centerY),
+                                strokeWidth = 10.dp.toPx(),
+                                cap = StrokeCap.Round,
+                            )
+                        }
+                    }
+                    Text(
+                        text = (if (row.delta >= 0.0) "+" else "−") + formatRating(abs(row.delta)),
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.width(48.dp),
+                        textAlign = TextAlign.End,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 internal fun ClubPulseTimelineChart(items: List<ChartItem>) {
     val now = remember { Instant.now() }
     val months = remember(items, now) {

@@ -422,7 +422,7 @@ history preserves the historical “why” for superseded choices.
   dropdown, all using the shared `MediaClubDropdownFilterPill` that anchors
   menus strictly below the button and scrolls long lists; the Add FAB is hidden
   on that tab. A one-sentence description of what the selected chart tells you
-  sits under the top row. Six charts are implemented with pure aggregations in
+  sits under the top row. Seven charts are implemented with pure aggregations in
   `ClubCharts` (domain):
   - **Ratings scatter** (default): Compose-Canvas 0–10 scatter with selectable
     X/Y rating axes (default `Club rating` on X, `General rating` on Y), snap
@@ -445,6 +445,9 @@ history preserves the historical “why” for superseded choices.
   - **Club vs public**: diverging bars of club average minus provider rating
     (top/bottom 5 when many items), sorted from club favorites to public
     favorites.
+  - **Members vs public**: diverging bars of each member's average rating minus
+    the provider average across items both cover, showing who tends to be more
+    critical or positive than the public.
   - **Club pulse timeline**: stacked monthly bars of book/movie/TV completions
     over the last six months from completion timestamps.
   - **Genre comparison**: dumbbell rows for media types and top genres comparing

@@ -167,6 +167,7 @@ class ScoresTabTest {
             "Member taste matrix" to "Shows how closely each pair of members",
             "Most divisive items" to "Ranks items with the widest rating gap",
             "Club vs public" to "Shows which items the club rates higher or lower",
+            "Members vs public" to "Shows whether each member tends to rate items higher or lower",
             "Club pulse timeline" to "Shows how many books, movies, and TV shows",
             "Genre comparison" to "Compares club-average and provider ratings",
         )

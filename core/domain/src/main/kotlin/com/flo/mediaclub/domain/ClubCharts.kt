@@ -64,6 +64,15 @@ data class ClubPublicDivergence(
     val delta: Double,
 )
 
+data class MemberPublicComparison(
+    val memberId: String,
+    val comparedCount: Int,
+    val memberAverage: Double,
+    val providerAverage: Double,
+    /** Member average minus provider average over shared items. */
+    val delta: Double,
+)
+
 data class MonthlyCompletion(
     val yearMonth: YearMonth,
     val bookCount: Int,
@@ -164,6 +173,31 @@ object ClubCharts {
             compareByDescending<ClubPublicDivergence> { it.delta }
                 .thenBy { it.title.lowercase() }
                 .thenBy { it.id },
+        )
+
+    fun memberVsPublic(items: List<ChartItem>, memberIds: List<String>): List<MemberPublicComparison> =
+        memberIds.distinct().mapNotNull { memberId ->
+            val pairs = items.mapNotNull { item ->
+                val provider = validProvider(item.providerRating) ?: return@mapNotNull null
+                val rating = item.memberData
+                    .firstOrNull { it.memberId == memberId }
+                    ?.rating
+                    ?.value ?: return@mapNotNull null
+                rating to provider
+            }
+            if (pairs.isEmpty()) return@mapNotNull null
+            val memberAverage = pairs.map { it.first }.average()
+            val providerAverage = pairs.map { it.second }.average()
+            MemberPublicComparison(
+                memberId = memberId,
+                comparedCount = pairs.size,
+                memberAverage = memberAverage,
+                providerAverage = providerAverage,
+                delta = memberAverage - providerAverage,
+            )
+        }.sortedWith(
+            compareByDescending<MemberPublicComparison> { it.delta }
+                .thenBy { it.memberId },
         )
 
     fun monthlyCompletions(

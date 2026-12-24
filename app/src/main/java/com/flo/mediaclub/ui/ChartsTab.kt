@@ -109,6 +109,10 @@ private enum class ChartKind(val label: String, val description: String) {
         label = "Club vs public",
         description = "Shows which items the club rates higher or lower than the public by comparing club average with provider rating.",
     ),
+    MEMBER_VS_PUBLIC(
+        label = "Members vs public",
+        description = "Shows whether each member tends to rate items higher or lower than the public, averaged across items both have rated.",
+    ),
     CLUB_PULSE(
         label = "Club pulse timeline",
         description = "Shows how many books, movies, and TV shows the club completed each month over the last six months.",
@@ -340,6 +344,7 @@ internal fun ClubChartsTab(
             ChartKind.TASTE_MATRIX -> MemberTasteMatrixChart(chartItems, members)
             ChartKind.MOST_DIVISIVE -> MostDivisiveItemsChart(chartItems)
             ChartKind.CLUB_VS_PROVIDER -> ClubVsProviderChart(chartItems)
+            ChartKind.MEMBER_VS_PUBLIC -> MemberVsPublicChart(chartItems, members)
             ChartKind.CLUB_PULSE -> ClubPulseTimelineChart(chartItems)
             ChartKind.GENRE_COMPARISON -> GenreComparisonChart(chartItems)
         }

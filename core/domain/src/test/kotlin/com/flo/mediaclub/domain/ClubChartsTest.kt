@@ -97,6 +97,30 @@ class ClubChartsTest {
     }
 
     @Test
+    fun `member versus public compares only items with both member and provider ratings`() {
+        val items = listOf(
+            item("a", provider = 8.0, members = listOf(member("alex", 9.0), member("maya", 7.0))),
+            item("b", provider = 6.0, members = listOf(member("alex", 7.0))),
+            item("c", provider = null, members = listOf(member("alex", 10.0), member("maya", 5.0))),
+            item("d", provider = 7.0, members = listOf(member("alex", 8.0))),
+        )
+
+        val result = ClubCharts.memberVsPublic(items, listOf("alex", "maya", "sam"))
+
+        assertEquals(listOf("alex", "maya"), result.map { it.memberId })
+        val alex = result.first()
+        assertEquals(3, alex.comparedCount)
+        assertEquals(8.0, alex.memberAverage, 1e-9)
+        assertEquals(7.0, alex.providerAverage, 1e-9)
+        assertEquals(1.0, alex.delta, 1e-9)
+        val maya = result.last()
+        assertEquals(1, maya.comparedCount)
+        assertEquals(7.0, maya.memberAverage, 1e-9)
+        assertEquals(8.0, maya.providerAverage, 1e-9)
+        assertEquals(-1.0, maya.delta, 1e-9)
+    }
+
+    @Test
     fun `monthly completions fill six months and group by media type`() {
         val now = Instant.parse("2026-06-15T12:00:00Z")
         val items = listOf(
