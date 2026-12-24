@@ -45,7 +45,7 @@ Run from the repository root:
 | Seed dev club     | `.\gradlew.bat :backend:seedDevClub`                 |
 | Local backend     | `.\gradlew.bat :backend:run`                         |
 | Android lint      | `.\gradlew.bat :app:lint`                            |
-| App instrumentation tests | `.\gradlew.bat :app:connectedDebugAndroidTest` (needs device/emulator; JSON/HTTP contract + Compose UI tests) |
+| App instrumentation tests | `.\gradlew.bat :app:connectedDebugAndroidTest` (local pre-release/UI-change check; needs device/emulator; not a CI job; JSON/HTTP contract + Compose UI tests) |
 | Scripted smoke    | `node scripts/smoke.mjs baseline --target local\|lambda` (custom feature: `node scripts/smoke.mjs run <module.mjs> --target ...`; see `scripts/smoke/README.md`) |
 | Device matrix UI pass | `node scripts/device-matrix/matrix.mjs --profiles compact_api34` (sequential; add profiles in `profiles.json`; see `scripts/device-matrix/README.md`) |
 | Manual screenshot review | `node scripts/device-matrix/review.mjs --run screenshots/device-matrix/<runId> --open` (one-at-a-time Pass/Fail/Unsure queue) |

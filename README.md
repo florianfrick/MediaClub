@@ -49,8 +49,10 @@ suite that runs automatically when `localhost:8000` (or `DYNAMODB_ENDPOINT`) is
 reachable and is skipped otherwise, so `.\gradlew.bat build` still works without
 Docker. Set `MEDIACLUB_REQUIRE_DYNAMO_INTEGRATION=1` to fail instead of skip
 when the endpoint is missing (CI does this against its DynamoDB Local service
-container). The CI workflow also runs `npm --prefix infra test` and the app
-instrumentation tests on an Android emulator.
+container). The CI workflow also runs `npm --prefix infra test`. App
+instrumentation tests are a local check before important releases or major UI
+changes, not a CI job: they need a connected emulator/device and take several
+minutes.
 
 ## Local test loop (optional)
 
