@@ -282,7 +282,8 @@ async function ensureHome(device, config, verbose) {
     throw new Error("Could not navigate to the home screen before recording.");
   }
 
-  await waitForSelector(device, { text: "Mcwee's Frisbee Team" }, 15000, verbose);
+  const waitText = config.waitForHomeText ?? "My Clubs";
+  await waitForSelector(device, { text: waitText }, 15000, verbose);
   await sleep(config.settleBeforeRecordingMs ?? 800);
 }
 

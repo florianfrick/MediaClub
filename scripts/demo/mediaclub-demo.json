@@ -1,6 +1,6 @@
 {
   "name": "mediaclub-demo",
-  "description": "~60s Media Club demo using the signed-in owner account and real club data. Steps use device coordinates (1440x3120 emulator) for fast, consistent timing; hold/wait/scroll durations and extra taps can be tuned freely. Step comments label each section.",
+  "description": "~65s Media Club v1.3 demo using the signed-in test account and disposable Club Demo data. Steps use device coordinates (1440x3120 emulator) for fast, consistent timing; hold/wait/scroll durations and extra taps can be tuned freely. Step comments label each section.",
   "device": "emulator-5554",
   "package": "com.flo.mediaclub",
   "activity": ".MainActivity",
@@ -20,25 +20,26 @@
     "keepRaw": false
   },
   "resetToHome": true,
-  "settleBeforeRecordingMs": 800,
+  "waitForHomeText": "Club Demo",
+  "settleBeforeRecordingMs": 900,
   "steps": [
     {
-      "comment": "Home — personal library card, real club list, current version",
+      "comment": "Home — personal library card, Club Demo, version v1.3",
       "hold": 3200
     },
     {
-      "comment": "Open Mcwee's Frisbee Team",
-      "tapAt": [519, 1157],
-      "wait": 1000
+      "comment": "Open Club Demo",
+      "tapAt": [400, 1157],
+      "wait": 1100
     },
     {
-      "comment": "Ongoing — real books, progress, ratings, and member rows",
+      "comment": "Ongoing — books, movies, TV shows, progress, ratings, and member rows",
       "hold": 2400
     },
     {
       "comment": "Open Club Archive",
       "tapAt": [526, 622],
-      "wait": 700
+      "wait": 800
     },
     {
       "comment": "Club Archive — filters, search/sort, books list",
@@ -47,11 +48,11 @@
     {
       "comment": "Filter archive to Movies",
       "tapAt": [887, 980],
-      "wait": 600
+      "wait": 700
     },
     {
-      "comment": "Movies — 422 real titles from spreadsheet + Letterboxd",
-      "hold": 1400
+      "comment": "Movies — real titles with club ratings and progress",
+      "hold": 1600
     },
     {
       "comment": "Scroll movie archive",
@@ -70,21 +71,21 @@
     {
       "comment": "Switch to TV shows",
       "tapAt": [1217, 980],
-      "wait": 600
+      "wait": 700
     },
     {
-      "comment": "TV shows imported from Letterboxd history",
+      "comment": "TV shows in the Club Archive",
       "hold": 1600
     },
     {
       "comment": "Switch to Books",
       "tapAt": [556, 980],
-      "wait": 600
+      "wait": 650
     },
     {
       "comment": "Open sort menu",
       "tapAt": [1145, 1386],
-      "wait": 450
+      "wait": 500
     },
     {
       "comment": "Sort choices",
@@ -93,12 +94,12 @@
     {
       "comment": "Sort by title",
       "tapAt": [998, 1750],
-      "wait": 550
+      "wait": 650
     },
     {
       "comment": "Open Do Androids Dream of Electric Sheep? detail",
-      "tapAt": [652, 2566],
-      "wait": 750
+      "tapAt": [652, 1688],
+      "wait": 850
     },
     {
       "comment": "Item detail — cover, metadata, progress, rating",
@@ -115,70 +116,98 @@
     },
     {
       "comment": "Back to Club Archive",
-      "back": true,
-      "wait": 700
+      "tapAt": [98, 256],
+      "wait": 800
     },
     {
       "comment": "Open Scores tab",
       "tapAt": [848, 622],
-      "wait": 850
+      "wait": 950
     },
     {
-      "comment": "Scores — club vs general ratings scatter plot",
-      "hold": 2200
+      "comment": "Scores — filters, legend, and club vs general ratings scatter plot",
+      "hold": 2300
     },
     {
-      "comment": "Tap Flux (book, low club rating)",
-      "tapAt": [486, 1329],
-      "wait": 650
+      "comment": "Filter chart to Movies with the segmented button",
+      "tapAt": [887, 1008],
+      "wait": 700
     },
     {
-      "comment": "Selected Flux card with member scores",
+      "comment": "Movies-only scores chart",
       "hold": 1700
     },
     {
-      "comment": "Tap Babel (book, high club rating)",
-      "tapAt": [1199, 1250],
+      "comment": "Back to All media types",
+      "tapAt": [225, 1008],
       "wait": 650
     },
     {
-      "comment": "Selected Babel card",
+      "comment": "Open member filter dropdown",
+      "tapAt": [225, 1218],
+      "wait": 650
+    },
+    {
+      "comment": "Scrollable downward member dropdown",
+      "hold": 1500
+    },
+    {
+      "comment": "Filter to Alex's rated items",
+      "tapAt": [147, 1582],
+      "wait": 700
+    },
+    {
+      "comment": "Member-filtered scores chart",
       "hold": 1700
     },
     {
-      "comment": "Tap Life Is Beautiful (movie, perfect club rating)",
-      "tapAt": [1293, 1226],
-      "wait": 650
+      "comment": "Tap Life Is Beautiful point",
+      "tapAt": [1188, 1731],
+      "wait": 700
     },
     {
-      "comment": "Selected Life Is Beautiful card",
-      "hold": 1700
+      "comment": "Selected Life Is Beautiful card with member scores",
+      "hold": 1900
     },
     {
-      "comment": "Tap The Last Airbender (movie, biggest split)",
-      "tapAt": [926, 1529],
-      "wait": 650
+      "comment": "Tap Planet Earth point",
+      "tapAt": [1230, 1707],
+      "wait": 700
     },
     {
-      "comment": "Selected The Last Airbender card",
-      "hold": 2000
+      "comment": "Selected Planet Earth card",
+      "hold": 1800
     },
     {
       "comment": "Back to home",
       "tapAt": [98, 256],
-      "wait": 750
+      "wait": 850
     },
     {
       "comment": "Home screen",
-      "hold": 900
+      "hold": 850
+    },
+    {
+      "comment": "Open home settings",
+      "tapAt": [1342, 256],
+      "wait": 900
+    },
+    {
+      "comment": "Settings — dark mode, notifications, and TMDB attribution",
+      "hold": 2700
+    },
+    {
+      "comment": "Back to home",
+      "tapAt": [98, 256],
+      "wait": 850
     },
     {
       "comment": "Open personal library",
       "tapAt": [310, 520],
-      "wait": 850
+      "wait": 950
     },
     {
-      "comment": "Personal library — real items, ratings, likes, answers",
+      "comment": "Personal library — items, ratings, likes, and answers",
       "hold": 2100
     },
     {
@@ -188,7 +217,7 @@
     },
     {
       "comment": "More personal library items",
-      "hold": 1900
+      "hold": 1800
     },
     {
       "comment": "Scroll further",
@@ -201,8 +230,8 @@
     },
     {
       "comment": "Return home",
-      "back": true,
-      "wait": 800
+      "tapAt": [98, 256],
+      "wait": 900
     },
     {
       "comment": "Outro on home screen",
