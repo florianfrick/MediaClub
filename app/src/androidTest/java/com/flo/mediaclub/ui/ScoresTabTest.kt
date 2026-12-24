@@ -86,9 +86,52 @@ class ScoresTabTest {
         }
 
         composeRule.onNodeWithText("1 comparable").assertIsDisplayed()
-        composeRule.onNodeWithText("Club vs general ratings").assertIsDisplayed()
+        composeRule.onNodeWithText("Club rating vs General rating").assertIsDisplayed()
+        composeRule.onNodeWithText("X: Club rating").assertIsDisplayed()
+        composeRule.onNodeWithText("Y: General rating").assertIsDisplayed()
         composeRule.onNodeWithText("Tap a point to see its ratings and member scores.")
             .assertIsDisplayed()
+    }
+
+    @Test
+    fun scores_tab_axis_dropdowns_compare_members_and_require_both_ratings() {
+        composeRule.setContent {
+            MediaClubTheme {
+                ClubScoresTab(
+                    books = listOf(
+                        book(
+                            "1",
+                            "Both",
+                            8.4,
+                            Rating.of(8.5),
+                            extraRatings = mapOf("maya" to Rating.of(7.0)),
+                        ),
+                        book(
+                            "2",
+                            "No provider",
+                            null,
+                            Rating.of(9.0),
+                            extraRatings = mapOf("maya" to Rating.of(8.0)),
+                        ),
+                        book("3", "Alex only", 8.0, Rating.of(7.0)),
+                    ),
+                    members = listOf(Member("alex", "Alex"), Member("maya", "Maya")),
+                    onBookClick = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("2 comparable", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Y: General rating").performClick()
+        composeRule.onNodeWithText("Maya's rating").performClick()
+        composeRule.onNodeWithText("Club rating vs Maya's rating").assertIsDisplayed()
+        composeRule.onNodeWithText("2 comparable", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("1 without Maya's rating", substring = true).assertIsDisplayed()
+
+        composeRule.onNodeWithText("X: Club rating").performClick()
+        composeRule.onNodeWithText("Alex's rating").performClick()
+        composeRule.onNodeWithText("Alex's rating vs Maya's rating").assertIsDisplayed()
+        composeRule.onNodeWithText("2 comparable", substring = true).assertIsDisplayed()
     }
 
     @Test

@@ -64,15 +64,84 @@ class ClubRatingComparisonTest {
         assertEquals(4, result.totalCount)
         assertEquals(2, result.comparableCount)
         assertEquals(2, result.excludedCount)
-        assertEquals(1, result.withoutClubRatingCount)
-        assertEquals(1, result.withoutProviderRatingCount)
+        assertEquals(1, result.withoutXRatingCount)
+        assertEquals(1, result.withoutYRatingCount)
         assertEquals(listOf("Dune", "Piranesi"), result.points.map { it.title })
         val piranesi = result.points.first { it.id == "book-2" }
         assertEquals(Rating.of(8.3), piranesi.clubAverage)
         assertEquals(2, piranesi.clubRatingCount)
         assertEquals(listOf("alex", "maya"), piranesi.memberRatings.map { it.memberId })
-        assertEquals(8.1, piranesi.providerRating, 0.0)
+        assertEquals(8.1, piranesi.providerRating ?: Double.NaN, 0.0)
         assertEquals(3152, piranesi.providerRatingCount)
+        assertEquals(8.3, piranesi.x, 0.0)
+        assertEquals(8.1, piranesi.y, 0.0)
+    }
+
+    @Test
+    fun `member axes compare individual ratings and require both ratings`() {
+        val items = listOf(
+            ClubRatingItem(
+                id = "book-a",
+                title = "Book A",
+                mediaType = MediaType.BOOK,
+                providerRating = 8.5,
+                providerRatingCount = 100,
+                memberRatings = listOf(
+                    ClubMemberRating("florian", Rating.of(7.0)),
+                    ClubMemberRating("josh", Rating.of(9.0)),
+                ),
+            ),
+            ClubRatingItem(
+                id = "book-b",
+                title = "Book B",
+                mediaType = MediaType.BOOK,
+                providerRating = null,
+                providerRatingCount = null,
+                memberRatings = listOf(
+                    ClubMemberRating("florian", Rating.of(8.5)),
+                    ClubMemberRating("josh", Rating.of(8.0)),
+                ),
+            ),
+            ClubRatingItem(
+                id = "book-c",
+                title = "Book C",
+                mediaType = MediaType.BOOK,
+                providerRating = 7.0,
+                providerRatingCount = 50,
+                memberRatings = listOf(ClubMemberRating("josh", Rating.of(6.0))),
+            ),
+            ClubRatingItem(
+                id = "book-d",
+                title = "Book D",
+                mediaType = MediaType.BOOK,
+                providerRating = 7.0,
+                providerRatingCount = 50,
+                memberRatings = listOf(ClubMemberRating("florian", Rating.of(6.5))),
+            ),
+        )
+
+        val result = ClubRatingComparison.compare(
+            items,
+            ScoresQuery(
+                xAxis = ScoreAxis.MemberRating("florian"),
+                yAxis = ScoreAxis.MemberRating("josh"),
+            ),
+        )
+
+        assertEquals(4, result.totalCount)
+        assertEquals(2, result.comparableCount)
+        assertEquals(1, result.withoutXRatingCount)
+        assertEquals(1, result.withoutYRatingCount)
+        assertEquals(listOf("Book A", "Book B"), result.points.map { it.title })
+        val a = result.points.first { it.id == "book-a" }
+        assertEquals(7.0, a.x, 0.0)
+        assertEquals(9.0, a.y, 0.0)
+        val b = result.points.first { it.id == "book-b" }
+        assertEquals(8.5, b.x, 0.0)
+        assertEquals(8.0, b.y, 0.0)
+        assertNull(b.providerRating)
+        assertEquals(ScoreAxis.MemberRating("florian"), result.xAxis)
+        assertEquals(ScoreAxis.MemberRating("josh"), result.yAxis)
     }
 
     @Test
@@ -139,6 +208,6 @@ class ClubRatingComparisonTest {
             ),
         )
         assertTrue(result.points.isEmpty())
-        assertEquals(2, result.withoutProviderRatingCount)
+        assertEquals(2, result.withoutYRatingCount)
     }
 }

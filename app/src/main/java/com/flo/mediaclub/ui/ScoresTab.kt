@@ -54,6 +54,7 @@ import com.flo.mediaclub.domain.ClubRatingItem
 import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.RatingComparison
 import com.flo.mediaclub.domain.RatingComparisonPoint
+import com.flo.mediaclub.domain.ScoreAxis
 import com.flo.mediaclub.domain.ScoresQuery
 import com.flo.mediaclub.ui.components.MediaClubCard
 import com.flo.mediaclub.ui.components.MediaClubDropdownFilterPill
@@ -76,11 +77,17 @@ private data class ChartPadding(
     val bottom: Float,
 )
 
+private const val AXIS_KEY_PROVIDER = "provider"
+private const val AXIS_KEY_CLUB = "club"
+private const val AXIS_KEY_MEMBER_PREFIX = "member:"
+
 private data class ChartViewport(
     val zoom: Float,
     val centerX: Float,
     val centerY: Float,
 )
+
+private enum class AxisSlot { X, Y }
 
 @Composable
 internal fun ClubScoresTab(
@@ -92,23 +99,32 @@ internal fun ClubScoresTab(
     var selectedMemberId by rememberSaveable { mutableStateOf<String?>(null) }
     var showMemberMenu by remember { mutableStateOf(false) }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
-    val comparison = remember(books, selectedMediaType, selectedMemberId) {
+    var xAxisKey by rememberSaveable { mutableStateOf(axisKey(ScoreAxis.ClubAverage)) }
+    var yAxisKey by rememberSaveable { mutableStateOf(axisKey(ScoreAxis.ProviderRating)) }
+    val xAxis = remember(xAxisKey) { parseAxisKey(xAxisKey) }
+    val yAxis = remember(yAxisKey) { parseAxisKey(yAxisKey) }
+    val scoreItems = remember(books) {
+        books.map { book ->
+            ClubRatingItem(
+                id = book.id,
+                title = book.title,
+                mediaType = book.mediaType,
+                providerRating = book.providerRating,
+                providerRatingCount = book.providerRatingCount,
+                memberRatings = book.participation.mapNotNull { (memberId, participation) ->
+                    participation.rating?.let { ClubMemberRating(memberId, it) }
+                },
+            )
+        }
+    }
+    val comparison = remember(scoreItems, selectedMediaType, selectedMemberId, xAxis, yAxis) {
         ClubRatingComparison.compare(
-            items = books.map { book ->
-                ClubRatingItem(
-                    id = book.id,
-                    title = book.title,
-                    mediaType = book.mediaType,
-                    providerRating = book.providerRating,
-                    providerRatingCount = book.providerRatingCount,
-                    memberRatings = book.participation.mapNotNull { (memberId, participation) ->
-                        participation.rating?.let { ClubMemberRating(memberId, it) }
-                    },
-                )
-            },
+            items = scoreItems,
             query = ScoresQuery(
                 mediaType = selectedMediaType,
                 memberId = selectedMemberId,
+                xAxis = xAxis,
+                yAxis = yAxis,
             ),
         )
     }
@@ -133,7 +149,7 @@ internal fun ClubScoresTab(
         )
         if (comparison.totalCount > 0) {
             Text(
-                text = scoresSummary(comparison),
+                text = scoresSummary(comparison, xAxis, yAxis, members),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -143,9 +159,7 @@ internal fun ClubScoresTab(
                 text = when {
                     books.isEmpty() -> "No items in the Club Archive yet."
                     comparison.totalCount == 0 -> "No items match these filters."
-                    else ->
-                        "No items have both a club rating and a general rating yet. " +
-                            "Rate an item and make sure it has a general rating to see it here."
+                    else -> noComparableMessage(xAxis, yAxis, members)
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -154,6 +168,17 @@ internal fun ClubScoresTab(
             MediaClubCard {
                 RatingScatterPlot(
                     comparison = comparison,
+                    xAxis = xAxis,
+                    yAxis = yAxis,
+                    members = members,
+                    onXAxisChange = {
+                        xAxisKey = axisKey(it)
+                        selectedId = null
+                    },
+                    onYAxisChange = {
+                        yAxisKey = axisKey(it)
+                        selectedId = null
+                    },
                     selectedId = selectedId,
                     onSelect = { selectedId = it },
                 )
@@ -164,6 +189,8 @@ internal fun ClubScoresTab(
                     point = selected,
                     book = selectedBook,
                     members = members,
+                    xAxis = xAxis,
+                    yAxis = yAxis,
                     onBookClick = onBookClick,
                 )
             } else {
@@ -226,6 +253,11 @@ private fun ScoresFilters(
 @Composable
 private fun RatingScatterPlot(
     comparison: RatingComparison,
+    xAxis: ScoreAxis,
+    yAxis: ScoreAxis,
+    members: List<Member>,
+    onXAxisChange: (ScoreAxis) -> Unit,
+    onYAxisChange: (ScoreAxis) -> Unit,
     selectedId: String?,
     onSelect: (String) -> Unit,
 ) {
@@ -256,19 +288,67 @@ private fun RatingScatterPlot(
         centerYState.value = 5f
     }
     val selectedLabel = comparison.points.firstOrNull { it.id == selectedId }?.title
+    val xAxisTitle = axisTitle(xAxis, members)
+    val yAxisTitle = axisTitle(yAxis, members)
+    val options = remember(members) { scoreAxisOptions(members) }
+    var openAxis by remember { mutableStateOf<AxisSlot?>(null) }
 
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
-            text = "Club vs general ratings",
+            text = "$xAxisTitle vs $yAxisTitle",
             style = MaterialTheme.typography.titleMedium,
         )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            MediaClubDropdownFilterPill(
+                label = "X: $xAxisTitle",
+                selected = xAxis != ScoreAxis.ClubAverage,
+                expanded = openAxis == AxisSlot.X,
+                onExpandedChange = { expanded ->
+                    openAxis = if (expanded) AxisSlot.X else null
+                },
+                modifier = Modifier.weight(1f),
+            ) {
+                options.forEach { option ->
+                    DropdownMenuItem(
+                        text = { Text(axisTitle(option, members)) },
+                        onClick = {
+                            onXAxisChange(option)
+                            openAxis = null
+                        },
+                    )
+                }
+            }
+            MediaClubDropdownFilterPill(
+                label = "Y: $yAxisTitle",
+                selected = yAxis != ScoreAxis.ProviderRating,
+                expanded = openAxis == AxisSlot.Y,
+                onExpandedChange = { expanded ->
+                    openAxis = if (expanded) AxisSlot.Y else null
+                },
+                modifier = Modifier.weight(1f),
+            ) {
+                options.forEach { option ->
+                    DropdownMenuItem(
+                        text = { Text(axisTitle(option, members)) },
+                        onClick = {
+                            onYAxisChange(option)
+                            openAxis = null
+                        },
+                    )
+                }
+            }
+        }
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(280.dp)
                 .graphicsLayer()
                 .semantics {
-                    contentDescription = "Scatter plot of club rating versus general rating " +
+                    contentDescription = "Scatter plot of $xAxisTitle versus $yAxisTitle " +
                         "for ${comparison.points.size} items." +
                         (if (zoom > 1f) " Zoomed in." else "") +
                         (selectedLabel?.let { " Selected: $it." } ?: "") +
@@ -288,8 +368,8 @@ private fun RatingScatterPlot(
                         val currentCenterY = centerYState.value
                         val visible = comparison.points.mapNotNull { point ->
                             val offset = chartOffset(
-                                x = point.clubAverage.value.toFloat(),
-                                y = point.providerRating.toFloat(),
+                                x = point.x.toFloat(),
+                                y = point.y.toFloat(),
                                 left = left,
                                 top = top,
                                 right = right,
@@ -456,8 +536,8 @@ private fun RatingScatterPlot(
                 val ordered = comparison.points.sortedBy { it.id == selectedId }
                 ordered.forEach { point ->
                     val center = chartOffset(
-                        x = point.clubAverage.value.toFloat(),
-                        y = point.providerRating.toFloat(),
+                        x = point.x.toFloat(),
+                        y = point.y.toFloat(),
                         left = left,
                         top = top,
                         right = right,
@@ -537,7 +617,7 @@ private fun RatingScatterPlot(
             }
 
             // Axis titles along their actual axes.
-            val xTitle = textMeasurer.measure(text = "Club rating", style = axisTitleStyle)
+            val xTitle = textMeasurer.measure(text = xAxisTitle, style = axisTitleStyle)
             drawText(
                 textLayoutResult = xTitle,
                 topLeft = Offset(
@@ -545,7 +625,7 @@ private fun RatingScatterPlot(
                     y = size.height - xTitle.size.height - 2.dp.toPx(),
                 ),
             )
-            val yTitle = textMeasurer.measure(text = "General rating", style = axisTitleStyle)
+            val yTitle = textMeasurer.measure(text = yAxisTitle, style = axisTitleStyle)
             val yTitleCenter = Offset(
                 x = 10.dp.toPx(),
                 y = (top + bottom) / 2f,
@@ -683,6 +763,8 @@ private fun SelectedScoreCard(
     point: RatingComparisonPoint,
     book: ClubBook,
     members: List<Member>,
+    xAxis: ScoreAxis,
+    yAxis: ScoreAxis,
     onBookClick: (String) -> Unit,
 ) {
     val memberNames = remember(members) { members.associate { it.id to it.name } }
@@ -693,6 +775,14 @@ private fun SelectedScoreCard(
                 { memberOrder[it.memberId] ?: Int.MAX_VALUE },
                 { it.memberId },
             ),
+        )
+    }
+    val axisLines = if (xAxis == yAxis) {
+        listOf(axisValueLine(xAxis, point.x, point, members))
+    } else {
+        listOf(
+            axisValueLine(xAxis, point.x, point, members),
+            axisValueLine(yAxis, point.y, point, members),
         )
     }
 
@@ -734,15 +824,12 @@ private fun SelectedScoreCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Text(
-                    text = "Club average: ${formatRating(point.clubAverage.value)} " +
-                        "(${point.clubRatingCount} ${if (point.clubRatingCount == 1) "rating" else "ratings"})",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                Text(
-                    text = providerRatingLabel(point),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
+                axisLines.forEach { line ->
+                    Text(
+                        text = line,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
             }
         }
         if (orderedRatings.isNotEmpty()) {
@@ -777,28 +864,101 @@ private fun mediaTypeColor(type: MediaType, scheme: androidx.compose.material3.C
         MediaType.TV -> scheme.tertiary
     }
 
-private fun scoresSummary(comparison: RatingComparison): String {
+private fun axisKey(axis: ScoreAxis): String = when (axis) {
+    ScoreAxis.ProviderRating -> AXIS_KEY_PROVIDER
+    ScoreAxis.ClubAverage -> AXIS_KEY_CLUB
+    is ScoreAxis.MemberRating -> "$AXIS_KEY_MEMBER_PREFIX${axis.memberId}"
+}
+
+private fun parseAxisKey(key: String): ScoreAxis = when {
+    key == AXIS_KEY_PROVIDER -> ScoreAxis.ProviderRating
+    key == AXIS_KEY_CLUB -> ScoreAxis.ClubAverage
+    key.startsWith(AXIS_KEY_MEMBER_PREFIX) ->
+        ScoreAxis.MemberRating(key.removePrefix(AXIS_KEY_MEMBER_PREFIX))
+    else -> ScoreAxis.ClubAverage
+}
+
+private fun scoreAxisOptions(members: List<Member>): List<ScoreAxis> = buildList {
+    add(ScoreAxis.ProviderRating)
+    add(ScoreAxis.ClubAverage)
+    members.forEach { member -> add(ScoreAxis.MemberRating(member.id)) }
+}
+
+private fun memberName(members: List<Member>, memberId: String): String =
+    members.firstOrNull { it.id == memberId }?.name ?: memberId
+
+private fun axisTitle(axis: ScoreAxis, members: List<Member>): String = when (axis) {
+    ScoreAxis.ProviderRating -> "General rating"
+    ScoreAxis.ClubAverage -> "Club rating"
+    is ScoreAxis.MemberRating -> "${memberName(members, axis.memberId)}'s rating"
+}
+
+private fun axisSentence(axis: ScoreAxis, members: List<Member>): String = when (axis) {
+    ScoreAxis.ProviderRating -> "a general rating"
+    ScoreAxis.ClubAverage -> "a club rating"
+    is ScoreAxis.MemberRating -> "${memberName(members, axis.memberId)}'s rating"
+}
+
+private fun noComparableMessage(
+    xAxis: ScoreAxis,
+    yAxis: ScoreAxis,
+    members: List<Member>,
+): String = if (xAxis == ScoreAxis.ClubAverage && yAxis == ScoreAxis.ProviderRating) {
+    "No items have both a club rating and a general rating yet. " +
+        "Rate an item and make sure it has a general rating to see it here."
+} else {
+    "No items have both ${axisSentence(xAxis, members)} and ${axisSentence(yAxis, members)} yet. " +
+        "Rate items so they have both to see them here."
+}
+
+private fun axisValueLine(
+    axis: ScoreAxis,
+    value: Double,
+    point: RatingComparisonPoint,
+    members: List<Member>,
+): String = when (axis) {
+    ScoreAxis.ProviderRating -> providerRatingLabel(
+        mediaType = point.mediaType,
+        value = value,
+        count = point.providerRatingCount,
+    )
+    ScoreAxis.ClubAverage ->
+        "Club average: ${formatRating(value)} " +
+            "(${point.clubRatingCount} ${if (point.clubRatingCount == 1) "rating" else "ratings"})"
+    is ScoreAxis.MemberRating -> "${memberName(members, axis.memberId)}: ${formatRating(value)}"
+}
+
+private fun scoresSummary(
+    comparison: RatingComparison,
+    xAxis: ScoreAxis,
+    yAxis: ScoreAxis,
+    members: List<Member>,
+): String {
     val parts = mutableListOf("${comparison.comparableCount} comparable")
-    if (comparison.withoutClubRatingCount > 0) {
-        parts += "${comparison.withoutClubRatingCount} without a club rating"
+    if (comparison.withoutXRatingCount > 0) {
+        parts += "${comparison.withoutXRatingCount} without ${axisSentence(xAxis, members)}"
     }
-    if (comparison.withoutProviderRatingCount > 0) {
-        parts += "${comparison.withoutProviderRatingCount} without a general rating"
+    if (xAxis != yAxis && comparison.withoutYRatingCount > 0) {
+        parts += "${comparison.withoutYRatingCount} without ${axisSentence(yAxis, members)}"
     }
     return parts.joinToString(" · ")
 }
 
-private fun providerRatingLabel(point: RatingComparisonPoint): String {
-    val normalized = formatRating(point.providerRating)
-    val count = point.providerRatingCount?.let { String.format(Locale.US, "%,d", it) }
-    return when (point.mediaType) {
+private fun providerRatingLabel(
+    mediaType: MediaType,
+    value: Double,
+    count: Int?,
+): String {
+    val normalized = formatRating(value)
+    val formattedCount = count?.let { String.format(Locale.US, "%,d", it) }
+    return when (mediaType) {
         MediaType.BOOK -> listOfNotNull(
             normalized,
-            count?.let { "$it Hardcover ratings" },
+            formattedCount?.let { "$it Hardcover ratings" },
         ).joinToString(" · ")
         MediaType.MOVIE, MediaType.TV -> listOfNotNull(
             normalized,
-            count?.let { "$it TMDB votes" },
+            formattedCount?.let { "$it TMDB votes" },
         ).joinToString(" · ")
     }
 }

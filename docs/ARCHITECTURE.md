@@ -416,24 +416,28 @@ history preserves the historical “why” for superseded choices.
   menu); meetings are no longer a library card, and add media uses a single FAB.
   Archive groups items into Books/Movies/TV sections (`All` shows all three
   sections). A third `Scores` library pill shows a Compose-Canvas scatter plot
-  of club rating vs general rating (both 0–10) with axis titles along the axes
-  (`Club rating` on X, `General rating` on Y), snapped grid lines/layer caching
-  to avoid scroll shimmer, media-type colors with a legend, y=x reference line,
-  comparable/excluded counts, and a tap-selected item card showing cover art,
-  genres, a primary-color clickable title (opens item details), average/general
-  rating lines (`8.1 · 3,152 Hardcover ratings` or `8.8 · 31,000 TMDB votes`),
-  and all member scores; the Add FAB is hidden on that tab.
+  with selectable X and Y rating axes (both 0–10; defaults: `Club rating` on X,
+  `General rating` on Y) with dynamic axis titles along the axes, snapped grid
+  lines/layer caching to avoid scroll shimmer, media-type colors with a legend,
+  y=x reference line, comparable/excluded counts, and a tap-selected item card
+  showing cover art, genres, a primary-color clickable title (opens item
+  details), the selected axes' rating lines, and all member scores; the Add FAB
+  is hidden on that tab. X/Y axis dropdowns inside the chart card each offer
+  general/provider rating, club-wide average rating, or any club member's
+  rating; changing an axis clears the selected point and resets zoom.
   `ClubRatingComparison` (domain) averages all club-visible non-null member
-  ratings per item and plots only items with both ratings. The Scores tab has
+  ratings per item and plots only items that have a rating for both selected
+  axes (so member-vs-member axes require both members' ratings, regardless of
+  provider rating). The Scores tab has
   its own `Filters` controls: the single-choice
   `MediaTypeFilterSegmentedButton` (`All | Books | Movies | TV shows`) and a
   `Member: All` filter pill opening a dropdown of club members (the shared
   `MediaClubDropdownFilterPill` used here and by the Club Archive member filter
   anchors menus strictly below the button and scrolls long lists within the
   remaining screen height). A selected
-  member limits the chart to items that member has a club-visible rating for
-  while the X value remains the full club average; summary/excluded counts
-  follow the filtered point set. The scatter plot supports
+  member limits the chart to items that member has a club-visible rating for;
+  summary/excluded counts name the selected X/Y rating sources and follow the
+  filtered point set. The scatter plot supports
   pinch-to-zoom (1x–4x) around the gesture centroid, one-finger panning while
   zoomed with visible range clamped to 0–10 on both axes, adaptive integer tick
   density, and a compact `Reset zoom` control; single-finger drags at 1x do not
