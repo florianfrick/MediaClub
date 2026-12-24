@@ -211,6 +211,7 @@ internal fun ClubChartsTab(
                 onExpandedChange = { showChartMenu = it },
                 modifier = Modifier.width(150.dp),
                 fillWidth = true,
+                alignStart = true,
             ) {
                 ChartKind.entries.forEach { chart ->
                     DropdownMenuItem(
@@ -230,6 +231,7 @@ internal fun ClubChartsTab(
                 onExpandedChange = { showMediaMenu = it },
                 modifier = Modifier.width(94.dp),
                 fillWidth = true,
+                alignStart = true,
             ) {
                 DropdownMenuItem(
                     text = { Text("All media") },
@@ -256,8 +258,8 @@ internal fun ClubChartsTab(
                 selected = selectedMemberId != null,
                 expanded = showMemberMenu,
                 onExpandedChange = { showMemberMenu = it },
-                modifier = Modifier.weight(1f),
-                fillWidth = true,
+                modifier = Modifier.weight(1f, fill = false),
+                alignStart = true,
             ) {
                 DropdownMenuItem(
                     text = { Text("All Members") },

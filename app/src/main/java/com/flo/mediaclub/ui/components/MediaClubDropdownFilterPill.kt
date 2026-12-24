@@ -124,6 +124,7 @@ fun MediaClubDropdownFilterPill(
     onExpandedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     fillWidth: Boolean = false,
+    alignStart: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     MediaClubAnchoredDropdown(
@@ -137,6 +138,8 @@ fun MediaClubDropdownFilterPill(
                 onClick = { onExpandedChange(true) },
                 modifier = if (fillWidth) Modifier.fillMaxWidth() else Modifier,
                 shape = RoundedCornerShape(10.dp),
+                fillWidth = fillWidth,
+                alignStart = alignStart,
             )
         },
         content = content,

@@ -122,8 +122,11 @@ fun MediaClubFilterPill(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     shape: Shape = RoundedCornerShape(50),
+    fillWidth: Boolean = false,
+    alignStart: Boolean = false,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val contentAlignment = if (alignStart) Alignment.CenterStart else Alignment.Center
     Box(
         modifier = modifier
             .defaultMinSize(minHeight = 48.dp)
@@ -135,10 +138,11 @@ fun MediaClubFilterPill(
                 onClick = onClick,
             )
             .alpha(if (enabled) 1f else 0.38f),
-        contentAlignment = Alignment.Center,
+        contentAlignment = contentAlignment,
     ) {
         Box(
             modifier = Modifier
+                .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
                 .clip(shape)
                 .background(if (selected) scheme.primary else scheme.surfaceContainerHigh)
                 .border(
@@ -147,7 +151,7 @@ fun MediaClubFilterPill(
                     shape = shape,
                 )
                 .padding(horizontal = 14.dp, vertical = 8.dp),
-            contentAlignment = Alignment.Center,
+            contentAlignment = contentAlignment,
         ) {
             Text(
                 text = label,
