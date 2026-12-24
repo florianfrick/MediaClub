@@ -4,7 +4,7 @@ package com.flo.mediaclub.domain
  * Club Library browsing rules: media-type sections, member and search
  * filters, and sorting. See `docs/DESIGN.md`.
  */
-enum class ArchiveSort { RECENT_ACTIVITY, TITLE }
+enum class ArchiveSort { TITLE_AZ, TITLE_ZA, NEWEST_FIRST, OLDEST_FIRST }
 
 data class ArchiveQuery(
     /** Null means all media types, shown as separate sections. */
@@ -12,11 +12,11 @@ data class ArchiveQuery(
     /** Null means all members; otherwise items where this member shares data. */
     val memberId: String? = null,
     val search: String = "",
-    val sort: ArchiveSort = ArchiveSort.RECENT_ACTIVITY,
+    val sort: ArchiveSort = ArchiveSort.NEWEST_FIRST,
 ) {
     val isDefault: Boolean
         get() = mediaType == null && memberId == null && search.isBlank() &&
-            sort == ArchiveSort.RECENT_ACTIVITY
+            sort == ArchiveSort.NEWEST_FIRST
 }
 
 /** One media-type section of the Club Archive. Empty sections are not returned. */
@@ -66,6 +66,14 @@ object ClubArchive {
             authors.any { it.contains(needle, ignoreCase = true) }
     }
 
+    /** Mean of club-visible progress percentages (completed = 100), rounded half-up, or null when none. */
+    fun averageCompletionPercent(participations: List<Participation>): Int? {
+        val percents = participations.mapNotNull { it.displayPercent }
+        if (percents.isEmpty()) return null
+        val sum = percents.sum()
+        return ((sum * 2 + percents.size) / (percents.size * 2)).coerceIn(0, 100)
+    }
+
     fun <T> sort(
         items: List<T>,
         sort: ArchiveSort,
@@ -73,13 +81,22 @@ object ClubArchive {
         titleOf: (T) -> String,
         activityOf: (T) -> ItemActivity,
     ): List<T> = when (sort) {
-        ArchiveSort.RECENT_ACTIVITY -> items.sortedWith(
+        ArchiveSort.TITLE_AZ -> items.sortedWith(
+            compareBy<T> { titleOf(it).lowercase() }
+                .thenBy { idOf(it) },
+        )
+        ArchiveSort.TITLE_ZA -> items.sortedWith(
+            compareByDescending<T> { titleOf(it).lowercase() }
+                .thenBy { idOf(it) },
+        )
+        ArchiveSort.NEWEST_FIRST -> items.sortedWith(
             compareByDescending<T> { activityOf(it).lastActivityAt }
                 .thenBy { titleOf(it).lowercase() }
                 .thenBy { idOf(it) },
         )
-        ArchiveSort.TITLE -> items.sortedWith(
-            compareBy<T> { titleOf(it).lowercase() }
+        ArchiveSort.OLDEST_FIRST -> items.sortedWith(
+            compareBy<T> { activityOf(it).lastActivityAt }
+                .thenBy { titleOf(it).lowercase() }
                 .thenBy { idOf(it) },
         )
     }

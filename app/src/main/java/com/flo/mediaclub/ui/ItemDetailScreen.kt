@@ -1121,7 +1121,7 @@ private fun MemberAnswersButton(
     Box(
         modifier = Modifier
             .size(32.dp)
-            .clip(RoundedCornerShape(50))
+            .clip(RoundedCornerShape(8.dp))
             .clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {

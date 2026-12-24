@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -120,9 +121,9 @@ fun MediaClubFilterPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    shape: Shape = RoundedCornerShape(50),
 ) {
     val scheme = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(50)
     Box(
         modifier = modifier
             .defaultMinSize(minHeight = 48.dp)

@@ -220,7 +220,7 @@ class ScoresTabTest {
 
         composeRule.onNodeWithText("2 comparable").assertIsDisplayed()
         composeRule.onNodeWithText("All media").assertIsDisplayed()
-        composeRule.onNodeWithText("Member: All").assertIsDisplayed()
+        composeRule.onNodeWithText("All Members").assertIsDisplayed()
         composeRule.onNodeWithText("All media").performClick()
         composeRule.onNode(hasText("Movies") and hasClickAction()).performClick()
         composeRule.onNodeWithText("1 comparable").assertIsDisplayed()
@@ -256,9 +256,9 @@ class ScoresTabTest {
         }
 
         composeRule.onNodeWithText("2 comparable").assertIsDisplayed()
-        composeRule.onNodeWithText("Member: All").performClick()
+        composeRule.onNodeWithText("All Members").performClick()
         composeRule.onNodeWithText("Alex").performClick()
-        composeRule.onNodeWithText("Member: Alex").assertIsDisplayed()
+        composeRule.onNodeWithText("Alex").assertIsDisplayed()
         composeRule.onNodeWithText("1 comparable").assertIsDisplayed()
         composeRule.onNodeWithText("2 comparable").assertDoesNotExist()
     }
@@ -276,10 +276,10 @@ class ScoresTabTest {
             }
         }
 
-        composeRule.onNodeWithText("Member: All").performClick()
+        composeRule.onNodeWithText("All Members").performClick()
         composeRule.onNodeWithText("Member 20").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Member 20").performClick()
-        composeRule.onNodeWithText("Member: Member 20").assertIsDisplayed()
+        composeRule.onNodeWithText("Member 20").assertIsDisplayed()
     }
 
     @Test

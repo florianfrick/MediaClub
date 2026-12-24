@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Surface
@@ -135,6 +136,7 @@ fun MediaClubDropdownFilterPill(
                 selected = selected,
                 onClick = { onExpandedChange(true) },
                 modifier = if (fillWidth) Modifier.fillMaxWidth() else Modifier,
+                shape = RoundedCornerShape(10.dp),
             )
         },
         content = content,

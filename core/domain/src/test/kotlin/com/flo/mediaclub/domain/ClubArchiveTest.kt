@@ -144,7 +144,7 @@ class ClubArchiveTest {
 
         val sorted = ClubArchive.sort(
             items = listOf(older, sameB, newer, sameA),
-            sort = ArchiveSort.RECENT_ACTIVITY,
+            sort = ArchiveSort.NEWEST_FIRST,
             idOf = { it.id },
             titleOf = { it.title },
             activityOf = { it.activity },
@@ -163,7 +163,7 @@ class ClubArchiveTest {
 
         val sorted = ClubArchive.sort(
             items = rows,
-            sort = ArchiveSort.TITLE,
+            sort = ArchiveSort.TITLE_AZ,
             idOf = { it.id },
             titleOf = { it.title },
             activityOf = { it.activity },
@@ -173,11 +173,60 @@ class ClubArchiveTest {
     }
 
     @Test
+    fun `reverse title sort puts Z before A per section with id tie-breaker`() {
+        val rows = listOf(
+            Row(id = "a", title = "alpha"),
+            Row(id = "b", title = "Beta"),
+            Row(id = "c", title = "beta"),
+        )
+
+        val sorted = ClubArchive.sort(
+            items = rows,
+            sort = ArchiveSort.TITLE_ZA,
+            idOf = { it.id },
+            titleOf = { it.title },
+            activityOf = { it.activity },
+        )
+
+        assertEquals(listOf("b", "c", "a"), sorted.map { it.id })
+    }
+
+    @Test
+    fun `oldest first sort is ascending by activity with title and id tie-breakers`() {
+        val older = book.copy(id = "book-old", title = "Zeta", activity = ItemActivity(Instant.parse("2026-12-01T00:00:00Z")))
+        val newer = movie.copy(id = "movie-new", title = "Beta", activity = ItemActivity(Instant.parse("2026-12-10T00:00:00Z")))
+
+        val sorted = ClubArchive.sort(
+            items = listOf(newer, older),
+            sort = ArchiveSort.OLDEST_FIRST,
+            idOf = { it.id },
+            titleOf = { it.title },
+            activityOf = { it.activity },
+        )
+
+        assertEquals(listOf("book-old", "movie-new"), sorted.map { it.id })
+    }
+
+    @Test
+    fun `average completion ignores untracked and skipped members and rounds half up`() {
+        val participations = listOf(
+            Participation(completed = true),
+            Participation(progress = Progress.Tracked(ProgressMethod.PAGES, 50, 100)),
+            Participation(progress = Progress.Tracked(ProgressMethod.PAGES, 25, 100)),
+            Participation(skipped = true),
+            Participation(),
+        )
+
+        assertEquals(58, ClubArchive.averageCompletionPercent(participations))
+        assertEquals(null, ClubArchive.averageCompletionPercent(listOf(Participation())))
+    }
+
+    @Test
     fun `default query detection ignores blank search whitespace`() {
         assertTrue(ArchiveQuery(search = "  ").isDefault)
         assertFalse(ArchiveQuery(mediaType = MediaType.BOOK).isDefault)
         assertFalse(ArchiveQuery(memberId = "m1").isDefault)
         assertFalse(ArchiveQuery(search = "x").isDefault)
-        assertFalse(ArchiveQuery(sort = ArchiveSort.TITLE).isDefault)
+        assertFalse(ArchiveQuery(sort = ArchiveSort.TITLE_AZ).isDefault)
     }
 }

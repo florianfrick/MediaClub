@@ -65,6 +65,7 @@ import com.flo.mediaclub.ui.ClubsScreen
 import com.flo.mediaclub.ui.HomeSettingsScreen
 import com.flo.mediaclub.ui.ItemDetailScreen
 import com.flo.mediaclub.ui.LibraryScreen
+import com.flo.mediaclub.ui.LibraryView
 import com.flo.mediaclub.ui.MeetingsScreen
 import com.flo.mediaclub.ui.NotificationPreferencesScreen
 import com.flo.mediaclub.ui.NotificationsScreen
@@ -495,6 +496,7 @@ fun MediaClub(
     onDarkModeChange: ((Boolean) -> Unit)? = null,
 ) {
     var openedClubId by rememberSaveable { mutableStateOf("") }
+    var libraryView by rememberSaveable { mutableStateOf(LibraryView.ONGOING) }
     var selectedBookId by rememberSaveable { mutableStateOf("") }
     var showingMeetings by rememberSaveable { mutableStateOf(false) }
     var showingSettings by rememberSaveable { mutableStateOf(false) }
@@ -539,6 +541,15 @@ fun MediaClub(
         showingSettings = false
         activeRepository?.refresh()
         clubsRepository.refresh()
+    }
+    val showClubList = {
+        showingClubList = true
+        openedClubId = ""
+        selectedBookId = ""
+        showingMeetings = false
+        showingSettings = false
+        showingNotifications = false
+        showingNotificationPreferences = false
     }
 
     LaunchedEffect(activeClubId) {
@@ -646,6 +657,17 @@ fun MediaClub(
         enabled = showingHomeSettings && !showingHomeNotificationPreferences,
     ) {
         showingHomeSettings = false
+    }
+    BackHandler(
+        enabled = activeClubId.isNotEmpty() &&
+            selectedBookId.isEmpty() &&
+            !showingPersonalLibrary &&
+            !showingMeetings &&
+            !showingSettings &&
+            !showingNotifications &&
+            !showingNotificationPreferences,
+    ) {
+        showClubList()
     }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -783,15 +805,9 @@ fun MediaClub(
                     LibraryScreen(
                         repository = repository,
                         onBookClick = { selectedBookId = it },
-                        onBackToClubs = {
-                            showingClubList = true
-                            openedClubId = ""
-                            selectedBookId = ""
-                            showingMeetings = false
-                            showingSettings = false
-                            showingNotifications = false
-                            showingNotificationPreferences = false
-                        },
+                        libraryView = libraryView,
+                        onLibraryViewChange = { libraryView = it },
+                        onBackToClubs = showClubList,
                         onMeetings = {
                             showingNotifications = false
                             showingNotificationPreferences = false

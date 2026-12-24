@@ -252,7 +252,7 @@ internal fun ClubChartsTab(
             }
             val selectedMemberName = members.firstOrNull { it.id == selectedMemberId }?.name
             MediaClubDropdownFilterPill(
-                label = "Member: ${selectedMemberName ?: "All"}",
+                label = selectedMemberName ?: "All Members",
                 selected = selectedMemberId != null,
                 expanded = showMemberMenu,
                 onExpandedChange = { showMemberMenu = it },
@@ -260,7 +260,7 @@ internal fun ClubChartsTab(
                 fillWidth = true,
             ) {
                 DropdownMenuItem(
-                    text = { Text("All members") },
+                    text = { Text("All Members") },
                     onClick = {
                         selectedMemberId = null
                         selectedId = null

@@ -63,6 +63,7 @@ import com.flo.mediaclub.data.ClubRepository
 import com.flo.mediaclub.data.ClubSeries
 import com.flo.mediaclub.data.Member
 import com.flo.mediaclub.domain.SeriesFrequency
+import com.flo.mediaclub.ui.components.MediaClubDropdownFilterPill
 import com.flo.mediaclub.ui.components.MediaClubPillButton
 import java.time.LocalDate
 import java.time.LocalTime
@@ -615,33 +616,27 @@ internal fun AddMeetingDialog(
                                 text = "Repeat",
                                 style = MaterialTheme.typography.labelLarge,
                             )
-                            Box {
-                                MediaClubPillButton(
-                                    label = seriesFrequencyLabel(frequency, selectedDate),
-                                    centered = true,
-                                    fillWidth = true,
-                                    enabled = !saving,
-                                    onClick = { showRepeatMenu = true },
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                                DropdownMenu(
-                                    expanded = showRepeatMenu,
-                                    onDismissRequest = { showRepeatMenu = false },
-                                ) {
-                                    listOf(SeriesFrequency.WEEKLY, SeriesFrequency.MONTHLY)
-                                        .forEach { option ->
-                                            DropdownMenuItem(
-                                                text = {
-                                                    Text(seriesFrequencyLabel(option, selectedDate))
-                                                },
-                                                onClick = {
-                                                    frequency = option
-                                                    showRepeatMenu = false
-                                                    error = null
-                                                },
-                                            )
-                                        }
-                                }
+                            MediaClubDropdownFilterPill(
+                                label = seriesFrequencyLabel(frequency, selectedDate),
+                                selected = false,
+                                expanded = showRepeatMenu,
+                                onExpandedChange = { showRepeatMenu = it },
+                                modifier = Modifier.fillMaxWidth(),
+                                fillWidth = true,
+                            ) {
+                                listOf(SeriesFrequency.WEEKLY, SeriesFrequency.MONTHLY)
+                                    .forEach { option ->
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(seriesFrequencyLabel(option, selectedDate))
+                                            },
+                                            onClick = {
+                                                frequency = option
+                                                showRepeatMenu = false
+                                                error = null
+                                            },
+                                        )
+                                    }
                             }
                             Text(
                                 text = "Starts on the selected date and repeats with no end date.",

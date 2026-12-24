@@ -5,7 +5,9 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,16 +16,18 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
@@ -31,8 +35,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -46,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.vectorResource
@@ -60,7 +63,6 @@ import com.flo.mediaclub.ui.components.MediaClubHeartButton
 import com.flo.mediaclub.ui.components.MediaClubPillButton
 import com.flo.mediaclub.ui.components.MediaClubProgressBar
 import com.flo.mediaclub.ui.components.MediaClubRatingBadge
-import com.flo.mediaclub.ui.components.MediaTypeFilterSegmentedButton
 import com.flo.mediaclub.data.ClubBook
 import com.flo.mediaclub.data.ClubNotification
 import com.flo.mediaclub.data.ClubRepository
@@ -71,6 +73,7 @@ import com.flo.mediaclub.data.NotificationsRepository
 import com.flo.mediaclub.domain.ArchiveQuery
 import com.flo.mediaclub.domain.ArchiveSort
 import com.flo.mediaclub.domain.ClubArchive
+import com.flo.mediaclub.domain.ClubRatingComparison
 import com.flo.mediaclub.domain.ItemSharing
 import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.OngoingView
@@ -82,7 +85,7 @@ import com.flo.mediaclub.domain.Rating
 import com.flo.mediaclub.domain.SYSTEM_ACTOR_ID
 import java.time.Instant
 
-private enum class LibraryView { ONGOING, CLUB_LIBRARY, CHARTS }
+enum class LibraryView { ONGOING, CLUB_LIBRARY, CHARTS }
 
 internal fun unreadItemActivityByBook(
     notifications: List<ClubNotification>,
@@ -104,6 +107,8 @@ internal fun unreadItemActivityByBook(
 fun LibraryScreen(
     repository: ClubRepository,
     onBookClick: (String) -> Unit,
+    libraryView: LibraryView = LibraryView.ONGOING,
+    onLibraryViewChange: (LibraryView) -> Unit = {},
     onBackToClubs: (() -> Unit)? = null,
     onMeetings: (() -> Unit)? = null,
     onSettings: (() -> Unit)? = null,
@@ -116,11 +121,11 @@ fun LibraryScreen(
     var pendingLikeBookId by remember { mutableStateOf<String?>(null) }
     var pendingClearAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     var questionsBookId by remember { mutableStateOf<String?>(null) }
-    var libraryView by rememberSaveable { mutableStateOf(LibraryView.ONGOING) }
     var archiveMediaType by rememberSaveable { mutableStateOf<MediaType?>(null) }
     var archiveMemberId by rememberSaveable { mutableStateOf<String?>(null) }
     var archiveSearch by rememberSaveable { mutableStateOf("") }
-    var archiveSort by rememberSaveable { mutableStateOf(ArchiveSort.RECENT_ACTIVITY) }
+    var archiveSort by rememberSaveable { mutableStateOf(ArchiveSort.NEWEST_FIRST) }
+    var showArchiveMediaTypeMenu by remember { mutableStateOf(false) }
     var showArchiveMemberMenu by remember { mutableStateOf(false) }
     var showArchiveSortMenu by remember { mutableStateOf(false) }
     val now = Instant.now()
@@ -365,46 +370,66 @@ fun LibraryScreen(
                         MediaClubFilterPill(
                             label = "Ongoing",
                             selected = libraryView == LibraryView.ONGOING,
-                            onClick = { libraryView = LibraryView.ONGOING },
+                            onClick = { onLibraryViewChange(LibraryView.ONGOING) },
                         )
                         MediaClubFilterPill(
                             label = "Club Archive",
                             selected = libraryView == LibraryView.CLUB_LIBRARY,
-                            onClick = { libraryView = LibraryView.CLUB_LIBRARY },
+                            onClick = { onLibraryViewChange(LibraryView.CLUB_LIBRARY) },
                         )
                         MediaClubFilterPill(
                             label = "Charts",
                             selected = libraryView == LibraryView.CHARTS,
-                            onClick = { libraryView = LibraryView.CHARTS },
+                            onClick = { onLibraryViewChange(LibraryView.CHARTS) },
                         )
                     }
                     if (libraryView == LibraryView.CLUB_LIBRARY) {
-                        Text(
-                            text = "Filters",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        MediaTypeFilterSegmentedButton(
-                            selected = archiveMediaType,
-                            onSelectionChange = { archiveMediaType = it },
+                        ArchiveSearchField(
+                            value = archiveSearch,
+                            onValueChange = { archiveSearch = it },
                             modifier = Modifier.fillMaxWidth(),
                         )
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
+                            MediaClubDropdownFilterPill(
+                                label = archiveMediaType?.let { mediaTypePluralLabel(it) } ?: "All media",
+                                selected = archiveMediaType != null,
+                                expanded = showArchiveMediaTypeMenu,
+                                onExpandedChange = { showArchiveMediaTypeMenu = it },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("All media") },
+                                    onClick = {
+                                        archiveMediaType = null
+                                        showArchiveMediaTypeMenu = false
+                                    },
+                                )
+                                listOf(MediaType.BOOK, MediaType.MOVIE, MediaType.TV).forEach { type ->
+                                    DropdownMenuItem(
+                                        text = { Text(mediaTypePluralLabel(type)) },
+                                        onClick = {
+                                            archiveMediaType = type
+                                            showArchiveMediaTypeMenu = false
+                                        },
+                                    )
+                                }
+                            }
                             val selectedMemberName = repository.members
                                 .firstOrNull { it.id == archiveMemberId }
                                 ?.name
                             MediaClubDropdownFilterPill(
-                                label = "Member: ${selectedMemberName ?: "All"}",
+                                label = selectedMemberName ?: "All Members",
                                 selected = archiveMemberId != null,
                                 expanded = showArchiveMemberMenu,
                                 onExpandedChange = { showArchiveMemberMenu = it },
                             ) {
                                 DropdownMenuItem(
-                                    text = { Text("All members") },
+                                    text = { Text("All Members") },
                                     onClick = {
                                         archiveMemberId = null
                                         showArchiveMemberMenu = false
@@ -420,7 +445,22 @@ fun LibraryScreen(
                                     )
                                 }
                             }
-                            Spacer(modifier = Modifier.weight(1f))
+                            MediaClubDropdownFilterPill(
+                                label = archiveSortLabel(archiveSort),
+                                selected = false,
+                                expanded = showArchiveSortMenu,
+                                onExpandedChange = { showArchiveSortMenu = it },
+                            ) {
+                                ArchiveSort.entries.forEach { option ->
+                                    DropdownMenuItem(
+                                        text = { Text(archiveSortLabel(option)) },
+                                        onClick = {
+                                            archiveSort = option
+                                            showArchiveSortMenu = false
+                                        },
+                                    )
+                                }
+                            }
                             if (archiveMediaType != null || archiveMemberId != null ||
                                 archiveSearch.isNotBlank()
                             ) {
@@ -432,50 +472,6 @@ fun LibraryScreen(
                                     },
                                 ) {
                                     Text("Clear filters")
-                                }
-                            }
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            OutlinedTextField(
-                                value = archiveSearch,
-                                onValueChange = { archiveSearch = it },
-                                placeholder = { Text("Search titles or authors") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Box {
-                                OutlinedButton(
-                                    onClick = { showArchiveSortMenu = true },
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                                ) {
-                                    Text(
-                                        text = "Sort: ${archiveSortLabel(archiveSort)}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        maxLines = 1,
-                                    )
-                                }
-                                DropdownMenu(
-                                    expanded = showArchiveSortMenu,
-                                    onDismissRequest = { showArchiveSortMenu = false },
-                                ) {
-                                    DropdownMenuItem(
-                                        text = { Text("Recent activity") },
-                                        onClick = {
-                                            archiveSort = ArchiveSort.RECENT_ACTIVITY
-                                            showArchiveSortMenu = false
-                                        },
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Title") },
-                                        onClick = {
-                                            archiveSort = ArchiveSort.TITLE
-                                            showArchiveSortMenu = false
-                                        },
-                                    )
                                 }
                             }
                         }
@@ -735,9 +731,49 @@ internal fun ownProgressLabel(participation: Participation): String {
     }
 }
 
+@Composable
+private fun ArchiveSearchField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        singleLine = true,
+        textStyle = MaterialTheme.typography.bodyMedium.copy(color = scheme.onSurface),
+        cursorBrush = SolidColor(scheme.primary),
+        modifier = modifier,
+        decorationBox = { innerTextField ->
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(scheme.surface)
+                    .border(1.dp, scheme.outlineVariant, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (value.isEmpty()) {
+                    Text(
+                        text = "Search titles or authors",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+                innerTextField()
+            }
+        },
+    )
+}
+
 internal fun archiveSortLabel(sort: ArchiveSort): String = when (sort) {
-    ArchiveSort.RECENT_ACTIVITY -> "Recent activity"
-    ArchiveSort.TITLE -> "Title"
+    ArchiveSort.TITLE_AZ -> "A-Z"
+    ArchiveSort.TITLE_ZA -> "Z-A"
+    ArchiveSort.NEWEST_FIRST -> "Newest first"
+    ArchiveSort.OLDEST_FIRST -> "Oldest first"
 }
 
 internal fun cardProgressFraction(
@@ -1091,42 +1127,45 @@ private fun ItemCard(
                 }
             }
 
-            // The viewer's own progress is already shown at the top of the card,
-            // and members with nothing to show (no progress, rating, like, or
-            // skip) are omitted to keep the card compact. Ongoing also omits
-            // former (LEFT/KICKED) members; the Club Archive retains them.
-            val shownMembers = members.filter { member ->
-                if (member.id == currentMemberId) return@filter false
-                if (!dense && member.isFormer) return@filter false
-                val participation = book.participationOf(member.id)
-                OngoingView.showsIntendingToSkip(participation) ||
-                    participation.displayPercent != null ||
-                    participation.rating != null ||
-                    participation.liked
-            }
-            if (shownMembers.isNotEmpty()) {
-                val memberText: (String) -> String = { memberId ->
-                    val member = members.first { it.id == memberId }
-                    val participation = book.participationOf(memberId)
-                    val trailing = when {
-                        OngoingView.showsIntendingToSkip(participation) -> "Intending to skip"
-                        else -> listOfNotNull(
-                            participation.displayPercent?.let { "$it%" },
-                            participation.rating?.let { "★ ${formatRating(it)}" },
-                            if (participation.liked) "♥" else null,
-                        ).joinToString(" · ")
-                    }
-                    if (trailing.isEmpty()) member.name else "${member.name} $trailing"
+            if (dense) {
+                val averageCompletion = ClubArchive.averageCompletionPercent(
+                    members.map { member -> book.participationOf(member.id) },
+                )
+                val averageRating = ClubRatingComparison.averageRating(
+                    members.mapNotNull { member -> book.participationOf(member.id).rating },
+                )
+                Text(
+                    text = "Avg completion: ${averageCompletion?.let { "$it%" } ?: "—"} · " +
+                        "Avg rating: ${averageRating?.let { "★ ${formatRating(it)}" } ?: "—"}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            } else {
+                val shownMembers = members.filter { member ->
+                    if (member.id == currentMemberId) return@filter false
+                    if (member.isFormer) return@filter false
+                    val participation = book.participationOf(member.id)
+                    OngoingView.showsIntendingToSkip(participation) ||
+                        participation.displayPercent != null ||
+                        participation.rating != null ||
+                        participation.liked
                 }
-                if (dense) {
-                    Text(
-                        text = shownMembers.joinToString(" · ") { memberText(it.id) },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                } else {
+                if (shownMembers.isNotEmpty()) {
+                    val memberText: (String) -> String = { memberId ->
+                        val member = members.first { it.id == memberId }
+                        val participation = book.participationOf(memberId)
+                        val trailing = when {
+                            OngoingView.showsIntendingToSkip(participation) -> "Intending to skip"
+                            else -> listOfNotNull(
+                                participation.displayPercent?.let { "$it%" },
+                                participation.rating?.let { "★ ${formatRating(it)}" },
+                                if (participation.liked) "♥" else null,
+                            ).joinToString(" · ")
+                        }
+                        if (trailing.isEmpty()) member.name else "${member.name} $trailing"
+                    }
                     HorizontalDivider()
                     shownMembers.forEach { member ->
                         Row(

@@ -359,7 +359,9 @@ history preserves the historical “why” for superseded choices.
   1 dp `outlineVariant` border and no elevation, and inline progress without an
   inner progress container. Status/navigation bar icon appearance follows the
   active theme. Production screens use the shared flat outlined
-  `MediaClubCard`, selectable pill filters (`MediaClubFilterPill`), pill
+  `MediaClubCard`, selectable pill filters (`MediaClubFilterPill`), rounded
+  rectangle dropdown triggers (shared `MediaClubDropdownFilterPill` and
+  progress/method dropdowns), pill
   actions (`MediaClubPillButton`), circular heart controls, Watched/Unwatched
   text watch controls (no eye icon), pill rating
   badges, `MediaClubProgressBar`, and compact `MediaClubTag` labels from
@@ -388,6 +390,11 @@ history preserves the historical “why” for superseded choices.
   specific notification overrides are not implemented. Sign out is an icon in
   the top right of settings screens and always asks for confirmation before
   signing out (the username chooser keeps its sign-out icon).
+- **Back and library-tab memory:** back or a left-to-right edge swipe from the
+  club library root (including any library tab) returns to the My Clubs home
+  screen instead of exiting the app. The selected Club Library tab (`Ongoing`,
+  `Club Archive`, or `Charts`) is held in app-level `rememberSaveable` state so
+  opening an item detail and swiping/going back returns to the same tab.
 - **Library cards:** Ongoing cards are flat outlined surfaces with cover and
   title/meta/author on top and heart/rating beside the title/meta; the current
   member's progress text (`N%`, `S1 E2`, `0%`/skip, or `Start`, with
@@ -409,8 +416,10 @@ history preserves the historical “why” for superseded choices.
   the item and applies the like or rating (server routes stay completed-only).
   There is no swipe-to-hide gesture on Ongoing cards; hiding is done from the
   item-detail cogwheel menu (“Hide from Ongoing”), and hidden items have a
-  persistent “Mark as ongoing” action in that same menu. Archive cards are denser with
-  one-line member summaries and no “Hidden from Ongoing” label; the Club
+  persistent “Mark as ongoing” action in that same menu. Archive cards are denser and
+  show only average completion percentage and average rating below the action
+  cluster (no per-member scores/progress list) with no “Hidden from Ongoing”
+  label; the Club
   Archive top bar uses the club name with inbox, a plain calendar (`event`)
   Meetings icon, and rightmost settings cog icons (no sign-out icon, no overflow
   menu); meetings are no longer a library card, and add media uses a single FAB.
@@ -418,7 +427,7 @@ history preserves the historical “why” for superseded choices.
   sections). A third `Charts` library pill shows a top row with a fixed-width
   chart selector dropdown (no `Chart:` prefix so the button width stays stable
   across chart names), a media-type dropdown defaulting to `All media`
-  (`All media | Books | Movies | TV shows`), and the `Member: All` member
+  (`All media | Books | Movies | TV shows`), and the `All Members` member
   dropdown, all using the shared `MediaClubDropdownFilterPill` that anchors
   menus strictly below the button and scrolls long lists; the Add FAB is hidden
   on that tab. A one-sentence description of what the selected chart tells you
@@ -452,25 +461,29 @@ history preserves the historical “why” for superseded choices.
     over the last six months from completion timestamps.
   - **Genre comparison**: dumbbell rows for media types and top genres comparing
     provider average to club average rating.
-  The Club Library no longer shows a "Signed in as ..." line. Archive filters
-  sit above search and are labeled `Filters`: media type uses
-  single-choice `MediaTypeFilterSegmentedButton` (`All | Books | Movies | TV
-  shows`), followed by a member filter pill and a `Clear filters` action that
-  resets filters only. Both segmented selectors (`MediaTypeFilterSegmentedButton`
-  and multi-choice `MediaTypeSegmentedButton` used by meeting filter and question
-  editor) share one border color (`outline`) on active and inactive segments so
-  every segment boundary shows a vertical divider line. The search box sits below
-  filters with a Sort dropdown (`Sort: Recent activity` / `Sort: Title`, sorting
-  `ArchiveSort.RECENT_ACTIVITY` or `TITLE`) to its right. Archive compact cards
-  share one action cluster across all media types: progress label in
-  `titleLarge` primary on top (movies show clickable `Watched`/`Unwatched` with
-  the existing confirm-first unwatch logic) above a side-by-side heart and rating
-  row (no heart on the movie progress line). TV season/episode labels always put
-  a space between counts (`S2 E5`, `S2 E5 / S5 E16`) everywhere. Own card member rows omit
-  the current member and empty members; Ongoing also omits former
-  (`LEFT`/`KICKED`) members while Club Archive retains them. Item-detail member
-  rows use progress-filled backgrounds with the current member first and no
-  “(you)”. Completed member rows show their heart and rating instead of 100%,
+  The Club Library no longer shows a "Signed in as ..." line. Archive controls
+  place a compact 44 dp search field first, followed by one horizontally
+  scrollable row with the media-type dropdown (default `All media`), `Member:
+  All`, the sort dropdown (`A-Z`, `Z-A`, `Newest first`, `Oldest first`; labels with no "Sort:" prefix;
+  `ArchiveSort.TITLE_AZ`, `TITLE_ZA`, `NEWEST_FIRST`, `OLDEST_FIRST`), and
+  `Clear filters` (resets filters only) next to each other. All dropdown
+  triggers use rounded-rectangle shapes rather than full oval pills. The multi-choice
+  `MediaTypeSegmentedButton` used by meeting filter and question editor and
+  `MediaTypeFilterSegmentedButton` share one border color (`outline`) on active
+  and inactive segments so every segment boundary shows a vertical divider line.
+  Archive compact cards share one action cluster across all media types:
+  progress label in `titleLarge` primary on top (movies show clickable
+  `Watched`/`Unwatched` with the existing confirm-first unwatch logic) above a
+  side-by-side heart and rating row (no heart on the movie progress line). TV
+  season/episode labels always put a space between counts (`S2 E5`,
+  `S2 E5 / S5 E16`) everywhere. Ongoing card member rows omit the current
+  member, former (`LEFT`/`KICKED`) members, and empty members; the Club Archive
+  card shows only average completion (`ClubArchive.averageCompletionPercent`,
+  ignoring untracked/skipped members and rounding half-up) and average rating
+  (`ClubRatingComparison.averageRating`). Item-detail member rows retain
+  former members and use progress-filled backgrounds with the current member
+  first and no “(you)”. Completed member rows show their heart and rating
+  instead of 100%,
   plus a small answers button when they have answers to applicable questions
   (opening a popup of their answers). Clicking the member summary opens a
   non-modal tooltip/popup with their actual method/progress (no selected-member

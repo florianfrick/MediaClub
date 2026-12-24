@@ -324,7 +324,7 @@ private fun ProgressDialog(
                     Box {
                         Row(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(50))
+                                .clip(RoundedCornerShape(10.dp))
                                 .clickable(role = Role.Button) { methodMenuExpanded = true }
                                 .padding(horizontal = 8.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,

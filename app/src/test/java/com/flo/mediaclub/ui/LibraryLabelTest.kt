@@ -25,7 +25,9 @@ class LibraryLabelTest {
 
     @Test
     fun `archive sort labels are concise for sort dropdown`() {
-        assertEquals("Recent activity", archiveSortLabel(ArchiveSort.RECENT_ACTIVITY))
-        assertEquals("Title", archiveSortLabel(ArchiveSort.TITLE))
+        assertEquals("A-Z", archiveSortLabel(ArchiveSort.TITLE_AZ))
+        assertEquals("Z-A", archiveSortLabel(ArchiveSort.TITLE_ZA))
+        assertEquals("Newest first", archiveSortLabel(ArchiveSort.NEWEST_FIRST))
+        assertEquals("Oldest first", archiveSortLabel(ArchiveSort.OLDEST_FIRST))
     }
 }
