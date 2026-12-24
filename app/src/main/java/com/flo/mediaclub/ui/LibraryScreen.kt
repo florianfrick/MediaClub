@@ -54,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.flo.mediaclub.R
 import com.flo.mediaclub.ui.components.MediaClubCard
+import com.flo.mediaclub.ui.components.MediaClubDropdownFilterPill
 import com.flo.mediaclub.ui.components.MediaClubFilterPill
 import com.flo.mediaclub.ui.components.MediaClubHeartButton
 import com.flo.mediaclub.ui.components.MediaClubPillButton
@@ -402,35 +403,30 @@ fun LibraryScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Box {
-                                val selectedMemberName = repository.members
-                                    .firstOrNull { it.id == archiveMemberId }
-                                    ?.name
-                                MediaClubFilterPill(
-                                    label = "Member: ${selectedMemberName ?: "All"}",
-                                    selected = archiveMemberId != null,
-                                    onClick = { showArchiveMemberMenu = true },
+                            val selectedMemberName = repository.members
+                                .firstOrNull { it.id == archiveMemberId }
+                                ?.name
+                            MediaClubDropdownFilterPill(
+                                label = "Member: ${selectedMemberName ?: "All"}",
+                                selected = archiveMemberId != null,
+                                expanded = showArchiveMemberMenu,
+                                onExpandedChange = { showArchiveMemberMenu = it },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("All members") },
+                                    onClick = {
+                                        archiveMemberId = null
+                                        showArchiveMemberMenu = false
+                                    },
                                 )
-                                DropdownMenu(
-                                    expanded = showArchiveMemberMenu,
-                                    onDismissRequest = { showArchiveMemberMenu = false },
-                                ) {
+                                repository.members.forEach { member ->
                                     DropdownMenuItem(
-                                        text = { Text("All members") },
+                                        text = { Text(member.name) },
                                         onClick = {
-                                            archiveMemberId = null
+                                            archiveMemberId = member.id
                                             showArchiveMemberMenu = false
                                         },
                                     )
-                                    repository.members.forEach { member ->
-                                        DropdownMenuItem(
-                                            text = { Text(member.name) },
-                                            onClick = {
-                                                archiveMemberId = member.id
-                                                showArchiveMemberMenu = false
-                                            },
-                                        )
-                                    }
                                 }
                             }
                             Spacer(modifier = Modifier.weight(1f))
@@ -561,13 +557,6 @@ fun LibraryScreen(
                         members = repository.members,
                         onBookClick = onBookClick,
                     )
-                }
-            }
-            if (libraryView != LibraryView.SCORES &&
-                visibleBooks.any { it.mediaType != MediaType.BOOK }
-            ) {
-                item {
-                    TmdbAttribution(modifier = Modifier.padding(top = 4.dp))
                 }
             }
         }

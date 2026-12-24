@@ -244,8 +244,8 @@ history preserves the historical “why” for superseded choices.
   zero-count provider ratings are stored as null. TMDB movie/TV ids keep type prefixes because id spaces
   overlap. Enforce the six-month metadata cache limit: fresh shared rows are
   reused; stale rows refetch and replace.
-  TMDB is used non-commercially with the required attribution and logo wherever
-  TMDB metadata is shown; commercial use needs a separate agreement.
+  TMDB is used non-commercially with the required attribution and logo shown
+  once in the Home settings menu; commercial use needs a separate agreement.
 
 ## Member-owned data and sharing invariants
 
@@ -382,8 +382,9 @@ history preserves the historical “why” for superseded choices.
   top right (no sign-out icon); a full-width My Library card sits at the top,
   followed by a My Clubs heading, create/join controls, and club cards. My
   Library also has the settings cog at the top right (no sign-out icon). Home
-  settings has a Dark mode switch card above the Notifications card; the
-  Notifications card opens notification preferences directly; club-
+  settings has a Dark mode switch card above the Notifications card and shows
+  the TMDB logo/attribution at the bottom; the Notifications card opens
+  notification preferences directly; club-
   specific notification overrides are not implemented. Sign out is an icon in
   the top right of settings screens and always asks for confirmation before
   signing out (the username chooser keeps its sign-out icon).
@@ -423,7 +424,20 @@ history preserves the historical “why” for superseded choices.
   rating lines (`8.1 · 3,152 Hardcover ratings` or `8.8 · 31,000 TMDB votes`),
   and all member scores; the Add FAB is hidden on that tab.
   `ClubRatingComparison` (domain) averages all club-visible non-null member
-  ratings per item and plots only items with both ratings. Filters sit above
+  ratings per item and plots only items with both ratings. The Scores tab has
+  its own `Filters` controls: the single-choice
+  `MediaTypeFilterSegmentedButton` (`All | Books | Movies | TV shows`) and a
+  `Member: All` filter pill opening a dropdown of club members (the shared
+  `MediaClubDropdownFilterPill` used here and by the Club Archive member filter
+  anchors menus strictly below the button and scrolls long lists within the
+  remaining screen height). A selected
+  member limits the chart to items that member has a club-visible rating for
+  while the X value remains the full club average; summary/excluded counts
+  follow the filtered point set. The scatter plot supports
+  pinch-to-zoom (1x–4x) around the gesture centroid, one-finger panning while
+  zoomed with visible range clamped to 0–10 on both axes, adaptive integer tick
+  density, and a compact `Reset zoom` control; single-finger drags at 1x do not
+  consume pointer events so the library page still scrolls. Filters sit above
   search and are labeled `Filters`: media type uses
   single-choice `MediaTypeFilterSegmentedButton` (`All | Books | Movies | TV
   shows`), followed by a member filter pill and a `Clear filters` action that
@@ -513,7 +527,7 @@ history preserves the historical “why” for superseded choices.
   full-screen flow with `MediaClubFilterPill` type buttons (Book, Movie, TV
   show) and a `SearchBar`; Book searches Hardcover (`searchBooks`) and offers an
   optional total-chapters override after selection, while Movie/TV search TMDB
-  (`searchMedia`) with TMDB attribution visible. Switching types cancels any
+  (`searchMedia`). Switching types cancels any
   in-flight search and resets results/selection while keeping the typed query;
   a successful add keeps the flow open with an “added — add another” message.
 - **Meetings UI:** top bar shows the club name by the back arrow on the

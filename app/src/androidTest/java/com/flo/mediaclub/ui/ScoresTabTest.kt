@@ -1,8 +1,15 @@
 package com.flo.mediaclub.ui
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
 import com.flo.mediaclub.data.ClubBook
 import com.flo.mediaclub.data.Member
 import com.flo.mediaclub.domain.ItemActivity
@@ -27,6 +34,8 @@ class ScoresTabTest {
         title: String,
         providerRating: Double?,
         rating: Rating?,
+        mediaType: MediaType = MediaType.BOOK,
+        extraRatings: Map<String, Rating> = emptyMap(),
     ) = ClubBook(
         id = id,
         mediaId = "hardcover:$id",
@@ -35,19 +44,31 @@ class ScoresTabTest {
         totalPages = 300,
         totalChapters = null,
         activity = ItemActivity(lastActivityAt = now),
-        participation = if (rating == null) {
-            emptyMap()
-        } else {
-            mapOf(
-                "alex" to Participation(
-                    progress = Progress.Tracked(ProgressMethod.PAGES, 300, 300),
-                    completed = true,
-                    completedAt = now,
-                    rating = rating,
-                ),
-            )
+        participation = buildMap {
+            if (rating != null) {
+                put(
+                    "alex",
+                    Participation(
+                        progress = Progress.Tracked(ProgressMethod.PAGES, 300, 300),
+                        completed = true,
+                        completedAt = now,
+                        rating = rating,
+                    ),
+                )
+            }
+            extraRatings.forEach { (memberId, memberRating) ->
+                put(
+                    memberId,
+                    Participation(
+                        progress = Progress.Tracked(ProgressMethod.PAGES, 300, 300),
+                        completed = true,
+                        completedAt = now,
+                        rating = memberRating,
+                    ),
+                )
+            }
         },
-        mediaType = MediaType.BOOK,
+        mediaType = mediaType,
         providerRating = providerRating,
         providerRatingCount = providerRating?.let { 1234 },
     )
@@ -87,5 +108,130 @@ class ScoresTabTest {
             "No items have both a club rating and a general rating yet. " +
                 "Rate an item and make sure it has a general rating to see it here.",
         ).assertIsDisplayed()
+    }
+
+    @Test
+    fun scores_tab_media_type_filter_limits_chart_and_summary() {
+        composeRule.setContent {
+            MediaClubTheme {
+                ClubScoresTab(
+                    books = listOf(
+                        book("1", "Dune", 8.4, Rating.of(8.5)),
+                        book("2", "Arrival", 7.9, Rating.of(7.5), mediaType = MediaType.MOVIE),
+                    ),
+                    members = listOf(Member("alex", "Alex")),
+                    onBookClick = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("2 comparable").assertIsDisplayed()
+        composeRule.onNodeWithText("Member: All").assertIsDisplayed()
+        composeRule.onNode(hasText("Movies") and hasClickAction()).performClick()
+        composeRule.onNodeWithText("1 comparable").assertIsDisplayed()
+        composeRule.onNodeWithText("2 comparable").assertDoesNotExist()
+    }
+
+    @Test
+    fun scores_tab_member_filter_shows_items_that_member_rated() {
+        composeRule.setContent {
+            MediaClubTheme {
+                ClubScoresTab(
+                    books = listOf(
+                        book(
+                            "1",
+                            "Dune",
+                            8.4,
+                            Rating.of(8.5),
+                            extraRatings = mapOf("maya" to Rating.of(9.0)),
+                        ),
+                        book(
+                            "2",
+                            "Arrival",
+                            7.9,
+                            null,
+                            mediaType = MediaType.MOVIE,
+                            extraRatings = mapOf("maya" to Rating.of(7.0)),
+                        ),
+                    ),
+                    members = listOf(Member("alex", "Alex"), Member("maya", "Maya")),
+                    onBookClick = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("2 comparable").assertIsDisplayed()
+        composeRule.onNodeWithText("Member: All").performClick()
+        composeRule.onNodeWithText("Alex").performClick()
+        composeRule.onNodeWithText("Member: Alex").assertIsDisplayed()
+        composeRule.onNodeWithText("1 comparable").assertIsDisplayed()
+        composeRule.onNodeWithText("2 comparable").assertDoesNotExist()
+    }
+
+    @Test
+    fun scores_tab_member_filter_menu_scrolls_through_members() {
+        val members = (1..20).map { Member("m$it", "Member $it") }
+        composeRule.setContent {
+            MediaClubTheme {
+                ClubScoresTab(
+                    books = listOf(book("1", "Dune", 8.4, Rating.of(8.5))),
+                    members = members,
+                    onBookClick = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Member: All").performClick()
+        composeRule.onNodeWithText("Member 20").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Member 20").performClick()
+        composeRule.onNodeWithText("Member: Member 20").assertIsDisplayed()
+    }
+
+    @Test
+    fun scores_tab_shows_zoom_hint_and_reset_control() {
+        composeRule.setContent {
+            MediaClubTheme {
+                ClubScoresTab(
+                    books = listOf(book("1", "Dune", 8.4, Rating.of(8.5))),
+                    members = listOf(Member("alex", "Alex")),
+                    onBookClick = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Pinch to zoom · Drag to pan").assertIsDisplayed()
+        composeRule.onNodeWithText("Reset zoom").assertIsDisplayed()
+    }
+
+    @Test
+    fun scores_tab_pinch_zooms_plot_and_reset_restores_it() {
+        composeRule.setContent {
+            MediaClubTheme {
+                ClubScoresTab(
+                    books = listOf(book("1", "Dune", 8.4, Rating.of(8.5))),
+                    members = listOf(Member("alex", "Alex")),
+                    onBookClick = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("Scatter plot", substring = true)
+            .performTouchInput {
+                val y = height * 0.5f
+                val cx = width * 0.5f
+                down(0, Offset(cx - 40f, y))
+                down(1, Offset(cx + 40f, y))
+                moveTo(0, Offset(cx - 160f, y))
+                moveTo(1, Offset(cx + 160f, y))
+                up(0)
+                up(1)
+            }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription("Zoomed in.", substring = true)
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Reset zoom").performClick()
+        composeRule.onNodeWithContentDescription("Zoomed in.", substring = true)
+            .assertDoesNotExist()
     }
 }

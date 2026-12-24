@@ -295,12 +295,6 @@ internal fun AddMediaDialog(
                         .padding(horizontal = 16.dp),
                 )
 
-                if (mediaType != MediaType.BOOK) {
-                    TmdbAttribution(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    )
-                }
-
                 if (searching) {
                     Row(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),

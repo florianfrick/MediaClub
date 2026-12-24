@@ -45,12 +45,32 @@ data class RatingComparison(
     val excludedCount: Int get() = totalCount - points.size
 }
 
+/**
+ * Filters for the Scores tab. A media type restricts items to that type; a
+ * member shows only items that member rated with a club-visible rating, while
+ * the club average still uses all member ratings for the item.
+ */
+data class ScoresQuery(
+    val mediaType: MediaType? = null,
+    val memberId: String? = null,
+) {
+    val isActive: Boolean get() = mediaType != null || memberId != null
+}
+
 object ClubRatingComparison {
-    fun compare(items: List<ClubRatingItem>): RatingComparison {
+    fun compare(
+        items: List<ClubRatingItem>,
+        query: ScoresQuery = ScoresQuery(),
+    ): RatingComparison {
+        val matched = items.filter { item ->
+            (query.mediaType == null || item.mediaType == query.mediaType) &&
+                (query.memberId == null ||
+                    item.memberRatings.any { it.memberId == query.memberId })
+        }
         val points = mutableListOf<RatingComparisonPoint>()
         var withoutClubRating = 0
         var withoutProviderRating = 0
-        items.forEach { item ->
+        matched.forEach { item ->
             val ratings = item.memberRatings.map { it.rating }
             val average = averageRating(ratings)
             val provider = item.providerRating?.takeIf { it.isFinite() && it in 0.0..10.0 }
@@ -70,7 +90,7 @@ object ClubRatingComparison {
             }
         }
         return RatingComparison(
-            totalCount = items.size,
+            totalCount = matched.size,
             points = points.sortedWith(compareBy({ it.title.lowercase() }, { it.id })),
             withoutClubRatingCount = withoutClubRating,
             withoutProviderRatingCount = withoutProviderRating,

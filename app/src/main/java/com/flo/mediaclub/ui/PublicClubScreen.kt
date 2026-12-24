@@ -215,12 +215,6 @@ fun PublicClubScreen(
                     )
                 }
             }
-
-            if (preview.books.any { it.mediaType != MediaType.BOOK }) {
-                item(key = "public-tmdb-attribution") {
-                    TmdbAttribution(modifier = Modifier.padding(top = 8.dp))
-                }
-            }
         }
     }
 }

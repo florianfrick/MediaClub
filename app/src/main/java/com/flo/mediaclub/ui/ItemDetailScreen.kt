@@ -566,10 +566,6 @@ fun ItemDetailScreen(
                     }
                 }
             }
-
-            if (book.mediaType != MediaType.BOOK) {
-                TmdbAttribution()
-            }
         }
     }
 
