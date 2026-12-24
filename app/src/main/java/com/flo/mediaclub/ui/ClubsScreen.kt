@@ -157,15 +157,6 @@ fun ClubsScreen(
                         }
                     }
                     else -> {
-                        if (repository.isDemoSession) {
-                            item(key = "demo") {
-                                Text(
-                                    text = "Signed in as demo user (${repository.clubs.size} ${if (repository.clubs.size == 1) "club" else "clubs"})",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
                         item(key = "actions") {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),

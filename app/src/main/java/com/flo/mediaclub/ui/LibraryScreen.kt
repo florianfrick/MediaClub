@@ -82,7 +82,7 @@ import com.flo.mediaclub.domain.Rating
 import com.flo.mediaclub.domain.SYSTEM_ACTOR_ID
 import java.time.Instant
 
-private enum class LibraryView { ONGOING, CLUB_LIBRARY, SCORES }
+private enum class LibraryView { ONGOING, CLUB_LIBRARY, CHARTS }
 
 internal fun unreadItemActivityByBook(
     notifications: List<ClubNotification>,
@@ -334,7 +334,7 @@ fun LibraryScreen(
             )
         },
         floatingActionButton = {
-            if (libraryView != LibraryView.SCORES) {
+            if (libraryView != LibraryView.CHARTS) {
                 FloatingActionButton(
                     onClick = { showAddMedia = true },
                     containerColor = MaterialTheme.colorScheme.primary,
@@ -373,18 +373,9 @@ fun LibraryScreen(
                             onClick = { libraryView = LibraryView.CLUB_LIBRARY },
                         )
                         MediaClubFilterPill(
-                            label = "Scores",
-                            selected = libraryView == LibraryView.SCORES,
-                            onClick = { libraryView = LibraryView.SCORES },
-                        )
-                    }
-                    if (repository.currentMemberId.isNotBlank()) {
-                        val memberName = repository.currentMember.name
-                        val suffix = if (repository.isDemoSession) " (demo)" else ""
-                        Text(
-                            text = "Signed in as $memberName$suffix",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            label = "Charts",
+                            selected = libraryView == LibraryView.CHARTS,
+                            onClick = { libraryView = LibraryView.CHARTS },
                         )
                     }
                     if (libraryView == LibraryView.CLUB_LIBRARY) {
@@ -520,9 +511,9 @@ fun LibraryScreen(
             val visibleBooks = when (libraryView) {
                 LibraryView.ONGOING -> ongoingBooks
                 LibraryView.CLUB_LIBRARY -> archiveItems
-                LibraryView.SCORES -> emptyList()
+                LibraryView.CHARTS -> emptyList()
             }
-            if (libraryView != LibraryView.SCORES && visibleBooks.isEmpty() && !repository.isLoading) {
+            if (libraryView != LibraryView.CHARTS && visibleBooks.isEmpty() && !repository.isLoading) {
                 item {
                     Text(
                         text = when {
@@ -551,8 +542,8 @@ fun LibraryScreen(
                 LibraryView.ONGOING -> items(ongoingBooks, key = { it.id }) { book ->
                     renderCard(book, false)
                 }
-                LibraryView.SCORES -> item(key = "scores-tab") {
-                    ClubScoresTab(
+                LibraryView.CHARTS -> item(key = "charts-tab") {
+                    ClubChartsTab(
                         books = repository.books,
                         members = repository.members,
                         onBookClick = onBookClick,

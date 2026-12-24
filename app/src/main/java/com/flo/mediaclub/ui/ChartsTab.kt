@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenuItem
@@ -48,6 +49,8 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import com.flo.mediaclub.data.ClubBook
 import com.flo.mediaclub.data.Member
+import com.flo.mediaclub.domain.ChartItem
+import com.flo.mediaclub.domain.ChartMemberData
 import com.flo.mediaclub.domain.ClubMemberRating
 import com.flo.mediaclub.domain.ClubRatingComparison
 import com.flo.mediaclub.domain.ClubRatingItem
@@ -56,10 +59,10 @@ import com.flo.mediaclub.domain.RatingComparison
 import com.flo.mediaclub.domain.RatingComparisonPoint
 import com.flo.mediaclub.domain.ScoreAxis
 import com.flo.mediaclub.domain.ScoresQuery
+import com.flo.mediaclub.ui.components.MediaClubAnchoredDropdown
 import com.flo.mediaclub.ui.components.MediaClubCard
 import com.flo.mediaclub.ui.components.MediaClubDropdownFilterPill
 import com.flo.mediaclub.ui.components.MediaClubTag
-import com.flo.mediaclub.ui.components.MediaTypeFilterSegmentedButton
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -89,18 +92,52 @@ private data class ChartViewport(
 
 private enum class AxisSlot { X, Y }
 
+private enum class ChartKind(val label: String, val description: String) {
+    RATINGS_SCATTER(
+        label = "Ratings scatter",
+        description = "Compares any two rating sources—provider, club average, or individual members—for items that have both.",
+    ),
+    TASTE_MATRIX(
+        label = "Member taste matrix",
+        description = "Shows how closely each pair of members rates shared items, with smaller gaps meaning more similar taste.",
+    ),
+    MOST_DIVISIVE(
+        label = "Most divisive items",
+        description = "Ranks items with the widest rating gap between club members so you can spot the ones that split opinions.",
+    ),
+    CLUB_VS_PROVIDER(
+        label = "Club vs public",
+        description = "Shows which items the club rates higher or lower than the public by comparing club average with provider rating.",
+    ),
+    CLUB_PULSE(
+        label = "Club pulse timeline",
+        description = "Shows how many books, movies, and TV shows the club completed each month over the last six months.",
+    ),
+    GENRE_COMPARISON(
+        label = "Genre comparison",
+        description = "Compares club-average and provider ratings by media type and genre, showing where the club agrees or disagrees with the public.",
+    ),
+}
+
 @Composable
-internal fun ClubScoresTab(
+internal fun ClubChartsTab(
     books: List<ClubBook>,
     members: List<Member>,
     onBookClick: (String) -> Unit,
 ) {
     var selectedMediaType by rememberSaveable { mutableStateOf<MediaType?>(null) }
     var selectedMemberId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showMediaMenu by remember { mutableStateOf(false) }
     var showMemberMenu by remember { mutableStateOf(false) }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedChartName by rememberSaveable { mutableStateOf(ChartKind.RATINGS_SCATTER.name) }
+    var showChartMenu by remember { mutableStateOf(false) }
     var xAxisKey by rememberSaveable { mutableStateOf(axisKey(ScoreAxis.ClubAverage)) }
     var yAxisKey by rememberSaveable { mutableStateOf(axisKey(ScoreAxis.ProviderRating)) }
+    val selectedChart = remember(selectedChartName) {
+        ChartKind.entries.firstOrNull { it.name == selectedChartName }
+            ?: ChartKind.RATINGS_SCATTER
+    }
     val xAxis = remember(xAxisKey) { parseAxisKey(xAxisKey) }
     val yAxis = remember(yAxisKey) { parseAxisKey(yAxisKey) }
     val scoreItems = remember(books) {
@@ -113,6 +150,32 @@ internal fun ClubScoresTab(
                 providerRatingCount = book.providerRatingCount,
                 memberRatings = book.participation.mapNotNull { (memberId, participation) ->
                     participation.rating?.let { ClubMemberRating(memberId, it) }
+                },
+            )
+        }
+    }
+    val filteredBooks = remember(books, selectedMediaType, selectedMemberId) {
+        books.filter { book ->
+            (selectedMediaType == null || book.mediaType == selectedMediaType) &&
+                (selectedMemberId == null ||
+                    book.participation[selectedMemberId]?.rating != null)
+        }
+    }
+    val chartItems = remember(filteredBooks) {
+        filteredBooks.map { book ->
+            ChartItem(
+                id = book.id,
+                title = book.title,
+                mediaType = book.mediaType,
+                providerRating = book.providerRating,
+                genres = book.genres,
+                memberData = book.participation.map { (memberId, participation) ->
+                    ChartMemberData(
+                        memberId = memberId,
+                        rating = participation.rating,
+                        completed = participation.completed,
+                        completedAt = participation.completedAt,
+                    )
                 },
             )
         }
@@ -132,120 +195,153 @@ internal fun ClubScoresTab(
     val selectedBook = selected?.let { point -> books.firstOrNull { it.id == point.id } }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        ScoresFilters(
-            selectedMediaType = selectedMediaType,
-            onMediaTypeChange = {
-                selectedMediaType = it
-                selectedId = null
-            },
-            members = members,
-            selectedMemberId = selectedMemberId,
-            onMemberChange = {
-                selectedMemberId = it
-                selectedId = null
-            },
-            showMemberMenu = showMemberMenu,
-            onShowMemberMenuChange = { showMemberMenu = it },
-        )
-        if (comparison.totalCount > 0) {
-            Text(
-                text = scoresSummary(comparison, xAxis, yAxis, members),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        if (comparison.points.isEmpty()) {
-            Text(
-                text = when {
-                    books.isEmpty() -> "No items in the Club Archive yet."
-                    comparison.totalCount == 0 -> "No items match these filters."
-                    else -> noComparableMessage(xAxis, yAxis, members)
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        } else {
-            MediaClubCard {
-                RatingScatterPlot(
-                    comparison = comparison,
-                    xAxis = xAxis,
-                    yAxis = yAxis,
-                    members = members,
-                    onXAxisChange = {
-                        xAxisKey = axisKey(it)
-                        selectedId = null
-                    },
-                    onYAxisChange = {
-                        yAxisKey = axisKey(it)
-                        selectedId = null
-                    },
-                    selectedId = selectedId,
-                    onSelect = { selectedId = it },
-                )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            MediaClubDropdownFilterPill(
+                label = selectedChart.label,
+                selected = true,
+                expanded = showChartMenu,
+                onExpandedChange = { showChartMenu = it },
+                modifier = Modifier.width(150.dp),
+                fillWidth = true,
+            ) {
+                ChartKind.entries.forEach { chart ->
+                    DropdownMenuItem(
+                        text = { Text(chart.label) },
+                        onClick = {
+                            selectedChartName = chart.name
+                            showChartMenu = false
+                            selectedId = null
+                        },
+                    )
+                }
             }
-            MediaTypeLegend()
-            if (selected != null && selectedBook != null) {
-                SelectedScoreCard(
-                    point = selected,
-                    book = selectedBook,
-                    members = members,
-                    xAxis = xAxis,
-                    yAxis = yAxis,
-                    onBookClick = onBookClick,
+            MediaClubDropdownFilterPill(
+                label = selectedMediaType?.let { mediaTypePluralLabel(it) } ?: "All media",
+                selected = selectedMediaType != null,
+                expanded = showMediaMenu,
+                onExpandedChange = { showMediaMenu = it },
+                modifier = Modifier.width(94.dp),
+                fillWidth = true,
+            ) {
+                DropdownMenuItem(
+                    text = { Text("All media") },
+                    onClick = {
+                        selectedMediaType = null
+                        selectedId = null
+                        showMediaMenu = false
+                    },
                 )
-            } else {
-                Text(
-                    text = "Tap a point to see its ratings and member scores.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                listOf(MediaType.BOOK, MediaType.MOVIE, MediaType.TV).forEach { type ->
+                    DropdownMenuItem(
+                        text = { Text(mediaTypePluralLabel(type)) },
+                        onClick = {
+                            selectedMediaType = type
+                            selectedId = null
+                            showMediaMenu = false
+                        },
+                    )
+                }
+            }
+            val selectedMemberName = members.firstOrNull { it.id == selectedMemberId }?.name
+            MediaClubDropdownFilterPill(
+                label = "Member: ${selectedMemberName ?: "All"}",
+                selected = selectedMemberId != null,
+                expanded = showMemberMenu,
+                onExpandedChange = { showMemberMenu = it },
+                modifier = Modifier.weight(1f),
+                fillWidth = true,
+            ) {
+                DropdownMenuItem(
+                    text = { Text("All members") },
+                    onClick = {
+                        selectedMemberId = null
+                        selectedId = null
+                        showMemberMenu = false
+                    },
                 )
+                members.forEach { member ->
+                    DropdownMenuItem(
+                        text = { Text(member.name) },
+                        onClick = {
+                            selectedMemberId = member.id
+                            selectedId = null
+                            showMemberMenu = false
+                        },
+                    )
+                }
             }
         }
-    }
-}
-
-@Composable
-private fun ScoresFilters(
-    selectedMediaType: MediaType?,
-    onMediaTypeChange: (MediaType?) -> Unit,
-    members: List<Member>,
-    selectedMemberId: String?,
-    onMemberChange: (String?) -> Unit,
-    showMemberMenu: Boolean,
-    onShowMemberMenuChange: (Boolean) -> Unit,
-) {
-    Text(
-        text = "Filters",
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    MediaTypeFilterSegmentedButton(
-        selected = selectedMediaType,
-        onSelectionChange = onMediaTypeChange,
-        modifier = Modifier.fillMaxWidth(),
-    )
-    val selectedMemberName = members.firstOrNull { it.id == selectedMemberId }?.name
-    MediaClubDropdownFilterPill(
-        label = "Member: ${selectedMemberName ?: "All"}",
-        selected = selectedMemberId != null,
-        expanded = showMemberMenu,
-        onExpandedChange = onShowMemberMenuChange,
-    ) {
-        DropdownMenuItem(
-            text = { Text("All members") },
-            onClick = {
-                onMemberChange(null)
-                onShowMemberMenuChange(false)
-            },
+        Text(
+            text = selectedChart.description,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        members.forEach { member ->
-            DropdownMenuItem(
-                text = { Text(member.name) },
-                onClick = {
-                    onMemberChange(member.id)
-                    onShowMemberMenuChange(false)
-                },
-            )
+        when (selectedChart) {
+            ChartKind.RATINGS_SCATTER -> {
+                if (comparison.totalCount > 0) {
+                    Text(
+                        text = scoresSummary(comparison, xAxis, yAxis, members),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (comparison.points.isEmpty()) {
+                    Text(
+                        text = when {
+                            books.isEmpty() -> "No items in the Club Archive yet."
+                            comparison.totalCount == 0 -> "No items match these filters."
+                            else -> noComparableMessage(xAxis, yAxis, members)
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    MediaClubCard {
+                        RatingScatterPlot(
+                            comparison = comparison,
+                            xAxis = xAxis,
+                            yAxis = yAxis,
+                            members = members,
+                            onXAxisChange = {
+                                xAxisKey = axisKey(it)
+                                selectedId = null
+                            },
+                            onYAxisChange = {
+                                yAxisKey = axisKey(it)
+                                selectedId = null
+                            },
+                            selectedId = selectedId,
+                            onSelect = { selectedId = it },
+                        )
+                    }
+                    MediaTypeLegend()
+                    if (selected != null && selectedBook != null) {
+                        SelectedScoreCard(
+                            point = selected,
+                            book = selectedBook,
+                            members = members,
+                            xAxis = xAxis,
+                            yAxis = yAxis,
+                            onBookClick = onBookClick,
+                        )
+                    } else {
+                        Text(
+                            text = "Tap a point to see its ratings and member scores.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            ChartKind.TASTE_MATRIX -> MemberTasteMatrixChart(chartItems, members)
+            ChartKind.MOST_DIVISIVE -> MostDivisiveItemsChart(chartItems)
+            ChartKind.CLUB_VS_PROVIDER -> ClubVsProviderChart(chartItems)
+            ChartKind.CLUB_PULSE -> ClubPulseTimelineChart(chartItems)
+            ChartKind.GENRE_COMPARISON -> GenreComparisonChart(chartItems)
         }
     }
 }
@@ -294,23 +390,26 @@ private fun RatingScatterPlot(
     var openAxis by remember { mutableStateOf<AxisSlot?>(null) }
 
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(
-            text = "$xAxisTitle vs $yAxisTitle",
-            style = MaterialTheme.typography.titleMedium,
-        )
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            MediaClubDropdownFilterPill(
-                label = "X: $xAxisTitle",
-                selected = xAxis != ScoreAxis.ClubAverage,
+            MediaClubAnchoredDropdown(
                 expanded = openAxis == AxisSlot.X,
                 onExpandedChange = { expanded ->
                     openAxis = if (expanded) AxisSlot.X else null
                 },
-                modifier = Modifier.weight(1f),
+                trigger = {
+                    Text(
+                        text = xAxisTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = scheme.primary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { openAxis = AxisSlot.X }
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                    )
+                },
             ) {
                 options.forEach { option ->
                     DropdownMenuItem(
@@ -322,14 +421,27 @@ private fun RatingScatterPlot(
                     )
                 }
             }
-            MediaClubDropdownFilterPill(
-                label = "Y: $yAxisTitle",
-                selected = yAxis != ScoreAxis.ProviderRating,
+            Text(
+                text = " vs ",
+                style = MaterialTheme.typography.titleMedium,
+                color = scheme.onSurfaceVariant,
+            )
+            MediaClubAnchoredDropdown(
                 expanded = openAxis == AxisSlot.Y,
                 onExpandedChange = { expanded ->
                     openAxis = if (expanded) AxisSlot.Y else null
                 },
-                modifier = Modifier.weight(1f),
+                trigger = {
+                    Text(
+                        text = yAxisTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = scheme.primary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { openAxis = AxisSlot.Y }
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                    )
+                },
             ) {
                 options.forEach { option ->
                     DropdownMenuItem(
@@ -726,7 +838,7 @@ private fun transformViewport(
 }
 
 @Composable
-private fun MediaTypeLegend() {
+internal fun MediaTypeLegend() {
     val scheme = MaterialTheme.colorScheme
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -857,7 +969,7 @@ private fun SelectedScoreCard(
     }
 }
 
-private fun mediaTypeColor(type: MediaType, scheme: androidx.compose.material3.ColorScheme): Color =
+internal fun mediaTypeColor(type: MediaType, scheme: androidx.compose.material3.ColorScheme): Color =
     when (type) {
         MediaType.BOOK -> scheme.primary
         MediaType.MOVIE -> scheme.secondary
@@ -963,7 +1075,7 @@ private fun providerRatingLabel(
     }
 }
 
-private fun formatRating(value: Double): String {
+internal fun formatRating(value: Double): String {
     val tenths = (value * 10.0).roundToInt()
     return String.format(Locale.US, "%.1f", tenths / 10.0)
 }

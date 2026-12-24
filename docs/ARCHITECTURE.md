@@ -415,34 +415,42 @@ history preserves the historical “why” for superseded choices.
   Meetings icon, and rightmost settings cog icons (no sign-out icon, no overflow
   menu); meetings are no longer a library card, and add media uses a single FAB.
   Archive groups items into Books/Movies/TV sections (`All` shows all three
-  sections). A third `Scores` library pill shows a Compose-Canvas scatter plot
-  with selectable X and Y rating axes (both 0–10; defaults: `Club rating` on X,
-  `General rating` on Y) with dynamic axis titles along the axes, snapped grid
-  lines/layer caching to avoid scroll shimmer, media-type colors with a legend,
-  y=x reference line, comparable/excluded counts, and a tap-selected item card
-  showing cover art, genres, a primary-color clickable title (opens item
-  details), the selected axes' rating lines, and all member scores; the Add FAB
-  is hidden on that tab. X/Y axis dropdowns inside the chart card each offer
-  general/provider rating, club-wide average rating, or any club member's
-  rating; changing an axis clears the selected point and resets zoom.
-  `ClubRatingComparison` (domain) averages all club-visible non-null member
-  ratings per item and plots only items that have a rating for both selected
-  axes (so member-vs-member axes require both members' ratings, regardless of
-  provider rating). The Scores tab has
-  its own `Filters` controls: the single-choice
-  `MediaTypeFilterSegmentedButton` (`All | Books | Movies | TV shows`) and a
-  `Member: All` filter pill opening a dropdown of club members (the shared
-  `MediaClubDropdownFilterPill` used here and by the Club Archive member filter
-  anchors menus strictly below the button and scrolls long lists within the
-  remaining screen height). A selected
-  member limits the chart to items that member has a club-visible rating for;
-  summary/excluded counts name the selected X/Y rating sources and follow the
-  filtered point set. The scatter plot supports
-  pinch-to-zoom (1x–4x) around the gesture centroid, one-finger panning while
-  zoomed with visible range clamped to 0–10 on both axes, adaptive integer tick
-  density, and a compact `Reset zoom` control; single-finger drags at 1x do not
-  consume pointer events so the library page still scrolls. Filters sit above
-  search and are labeled `Filters`: media type uses
+  sections). A third `Charts` library pill shows a top row with a fixed-width
+  chart selector dropdown (no `Chart:` prefix so the button width stays stable
+  across chart names), a media-type dropdown defaulting to `All media`
+  (`All media | Books | Movies | TV shows`), and the `Member: All` member
+  dropdown, all using the shared `MediaClubDropdownFilterPill` that anchors
+  menus strictly below the button and scrolls long lists; the Add FAB is hidden
+  on that tab. A one-sentence description of what the selected chart tells you
+  sits under the top row. Six charts are implemented with pure aggregations in
+  `ClubCharts` (domain):
+  - **Ratings scatter** (default): Compose-Canvas 0–10 scatter with selectable
+    X/Y rating axes (default `Club rating` on X, `General rating` on Y), snap
+    grid/layer caching, media-type colors and legend, y=x reference line,
+    summary/excluded counts, tap-selected item card with axes' rating lines,
+    cover/genres/title link, and all member scores. The X/Y axis selectors are
+    the primary-colored axis names in the `X vs Y` chart title (no separate axis
+    buttons); each opens a dropdown offering general/provider rating, club
+    average rating, or any club member's rating. `ClubRatingComparison` plots
+    only items rated on both selected axes (e.g., member-vs-member requires both
+    members' ratings, regardless of provider), and changing an axis clears
+    selection and resets zoom. Pinch zoom 1x–4x, one-finger pan while zoomed
+    clamped to 0–10, adaptive ticks, and `Reset zoom` remain; single-finger
+    drags at 1x do not consume pointer events so the library page still scrolls.
+  - **Member taste matrix**: compact heatmap of each member pair's average
+    rating gap over shared items, showing the gap and shared-item count as a
+    bare number (no "shared" label) with diagonal average ratings.
+  - **Most divisive items**: ranked horizontal bars for items with at least two
+    member ratings by highest−lowest spread.
+  - **Club vs public**: diverging bars of club average minus provider rating
+    (top/bottom 5 when many items), sorted from club favorites to public
+    favorites.
+  - **Club pulse timeline**: stacked monthly bars of book/movie/TV completions
+    over the last six months from completion timestamps.
+  - **Genre comparison**: dumbbell rows for media types and top genres comparing
+    provider average to club average rating.
+  The Club Library no longer shows a "Signed in as ..." line. Archive filters
+  sit above search and are labeled `Filters`: media type uses
   single-choice `MediaTypeFilterSegmentedButton` (`All | Books | Movies | TV
   shows`), followed by a member filter pill and a `Clear filters` action that
   resets filters only. Both segmented selectors (`MediaTypeFilterSegmentedButton`

@@ -77,7 +77,7 @@ class ScoresTabTest {
     fun scores_tab_shows_chart_and_summary_for_comparable_items() {
         composeRule.setContent {
             MediaClubTheme {
-                ClubScoresTab(
+                ClubChartsTab(
                     books = listOf(book("1", "Dune", 8.4, Rating.of(8.5))),
                     members = listOf(Member("alex", "Alex")),
                     onBookClick = {},
@@ -86,9 +86,8 @@ class ScoresTabTest {
         }
 
         composeRule.onNodeWithText("1 comparable").assertIsDisplayed()
-        composeRule.onNodeWithText("Club rating vs General rating").assertIsDisplayed()
-        composeRule.onNodeWithText("X: Club rating").assertIsDisplayed()
-        composeRule.onNodeWithText("Y: General rating").assertIsDisplayed()
+        composeRule.onNodeWithText("Club rating").assertIsDisplayed()
+        composeRule.onNodeWithText("General rating").assertIsDisplayed()
         composeRule.onNodeWithText("Tap a point to see its ratings and member scores.")
             .assertIsDisplayed()
     }
@@ -97,7 +96,7 @@ class ScoresTabTest {
     fun scores_tab_axis_dropdowns_compare_members_and_require_both_ratings() {
         composeRule.setContent {
             MediaClubTheme {
-                ClubScoresTab(
+                ClubChartsTab(
                     books = listOf(
                         book(
                             "1",
@@ -122,23 +121,73 @@ class ScoresTabTest {
         }
 
         composeRule.onNodeWithText("2 comparable", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithText("Y: General rating").performClick()
+        composeRule.onNodeWithText("General rating").performClick()
         composeRule.onNodeWithText("Maya's rating").performClick()
-        composeRule.onNodeWithText("Club rating vs Maya's rating").assertIsDisplayed()
+        composeRule.onNodeWithText("Maya's rating").assertIsDisplayed()
         composeRule.onNodeWithText("2 comparable", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("1 without Maya's rating", substring = true).assertIsDisplayed()
 
-        composeRule.onNodeWithText("X: Club rating").performClick()
+        composeRule.onNodeWithText("Club rating").performClick()
         composeRule.onNodeWithText("Alex's rating").performClick()
-        composeRule.onNodeWithText("Alex's rating vs Maya's rating").assertIsDisplayed()
+        composeRule.onNodeWithText("Alex's rating").assertIsDisplayed()
+        composeRule.onNodeWithText("Maya's rating").assertIsDisplayed()
         composeRule.onNodeWithText("2 comparable", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun charts_tab_offers_every_chart_with_a_description() {
+        composeRule.setContent {
+            MediaClubTheme {
+                ClubChartsTab(
+                    books = listOf(
+                        book(
+                            "1",
+                            "Dune",
+                            8.4,
+                            Rating.of(8.5),
+                            extraRatings = mapOf("maya" to Rating.of(7.5)),
+                        ),
+                        book(
+                            "2",
+                            "Arrival",
+                            7.9,
+                            Rating.of(7.0),
+                            mediaType = MediaType.MOVIE,
+                            extraRatings = mapOf("maya" to Rating.of(9.0)),
+                        ),
+                    ),
+                    members = listOf(Member("alex", "Alex"), Member("maya", "Maya")),
+                    onBookClick = {},
+                )
+            }
+        }
+
+        val charts = listOf(
+            "Ratings scatter" to "Compares any two rating sources",
+            "Member taste matrix" to "Shows how closely each pair of members",
+            "Most divisive items" to "Ranks items with the widest rating gap",
+            "Club vs public" to "Shows which items the club rates higher or lower",
+            "Club pulse timeline" to "Shows how many books, movies, and TV shows",
+            "Genre comparison" to "Compares club-average and provider ratings",
+        )
+        var current = "Ratings scatter"
+        composeRule.onNodeWithText(current).assertIsDisplayed()
+        charts.forEach { (label, description) ->
+            if (label != current) {
+                composeRule.onNodeWithText(current).performClick()
+                composeRule.onNodeWithText(label).performScrollTo().performClick()
+                current = label
+            }
+            composeRule.onNodeWithText(label).assertIsDisplayed()
+            composeRule.onNodeWithText(description, substring = true).assertIsDisplayed()
+        }
     }
 
     @Test
     fun scores_tab_explains_missing_comparable_items() {
         composeRule.setContent {
             MediaClubTheme {
-                ClubScoresTab(
+                ClubChartsTab(
                     books = listOf(book("1", "Dune", 8.4, null)),
                     members = listOf(Member("alex", "Alex")),
                     onBookClick = {},
@@ -157,7 +206,7 @@ class ScoresTabTest {
     fun scores_tab_media_type_filter_limits_chart_and_summary() {
         composeRule.setContent {
             MediaClubTheme {
-                ClubScoresTab(
+                ClubChartsTab(
                     books = listOf(
                         book("1", "Dune", 8.4, Rating.of(8.5)),
                         book("2", "Arrival", 7.9, Rating.of(7.5), mediaType = MediaType.MOVIE),
@@ -169,7 +218,9 @@ class ScoresTabTest {
         }
 
         composeRule.onNodeWithText("2 comparable").assertIsDisplayed()
+        composeRule.onNodeWithText("All media").assertIsDisplayed()
         composeRule.onNodeWithText("Member: All").assertIsDisplayed()
+        composeRule.onNodeWithText("All media").performClick()
         composeRule.onNode(hasText("Movies") and hasClickAction()).performClick()
         composeRule.onNodeWithText("1 comparable").assertIsDisplayed()
         composeRule.onNodeWithText("2 comparable").assertDoesNotExist()
@@ -179,7 +230,7 @@ class ScoresTabTest {
     fun scores_tab_member_filter_shows_items_that_member_rated() {
         composeRule.setContent {
             MediaClubTheme {
-                ClubScoresTab(
+                ClubChartsTab(
                     books = listOf(
                         book(
                             "1",
@@ -216,7 +267,7 @@ class ScoresTabTest {
         val members = (1..20).map { Member("m$it", "Member $it") }
         composeRule.setContent {
             MediaClubTheme {
-                ClubScoresTab(
+                ClubChartsTab(
                     books = listOf(book("1", "Dune", 8.4, Rating.of(8.5))),
                     members = members,
                     onBookClick = {},
@@ -234,7 +285,7 @@ class ScoresTabTest {
     fun scores_tab_shows_zoom_hint_and_reset_control() {
         composeRule.setContent {
             MediaClubTheme {
-                ClubScoresTab(
+                ClubChartsTab(
                     books = listOf(book("1", "Dune", 8.4, Rating.of(8.5))),
                     members = listOf(Member("alex", "Alex")),
                     onBookClick = {},
@@ -250,7 +301,7 @@ class ScoresTabTest {
     fun scores_tab_pinch_zooms_plot_and_reset_restores_it() {
         composeRule.setContent {
             MediaClubTheme {
-                ClubScoresTab(
+                ClubChartsTab(
                     books = listOf(book("1", "Dune", 8.4, Rating.of(8.5))),
                     members = listOf(Member("alex", "Alex")),
                     onBookClick = {},

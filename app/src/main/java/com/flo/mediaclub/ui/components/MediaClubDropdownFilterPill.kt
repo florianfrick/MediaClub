@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -32,17 +33,16 @@ import androidx.compose.ui.window.PopupProperties
 import kotlin.math.roundToInt
 
 /**
- * Filter pill that opens a scrollable menu anchored strictly below the button.
- * The menu height is capped to the space remaining below the anchor in the
- * current window so long member lists scroll instead of flipping upward.
+ * Anchors a scrollable dropdown menu strictly below [trigger]. The menu height
+ * is capped to the space remaining below the anchor in the current window so
+ * long lists scroll instead of flipping upward.
  */
 @Composable
-fun MediaClubDropdownFilterPill(
-    label: String,
-    selected: Boolean,
+fun MediaClubAnchoredDropdown(
     expanded: Boolean,
     onExpandedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    trigger: @Composable () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val density = LocalDensity.current
@@ -84,11 +84,7 @@ fun MediaClubDropdownFilterPill(
             }
         },
     ) {
-        MediaClubFilterPill(
-            label = label,
-            selected = selected,
-            onClick = { onExpandedChange(true) },
-        )
+        trigger()
         if (expanded) {
             val scrollState = rememberScrollState()
             Popup(
@@ -114,4 +110,33 @@ fun MediaClubDropdownFilterPill(
             }
         }
     }
+}
+
+/**
+ * Filter pill that opens a scrollable menu anchored strictly below the button.
+ */
+@Composable
+fun MediaClubDropdownFilterPill(
+    label: String,
+    selected: Boolean,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    fillWidth: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    MediaClubAnchoredDropdown(
+        expanded = expanded,
+        onExpandedChange = onExpandedChange,
+        modifier = modifier,
+        trigger = {
+            MediaClubFilterPill(
+                label = label,
+                selected = selected,
+                onClick = { onExpandedChange(true) },
+                modifier = if (fillWidth) Modifier.fillMaxWidth() else Modifier,
+            )
+        },
+        content = content,
+    )
 }
