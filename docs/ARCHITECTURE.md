@@ -358,7 +358,11 @@ history preserves the historical “why” for superseded choices.
   compact editorial shapes (3/5/9/14/20 dp). Prefer flat surface cards with a
   1 dp `outlineVariant` border and no elevation, and inline progress without an
   inner progress container. Status/navigation bar icon appearance follows the
-  active theme. Production screens use the shared flat outlined
+  active theme. Interaction borders use `outline` (at least 3:1 against
+  surfaces/backgrounds in both palettes; light `outline` is `#8B806E`), while
+  card borders stay subtle `outlineVariant`. Palette text pairs meet WCAG 4.5:1
+  and UI-control pairs meet 3:1, guarded by `PaletteContrastTest`; meaningful
+  muted text uses `onSurfaceVariant` without reduced alpha. Production screens use the shared flat outlined
   `MediaClubCard`, selectable pill filters (`MediaClubFilterPill`), rounded
   rectangle dropdown triggers (shared `MediaClubDropdownFilterPill` and
   progress/method dropdowns), pill
@@ -380,6 +384,13 @@ history preserves the historical “why” for superseded choices.
   logo can be swapped without touching call sites.
 - **Compose/Material3, package `com.flo.mediaclub`; test logic in JVM JUnit.**
   The app uses a shared repository boundary with in-memory fakes for tests.
+  Accessibility conventions: clickables expose text/content descriptions;
+  Switch rows are whole-row `toggleable(Role.Switch)` controls with the inner
+  `Switch` non-interactive so TalkBack announces one labeled on/off target;
+  touch targets use `defaultMinSize`/48dp boxes; top-bar titles stay single-line
+  with ellipsis; filter/action rows use `FlowRow` to survive 2.0x font scale.
+  The deterministic device tour runs `AccessibilityAudit.kt` on every captured
+  screen/theme, and normal instrumentation includes `AccessibilityTest.kt`.
 - **Home screen:** top bar title is the app name with the settings cog at the
   top right (no sign-out icon); a full-width My Library card sits at the top,
   followed by a My Clubs heading, create/join controls, and club cards. My
@@ -424,11 +435,9 @@ history preserves the historical “why” for superseded choices.
   Meetings icon, and rightmost settings cog icons (no sign-out icon, no overflow
   menu); meetings are no longer a library card, and add media uses a single FAB.
   Archive groups items into Books/Movies/TV sections (`All` shows all three
-  sections). A third `Charts` library pill shows a top row with a fixed-width
-  chart selector dropdown (no `Chart:` prefix so the button width stays stable
-  across chart names), a media-type dropdown defaulting to `All media`
-  (`All media | Books | Movies | TV shows`), and the `All Members` member
-  dropdown, all using the shared `MediaClubDropdownFilterPill` that anchors
+  sections). A third `Charts` library pill shows a flow-wrapped top row with
+  intrinsic-width chart selector, media-type, and `All Members` dropdowns, all
+  using the shared `MediaClubDropdownFilterPill` that anchors
   menus strictly below the button and scrolls long lists; the Add FAB is hidden
   on that tab. A one-sentence description of what the selected chart tells you
   sits under the top row. Seven charts are implemented with pure aggregations in
@@ -518,10 +527,12 @@ history preserves the historical “why” for superseded choices.
   wrap their text rather than filling the remaining width. Questions sits to
   the left of heart and rating, highlighted with the primary color when an
   answer is pending, and heart/rating use the Confirm-first flow on incomplete
-  items. Books/shows also show equal half-width Update progress and
+  items. The progress/action cluster flow-wraps onto multiple lines when large
+  font scales need the width. Books/shows also show Update progress and
   reversible completion toggle actions (`Mark complete` / `Mark in progress`);
-  movies have no separate completion button and toggle watched state via their
-  Watched/Unwatched progress label. `Mark in progress` restarts progress from
+  they sit side by side at normal font scale and stack full-width above 1.1x
+  font scale so labels stay readable. Movies have no separate completion button
+  and toggle watched state via their Watched/Unwatched progress label. `Mark in progress` restarts progress from
   the beginning and confirms first
   when rating, like, or answers would be cleared; movie unwatch does the same.
   Update progress shows the current value above a thin-handle slider; while
@@ -587,8 +598,9 @@ history preserves the historical “why” for superseded choices.
   Propose delete, `OFF` hidden) rather than on Meetings. Current
   meeting/target-date presentation stays in place; visual redesign is deferred.
 - **Settings/navigation:** home and club settings top bars have their sign-out
-  icon at the top right; club settings top bar has error-colored Leave club
-  action (moved from library); a leaving owner must pick an active replacement
+  icon at the top right; club settings keeps Invite and error-colored Leave
+  club pills in a flow-wrapped action row at the top of the settings list so
+  large font scales never squeeze the title; a leaving owner must pick an active replacement
   owner; Invite lives in settings and lets the member choose a request link or
   auto-join invite link (only kinds their permission allows, both 72 hours);
   owners see pending join requests with approve/reject actions and can

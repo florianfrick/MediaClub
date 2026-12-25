@@ -2,6 +2,7 @@ package com.flo.mediaclub.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.flo.mediaclub.R
 import com.flo.mediaclub.data.ClubBook
@@ -106,6 +108,28 @@ fun ClubSettingsScreen(
         isOwner = isOwner,
         permission = repository.club.permissions.deleteSeries,
     )
+    val canRequestLink = isOwner ||
+        repository.club.permissions.allowsCreatingLink(InviteKind.REQUEST)
+    val canInviteLink = isOwner ||
+        repository.club.permissions.allowsCreatingLink(InviteKind.INVITE)
+    val startInvite: () -> Unit = {
+        if (canRequestLink && canInviteLink) {
+            showInviteKindDialog = true
+        } else {
+            val kind = if (canInviteLink) InviteKind.INVITE else InviteKind.REQUEST
+            inviteInfo = null
+            inviteError = null
+            inviteLoading = true
+            showInviteDialog = true
+            repository.createInvite(kind) { result ->
+                inviteLoading = false
+                result.onSuccess { inviteInfo = it }
+                    .onFailure {
+                        inviteError = it.message ?: "Could not create a link."
+                    }
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         repository.loadProposals()
@@ -137,7 +161,13 @@ fun ClubSettingsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Club settings") },
+                title = {
+                    Text(
+                        text = "Club settings",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
@@ -147,48 +177,6 @@ fun ClubSettingsScreen(
                     }
                 },
                 actions = {
-                    val canRequestLink = isOwner ||
-                        repository.club.permissions.allowsCreatingLink(InviteKind.REQUEST)
-                    val canInviteLink = isOwner ||
-                        repository.club.permissions.allowsCreatingLink(InviteKind.INVITE)
-                    if (canRequestLink || canInviteLink) {
-                        TextButton(
-                            onClick = {
-                                if (canRequestLink && canInviteLink) {
-                                    showInviteKindDialog = true
-                                } else {
-                                    val kind = if (canInviteLink) InviteKind.INVITE else InviteKind.REQUEST
-                                    inviteInfo = null
-                                    inviteError = null
-                                    inviteLoading = true
-                                    showInviteDialog = true
-                                    repository.createInvite(kind) { result ->
-                                        inviteLoading = false
-                                        result.onSuccess { inviteInfo = it }
-                                            .onFailure {
-                                                inviteError = it.message ?: "Could not create a link."
-                                            }
-                                    }
-                                }
-                            },
-                            enabled = !busy && !leaving,
-                        ) {
-                            Text("Invite")
-                        }
-                    }
-                    TextButton(
-                        onClick = {
-                            leaveError = null
-                            leaveNewOwnerId = null
-                            showLeaveDialog = true
-                        },
-                        enabled = !busy && !leaving,
-                    ) {
-                        Text(
-                            text = "Leave club",
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
                     if (onSignOut != null) {
                         SignOutIconButton(
                             onSignOut = onSignOut,
@@ -206,6 +194,31 @@ fun ClubSettingsScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            item(key = "club-actions") {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (canRequestLink || canInviteLink) {
+                        MediaClubPillButton(
+                            label = "Invite",
+                            enabled = !busy && !leaving,
+                            onClick = startInvite,
+                        )
+                    }
+                    MediaClubPillButton(
+                        label = "Leave club",
+                        contentColor = MaterialTheme.colorScheme.error,
+                        enabled = !busy && !leaving,
+                        onClick = {
+                            leaveError = null
+                            leaveNewOwnerId = null
+                            showLeaveDialog = true
+                        },
+                    )
+                }
+            }
             item {
                 MediaClubCard {
                     Text(
@@ -1160,7 +1173,6 @@ private fun QuestionCard(
             if (!question.default) {
                 IconButton(
                     onClick = onEdit,
-                    modifier = Modifier.size(40.dp),
                 ) {
                     Icon(
                         imageVector = ImageVector.vectorResource(R.drawable.edit),

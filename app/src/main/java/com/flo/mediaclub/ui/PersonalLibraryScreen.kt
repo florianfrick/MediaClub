@@ -69,7 +69,13 @@ fun PersonalLibraryScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("My Library") },
+                title = {
+                    Text(
+                        text = "My Library",
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(

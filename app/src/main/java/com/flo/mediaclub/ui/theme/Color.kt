@@ -22,7 +22,7 @@ internal object EditorialPaperPalette {
     val onSurface = Color(0xFF25211B)
     val surfaceVariant = Color(0xFFEFE7D9)
     val onSurfaceVariant = Color(0xFF6A6154)
-    val outline = Color(0xFFC9BDAA)
+    val outline = Color(0xFF8B806E)
     val outlineVariant = Color(0xFFE2D8C8)
     val error = Color(0xFFB3261E)
     val onError = Color(0xFFFFFFFF)

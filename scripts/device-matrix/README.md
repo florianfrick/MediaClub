@@ -34,14 +34,22 @@ still run normally on every profile.
 “All devices” is not finite; cover equivalence classes and escalate to real
 devices for what emulators cannot reproduce.
 
-1. **Visual tour on every profile** — 21 screen/state captures per theme:
+1. **Visual tour + Compose accessibility audit on every profile** — 21 screen/state captures per theme:
    sign-in signed-out/error, username, My Clubs populated/empty, Notifications,
    Notification preferences, Public club preview, Ongoing, Club Archive, Charts,
    Item detail, Item detail progress/Questions/rating dialogs, Add media dialog,
    Club settings, Meetings calendar, My Library populated/empty, and Home
-   settings — each in the light and dark Editorial/Carbon themes.
+   settings — each in the light and dark Editorial/Carbon themes. Every capture
+   also runs the shared Compose audit in `AccessibilityAudit.kt`: clickable
+   controls must expose a spoken label (text, content description, or editable
+   text) and a 48dp effective touch target clipped only when a scrolled node is
+   outside the viewport.
 2. **Normal instrumentation suite on every profile** — the existing Compose,
-   JSON contract and cache tests catch functional/API-level regressions.
+   JSON contract and cache tests catch functional/API-level regressions, and
+   `AccessibilityTest.kt` guards labeled Switch rows, toggle behavior, and
+   accessibility-audit-clean library/settings screens. `PaletteContrastTest` in
+   the JVM unit suite guards WCAG text (4.5:1) and UI-control (3:1) contrast for
+   both palettes.
 3. **Automated screenshot triage** — flag blank/near-uniform renders, extreme
    brightness, tiny images, missing/failed captures, and changes versus the
    previous run.
@@ -68,6 +76,7 @@ Current equivalence profiles in `profiles.json` (run by default):
 - `foldable_api34` — 6.7in foldable profile, API 34
 - `phone_landscape_api34` — Pixel 6 forced landscape, API 34
 - `phone_largefont_api34` — Pixel 6, API 34, 1.5× system font scale
+- `phone_maxfont_api34` — Pixel 6, API 34, 2.0× maximum system font scale
 - `legacy_api26` — Pixel 2 profile, Android 8.0 / API 26
 - `phone_api33` — Pixel 6 profile, Android 13 / API 33
 - `phone_api35` — Pixel 6 profile, Android 15 / API 35
@@ -278,8 +287,10 @@ automated blank/brightness heuristics and are always viewable under **All**.
 - **Push/notifications**: FCM token registration, Android 13+ permission
   prompt, foreground/background notification delivery, payload routing.
 - **OEM/system UX**: Samsung/Xiaomi/Pixel skins, gesture nav, display cutouts,
-  edge-to-edge insets, multi-window/foldable transitions, TalkBack/accessibility
-  scanner, performance/jank.
+  edge-to-edge insets, multi-window/foldable transitions, manual TalkBack/
+  Accessibility Scanner walkthroughs (the automated audit covers labels, touch
+  bounds, Switch semantics, and 2.0x font layout, not spoken order or real OEM
+  accessibility services), performance/jank.
 - **Native platform/date dialogs**: the visual tour now covers progress,
   Questions, rating, Add media, club settings, notifications/preferences,
   public preview, empty states, username, and meetings calendar. The shared

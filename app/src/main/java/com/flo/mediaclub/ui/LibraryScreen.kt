@@ -11,6 +11,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -52,6 +53,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -366,7 +369,11 @@ fun LibraryScreen(
                         text = "Library",
                         style = MaterialTheme.typography.titleLarge,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         MediaClubFilterPill(
                             label = "Ongoing",
                             selected = libraryView == LibraryView.ONGOING,
@@ -744,7 +751,9 @@ private fun ArchiveSearchField(
         singleLine = true,
         textStyle = MaterialTheme.typography.bodyMedium.copy(color = scheme.onSurface),
         cursorBrush = SolidColor(scheme.primary),
-        modifier = modifier,
+        modifier = modifier.semantics {
+            contentDescription = "Search titles or authors"
+        },
         decorationBox = { innerTextField ->
             Box(
                 modifier = Modifier
@@ -752,7 +761,7 @@ private fun ArchiveSearchField(
                     .height(44.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(scheme.surface)
-                    .border(1.dp, scheme.outlineVariant, RoundedCornerShape(10.dp))
+                    .border(1.dp, scheme.outline, RoundedCornerShape(10.dp))
                     .padding(horizontal = 12.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {
@@ -880,7 +889,7 @@ private fun ArchiveCardActions(
                 text = shownRating?.let(::formatRating) ?: "0.0",
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (placeholderLook) {
-                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                    MaterialTheme.colorScheme.onSurfaceVariant
                 } else {
                     MaterialTheme.colorScheme.primary
                 },
@@ -1254,7 +1263,9 @@ private fun OngoingItemCard(
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {

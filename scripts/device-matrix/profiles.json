@@ -59,6 +59,15 @@
       "fontScale": 1.5
     },
     {
+      "id": "phone_maxfont_api34",
+      "description": "Large phone, Android 14, 2.0x maximum system font scale",
+      "apiLevel": 34,
+      "packageId": "system-images;android-34;default;x86_64",
+      "device": "pixel_6",
+      "orientation": "portrait",
+      "fontScale": 2.0
+    },
+    {
       "id": "legacy_api26",
       "description": "Legacy phone, Android 8.0 / API 26, normal text",
       "apiLevel": 26,

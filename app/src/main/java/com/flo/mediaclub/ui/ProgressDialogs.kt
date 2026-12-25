@@ -364,7 +364,6 @@ private fun ProgressDialog(
                     }
                     IconButton(
                         onClick = { showTotalEditor = true },
-                        modifier = Modifier.size(40.dp),
                     ) {
                         Icon(
                             imageVector = ImageVector.vectorResource(R.drawable.edit),
@@ -448,7 +447,6 @@ private fun TotalRow(
         )
         IconButton(
             onClick = onEditTotal,
-            modifier = Modifier.size(40.dp),
         ) {
             Icon(
                 imageVector = ImageVector.vectorResource(R.drawable.edit),

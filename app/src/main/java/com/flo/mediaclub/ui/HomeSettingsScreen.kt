@@ -74,9 +74,8 @@ fun HomeSettingsScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             MediaClubCard(
-                onClick = onDarkModeChange?.let { change ->
-                    { change(!darkMode) }
-                },
+                toggleState = darkMode,
+                onToggle = onDarkModeChange,
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -99,7 +98,7 @@ fun HomeSettingsScreen(
                     }
                     Switch(
                         checked = darkMode,
-                        onCheckedChange = { enabled -> onDarkModeChange?.invoke(enabled) },
+                        onCheckedChange = null,
                         enabled = onDarkModeChange != null,
                     )
                 }

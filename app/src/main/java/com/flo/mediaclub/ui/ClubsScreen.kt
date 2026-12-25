@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -158,31 +159,28 @@ fun ClubsScreen(
                     }
                     else -> {
                         item(key = "actions") {
-                            Row(
+                            FlowRow(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 MediaClubPillButton(
                                     label = "Create club",
                                     iconRes = R.drawable.add,
                                     primary = true,
                                     centered = true,
-                                    fillWidth = true,
                                     onClick = {
                                         createError = null
                                         showCreateDialog = true
                                     },
-                                    modifier = Modifier.weight(1f),
                                 )
                                 MediaClubPillButton(
                                     label = "Join with code",
                                     centered = true,
-                                    fillWidth = true,
                                     onClick = {
                                         joinError = null
                                         showJoinDialog = true
                                     },
-                                    modifier = Modifier.weight(1f),
                                 )
                             }
                         }

@@ -65,7 +65,13 @@ fun PublicClubScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(preview.club.name, maxLines = 1) },
+                title = {
+                    Text(
+                        text = preview.club.name,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
+                },
             )
         },
     ) { innerPadding ->

@@ -13,12 +13,13 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenuItem
@@ -199,18 +200,16 @@ internal fun ClubChartsTab(
     val selectedBook = selected?.let { point -> books.firstOrNull { it.id == point.id } }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             MediaClubDropdownFilterPill(
                 label = selectedChart.label,
                 selected = true,
                 expanded = showChartMenu,
                 onExpandedChange = { showChartMenu = it },
-                modifier = Modifier.width(150.dp),
-                fillWidth = true,
                 alignStart = true,
             ) {
                 ChartKind.entries.forEach { chart ->
@@ -229,8 +228,6 @@ internal fun ClubChartsTab(
                 selected = selectedMediaType != null,
                 expanded = showMediaMenu,
                 onExpandedChange = { showMediaMenu = it },
-                modifier = Modifier.width(94.dp),
-                fillWidth = true,
                 alignStart = true,
             ) {
                 DropdownMenuItem(
@@ -258,7 +255,6 @@ internal fun ClubChartsTab(
                 selected = selectedMemberId != null,
                 expanded = showMemberMenu,
                 onExpandedChange = { showMemberMenu = it },
-                modifier = Modifier.weight(1f, fill = false),
                 alignStart = true,
             ) {
                 DropdownMenuItem(
@@ -770,19 +766,24 @@ private fun RatingScatterPlot(
                 color = scheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f),
             )
-            Text(
-                text = "Reset zoom",
-                style = MaterialTheme.typography.labelMedium,
-                color = if (zoom > 1f) {
-                    scheme.primary
-                } else {
-                    scheme.onSurfaceVariant.copy(alpha = 0.38f)
-                },
+            Box(
                 modifier = Modifier
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .clickable(enabled = zoom > 1f, onClick = resetZoom)
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-            )
+                    .clickable(enabled = zoom > 1f, onClick = resetZoom),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "Reset zoom",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (zoom > 1f) {
+                        scheme.primary
+                    } else {
+                        scheme.onSurfaceVariant.copy(alpha = 0.38f)
+                    },
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
         }
     }
 }

@@ -149,6 +149,7 @@ class DeviceMatrixVisualTest {
                     } catch (error: Throwable) {
                         checkErrors += error.message ?: error::class.java.simpleName
                     }
+                    checkErrors += composeRule.accessibilityErrors()
                     val bitmap = if (shot.captureScreen) {
                         val instrumentation = InstrumentationRegistry.getInstrumentation()
                         instrumentation.waitForIdleSync()

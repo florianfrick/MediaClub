@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -57,12 +58,24 @@ fun MediaClubCard(
     contentPadding: Dp = 14.dp,
     verticalArrangement: Arrangement.Vertical = Arrangement.spacedBy(8.dp),
     onClick: (() -> Unit)? = null,
+    toggleState: Boolean? = null,
+    onToggle: ((Boolean) -> Unit)? = null,
     containerColor: Color? = null,
     contentColor: Color? = null,
     borderColor: Color? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val interactionModifier = when {
+        toggleState != null -> Modifier.toggleable(
+            value = toggleState,
+            enabled = onToggle != null,
+            role = Role.Switch,
+            onValueChange = { enabled -> onToggle?.invoke(enabled) },
+        )
+        onClick != null -> Modifier.clickable(role = Role.Button, onClick = onClick)
+        else -> Modifier
+    }
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
@@ -74,8 +87,8 @@ fun MediaClubCard(
     ) {
         Column(
             modifier = Modifier
+                .then(interactionModifier)
                 .fillMaxWidth()
-                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
                 .padding(contentPadding),
             verticalArrangement = verticalArrangement,
             content = content,
@@ -149,7 +162,7 @@ fun MediaClubFilterPill(
                 .background(if (selected) scheme.primary else scheme.surfaceContainerHigh)
                 .border(
                     width = 1.dp,
-                    color = if (selected) scheme.primary else scheme.outlineVariant,
+                    color = if (selected) scheme.primary else scheme.outline,
                     shape = shape,
                 )
                 .padding(horizontal = 14.dp, vertical = 8.dp),
@@ -340,7 +353,7 @@ fun MediaClubPillButton(
                 .background(if (primary) scheme.primary else scheme.surfaceContainerHigh)
                 .border(
                     width = 1.dp,
-                    color = if (primary) scheme.primary else scheme.outlineVariant,
+                    color = if (primary) scheme.primary else scheme.outline,
                     shape = shape,
                 )
                 .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -391,7 +404,7 @@ fun MediaClubHeartButton(
     val borderColor = when {
         liked && darkTheme -> scheme.primary
         liked -> scheme.primary.copy(alpha = 0.5f)
-        else -> scheme.outlineVariant
+        else -> scheme.outline
     }
     val iconTint = when {
         liked && darkTheme -> scheme.onPrimary
@@ -400,9 +413,9 @@ fun MediaClubHeartButton(
     }
     Box(
         modifier = modifier
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .size(48.dp)
             .clip(shape)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .alpha(if (enabled) 1f else 0.38f),
         contentAlignment = Alignment.Center,
     ) {
@@ -446,26 +459,37 @@ fun MediaClubRatingBadge(
     } else {
         Modifier
     }
+    val touchTarget = if (onClick != null) {
+        Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+    } else {
+        Modifier
+    }
     Box(
         modifier = modifier
             .then(interaction)
-            .alpha(if (enabled) 1f else 0.38f)
-            .clip(shape)
-            .background(scheme.surfaceContainerHigh)
-            .border(1.dp, scheme.outlineVariant, shape)
-            .padding(horizontal = 11.dp, vertical = 7.dp),
+            .then(touchTarget)
+            .alpha(if (enabled) 1f else 0.38f),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelLarge,
-            color = if (muted) {
-                scheme.onSurfaceVariant.copy(alpha = 0.6f)
-            } else {
-                scheme.onSurface
-            },
-            maxLines = 1,
-        )
+        Box(
+            modifier = Modifier
+                .clip(shape)
+                .background(scheme.surfaceContainerHigh)
+                .border(1.dp, scheme.outline, shape)
+                .padding(horizontal = 11.dp, vertical = 7.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (muted) {
+                    scheme.onSurfaceVariant
+                } else {
+                    scheme.onSurface
+                },
+                maxLines = 1,
+            )
+        }
     }
 }
 

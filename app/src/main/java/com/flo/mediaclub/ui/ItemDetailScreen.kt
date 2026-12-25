@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -46,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
@@ -813,17 +815,19 @@ private fun ItemProgressCard(
         else -> "Mark complete"
     }
     val completionIcon = if (completed) null else R.drawable.check
+    val stackActionButtons = LocalDensity.current.fontScale > 1.1f
     MediaClubCard(
         contentPadding = 14.dp,
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Column(
                 modifier = Modifier
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .clickable(onClick = onProgressClick)
                     .padding(horizontal = 2.dp, vertical = 2.dp),
@@ -846,7 +850,6 @@ private fun ItemProgressCard(
                     )
                 }
             }
-            Spacer(modifier = Modifier.weight(1f))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -874,29 +877,56 @@ private fun ItemProgressCard(
             MediaClubProgressBar(progress = fraction, height = 5.dp)
         }
         if (!isMovie) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                MediaClubPillButton(
-                    label = "Update progress",
-                    iconRes = R.drawable.book,
-                    primary = true,
-                    enabled = !saving,
-                    centered = true,
-                    fillWidth = true,
-                    onClick = onUpdateProgress,
-                    modifier = Modifier.weight(1f),
-                )
-                MediaClubPillButton(
-                    label = completionLabel,
-                    iconRes = completionIcon,
-                    enabled = !saving,
-                    centered = true,
-                    fillWidth = true,
-                    onClick = onToggleCompletion,
-                    modifier = Modifier.weight(1f),
-                )
+            if (stackActionButtons) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    MediaClubPillButton(
+                        label = "Update progress",
+                        iconRes = R.drawable.book,
+                        primary = true,
+                        enabled = !saving,
+                        centered = true,
+                        fillWidth = true,
+                        onClick = onUpdateProgress,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    MediaClubPillButton(
+                        label = completionLabel,
+                        iconRes = completionIcon,
+                        enabled = !saving,
+                        centered = true,
+                        fillWidth = true,
+                        onClick = onToggleCompletion,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    MediaClubPillButton(
+                        label = "Update progress",
+                        iconRes = R.drawable.book,
+                        primary = true,
+                        enabled = !saving,
+                        centered = true,
+                        fillWidth = true,
+                        onClick = onUpdateProgress,
+                        modifier = Modifier.weight(1f),
+                    )
+                    MediaClubPillButton(
+                        label = completionLabel,
+                        iconRes = completionIcon,
+                        enabled = !saving,
+                        centered = true,
+                        fillWidth = true,
+                        onClick = onToggleCompletion,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
     }
@@ -1032,9 +1062,10 @@ private fun MemberRow(
                     ) {
                         Row(
                             modifier = Modifier
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                                 .clip(MaterialTheme.shapes.small)
                                 .clickable(role = Role.Button) { showDetails = true }
-                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
@@ -1077,19 +1108,24 @@ private fun MemberRow(
                         }
                     }
                 } else {
-                    Text(
-                        text = trailing.ifEmpty { "—" },
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = if (trailing.isEmpty()) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
+                    Box(
                         modifier = Modifier
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                             .clip(MaterialTheme.shapes.small)
-                            .clickable(role = Role.Button) { showDetails = true }
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
-                    )
+                            .clickable(role = Role.Button) { showDetails = true },
+                        contentAlignment = Alignment.CenterEnd,
+                    ) {
+                        Text(
+                            text = trailing.ifEmpty { "—" },
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = if (trailing.isEmpty()) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                        )
+                    }
                 }
                 DropdownMenu(
                     expanded = showDetails,
@@ -1120,7 +1156,7 @@ private fun MemberAnswersButton(
 ) {
     Box(
         modifier = Modifier
-            .size(32.dp)
+            .size(48.dp)
             .clip(RoundedCornerShape(8.dp))
             .clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,

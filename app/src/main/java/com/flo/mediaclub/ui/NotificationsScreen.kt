@@ -28,11 +28,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.flo.mediaclub.R
 import com.flo.mediaclub.data.ClubNotification
 import com.flo.mediaclub.data.NotificationsRepository
 import com.flo.mediaclub.ui.components.MediaClubCard
+import com.flo.mediaclub.ui.components.MediaClubPillButton
 import com.flo.mediaclub.ui.components.MediaClubTag
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -49,7 +51,13 @@ fun NotificationsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Notifications") },
+                title = {
+                    Text(
+                        text = "Notifications",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
@@ -59,11 +67,6 @@ fun NotificationsScreen(
                     }
                 },
                 actions = {
-                    if (repository.unreadCount > 0) {
-                        TextButton(onClick = { repository.markAllRead() }) {
-                            Text("Mark all read")
-                        }
-                    }
                     if (onOpenPreferences != null) {
                         IconButton(onClick = onOpenPreferences) {
                             Icon(
@@ -115,6 +118,19 @@ fun NotificationsScreen(
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
+                        if (repository.unreadCount > 0) {
+                            item(key = "mark-all-read") {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End,
+                                ) {
+                                    MediaClubPillButton(
+                                        label = "Mark all read",
+                                        onClick = { repository.markAllRead() },
+                                    )
+                                }
+                            }
+                        }
                         repository.errorMessage?.let { message ->
                             item {
                                 Row(

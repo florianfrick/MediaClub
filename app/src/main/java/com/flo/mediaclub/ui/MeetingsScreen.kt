@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.flo.mediaclub.R
 import com.flo.mediaclub.data.ClubBook
@@ -104,7 +105,13 @@ fun MeetingsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(repository.club.name) },
+                title = {
+                    Text(
+                        text = repository.club.name,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
@@ -410,7 +417,7 @@ private fun RowScope.DayCell(
             color = when {
                 selected -> MaterialTheme.colorScheme.onPrimary
                 inMonth -> MaterialTheme.colorScheme.onSurface
-                else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
             },
         )
     }
