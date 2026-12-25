@@ -56,7 +56,7 @@ devices for what emulators cannot reproduce.
 
 Current equivalence profiles in `profiles.json` (run by default):
 
-- `compact_api34` — small-phone width, API 34, normal font
+- `compact_api34` — 360dp-wide compact phone (720×1280 @320dpi), API 34, normal font
 - `tablet_api34` — large-screen tablet, API 34
 - `phone_landscape_api34` — standard phone in landscape, API 34
 - `phone_largefont_api34` — large phone, API 34, 1.5× system font scale

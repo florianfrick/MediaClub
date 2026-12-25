@@ -3,7 +3,7 @@
   "profiles": [
     {
       "id": "compact_api34",
-      "description": "Compact 320dp-class phone, Android 14, normal text",
+      "description": "Compact 360dp-wide phone, Android 14, normal text",
       "apiLevel": 34,
       "packageId": "system-images;android-34;default;x86_64",
       "device": "small_phone",
