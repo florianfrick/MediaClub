@@ -322,8 +322,8 @@
     toastTimer: null,
   };
   const FILTERS = [
+    { id: "review", label: (n) => `Needs review (${n})` },
     { id: "flagged", label: (n) => `Flagged (${n})` },
-    { id: "pending", label: (n) => `Pending (${n})` },
     { id: "all", label: (n) => `All (${n})` },
     { id: "failed", label: (n) => `Failed (${n})` },
     { id: "unsure", label: (n) => `Unsure (${n})` },
@@ -338,8 +338,8 @@
   }
   function matches(entry, filter) {
     const verdict = reviewOf(entry.id).verdict;
+    if (filter === "review") return Boolean(entry.needsReview) && !verdict;
     if (filter === "flagged") return Boolean(entry.flagged);
-    if (filter === "pending") return !verdict;
     if (filter === "failed") return verdict === "fail";
     if (filter === "passed") return verdict === "pass";
     if (filter === "unsure") return verdict === "unsure";
@@ -349,12 +349,21 @@
     return app.entries.filter((entry) => matches(entry, app.filter));
   }
   function queueCounts() {
-    const counts = { flagged: 0, pending: 0, all: 0, failed: 0, unsure: 0, passed: 0 };
+    const counts = { review: 0, flagged: 0, all: 0, failed: 0, unsure: 0, passed: 0, manualTotal: 0, manualReviewed: 0, manualPending: 0, autoPassed: 0 };
     for (const entry of app.entries) {
       const verdict = reviewOf(entry.id).verdict;
       counts.all += 1;
       if (entry.flagged) counts.flagged += 1;
-      if (!verdict) counts.pending += 1;
+      if (entry.needsReview) {
+        counts.manualTotal += 1;
+        if (verdict) counts.manualReviewed += 1;
+        else {
+          counts.manualPending += 1;
+          counts.review += 1;
+        }
+      } else {
+        counts.autoPassed += 1;
+      }
       if (verdict === "fail") counts.failed += 1;
       if (verdict === "pass") counts.passed += 1;
       if (verdict === "unsure") counts.unsure += 1;
@@ -439,12 +448,11 @@
 
   function updateHeader() {
     const counts = queueCounts();
-    const reviewed = counts.all - counts.pending;
-    const pct = counts.all ? Math.round((reviewed / counts.all) * 100) : 0;
+    const pct = counts.manualTotal ? Math.round((counts.manualReviewed / counts.manualTotal) * 100) : 100;
     $("progressBar").style.width = `${pct}%`;
     $("progressText").textContent =
-      `Reviewed ${reviewed}/${counts.all} · ${counts.passed} pass · ${counts.failed} fail · ${counts.unsure} unsure · ${counts.pending} pending`;
-    document.title = `Visual review (${reviewed}/${counts.all}) — Media Club`;
+      `Manual review ${counts.manualReviewed}/${counts.manualTotal} · ${counts.passed} pass · ${counts.failed} fail · ${counts.unsure} unsure · ${counts.manualPending} pending · ${counts.autoPassed} auto-passed`;
+    document.title = `Visual review (${counts.manualReviewed}/${counts.manualTotal}) — Media Club`;
   }
 
   function setFilter(filter) {
@@ -478,6 +486,9 @@
       : (entry.flags || []);
     box.classList.toggle("flagged", messages.length > 0);
     if (!messages.length) {
+      noFlags.textContent = entry.needsReview
+        ? "No automated flags; this is a per-device spot check."
+        : "No automated flags; auto-passed and not queued for manual review.";
       noFlags.classList.remove("hidden");
     } else {
       noFlags.classList.add("hidden");
@@ -518,6 +529,9 @@
     } else {
       metadataRow(dl, "Baseline", "No matching previous screenshot");
     }
+    metadataRow(dl, "Review", entry.needsReview
+      ? (entry.flagged ? "Flagged by automation" : "Spot check")
+      : "Auto-passed (not queued)");
     metadataRow(dl, "Flags", entry.flagged ? `${(entry.flags || []).length} automated flag(s)` : "None");
   }
 
@@ -530,14 +544,18 @@
   }
 
   function renderEmpty() {
-    const queue = queueEntries();
+    const counts = queueCounts();
     $("layout").classList.add("hidden");
     const empty = $("emptyState");
     empty.classList.remove("hidden");
     if (!app.entries.length) {
       $("emptyTitle").textContent = "No screenshots captured";
       $("emptyText").textContent = "Check run-report.md and logs for why the visual tour failed.";
-    } else if (!queue.length) {
+    } else if (app.filter === "review" && counts.manualTotal > 0) {
+      $("emptyTitle").textContent = "Manual review complete";
+      $("emptyText").textContent =
+        `${counts.manualReviewed}/${counts.manualTotal} queued screenshot(s) reviewed · ${counts.autoPassed} auto-passed. Use All to inspect anything.`;
+    } else if (!queueEntries().length) {
       $("emptyTitle").textContent = "Nothing in this queue";
       $("emptyText").textContent = "Choose another filter above to see other screenshots.";
     }
@@ -793,8 +811,7 @@
       app.profilesById = new Map((payload.manifest.profiles || []).map((profile) => [profile.id, profile]));
       renderMeta();
       renderIssues();
-      const flaggedCount = app.entries.filter((entry) => entry.flagged).length;
-      app.filter = flaggedCount > 0 ? "flagged" : (app.entries.some((entry) => !reviewOf(entry.id).verdict) ? "pending" : "all");
+      app.filter = "review";
       const queue = queueEntries();
       app.currentId = queue[0]?.id || null;
       renderFilters();

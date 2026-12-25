@@ -1,5 +1,6 @@
 {
-  "$comment": "Each profile boots one emulator at a time, runs the normal UI tests and the deterministic visual tour, then shuts down and deletes its temporary AVD. packageId must be installed under the Android SDK. Keep one profile per equivalence class: width/size, API level, font scale, orientation. Add profiles here rather than changing matrix.mjs.",
+  "$comment": "Each profile boots one emulator at a time, runs the normal UI tests and the deterministic visual tour, then shuts down and deletes its temporary AVD. packageId must be installed under the Android SDK. Keep one profile per equivalence class: width/size, API level, font scale, orientation. reviewSpotChecks selects the small per-device manual screenshot queue; automated flags are always added to that queue.",
+  "reviewSpotChecks": ["library_ongoing/light", "library_charts/dark"],
   "profiles": [
     {
       "id": "compact_api34",
@@ -11,12 +12,32 @@
       "fontScale": 1.0
     },
     {
+      "id": "compact320_api34",
+      "description": "Narrow 320dp-wide phone, Android 14, normal text",
+      "apiLevel": 34,
+      "packageId": "system-images;android-34;default;x86_64",
+      "device": "small_phone",
+      "orientation": "portrait",
+      "fontScale": 1.0,
+      "wmSize": "640x1136",
+      "wmDensity": "320"
+    },
+    {
       "id": "tablet_api34",
       "description": "Tablet (large screen), Android 14, normal text",
       "apiLevel": 34,
       "packageId": "system-images;android-34;default;x86_64",
       "device": "pixel_tablet",
       "orientation": "auto",
+      "fontScale": 1.0
+    },
+    {
+      "id": "foldable_api34",
+      "description": "6.7in foldable, Android 14, normal text",
+      "apiLevel": 34,
+      "packageId": "system-images;android-34;default;x86_64",
+      "device": "6.7in Foldable",
+      "orientation": "portrait",
       "fontScale": 1.0
     },
     {
@@ -36,6 +57,33 @@
       "device": "pixel_6",
       "orientation": "portrait",
       "fontScale": 1.5
+    },
+    {
+      "id": "legacy_api26",
+      "description": "Legacy phone, Android 8.0 / API 26, normal text",
+      "apiLevel": 26,
+      "packageId": "system-images;android-26;default;x86_64",
+      "device": "pixel_2",
+      "orientation": "portrait",
+      "fontScale": 1.0
+    },
+    {
+      "id": "phone_api33",
+      "description": "Standard phone, Android 13 / API 33, normal text",
+      "apiLevel": 33,
+      "packageId": "system-images;android-33;default;x86_64",
+      "device": "pixel_6",
+      "orientation": "portrait",
+      "fontScale": 1.0
+    },
+    {
+      "id": "phone_api35",
+      "description": "Standard phone, Android 15 / API 35, normal text",
+      "apiLevel": 35,
+      "packageId": "system-images;android-35;default;x86_64",
+      "device": "pixel_6",
+      "orientation": "portrait",
+      "fontScale": 1.0
     },
     {
       "id": "phone_largefont_api37",

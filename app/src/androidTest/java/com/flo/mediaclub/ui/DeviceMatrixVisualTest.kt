@@ -9,25 +9,34 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.test.platform.app.InstrumentationRegistry
 import com.flo.mediaclub.BuildConfig
 import com.flo.mediaclub.auth.AuthUiState
 import com.flo.mediaclub.data.Club
 import com.flo.mediaclub.data.ClubBook
+import com.flo.mediaclub.data.ClubNotification
 import com.flo.mediaclub.data.InMemoryClubRepository
 import com.flo.mediaclub.data.InMemoryClubsRepository
 import com.flo.mediaclub.data.InMemoryPersonalLibraryRepository
 import com.flo.mediaclub.data.Member
+import com.flo.mediaclub.data.NotificationsRepository
 import com.flo.mediaclub.data.PersonalItem
+import com.flo.mediaclub.data.PublicClub
 import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.MediaType
+import com.flo.mediaclub.domain.NotificationKind
+import com.flo.mediaclub.domain.NotificationPreferences
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
+import com.flo.mediaclub.domain.Questions
 import com.flo.mediaclub.domain.Rating
 import com.flo.mediaclub.ui.theme.MediaClubTheme
 import java.io.File
@@ -61,8 +70,35 @@ class DeviceMatrixVisualTest {
         val id: String,
         val label: String,
         val expectedText: String,
+        val dynamic: Boolean = false,
+        val captureScreen: Boolean = false,
+        val prepare: (() -> Unit)? = null,
         val content: @Composable () -> Unit,
     )
+
+    private class MatrixNotificationsRepository(
+        initial: List<ClubNotification> = emptyList(),
+    ) : NotificationsRepository {
+        override var notifications by mutableStateOf(initial)
+        override var isLoading by mutableStateOf(false)
+        override var errorMessage by mutableStateOf<String?>(null)
+        override var preferences by mutableStateOf(NotificationPreferences())
+
+        override fun refresh() = Unit
+        override fun refreshPreferences() = Unit
+        override fun setNotificationKindEnabled(kind: NotificationKind, enabled: Boolean) = Unit
+        override fun registerDeviceToken(token: String) = Unit
+        override fun unregisterDeviceToken(token: String, onDone: () -> Unit) = onDone()
+        override fun markRead(notificationId: String) {
+            notifications = notifications.map { if (it.id == notificationId) it.copy(read = true) else it }
+        }
+
+        override fun markAllRead() {
+            notifications = notifications.map { it.copy(read = true) }
+        }
+
+        override fun markItemRead(clubId: String, bookId: String) = Unit
+    }
 
     @Test
     fun capture_matrix_screens() {
@@ -104,6 +140,8 @@ class DeviceMatrixVisualTest {
                     dark = isDark
                     currentShot = shot
                     composeRule.waitForIdle()
+                    shot.prepare?.invoke()
+                    if (shot.prepare != null) composeRule.waitForIdle()
                     try {
                         composeRule.onAllNodesWithText(shot.expectedText, substring = true)
                             .onFirst()
@@ -111,12 +149,23 @@ class DeviceMatrixVisualTest {
                     } catch (error: Throwable) {
                         checkErrors += error.message ?: error::class.java.simpleName
                     }
-                    val bitmap = composeRule.onRoot().captureToImage().asAndroidBitmap()
+                    val bitmap = if (shot.captureScreen) {
+                        val instrumentation = InstrumentationRegistry.getInstrumentation()
+                        instrumentation.waitForIdleSync()
+                        instrumentation.uiAutomation.takeScreenshot()
+                            ?: throw IllegalStateException("Device screenshot failed")
+                    } else {
+                        val roots = composeRule.onAllNodes(isRoot())
+                        val rootCount = roots.fetchSemanticsNodes().size
+                        val captureTarget = if (rootCount > 1) roots[rootCount - 1] else composeRule.onRoot()
+                        captureTarget.captureToImage().asAndroidBitmap()
+                    }
                     val entry = JSONObject()
                         .put("id", shot.id)
                         .put("label", shot.label)
                         .put("theme", theme)
                         .put("expectedText", shot.expectedText)
+                        .put("dynamic", shot.dynamic)
                         .put("file", file)
                         .put("width", bitmap.width)
                         .put("height", bitmap.height)
@@ -305,6 +354,45 @@ class DeviceMatrixVisualTest {
                 Club("graphic", "Graphic Novels"),
             ),
         )
+        val emptyClubsRepository = InMemoryClubsRepository(initialClubs = emptyList())
+        val emptyPersonalRepository = InMemoryPersonalLibraryRepository(initialItems = emptyList())
+        val notificationsRepository = MatrixNotificationsRepository(
+            listOf(
+                ClubNotification(
+                    id = "notification-1",
+                    clubId = "book-club",
+                    clubName = "Book Club",
+                    kind = NotificationKind.COMPLETED,
+                    actorId = "maya",
+                    actorName = "Maya",
+                    bookId = dune.id,
+                    bookTitle = dune.title,
+                    createdAt = fixedCompleted,
+                    read = false,
+                ),
+                ClubNotification(
+                    id = "notification-2",
+                    clubId = "book-club",
+                    clubName = "Book Club",
+                    kind = NotificationKind.RATED,
+                    actorId = "maya",
+                    actorName = "Maya",
+                    bookId = arrival.id,
+                    bookTitle = arrival.title,
+                    createdAt = fixedCompleted.minusSeconds(3_600),
+                    read = true,
+                ),
+            ),
+        )
+        val preferencesRepository = MatrixNotificationsRepository()
+        val publicPreview = PublicClub(
+            club = Club("scifi", "Science Fiction & Fantasy Readers", privacy = "PUBLIC"),
+            members = listOf(Member("alex", "Alex"), Member("maya", "Maya")),
+            books = listOf(dune, arrival, andor),
+            questions = listOf(Questions.defaultQuestion),
+            meetings = emptyList(),
+            series = emptyList(),
+        )
 
         return listOf(
             MatrixShot(
@@ -313,6 +401,25 @@ class DeviceMatrixVisualTest {
                 expectedText = "Sign in to see your club library",
                 content = {
                     SignInScreen(state = AuthUiState.SignedOut, onSignIn = {})
+                },
+            ),
+            MatrixShot(
+                id = "signin_error",
+                label = "Sign in — error",
+                expectedText = "Try again",
+                content = {
+                    SignInScreen(
+                        state = AuthUiState.Error("Could not reach sign-in. Check your connection and try again."),
+                        onSignIn = {},
+                    )
+                },
+            ),
+            MatrixShot(
+                id = "username",
+                label = "Choose username",
+                expectedText = "Choose a username",
+                content = {
+                    UsernameScreen(onSubmit = { Result.success(Unit) }, onSignOut = {})
                 },
             ),
             MatrixShot(
@@ -325,6 +432,53 @@ class DeviceMatrixVisualTest {
                         onOpenClub = {},
                         onPersonalLibrary = {},
                         onSettings = {},
+                    )
+                },
+            ),
+            MatrixShot(
+                id = "clubs_empty",
+                label = "My Clubs — empty",
+                expectedText = "No clubs yet",
+                content = {
+                    ClubsScreen(
+                        repository = emptyClubsRepository,
+                        onOpenClub = {},
+                        onPersonalLibrary = {},
+                        onSettings = {},
+                    )
+                },
+            ),
+            MatrixShot(
+                id = "notifications",
+                label = "Notifications",
+                expectedText = "Maya completed",
+                content = {
+                    NotificationsScreen(
+                        repository = notificationsRepository,
+                        onBack = {},
+                        onOpenPreferences = {},
+                    )
+                },
+            ),
+            MatrixShot(
+                id = "notification_preferences",
+                label = "Notification preferences",
+                expectedText = "Media activity",
+                content = {
+                    NotificationPreferencesScreen(
+                        repository = preferencesRepository,
+                        onBack = {},
+                    )
+                },
+            ),
+            MatrixShot(
+                id = "public_club",
+                label = "Public club preview",
+                expectedText = "Read-only preview",
+                content = {
+                    PublicClubScreen(
+                        preview = publicPreview,
+                        onSignIn = {},
                     )
                 },
             ),
@@ -386,12 +540,117 @@ class DeviceMatrixVisualTest {
                 },
             ),
             MatrixShot(
+                id = "item_detail_progress",
+                label = "Item detail — progress dialog",
+                expectedText = "Total 412 pages",
+                dynamic = true,
+                captureScreen = true,
+                prepare = {
+                    composeRule.onNodeWithText("Update progress").performClick()
+                },
+                content = {
+                    ItemDetailScreen(
+                        repository = clubRepository(),
+                        bookId = "book-hardcover-1",
+                        onBack = {},
+                    )
+                },
+            ),
+            MatrixShot(
+                id = "item_detail_questions",
+                label = "Item detail — Questions dialog",
+                expectedText = "Questions are optional",
+                dynamic = true,
+                captureScreen = true,
+                prepare = {
+                    composeRule.onNodeWithText("Questions").performClick()
+                },
+                content = {
+                    ItemDetailScreen(
+                        repository = clubRepository(),
+                        bookId = "book-hardcover-1",
+                        onBack = {},
+                    )
+                },
+            ),
+            MatrixShot(
+                id = "item_detail_rating",
+                label = "Item detail — rating dialog",
+                expectedText = "Complete & rate",
+                dynamic = true,
+                captureScreen = true,
+                prepare = {
+                    composeRule.onNodeWithText("★ —").performClick()
+                },
+                content = {
+                    ItemDetailScreen(
+                        repository = clubRepository(),
+                        bookId = "book-hardcover-1",
+                        onBack = {},
+                    )
+                },
+            ),
+            MatrixShot(
+                id = "add_media",
+                label = "Add media dialog",
+                expectedText = "Add media",
+                dynamic = true,
+                captureScreen = true,
+                content = {
+                    AddMediaDialog(
+                        onDismiss = {},
+                        onSearchBooks = { _, callback -> callback(Result.success(emptyList())) },
+                        onAddBook = { _, _, callback -> callback(Result.success(Unit)) },
+                        onSearchMedia = { _, _, callback -> callback(Result.success(emptyList())) },
+                        onAddMedia = { _, _, callback -> callback(Result.success(Unit)) },
+                    )
+                },
+            ),
+            MatrixShot(
+                id = "club_settings",
+                label = "Club settings",
+                expectedText = "Club settings",
+                content = {
+                    ClubSettingsScreen(
+                        repository = clubRepository(),
+                        onBack = {},
+                        onLeft = {},
+                        onClubDeleted = {},
+                        onSignOut = {},
+                    )
+                },
+            ),
+            MatrixShot(
+                id = "meetings",
+                label = "Meetings calendar",
+                expectedText = "Timed meetings are shown",
+                dynamic = true,
+                content = {
+                    MeetingsScreen(
+                        repository = clubRepository(),
+                        onBack = {},
+                    )
+                },
+            ),
+            MatrixShot(
                 id = "personal_library",
                 label = "My Library",
                 expectedText = "My Library",
                 content = {
                     PersonalLibraryScreen(
                         repository = personalRepository,
+                        onBack = {},
+                        onSettings = {},
+                    )
+                },
+            ),
+            MatrixShot(
+                id = "personal_library_empty",
+                label = "My Library — empty",
+                expectedText = "Nothing tracked yet",
+                content = {
+                    PersonalLibraryScreen(
+                        repository = emptyPersonalRepository,
                         onBack = {},
                         onSettings = {},
                     )

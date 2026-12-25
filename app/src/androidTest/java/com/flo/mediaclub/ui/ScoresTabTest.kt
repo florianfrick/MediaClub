@@ -1,5 +1,9 @@
 package com.flo.mediaclub.ui
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
@@ -77,11 +81,13 @@ class ScoresTabTest {
     fun scores_tab_shows_chart_and_summary_for_comparable_items() {
         composeRule.setContent {
             MediaClubTheme {
-                ClubChartsTab(
-                    books = listOf(book("1", "Dune", 8.4, Rating.of(8.5))),
-                    members = listOf(Member("alex", "Alex")),
-                    onBookClick = {},
-                )
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    ClubChartsTab(
+                        books = listOf(book("1", "Dune", 8.4, Rating.of(8.5))),
+                        members = listOf(Member("alex", "Alex")),
+                        onBookClick = {},
+                    )
+                }
             }
         }
 
@@ -89,6 +95,7 @@ class ScoresTabTest {
         composeRule.onNodeWithText("Club rating").assertIsDisplayed()
         composeRule.onNodeWithText("General rating").assertIsDisplayed()
         composeRule.onNodeWithText("Tap a point to see its ratings and member scores.")
+            .performScrollTo()
             .assertIsDisplayed()
     }
 
@@ -286,31 +293,38 @@ class ScoresTabTest {
     fun scores_tab_shows_zoom_hint_and_reset_control() {
         composeRule.setContent {
             MediaClubTheme {
-                ClubChartsTab(
-                    books = listOf(book("1", "Dune", 8.4, Rating.of(8.5))),
-                    members = listOf(Member("alex", "Alex")),
-                    onBookClick = {},
-                )
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    ClubChartsTab(
+                        books = listOf(book("1", "Dune", 8.4, Rating.of(8.5))),
+                        members = listOf(Member("alex", "Alex")),
+                        onBookClick = {},
+                    )
+                }
             }
         }
 
-        composeRule.onNodeWithText("Pinch to zoom · Drag to pan").assertIsDisplayed()
-        composeRule.onNodeWithText("Reset zoom").assertIsDisplayed()
+        composeRule.onNodeWithText("Pinch to zoom · Drag to pan")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Reset zoom").performScrollTo().assertIsDisplayed()
     }
 
     @Test
     fun scores_tab_pinch_zooms_plot_and_reset_restores_it() {
         composeRule.setContent {
             MediaClubTheme {
-                ClubChartsTab(
-                    books = listOf(book("1", "Dune", 8.4, Rating.of(8.5))),
-                    members = listOf(Member("alex", "Alex")),
-                    onBookClick = {},
-                )
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    ClubChartsTab(
+                        books = listOf(book("1", "Dune", 8.4, Rating.of(8.5))),
+                        members = listOf(Member("alex", "Alex")),
+                        onBookClick = {},
+                    )
+                }
             }
         }
 
         composeRule.onNodeWithContentDescription("Scatter plot", substring = true)
+            .performScrollTo()
             .performTouchInput {
                 val y = height * 0.5f
                 val cx = width * 0.5f
@@ -325,7 +339,7 @@ class ScoresTabTest {
 
         composeRule.onNodeWithContentDescription("Zoomed in.", substring = true)
             .assertIsDisplayed()
-        composeRule.onNodeWithText("Reset zoom").performClick()
+        composeRule.onNodeWithText("Reset zoom").performScrollTo().performClick()
         composeRule.onNodeWithContentDescription("Zoomed in.", substring = true)
             .assertDoesNotExist()
     }

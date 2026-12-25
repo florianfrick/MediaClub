@@ -131,10 +131,10 @@ internal class TestHttpServer(
         while (true) {
             val value = input.read()
             if (value == -1) {
-                return if (bytes.size() == 0) null else bytes.toString(Charsets.US_ASCII)
+                return if (bytes.size() == 0) null else String(bytes.toByteArray(), Charsets.US_ASCII)
             }
             if (value == '\n'.code) {
-                val line = bytes.toString(Charsets.US_ASCII)
+                val line = String(bytes.toByteArray(), Charsets.US_ASCII)
                 return line.removeSuffix("\r")
             }
             bytes.write(value)

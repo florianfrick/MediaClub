@@ -272,7 +272,13 @@ function loadProfiles() {
       }
     }
   }
-  return raw.profiles;
+  const config = {
+    profiles: raw.profiles,
+    reviewSpotChecks: Array.isArray(raw.reviewSpotChecks)
+      ? raw.reviewSpotChecks.filter((item) => typeof item === "string" && item.trim())
+      : ["library_ongoing/light", "library_charts/dark"],
+  };
+  return config;
 }
 
 function selectProfiles(allProfiles, requested, includeOptional = false) {
@@ -329,6 +335,7 @@ function improveBaseline(runDir, manifest, opts) {
   }
   let compared = 0;
   for (const entry of manifest.entries) {
+    if (entry.dynamic) continue;
     const prior = baselineEntries.get(`${entry.profileId}/${entry.screenId}/${entry.theme}`);
     if (!prior) continue;
     compared += 1;
@@ -387,30 +394,36 @@ function writeReport(runDir, manifest) {
   const failed = manifest.profiles.filter((p) => p.status === "failed");
   const skipped = manifest.profiles.filter((p) => p.status === "skipped");
   const flagged = manifest.entries.filter((e) => e.flags.length > 0);
+  const spotChecks = manifest.entries.filter((e) => e.spotCheck);
+  const queue = manifest.entries.filter((e) => e.needsReview);
+  const autoPassed = manifest.entries.length - queue.length;
   const failedTests = manifest.profiles.filter(
     (p) => p.functionalTests?.status === "failed" || p.visualCapture?.status === "failed",
   );
   lines.push("## Summary");
   lines.push("");
   lines.push(`- Profiles: ${passed.length} passed, ${failed.length} failed, ${skipped.length} skipped`);
-  lines.push(`- Screenshots: ${manifest.entries.length} captured, ${flagged.length} flagged for manual review`);
+  lines.push(`- Screenshots: ${manifest.entries.length} captured`);
+  lines.push(
+    `- Manual review queue: ${queue.length} (${flagged.length} flagged, ${spotChecks.length} spot checks); ${autoPassed} auto-passed`,
+  );
   lines.push(`- Instrumentation failures: ${failedTests.length}`);
   if (manifest.issues.length) lines.push(`- Run issues: ${manifest.issues.length}`);
   lines.push("");
   lines.push("## Profiles");
   lines.push("");
-  lines.push("| Profile | Device | API | Screenshot | Functional tests | Visual capture | Flagged | Status |");
+  lines.push("| Profile | Device | API | Screenshot | Functional tests | Visual capture | Queued | Status |");
   lines.push("| --- | --- | --- | --- | --- | --- | --- | --- |");
   for (const profile of manifest.profiles) {
     const device = profile.device ?? {};
     const dims = device.screenshotDimensions ?? "";
     const functional = profile.functionalTests ? profile.functionalTests.status : "skipped";
     const visual = profile.visualCapture ? profile.visualCapture.status : "skipped";
-    const profileFlagged = manifest.entries.filter(
-      (e) => e.profileId === profile.id && e.flags.length > 0,
+    const profileQueued = manifest.entries.filter(
+      (e) => e.profileId === profile.id && e.needsReview,
     ).length;
     lines.push(
-      `| ${profile.id} | ${[device.manufacturer, device.model].filter(Boolean).join(" ") || "-"} | ${device.sdk ?? profile.apiLevel ?? "-"} | ${dims || "-"} | ${functional} | ${visual} | ${profileFlagged} | ${profile.status}${profile.skipReason ? ` (${profile.skipReason})` : ""} |`,
+      `| ${profile.id} | ${[device.manufacturer, device.model].filter(Boolean).join(" ") || "-"} | ${device.sdk ?? profile.apiLevel ?? "-"} | ${dims || "-"} | ${functional} | ${visual} | ${profileQueued} | ${profile.status}${profile.skipReason ? ` (${profile.skipReason})` : ""} |`,
     );
   }
   lines.push("");
@@ -430,13 +443,17 @@ function writeReport(runDir, manifest) {
     }
     lines.push("");
   }
-  lines.push("## Flagged screenshots");
+  lines.push("## Manual review queue");
   lines.push("");
-  if (!flagged.length) {
-    lines.push("No screenshots were automatically flagged. Check the review queue for all captures.");
+  const queueForReport = manifest.entries.filter((e) => e.needsReview);
+  if (!queueForReport.length) {
+    lines.push("No screenshots need manual review.");
   } else {
-    for (const entry of flagged.sort((a, b) => a.id.localeCompare(b.id))) {
-      lines.push(`- \`${entry.id}\` — ${entry.flagMessages.join("; ")}`);
+    for (const entry of queueForReport.sort((a, b) => a.id.localeCompare(b.id))) {
+      const reason = entry.flagged
+        ? `flagged: ${entry.flagMessages.join("; ")}`
+        : "spot check (no automated flags)";
+      lines.push(`- \`${entry.id}\` — ${reason}`);
       lines.push(`  - file: \`${entry.file}\` · ${entry.width}x${entry.height}`);
     }
   }
@@ -448,7 +465,7 @@ function writeReport(runDir, manifest) {
   lines.push("```");
   lines.push("");
   lines.push(
-    "The review app serves screenshots one at a time, stores Pass/Fail/Unsure verdicts in review-state.json and writes review-summary.md. A matrix run is not visually approved until a human has reviewed the flagged/all queue.",
+    "The review app serves only the manual review queue by default: automated flags plus the configured per-device spot checks. It stores Pass/Fail/Unsure verdicts in review-state.json and writes review-summary.md. All captures remain in the All tab for inspection.",
   );
   lines.push("");
   fs.writeFileSync(path.join(runDir, "run-report.md"), lines.join("\n"));
@@ -595,21 +612,38 @@ function waitForBoot(serial, timeoutMs, opts) {
   const started = Date.now();
   let lastLog = 0;
   let lastError = "";
+  let deviceOnlineAt = null;
   while (Date.now() - started < timeoutMs) {
-    const result = adbRaw(serial, ["shell", "getprop", "sys.boot_completed"], { timeout: 10_000 });
-    if (result.error) lastError = result.error.message;
-    if (result.status === 0) {
-      const value = String(result.stdout ?? "").trim();
-      if (value === "1") return true;
-    } else if (result.stderr) {
-      lastError = result.stderr.toString().trim();
-    }
     const elapsed = Date.now() - started;
+    if (deviceOnlineAt === null) {
+      // Avoid hammering `adb shell` while adbd is still starting; API 26 can
+      // leave early shell clients hanging on Windows.
+      const state = adbRaw(serial, ["get-state"], { timeout: 3_000 });
+      if (state.status === 0 && String(state.stdout ?? "").trim() === "device") {
+        deviceOnlineAt = Date.now();
+        log(`  ${serial} adb online; settling before boot check...`);
+        sleep(10_000);
+      } else {
+        if (state.error) lastError = state.error.message;
+        else if (state.stderr) lastError = state.stderr.toString().trim();
+        sleep(1_000);
+      }
+    } else {
+      const result = adbRaw(serial, ["shell", "getprop", "sys.boot_completed"], { timeout: 5_000 });
+      if (result.error) {
+        lastError = result.error.message;
+      } else if (result.status === 0) {
+        const value = String(result.stdout ?? "").trim();
+        if (value === "1") return true;
+      } else if (result.stderr) {
+        lastError = result.stderr.toString().trim();
+      }
+      sleep(2_500);
+    }
     if (elapsed - lastLog >= 15_000) {
       lastLog = elapsed;
       log(`  waiting for ${serial} boot (${Math.round(elapsed / 1000)}s)...`);
     }
-    sleep(1500);
   }
   throw new Error(`Timed out waiting for ${serial} to boot${lastError ? `: ${lastError}` : ""}`);
 }
@@ -673,6 +707,8 @@ function configureEmulator(serial, profile, opts) {
   set(["settings", "put", "global", "animator_duration_scale", "0"]);
   set(["settings", "put", "global", "device_provisioned", "1"]);
   set(["settings", "put", "secure", "user_setup_complete", "1"]);
+  if (profile.wmSize) set(["wm", "size", String(profile.wmSize)]);
+  if (profile.wmDensity) set(["wm", "density", String(profile.wmDensity)]);
   set(["settings", "put", "system", "font_scale", String(profile.fontScale ?? 1.0)]);
   set(["settings", "put", "system", "accelerometer_rotation", profile.orientation === "auto" ? "1" : "0"]);
   if (profile.orientation === "landscape") {
@@ -836,6 +872,7 @@ function analyzeEntry(profileId, item, runDir) {
     flagDetails: {},
     flagMessages: [],
     baseline: null,
+    dynamic: item.dynamic === true,
   };
   try {
     const analysis = analyzePng(buffer);
@@ -1127,7 +1164,8 @@ function sanitizeId(value) {
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   verboseEnabled = opts.verbose;
-  const allProfiles = loadProfiles();
+  const config = loadProfiles();
+  const allProfiles = config.profiles;
   if (opts.listProfiles) {
     for (const profile of allProfiles) {
       const image = systemImageStatus(profile.packageId);
@@ -1179,7 +1217,7 @@ async function main() {
     issues: [],
   };
   log(`Run output: ${runDir}`);
-  const ctx = { opts, runId, runDir, logsDir, manifest };
+  const ctx = { opts, runId, runDir, logsDir, manifest, reviewSpotChecks: config.reviewSpotChecks };
 
   try {
     if (opts.connected) {
@@ -1192,8 +1230,12 @@ async function main() {
   } finally {
     const baselineResult = improveBaseline(runDir, manifest, opts);
     manifest.baselineRunId = baselineResult.baseline;
+    const spotChecks = new Set(config.reviewSpotChecks);
     for (const entry of manifest.entries) {
       entry.flagged = entry.flags.length > 0;
+      entry.spotCheck = spotChecks.has(`${entry.screenId}/${entry.theme}`);
+      entry.needsReview = entry.flagged || entry.spotCheck;
+      entry.reviewReason = entry.flagged ? "flagged" : entry.spotCheck ? "spot-check" : "auto-passed";
       entry.flagMessages = flagMessages(entry);
     }
     fs.writeFileSync(path.join(runDir, "manifest.json"), JSON.stringify(manifest, null, 2));
@@ -1201,7 +1243,11 @@ async function main() {
     const failedProfiles = manifest.profiles.filter((p) => p.status === "failed").length;
     const skippedProfiles = manifest.profiles.filter((p) => p.status === "skipped").length;
     const flagged = manifest.entries.filter((e) => e.flagged).length;
-    log(`Captured ${manifest.entries.length} screenshots; ${flagged} flagged; ${failedProfiles} failed profile(s); ${skippedProfiles} skipped.`);
+    const queued = manifest.entries.filter((e) => e.needsReview).length;
+    const autoPassed = manifest.entries.length - queued;
+    log(
+      `Captured ${manifest.entries.length} screenshots; manual queue ${queued} (${flagged} flagged, ${autoPassed} auto-passed); ${failedProfiles} failed profile(s); ${skippedProfiles} skipped.`,
+    );
     log(`Report: ${path.relative(REPO_ROOT, path.join(runDir, "run-report.md")).replace(/\\/g, "/")}`);
     log(`Review: node scripts/device-matrix/review.mjs --run "${path.relative(REPO_ROOT, runDir).replace(/\\/g, "/")}" --open`);
     if (!manifest.profiles.some((p) => p.status !== "skipped")) {

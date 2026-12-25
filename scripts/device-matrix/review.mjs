@@ -116,47 +116,73 @@ function setup() {
   const entryIds = new Set(manifest.entries.map((entry) => entry.id));
 
   function counts() {
-    const result = { total: manifest.entries.length, pass: 0, fail: 0, unsure: 0, pending: 0, flagged: 0 };
+    const result = {
+      total: manifest.entries.length,
+      pass: 0,
+      fail: 0,
+      unsure: 0,
+      pending: 0,
+      flagged: 0,
+      spotChecks: 0,
+      manualTotal: 0,
+      manualReviewed: 0,
+      manualPending: 0,
+      autoPassed: 0,
+      reviewRemaining: 0,
+    };
     for (const entry of manifest.entries) {
-      if (entry.flags?.length) result.flagged += 1;
       const verdict = state.verdicts[entry.id]?.verdict;
+      if (entry.flags?.length) result.flagged += 1;
+      if (entry.spotCheck) result.spotChecks += 1;
+      if (entry.needsReview) {
+        result.manualTotal += 1;
+        if (verdict) result.manualReviewed += 1;
+        else result.manualPending += 1;
+        if (!verdict) result.reviewRemaining += 1;
+      } else {
+        result.autoPassed += 1;
+      }
+      if (!verdict) result.pending += 1;
       if (verdict === "pass") result.pass += 1;
       else if (verdict === "fail") result.fail += 1;
       else if (verdict === "unsure") result.unsure += 1;
-      else result.pending += 1;
     }
     return result;
   }
 
   function buildSummary() {
     const c = counts();
-    const reviewed = c.pass + c.fail + c.unsure;
     const lines = [];
     lines.push(`# Visual review — ${manifest.runId}`);
     lines.push("");
     lines.push(`- Updated: ${new Date().toISOString()}`);
-    lines.push(`- Progress: ${reviewed}/${c.total} reviewed (${c.pass} pass, ${c.fail} fail, ${c.unsure} unsure, ${c.pending} pending)`);
-    lines.push(`- Automated flags: ${c.flagged} screenshot(s)`);
+    lines.push(
+      `- Manual review: ${c.manualReviewed}/${c.manualTotal} reviewed (${c.pass} pass, ${c.fail} fail, ${c.unsure} unsure, ${c.manualPending} pending) · ${c.autoPassed} auto-passed`,
+    );
+    lines.push(
+      `- Queue: ${c.manualTotal} queued (${c.flagged} flagged, ${c.spotChecks} spot checks; overlap possible) · ${c.total} total captures`,
+    );
     if (manifest.baselineRunId) lines.push(`- Baseline: ${manifest.baselineRunId}`);
     if (manifest.issues?.length) lines.push(`- Run issues: ${manifest.issues.length}`);
     lines.push("");
 
     const buckets = [
-      ["Failed", (id) => state.verdicts[id]?.verdict === "fail"],
-      ["Unsure", (id) => state.verdicts[id]?.verdict === "unsure"],
-      ["Passed", (id) => state.verdicts[id]?.verdict === "pass"],
-      ["Pending", (id) => !state.verdicts[id]?.verdict],
+      ["Failed", (entry) => state.verdicts[entry.id]?.verdict === "fail"],
+      ["Unsure", (entry) => state.verdicts[entry.id]?.verdict === "unsure"],
+      ["Passed", (entry) => state.verdicts[entry.id]?.verdict === "pass"],
+      ["Pending manual review", (entry) => entry.needsReview && !state.verdicts[entry.id]?.verdict],
     ];
     for (const [title, predicate] of buckets) {
-      const list = manifest.entries.filter((entry) => predicate(entry.id));
+      const list = manifest.entries.filter(predicate);
       if (!list.length) continue;
       lines.push(`## ${title} (${list.length})`);
       lines.push("");
       for (const entry of list) {
         const rec = state.verdicts[entry.id];
         const flags = entry.flagMessages?.length ? ` — ${entry.flagMessages.join("; ")}` : "";
+        const reason = entry.spotCheck && !entry.flagged ? " — spot check" : "";
         const note = rec?.note ? ` — note: ${escapeInline(rec.note)}` : "";
-        lines.push(`- \`${escapeInline(entry.id)}\`${flags}${note}`);
+        lines.push(`- \`${escapeInline(entry.id)}\`${reason}${flags}${note}`);
       }
       lines.push("");
     }
