@@ -1,10 +1,10 @@
 {
   "name": "mediaclub-demo",
-  "description": "~65s Media Club v1.3 demo using the signed-in test account and disposable Club Demo data. Steps use device coordinates (1440x3120 emulator) for fast, consistent timing; hold/wait/scroll durations and extra taps can be tuned freely. Step comments label each section.",
+  "description": "~70s Media Club v1.9 demo using real account data in Mcwee's Frisbee Team. Steps use device coordinates (1440x3120 emulator) for fast, consistent timing; hold/wait/scroll durations can be tuned freely. Step comments label each section.",
   "device": "emulator-5554",
   "package": "com.flo.mediaclub",
   "activity": ".MainActivity",
-  "output": "screenshots/mediaclub-demo-draft.mp4",
+  "output": "screenshots/mediaclub-demo-v1.9.mp4",
   "record": {
     "size": "1080x2340",
     "bitRate": "8M",
@@ -20,39 +20,62 @@
     "keepRaw": false
   },
   "resetToHome": true,
-  "waitForHomeText": "Club Demo",
+  "waitForHomeText": "Mcwee's Frisbee Team",
   "settleBeforeRecordingMs": 900,
   "steps": [
     {
-      "comment": "Home — personal library card, Club Demo, version v1.3",
+      "comment": "Home — personal library card, Mcwee's Frisbee Team, version v1.9",
       "hold": 3200
     },
     {
-      "comment": "Open Club Demo",
+      "comment": "Open Mcwee's Frisbee Team",
       "tapAt": [400, 1157],
       "wait": 1100
     },
     {
-      "comment": "Ongoing — books, movies, TV shows, progress, ratings, and member rows",
-      "hold": 2400
+      "comment": "Club Activity — renamed tab with new time-range filters (default 7 days)",
+      "hold": 1600
+    },
+    {
+      "comment": "Open time-range filter",
+      "tapAt": [190, 818],
+      "wait": 650
+    },
+    {
+      "comment": "Club Activity time ranges: 1 day through all time",
+      "hold": 1700
+    },
+    {
+      "comment": "Close filter without changing default",
+      "tapAt": [200, 1350],
+      "wait": 500
     },
     {
       "comment": "Open Club Archive",
-      "tapAt": [526, 622],
-      "wait": 800
+      "tapAt": [610, 622],
+      "wait": 900
     },
     {
-      "comment": "Club Archive — filters, search/sort, books list",
-      "hold": 1900
+      "comment": "Club Archive — search, filters, sort, and books with real ratings",
+      "hold": 2400
+    },
+    {
+      "comment": "Open media-type filter",
+      "tapAt": [200, 1000],
+      "wait": 600
+    },
+    {
+      "comment": "Media-type choices",
+      "hold": 1400
     },
     {
       "comment": "Filter archive to Movies",
-      "tapAt": [887, 980],
-      "wait": 700
+      "tapAt": [200, 1532],
+      "wait": 800
     },
     {
-      "comment": "Movies — real titles with club ratings and progress",
-      "hold": 1600
+      "comment": "Movies — 422 real titles with club ratings and watch status",
+      "hold": 1800
     },
     {
       "comment": "Scroll movie archive",
@@ -61,58 +84,39 @@
     },
     {
       "comment": "More movie titles",
-      "hold": 1200
-    },
-    {
-      "comment": "Scroll back to filters",
-      "swipe": [720, 1250, 720, 2500, 700],
-      "wait": 450
-    },
-    {
-      "comment": "Switch to TV shows",
-      "tapAt": [1217, 980],
-      "wait": 700
-    },
-    {
-      "comment": "TV shows in the Club Archive",
       "hold": 1600
     },
     {
-      "comment": "Switch to Books",
-      "tapAt": [556, 980],
-      "wait": 650
+      "comment": "Scroll back to filters",
+      "swipe": [720, 1250, 720, 2400, 700],
+      "wait": 450
     },
     {
-      "comment": "Open sort menu",
-      "tapAt": [1145, 1386],
-      "wait": 500
+      "comment": "Clear the movie filter",
+      "tapAt": [1300, 1000],
+      "wait": 700
     },
     {
-      "comment": "Sort choices",
-      "hold": 1200
-    },
-    {
-      "comment": "Sort by title",
-      "tapAt": [998, 1750],
-      "wait": 650
+      "comment": "Back to the All media archive",
+      "hold": 800
     },
     {
       "comment": "Open Do Androids Dream of Electric Sheep? detail",
-      "tapAt": [652, 1688],
-      "wait": 850
+      "tapAt": [600, 2250],
+      "wait": 900
     },
     {
-      "comment": "Item detail — cover, metadata, progress, rating",
+      "comment": "Item detail — cover, metadata, completed progress, rating, and genres",
       "hold": 2700
     },
     {
       "comment": "Scroll to description and member ratings",
-      "swipe": [720, 2300, 720, 1300, 800],
+      "swipe": [720, 2300, 720, 1000, 700],
       "wait": 550
     },
     {
-      "comment": "Member ratings on item detail",
-      "hold": 2800
+      "comment": "Description and member scores (Florian 9.5, Aaron 9.0)",
+      "hold": 2600
     },
     {
       "comment": "Back to Club Archive",
@@ -120,99 +124,109 @@
       "wait": 800
     },
     {
-      "comment": "Open Scores tab",
-      "tapAt": [848, 622],
+      "comment": "Open Charts tab",
+      "tapAt": [933, 622],
       "wait": 950
     },
     {
-      "comment": "Scores — filters, legend, and club vs general ratings scatter plot",
-      "hold": 2300
+      "comment": "Charts — 82 comparable club vs general ratings for real titles",
+      "hold": 2500
     },
     {
-      "comment": "Filter chart to Movies with the segmented button",
-      "tapAt": [887, 1008],
-      "wait": 700
-    },
-    {
-      "comment": "Movies-only scores chart",
-      "hold": 1700
-    },
-    {
-      "comment": "Back to All media types",
-      "tapAt": [225, 1008],
-      "wait": 650
-    },
-    {
-      "comment": "Open member filter dropdown",
-      "tapAt": [225, 1218],
-      "wait": 650
-    },
-    {
-      "comment": "Scrollable downward member dropdown",
-      "hold": 1500
-    },
-    {
-      "comment": "Filter to Alex's rated items",
-      "tapAt": [147, 1582],
-      "wait": 700
-    },
-    {
-      "comment": "Member-filtered scores chart",
-      "hold": 1700
-    },
-    {
-      "comment": "Tap Life Is Beautiful point",
+      "comment": "Tap a chart point",
       "tapAt": [1188, 1731],
-      "wait": 700
+      "wait": 750
     },
     {
-      "comment": "Selected Life Is Beautiful card with member scores",
+      "comment": "Selected title card with ratings and member scores",
       "hold": 1900
     },
     {
-      "comment": "Tap Planet Earth point",
-      "tapAt": [1230, 1707],
+      "comment": "Open Meetings",
+      "tapAt": [1174, 256],
+      "wait": 900
+    },
+    {
+      "comment": "Meetings — month calendar, selected-day agenda, and regular meetings",
+      "hold": 1700
+    },
+    {
+      "comment": "Back to Charts",
+      "tapAt": [98, 256],
       "wait": 700
     },
     {
-      "comment": "Selected Planet Earth card",
-      "hold": 1800
+      "comment": "Open Notifications",
+      "tapAt": [1006, 256],
+      "wait": 900
     },
     {
-      "comment": "Back to home",
-      "tapAt": [98, 256],
-      "wait": 850
+      "comment": "Notifications inbox — real club activity",
+      "hold": 2400
     },
     {
-      "comment": "Home screen",
-      "hold": 850
+      "comment": "Scroll notifications",
+      "swipe": [720, 2300, 720, 1300, 800],
+      "wait": 500
     },
     {
-      "comment": "Open home settings",
+      "comment": "Earlier notification activity",
+      "hold": 1500
+    },
+    {
+      "comment": "Open notification preferences",
       "tapAt": [1342, 256],
       "wait": 900
     },
     {
-      "comment": "Settings — dark mode, notifications, and TMDB attribution",
-      "hold": 2700
+      "comment": "Notification preferences — per-activity toggles and device notification status",
+      "hold": 2200
+    },
+    {
+      "comment": "Back to Notifications",
+      "tapAt": [98, 256],
+      "wait": 650
+    },
+    {
+      "comment": "Back to library",
+      "tapAt": [98, 256],
+      "wait": 700
+    },
+    {
+      "comment": "Back to My Clubs",
+      "tapAt": [98, 256],
+      "wait": 800
+    },
+    {
+      "comment": "Home & settings",
+      "hold": 700
+    },
+    {
+      "comment": "Open home settings",
+      "tapAt": [1342, 256],
+      "wait": 850
+    },
+    {
+      "comment": "Settings — Carbon Forest dark mode, notifications, and TMDB attribution",
+      "hold": 2200
     },
     {
       "comment": "Back to home",
       "tapAt": [98, 256],
-      "wait": 850
+      "wait": 700
     },
     {
       "comment": "Open personal library",
-      "tapAt": [310, 520],
-      "wait": 950
+      "tapAt": [400, 540],
+      "wait": 900
     },
     {
-      "comment": "Personal library — items, ratings, likes, and answers",
-      "hold": 2100
+      "comment": "My Library — personal data ownership, completion history, ratings, and answers",
+      "hold": 2400
     },
     {
       "comment": "Scroll personal library",
-      "swipe": [720, 2350, 720, 1150, 900],
+      "swipe": [720, 2350, 720, 1100, 900],
       "wait": 550
     },
     {
@@ -221,11 +235,11 @@
     },
     {
       "comment": "Scroll further",
-      "swipe": [720, 2350, 720, 1150, 900],
-      "wait": 550
+      "swipe": [720, 2350, 720, 1100, 900],
+      "wait": 500
     },
     {
-      "comment": "More personal items",
+      "comment": "More watched and completed titles",
       "hold": 1500
     },
     {

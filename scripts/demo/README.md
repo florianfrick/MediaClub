@@ -13,7 +13,7 @@ node scripts/demo-video.mjs
 ```
 
 Defaults use `scripts/demo/mediaclub-demo.json` and write
-`screenshots/mediaclub-demo-draft.mp4`. Useful options:
+`screenshots/mediaclub-demo-v1.9.mp4`. Useful options:
 
 ```powershell
 node scripts/demo-video.mjs --no-record   # dry-run the clicks/timing without recording
@@ -24,7 +24,7 @@ node scripts/demo-video.mjs --output screenshots/other.mp4
 Before recording, the script navigates the app back to the home screen. The
 emulator must already be signed in (it fails with a clear message if the app is
 on the Sign in screen) and the home screen must show the club named by
-`waitForHomeText` in the config (`Club Demo` for the current demo). Recording
+`waitForHomeText` in the config (`Mcwee's Frisbee Team` for the current demo). Recording
 starts after the home screen has loaded.
 
 ## Tuning the demo
@@ -35,10 +35,8 @@ Edit `scripts/demo/mediaclub-demo.json`:
   and timing in milliseconds (`hold`, `wait`). Increase `hold` to linger longer
   on a screen; increase `wait` to let a transition settle.
 - `tapAt` coordinates are in the emulator's native pixels (`1440x3120` here).
-  The Scores scatter-plot points currently used are:
-  - Life Is Beautiful: `[1188, 1731]`
-  - Planet Earth: `[1230, 1707]`
-  The chart sits below the Scores filters, so re-check its bounds if the filter
+  The Charts scatter-plot point currently used is Rango at `[1188, 1731]`.
+  The chart sits below the Charts filters, so re-check its bounds if the filter
   layout changes. Add more `{ "tapAt": [x, y], "wait": 700 }` +
   `{ "hold": ... }` pairs to click more points. Duplicate `uiautomator dump`
   bounds if the emulator resolution changes.
