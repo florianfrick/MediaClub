@@ -3,7 +3,6 @@ package com.flo.mediaclub.data
 import com.flo.mediaclub.domain.ActionPermission
 import com.flo.mediaclub.domain.ClubPermissions
 import com.flo.mediaclub.domain.InviteKind
-import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.LinkPermission
 import com.flo.mediaclub.domain.MeetingStatus
 import com.flo.mediaclub.domain.MediaType
@@ -20,7 +19,6 @@ import com.flo.mediaclub.domain.SeriesFrequency
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.DayOfWeek
-import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -163,7 +161,6 @@ internal fun parseLibrarySnapshot(text: String): LibrarySnapshot {
     val booksJson = root.getJSONArray("books")
     val parsedBooks = (0 until booksJson.length()).map { index ->
         val item = booksJson.getJSONObject(index)
-        val activityJson = item.getJSONObject("activity")
         val participationJson = item.getJSONObject("participation")
         val participation = participationJson.keys().asSequence().associateWith { memberId ->
             val p = participationJson.getJSONObject(memberId)
@@ -191,6 +188,7 @@ internal fun parseLibrarySnapshot(text: String): LibrarySnapshot {
                 progress = progress,
                 completed = p.getBoolean("completed"),
                 completedAt = completedAt,
+                lastReadingActivityAt = p.optNullableInstant("lastReadingActivityAt"),
                 rating = rating,
                 liked = p.optBoolean("liked", false),
                 answers = answers,
@@ -209,10 +207,7 @@ internal fun parseLibrarySnapshot(text: String): LibrarySnapshot {
             audioSeconds = item.optNullableInt("audioSeconds"),
             coverUrl = item.optNullableString("coverUrl"),
             releaseYear = item.optNullableInt("releaseYear"),
-            activity = ItemActivity(
-                lastActivityAt = Instant.parse(activityJson.getString("lastActivityAt")),
-                window = Duration.ofDays(activityJson.getInt("windowDays").toLong()),
-            ),
+            createdAt = item.optNullableInstant("createdAt") ?: Instant.EPOCH,
             participation = participation,
             mediaType = runCatching {
                 MediaType.valueOf(item.optString("mediaType", "BOOK"))

@@ -70,6 +70,9 @@ class MemberDataTest {
         assertTrue(
             ItemSharing.hasSharedData(Participation(answers = mapOf("q" to "a"))),
         )
+        assertTrue(
+            ItemSharing.hasSharedData(Participation(lastReadingActivityAt = now)),
+        )
         assertFalse(
             ItemSharing.sharesWithClub(
                 Membership(),

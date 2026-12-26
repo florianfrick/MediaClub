@@ -2,7 +2,6 @@ package com.flo.mediaclub.backend
 
 import com.flo.mediaclub.domain.ActionPermission
 import com.flo.mediaclub.domain.ClubPermissions
-import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.ItemShare
 import com.flo.mediaclub.domain.JoinRequestStatus
 import com.flo.mediaclub.domain.LinkPermission

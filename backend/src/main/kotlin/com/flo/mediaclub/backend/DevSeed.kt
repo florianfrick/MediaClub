@@ -1,7 +1,6 @@
 package com.flo.mediaclub.backend
 
-import com.flo.mediaclub.domain.ActivityWindow
-import com.flo.mediaclub.domain.ItemActivity
+import com.flo.mediaclub.domain.ReadingActivity
 import com.flo.mediaclub.domain.Membership
 import com.flo.mediaclub.domain.MembershipStatus
 import com.flo.mediaclub.domain.Participation
@@ -95,7 +94,6 @@ object DevSeed {
                 overview = "An envoy journeys to an icy world.",
                 coverUrl = "https://covers.openlibrary.org/b/isbn/9780441478125-M.jpg",
                 genres = listOf("Science Fiction", "Classic"),
-                activity = ItemActivity(lastActivityAt = now.minus(Duration.ofDays(2))),
                 createdAt = now.minus(Duration.ofSeconds(3)),
             ),
             BookRecord(
@@ -112,10 +110,6 @@ object DevSeed {
                 overview = "A man explores an infinite house of statues and tides.",
                 coverUrl = "https://covers.openlibrary.org/b/isbn/9781635575637-M.jpg",
                 genres = listOf("Fantasy", "Mystery"),
-                activity = ItemActivity(
-                    lastActivityAt = now.minus(Duration.ofDays(10)),
-                    window = ActivityWindow.AFTER_ACTIVITY,
-                ),
                 createdAt = now.minus(Duration.ofSeconds(2)),
             ),
             BookRecord(
@@ -133,10 +127,6 @@ object DevSeed {
                 overview = "A lone astronaut wakes up with amnesia.",
                 coverUrl = "https://covers.openlibrary.org/b/isbn/9780593135204-M.jpg",
                 genres = listOf("Science Fiction", "Adventure"),
-                activity = ItemActivity(
-                    lastActivityAt = now.minus(Duration.ofDays(3)),
-                    window = ActivityWindow.AFTER_ACTIVITY,
-                ),
                 createdAt = now.minus(Duration.ofSeconds(1)),
             ),
         )
@@ -145,50 +135,58 @@ object DevSeed {
             ParticipationRecord(
                 bookId = "book-1",
                 memberId = mapped.getValue("alex"),
-                participation = Participation(
-                    progress = Progress.Tracked(ProgressMethod.PAGES, 152, 304),
+                participation = ReadingActivity.record(
+                    Participation(progress = Progress.Tracked(ProgressMethod.PAGES, 152, 304)),
+                    at = now.minus(Duration.ofDays(2)),
                 ),
                 version = 1,
             ),
             ParticipationRecord(
                 bookId = "book-1",
                 memberId = mapped.getValue("maya"),
-                participation = Participation(
-                    progress = Progress.Tracked(ProgressMethod.CHAPTERS, 5, 20),
+                participation = ReadingActivity.record(
+                    Participation(progress = Progress.Tracked(ProgressMethod.CHAPTERS, 5, 20)),
+                    at = now.minus(Duration.ofDays(1)),
                 ),
                 version = 1,
             ),
             ParticipationRecord(
                 bookId = "book-2",
                 memberId = mapped.getValue("alex"),
-                participation = Participation(
-                    progress = Progress.Tracked(ProgressMethod.PAGES, 272, 272),
-                    completed = true,
-                    completedAt = now.minus(Duration.ofDays(12)),
+                participation = ReadingActivity.record(
+                    Participation(
+                        progress = Progress.Tracked(ProgressMethod.PAGES, 272, 272),
+                        completed = true,
+                        completedAt = now.minus(Duration.ofDays(12)),
+                    ),
+                    at = now.minus(Duration.ofDays(12)),
                 ),
                 version = 1,
             ),
             ParticipationRecord(
                 bookId = "book-2",
                 memberId = mapped.getValue("maya"),
-                participation = Participation(
-                    progress = Progress.Tracked(ProgressMethod.PAGES, 204, 272),
+                participation = ReadingActivity.record(
+                    Participation(progress = Progress.Tracked(ProgressMethod.PAGES, 204, 272)),
+                    at = now.minus(Duration.ofDays(10)),
                 ),
                 version = 1,
             ),
             ParticipationRecord(
                 bookId = "book-2",
                 memberId = mapped.getValue("sam"),
-                participation = Participation(
-                    progress = Progress.Tracked(ProgressMethod.CHAPTERS, 40, 44),
+                participation = ReadingActivity.record(
+                    Participation(progress = Progress.Tracked(ProgressMethod.CHAPTERS, 40, 44)),
+                    at = now.minus(Duration.ofDays(9)),
                 ),
                 version = 1,
             ),
             ParticipationRecord(
                 bookId = "book-3",
                 memberId = mapped.getValue("sam"),
-                participation = Participation(
-                    progress = Progress.Tracked(ProgressMethod.PAGES, 100, 496),
+                participation = ReadingActivity.record(
+                    Participation(progress = Progress.Tracked(ProgressMethod.PAGES, 100, 496)),
+                    at = now.minus(Duration.ofDays(3)),
                 ),
                 version = 1,
             ),

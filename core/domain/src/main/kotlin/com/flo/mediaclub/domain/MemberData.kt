@@ -30,7 +30,9 @@ object ItemSharing {
             participation.rating != null ||
             participation.liked ||
             participation.answers.isNotEmpty() ||
-            participation.skipped
+            participation.skipped ||
+            participation.lastReadingActivityAt != null ||
+            participation.readingHistory.isNotEmpty()
 
     /** True when the club may read this member's data for one item. */
     fun sharesWithClub(
@@ -50,7 +52,9 @@ object PersonalLibrary {
             participation.liked ||
             participation.answers.isNotEmpty() ||
             participation.hidden ||
-            participation.skipped
+            participation.skipped ||
+            participation.lastReadingActivityAt != null ||
+            participation.readingHistory.isNotEmpty()
 
     /** Filters personal-library rows to those that carry member data. */
     fun <T> visible(items: List<T>, participationOf: (T) -> Participation): List<T> =

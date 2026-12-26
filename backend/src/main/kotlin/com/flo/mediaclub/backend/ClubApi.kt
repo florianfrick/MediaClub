@@ -13,7 +13,6 @@ import com.flo.mediaclub.domain.JoinRequest
 import com.flo.mediaclub.domain.JoinRequestStatus
 import com.flo.mediaclub.domain.JoinRequests
 import com.flo.mediaclub.domain.LinkPermission
-import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.ItemShare
 import com.flo.mediaclub.domain.ItemSharing
 import com.flo.mediaclub.domain.ItemVisibility
@@ -42,6 +41,7 @@ import com.flo.mediaclub.domain.ProposalKind
 import com.flo.mediaclub.domain.Question
 import com.flo.mediaclub.domain.QuestionScope
 import com.flo.mediaclub.domain.Questions
+import com.flo.mediaclub.domain.ReadingActivity
 import com.flo.mediaclub.domain.Rating
 import com.flo.mediaclub.domain.Ratings
 import com.flo.mediaclub.domain.Recurrence
@@ -1519,6 +1519,18 @@ class ClubApi(
             )
         }
         val newBookId = "book-hardcover-${storedMedia.providerId}"
+        val startProgress = ProgressRules.initialProgress(
+            mediaType = MediaType.BOOK,
+            totalPages = storedMedia.totalPages,
+            totalChapters = payload.totalChapters ?: storedMedia.totalChapters,
+            audioSeconds = storedMedia.audioSeconds,
+        )
+        val initialParticipation = autoStartParticipation(
+            userId = userId,
+            mediaId = storedMedia.mediaId,
+            progress = startProgress,
+            now = now,
+        )
         val writes = notificationWrites(records, userId, NotificationKind.ITEM_ADDED, bookId = newBookId)
         val created = store.addBook(
             records.club.id,
@@ -1526,12 +1538,12 @@ class ClubApi(
                 id = newBookId,
                 mediaId = storedMedia.mediaId,
                 totalChapters = payload.totalChapters,
-                activity = ItemActivity(lastActivityAt = now),
                 createdAt = now,
             ),
             notificationWrites = writes,
             memberId = userId,
             now = now,
+            initialParticipation = initialParticipation,
         )
         return ok(
             encodeSnapshot(loadClubOrThrow(records.club.id), userId),
@@ -1603,6 +1615,18 @@ class ClubApi(
                 stored
             }
         }
+        val startProgress = ProgressRules.initialProgress(
+            mediaType = mediaType,
+            seasonEpisodeCounts = media.seasonEpisodeCounts,
+            totalSeasons = media.totalSeasons,
+            totalEpisodes = media.totalEpisodes,
+        )
+        val initialParticipation = autoStartParticipation(
+            userId = userId,
+            mediaId = media.mediaId,
+            progress = startProgress,
+            now = now,
+        )
         val writes = notificationWrites(records, userId, NotificationKind.ITEM_ADDED, bookId = itemId)
         val created = store.addBook(
             records.club.id,
@@ -1610,12 +1634,12 @@ class ClubApi(
                 id = itemId,
                 mediaId = media.mediaId,
                 totalChapters = null,
-                activity = ItemActivity(lastActivityAt = now),
                 createdAt = now,
             ),
             notificationWrites = writes,
             memberId = userId,
             now = now,
+            initialParticipation = initialParticipation,
         )
         return ok(
             encodeSnapshot(loadClubOrThrow(records.club.id), userId),
@@ -1654,9 +1678,9 @@ class ClubApi(
                 ?: return error(404, "Book not found")
             val existing = records.participationRecord(bookId, userId)
             val now = Instant.now(clock)
-            val updated = Completion.clearProgress(existing?.participation ?: Participation())
+            val updated = Completion.clearProgress(existing?.participation ?: Participation(), now)
             return writeParticipation(
-            records = records,
+                records = records,
                 clubId = records.club.id,
                 bookId = bookId,
                 mediaId = book.mediaId,
@@ -1664,7 +1688,6 @@ class ClubApi(
                 expectedVersion = existing?.version ?: 0,
                 share = existing?.share ?: ItemShare(),
                 participation = updated,
-                activity = book.activity.refreshed(now),
                 userId = userId,
                 recordWriteAt = now,
                 notificationKind = NotificationKind.PROGRESS_CLEARED,
@@ -1729,7 +1752,7 @@ class ClubApi(
         }
         val existing = records.participationRecord(bookId, userId)
         val now = Instant.now(clock)
-        val updated = Completion.editProgress(existing?.participation ?: Participation(), progress)
+        val updated = Completion.editProgress(existing?.participation ?: Participation(), progress, now)
 
         return writeParticipation(
             records = records,
@@ -1740,7 +1763,6 @@ class ClubApi(
             expectedVersion = existing?.version ?: 0,
             share = existing?.share ?: ItemShare(),
             participation = updated,
-            activity = book.activity.refreshed(now),
             userId = userId,
             recordWriteAt = now,
             notificationKind = NotificationKind.PROGRESS_UPDATED,
@@ -1765,7 +1787,6 @@ class ClubApi(
             expectedVersion = existing?.version ?: 0,
             share = existing?.share ?: ItemShare(),
             participation = updated,
-            activity = book.activity.refreshed(now),
             userId = userId,
             recordWriteAt = now,
             notificationKind = NotificationKind.COMPLETED,
@@ -1792,7 +1813,6 @@ class ClubApi(
             expectedVersion = existing?.version ?: 0,
             share = existing?.share ?: ItemShare(),
             participation = updated,
-            activity = book.activity.refreshed(now),
             userId = userId,
             recordWriteAt = now,
             notificationKind = NotificationKind.COMPLETED,
@@ -1872,7 +1892,6 @@ class ClubApi(
             expectedVersion = existing?.version ?: 0,
             share = existing?.share ?: ItemShare(),
             participation = updated,
-            activity = book.activity.refreshed(now),
             userId = userId,
             recordWriteAt = now,
             notificationKind = if (rating == null) {
@@ -1920,7 +1939,6 @@ class ClubApi(
             expectedVersion = existing?.version ?: 0,
             share = existing?.share ?: ItemShare(),
             participation = updated,
-            activity = book.activity.refreshed(now),
             userId = userId,
             recordWriteAt = now,
             notificationKind = if (liked) {
@@ -2103,7 +2121,6 @@ class ClubApi(
             expectedVersion = existing?.version ?: 0,
             share = existing?.share ?: ItemShare(),
             participation = updated,
-            activity = book.activity.refreshed(now),
             userId = userId,
             recordWriteAt = now,
             notificationKind = if (answerChanged) NotificationKind.ANSWERS_UPDATED else null,
@@ -2167,7 +2184,6 @@ class ClubApi(
             expectedVersion = existing?.version ?: 0,
             share = existing?.share ?: ItemShare(),
             participation = updated,
-            activity = book.activity.refreshed(now),
             userId = userId,
             recordWriteAt = now,
             notificationKind = if (anyChanged) NotificationKind.ANSWERS_UPDATED else null,
@@ -2204,7 +2220,6 @@ class ClubApi(
             expectedVersion = existing?.version ?: 0,
             share = existing?.share ?: ItemShare(),
             participation = updated,
-            activity = null,
             userId = userId,
             recordWriteAt = now,
         )
@@ -2244,7 +2259,6 @@ class ClubApi(
             expectedVersion = existing?.version ?: 0,
             share = existing?.share ?: ItemShare(),
             participation = updated,
-            activity = null,
             userId = userId,
             recordWriteAt = now,
             notificationKind = if (skipped) {
@@ -2278,10 +2292,8 @@ class ClubApi(
         } catch (e: IllegalArgumentException) {
             return error(400, e.message ?: "Invalid meeting")
         }
-        val linkedActivity = meeting.bookId?.let { bookId ->
-            val book = records.books.firstOrNull { it.id == bookId }
-                ?: return error(404, "Book not found")
-            Meetings.activityOnCreate(bookId, book.activity, now)
+        if (meeting.bookId != null && records.books.none { it.id == meeting.bookId }) {
+            return error(404, "Book not found")
         }
         val writes = notificationWrites(
             records,
@@ -2294,7 +2306,6 @@ class ClubApi(
             store.createMeeting(
                 records.club.id,
                 meeting,
-                linkedActivity,
                 userId,
                 now,
                 notificationWrites = writes,
@@ -2349,7 +2360,6 @@ class ClubApi(
                 store.createMeeting(
                     records.club.id,
                     updated,
-                    linkedBookActivity = null,
                     userId,
                     now,
                     notificationWrites = writes,
@@ -2411,7 +2421,6 @@ class ClubApi(
                 store.createMeeting(
                     records.club.id,
                     canceled,
-                    linkedBookActivity = null,
                     userId,
                     now,
                     notificationWrites = writes,
@@ -2547,7 +2556,6 @@ class ClubApi(
                 store.createMeeting(
                     records.club.id,
                     template,
-                    linkedBookActivity = null,
                     memberId = userId,
                     now = now,
                     rsvpResponse = response,
@@ -3492,6 +3500,25 @@ class ClubApi(
         )
     }
 
+    /**
+     * Starter member-owned participation for the member adding an item: tracked
+     * 0% when metadata totals exist, otherwise untracked with a 0% reading
+     * activity event so the item appears in Club Activity immediately. Skipped
+     * when the member already has any item row for that canonical media.
+     */
+    private fun autoStartParticipation(
+        userId: String,
+        mediaId: String,
+        progress: Progress?,
+        now: Instant,
+    ): Participation? {
+        if (store.loadMemberItems(userId).any { it.media.mediaId == mediaId }) return null
+        return ReadingActivity.record(
+            participation = Participation(progress = progress ?: Progress.Untracked),
+            at = now,
+        )
+    }
+
     private fun writeParticipation(
         records: ClubRecords,
         clubId: String,
@@ -3501,7 +3528,6 @@ class ClubApi(
         expectedVersion: Int,
         share: ItemShare,
         participation: Participation,
-        activity: ItemActivity?,
         userId: String,
         recordWriteAt: Instant? = null,
         notificationKind: NotificationKind? = null,
@@ -3520,7 +3546,6 @@ class ClubApi(
             expectedVersion = expectedVersion,
             participation = participation,
             share = share,
-            activity = activity,
             recordWriteAt = writeAt,
             notificationWrites = notificationExtras,
         )
@@ -3589,10 +3614,7 @@ class ClubApi(
                     seasonEpisodeCounts = book.seasonEpisodeCounts,
                     providerRating = book.providerRating,
                     providerRatingCount = book.providerRatingCount,
-                    activity = ActivityDto(
-                        lastActivityAt = book.activity.lastActivityAt.toString(),
-                        windowDays = book.activity.window.toDays().toInt(),
-                    ),
+                    createdAt = book.createdAt.toString(),
                     participation = records.participations
                         .filter { it.bookId == book.id }
                         .filter { record ->
@@ -3666,6 +3688,7 @@ class ClubApi(
         },
         completed = completed,
         completedAt = completedAt?.toString(),
+        lastReadingActivityAt = lastReadingActivityAt?.toString(),
         rating = rating?.value,
         liked = liked,
         answers = answers,

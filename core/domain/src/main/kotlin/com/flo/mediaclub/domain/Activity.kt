@@ -4,35 +4,76 @@ import java.time.Duration
 import java.time.Instant
 
 /**
- * Item activity windows. The window is a timestamp on the item that member
- * actions refresh and time expires, so it needs no scheduled cleanup and does
- * not depend on whether the acting member is still active.
+ * One recorded reading-progress action on a member-owned item row. Only
+ * progress updates/clears and completions add history entries; ratings, likes,
+ * answers, hiding, skipping, meeting links, and "completed before joining" do
+ * not. See `docs/DESIGN.md`.
  */
-object ActivityWindow {
-    /** A newly added item starts here. */
-    val NEW_ITEM: Duration = Duration.ofDays(30)
-
-    /** Any qualifying action refreshes the window to this. */
-    val AFTER_ACTIVITY: Duration = Duration.ofDays(7)
-
-    /** Ongoing until the window runs out; the instant of expiry is already stale. */
-    fun isOngoing(lastActivityAt: Instant, now: Instant, window: Duration): Boolean =
-        now.isBefore(lastActivityAt.plus(window))
-}
+data class ReadingEvent(
+    val at: Instant,
+    /** Normalized progress after the action (0 for cleared/untracked). */
+    val percent: Int,
+    /** True when this action was a real completion. */
+    val completed: Boolean,
+)
 
 /**
- * One item's activity window: when a member last acted on it and how long it
- * stays ongoing. A new item gets [ActivityWindow.NEW_ITEM]; a qualifying
- * member action refreshes the window to [ActivityWindow.AFTER_ACTIVITY].
+ * Member-owned reading activity: the latest reading timestamp plus a capped
+ * embedded history for future personal analysis. History is stored on the
+ * member's item row and is never copied to a club.
  */
-data class ItemActivity(
-    val lastActivityAt: Instant,
-    val window: Duration = ActivityWindow.NEW_ITEM,
-) {
-    fun isOngoing(now: Instant): Boolean =
-        ActivityWindow.isOngoing(lastActivityAt, now, window)
+object ReadingActivity {
+    /** Maximum embedded events kept per member item row (oldest events dropped). */
+    const val MAX_HISTORY_EVENTS = 2000
 
-    /** Records a qualifying action at [at], refreshing the window to seven days. */
-    fun refreshed(at: Instant): ItemActivity =
-        ItemActivity(lastActivityAt = at, window = ActivityWindow.AFTER_ACTIVITY)
+    fun record(
+        participation: Participation,
+        at: Instant,
+        percent: Int,
+        completed: Boolean,
+    ): Participation {
+        val event = ReadingEvent(
+            at = at,
+            percent = percent.coerceIn(0, 100),
+            completed = completed,
+        )
+        val history = (participation.readingHistory + event)
+            .takeLast(MAX_HISTORY_EVENTS)
+        return participation.copy(
+            lastReadingActivityAt = at,
+            readingHistory = history,
+        )
+    }
+
+    /** Records the participation's resulting display state at [at]. */
+    fun record(participation: Participation, at: Instant): Participation = record(
+        participation = participation,
+        at = at,
+        percent = participation.displayPercent ?: 0,
+        completed = participation.completed,
+    )
+
+    /** Latest reading timestamp, tolerating legacy/hand-built rows. */
+    fun latestActivity(participation: Participation?): Instant? =
+        participation?.lastReadingActivityAt
+            ?: participation?.readingHistory?.lastOrNull()?.at
+}
+
+/** Rolling time ranges for the Ongoing filter. */
+enum class ReadingRange(val days: Long?) {
+    ONE_DAY(1),
+    THREE_DAYS(3),
+    SEVEN_DAYS(7),
+    ONE_MONTH(30),
+    SIX_MONTHS(180),
+    ONE_YEAR(365),
+    ALL_TIME(null),
+    ;
+
+    fun cutoff(now: Instant): Instant? = days?.let { now.minus(Duration.ofDays(it)) }
+
+    fun includes(at: Instant, now: Instant): Boolean {
+        val cutoff = cutoff(now) ?: return true
+        return !at.isBefore(cutoff)
+    }
 }

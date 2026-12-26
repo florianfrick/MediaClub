@@ -101,7 +101,7 @@ internal fun LibraryPrototype() {
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (showArchive) "Club Archive" else "Ongoing",
+                            text = if (showArchive) "Club Archive" else "Club Activity",
                             style = MaterialTheme.typography.headlineMedium,
                         )
                         Text(
@@ -115,7 +115,7 @@ internal fun LibraryPrototype() {
                         )
                     }
                     FilterPill(
-                        label = "Ongoing",
+                        label = "Club Activity",
                         selected = !showArchive,
                         onClick = { showArchive = false },
                     )

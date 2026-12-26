@@ -38,9 +38,11 @@ class MeetingApiTest {
     }
 
     @Test
-    fun `creating an unlinked meeting leaves item activity untouched and updates lastWriteAt`() {
+    fun `creating an unlinked meeting updates lastWriteAt and not a member reading timestamp`() {
         clock.now = start.plus(Duration.ofDays(20))
-        val before = store.loadClub("book-club")!!.books.first { it.id == "book-1" }
+        val before = store.loadClub("book-club")!!.participations
+            .first { it.bookId == "book-1" && it.memberId == "alex" }
+            .participation.lastReadingActivityAt
 
         val response = api.send(
             ApiRequest(
@@ -63,17 +65,20 @@ class MeetingApiTest {
         assertEquals(clock.now.toString(), meeting.createdAt)
         assertEquals(clock.now.toString(), meeting.updatedAt)
 
-        val after = store.loadClub("book-club")!!.books.first { it.id == "book-1" }
-        assertEquals(before.activity, after.activity)
+        val after = store.loadClub("book-club")!!.participations
+            .first { it.bookId == "book-1" && it.memberId == "alex" }
+            .participation.lastReadingActivityAt
+        assertEquals(before, after)
         val alex = store.loadClub("book-club")!!.members.first { it.id == "alex" }
         assertEquals(clock.now, alex.membership.lastWriteAt)
     }
 
     @Test
-    fun `creating a linked meeting revives a stale book with a seven day window`() {
+    fun `creating a linked meeting leaves member reading activity untouched`() {
         clock.now = start.plus(Duration.ofDays(40))
-        val stale = store.loadClub("book-club")!!.books.first { it.id == "book-1" }
-        assertFalse(stale.activity.isOngoing(clock.now))
+        val before = store.loadClub("book-club")!!.participations
+            .first { it.bookId == "book-1" && it.memberId == "alex" }
+            .participation.lastReadingActivityAt
 
         val response = api.send(
             ApiRequest(
@@ -87,16 +92,16 @@ class MeetingApiTest {
         assertEquals(201, response.status)
         val meeting = decodeMeetings(response).meetings.single()
         assertEquals("book-1", meeting.bookId)
-        val revived = store.loadClub("book-club")!!.books.first { it.id == "book-1" }
-        assertEquals(clock.now, revived.activity.lastActivityAt)
-        assertEquals(Duration.ofDays(7), revived.activity.window)
-        assertTrue(revived.activity.isOngoing(clock.now))
+        val after = store.loadClub("book-club")!!.participations
+            .first { it.bookId == "book-1" && it.memberId == "alex" }
+            .participation.lastReadingActivityAt
+        assertEquals(before, after)
         val maya = store.loadClub("book-club")!!.members.first { it.id == "maya" }
         assertEquals(clock.now, maya.membership.lastWriteAt)
     }
 
     @Test
-    fun `multiple meetings per club and book and edits never refresh or rewind activity`() {
+    fun `multiple meetings per club and book are supported and edits update lastWriteAt`() {
         val t1 = start.plus(Duration.ofDays(40))
         clock.now = t1
         val first = decodeMeetings(
@@ -109,9 +114,6 @@ class MeetingApiTest {
                 ),
             ),
         ).meetings.single()
-        val refreshedAt = store.loadClub("book-club")!!.books.first { it.id == "book-1" }
-            .activity.lastActivityAt
-        assertEquals(t1, refreshedAt)
 
         val t2 = t1.plus(Duration.ofDays(1))
         clock.now = t2
@@ -127,12 +129,8 @@ class MeetingApiTest {
         )
         assertEquals(2, second.meetings.size)
         assertEquals(listOf("2026-05-01T18:00:00Z", "2026-05-02T18:00:00Z"), second.meetings.map { it.startsAt })
-        assertEquals(
-            t2,
-            store.loadClub("book-club")!!.books.first { it.id == "book-1" }.activity.lastActivityAt,
-        )
 
-        // Unlinking an existing linked meeting edits it but never rewinds the reset.
+        // Editing a linked meeting to unlink it.
         val t3 = t2.plus(Duration.ofDays(1))
         clock.now = t3
         val edited = api.send(
@@ -147,15 +145,10 @@ class MeetingApiTest {
         val updated = decodeMeetings(edited).meetings.first { it.id == first.id }
         assertNull(updated.bookId)
         assertEquals(Instant.parse("2026-05-03T20:30:00Z").toString(), updated.startsAt)
-        assertEquals(
-            t2,
-            store.loadClub("book-club")!!.books.first { it.id == "book-1" }.activity.lastActivityAt,
-        )
         val sam = store.loadClub("book-club")!!.members.first { it.id == "sam" }
         assertEquals(t3, sam.membership.lastWriteAt)
 
-        // Creating an unlinked meeting resets nothing; editing it to add a link also resets nothing.
-        val book2Before = store.loadClub("book-club")!!.books.first { it.id == "book-2" }.activity
+        // Editing an unlinked meeting to add a link.
         val t4 = t3.plus(Duration.ofDays(1))
         clock.now = t4
         val unlinked = decodeMeetings(
@@ -168,10 +161,6 @@ class MeetingApiTest {
                 ),
             ),
         ).meetings.first { it.bookId == null && it.id != first.id && it.id != second.meetings.first().id }
-        assertEquals(
-            book2Before,
-            store.loadClub("book-club")!!.books.first { it.id == "book-2" }.activity,
-        )
 
         val t5 = t4.plus(Duration.ofDays(1))
         clock.now = t5
@@ -187,10 +176,6 @@ class MeetingApiTest {
         assertEquals(
             "book-2",
             decodeMeetings(linkedOnEdit).meetings.first { it.id == unlinked.id }.bookId,
-        )
-        assertEquals(
-            book2Before,
-            store.loadClub("book-club")!!.books.first { it.id == "book-2" }.activity,
         )
     }
 

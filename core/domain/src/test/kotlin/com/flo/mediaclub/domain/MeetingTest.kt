@@ -117,28 +117,6 @@ class MeetingTest {
     }
 
     @Test
-    fun `creating a linked meeting refreshes activity to seven days and revives stale items`() {
-        val stale = ItemActivity(
-            lastActivityAt = now.minus(Duration.ofDays(40)),
-            window = ActivityWindow.NEW_ITEM,
-        )
-        assertFalse(stale.isOngoing(now))
-
-        val refreshed = Meetings.activityOnCreate("book-1", stale, now)
-        assertEquals(now, refreshed!!.lastActivityAt)
-        assertEquals(ActivityWindow.AFTER_ACTIVITY, refreshed.window)
-        assertTrue(refreshed.isOngoing(now))
-    }
-
-    @Test
-    fun `unlinked meeting resets nothing and edits never refresh activity`() {
-        val activity = ItemActivity(lastActivityAt = now.minus(Duration.ofDays(20)))
-        assertNull(Meetings.activityOnCreate(null, activity, now))
-        assertNull(Meetings.activityOnEdit("book-1"))
-        assertNull(Meetings.activityOnEdit(null))
-    }
-
-    @Test
     fun `rsvp is strictly yes or no and absence is normal`() {
         assertNull(Rsvps.parse(null))
         assertEquals(Rsvp.YES, Rsvps.parse("YES"))

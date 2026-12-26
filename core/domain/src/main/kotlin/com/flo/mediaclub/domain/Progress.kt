@@ -193,4 +193,42 @@ object ProgressRules {
 
     fun allows(mediaType: MediaType, method: ProgressMethod): Boolean =
         method in methodsFor(mediaType)
+
+    /**
+     * Initial tracked progress for a freshly added item: movies start unwatched
+     * (0/1), books use pages then chapters then audio when a positive metadata
+     * total exists, and TV shows use combined season/episode counts from TMDB or
+     * derived from total seasons/episodes. Returns null when no positive total is
+     * known.
+     */
+    fun initialProgress(
+        mediaType: MediaType,
+        totalPages: Int? = null,
+        totalChapters: Int? = null,
+        audioSeconds: Int? = null,
+        seasonEpisodeCounts: List<Int>? = null,
+        totalSeasons: Int? = null,
+        totalEpisodes: Int? = null,
+    ): Progress? = when (mediaType) {
+        MediaType.BOOK -> totalPages?.takeIf { it > 0 }?.let {
+            Progress.Tracked(ProgressMethod.PAGES, 0, it)
+        } ?: totalChapters?.takeIf { it > 0 }?.let {
+            Progress.Tracked(ProgressMethod.CHAPTERS, 0, it)
+        } ?: audioSeconds?.takeIf { it > 0 }?.let {
+            Progress.Tracked(ProgressMethod.AUDIO_POSITION, 0, it)
+        }
+        MediaType.MOVIE -> Progress.Tracked(ProgressMethod.WATCHED, 0, 1)
+        MediaType.TV -> {
+            val counts = seasonEpisodeCounts
+                ?.takeIf { list -> list.isNotEmpty() && list.all { it > 0 } }
+                ?: totalSeasons?.takeIf { it > 0 }?.let { seasons ->
+                    totalEpisodes?.takeIf { it >= seasons }?.let { episodes ->
+                        runCatching {
+                            Progress.SeasonEpisode.countsFor(seasons, episodes)
+                        }.getOrNull()
+                    }
+                }
+            counts?.let { Progress.SeasonEpisode(0, 0, it) }
+        }
+    }
 }

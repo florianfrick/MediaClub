@@ -197,7 +197,7 @@ internal fun OngoingLabPrototype() {
     ) {
         StyleCard {
             Text(
-                text = "Ongoing library",
+                text = "Club Activity library",
                 style = MaterialTheme.typography.headlineMedium,
             )
             Text(

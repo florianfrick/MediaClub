@@ -23,6 +23,13 @@ data class Participation(
     val hidden: Boolean = false,
     /** Club-visible: keeps the item in Ongoing and shows "Intending to skip". */
     val skipped: Boolean = false,
+    /**
+     * Latest progress/clear/completion action; null when no reading action
+     * has been recorded (including items only marked completed before joining).
+     */
+    val lastReadingActivityAt: Instant? = null,
+    /** Capped member-owned reading history; never included in club library payloads. */
+    val readingHistory: List<ReadingEvent> = emptyList(),
 ) {
     /**
      * What other members see. Completion counts as 100%; an untracked member
@@ -51,13 +58,18 @@ object Completion {
         completedAt: Instant,
         rating: Rating? = participation.rating,
         answers: Answers = participation.answers,
-    ): Participation = participation.copy(
-        progress = participation.progress.finished(),
+    ): Participation = ReadingActivity.record(
+        participation.copy(
+            progress = participation.progress.finished(),
+            completed = true,
+            completedAt = completedAt,
+            skipped = false,
+            rating = rating,
+            answers = answers,
+        ),
+        at = completedAt,
+        percent = 100,
         completed = true,
-        completedAt = completedAt,
-        skipped = false,
-        rating = rating,
-        answers = answers,
     )
 
     /**
@@ -77,15 +89,20 @@ object Completion {
      * Applies new progress. Dropping below the end of a completed item clears
      * the completion and its rating, like, and answers, so those belong only to
      * the current completion. Tracking progress also clears "intending to skip".
+     * When [at] is supplied the resulting state is recorded as reading activity.
      */
-    fun editProgress(participation: Participation, progress: Progress): Participation {
-        if (!progress.isFull) {
+    fun editProgress(
+        participation: Participation,
+        progress: Progress,
+        at: Instant? = null,
+    ): Participation {
+        val updated = if (!progress.isFull) {
             val clearsCompletionData = participation.completed ||
                 participation.completedAt != null ||
                 participation.rating != null ||
                 participation.liked ||
                 participation.answers.isNotEmpty()
-            return if (clearsCompletionData) {
+            if (clearsCompletionData) {
                 participation.copy(
                     progress = progress,
                     completed = false,
@@ -101,16 +118,22 @@ object Completion {
                     skipped = if (progress is Progress.Untracked) participation.skipped else false,
                 )
             }
+        } else {
+            participation.copy(progress = progress, skipped = false)
         }
-        return participation.copy(progress = progress, skipped = false)
+        return if (at != null) ReadingActivity.record(updated, at) else updated
     }
 
     /**
      * Clears the member's progress back to untracked and ends the current
-     * completion, removing its rating, like, and answers.
+     * completion, removing its rating, like, and answers. When [at] is supplied
+     * the cleared state is recorded as a 0% reading action.
      */
-    fun clearProgress(participation: Participation): Participation =
-        participation.copy(
+    fun clearProgress(
+        participation: Participation,
+        at: Instant? = null,
+    ): Participation {
+        val cleared = participation.copy(
             progress = Progress.Untracked,
             completed = false,
             completedAt = null,
@@ -118,10 +141,15 @@ object Completion {
             liked = false,
             answers = emptyMap(),
         )
+        return if (at != null) ReadingActivity.record(cleared, at) else cleared
+    }
 
     /** Starts a fresh read at the beginning, clearing the completion and its data. */
-    fun startReread(participation: Participation): Participation =
-        participation.copy(
+    fun startReread(
+        participation: Participation,
+        at: Instant? = null,
+    ): Participation {
+        val restarted = participation.copy(
             completed = false,
             completedAt = null,
             rating = null,
@@ -130,4 +158,6 @@ object Completion {
             skipped = false,
             progress = participation.progress.restarted(),
         )
+        return if (at != null) ReadingActivity.record(restarted, at) else restarted
+    }
 }

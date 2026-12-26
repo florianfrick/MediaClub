@@ -1,6 +1,5 @@
 package com.flo.mediaclub.backend
 
-import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.ItemShare
 import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.MediaTypes
@@ -122,7 +121,6 @@ private fun applyBackfillPlan(
 
     val books = mutableListOf<BookRecord>()
     val participations = mutableListOf<ParticipationRecord>()
-    val activity = ItemActivity(lastActivityAt = now)
     plan.media.forEach { media ->
         val mediaType = runCatching { MediaType.valueOf(media.mediaType) }.getOrElse {
             error("Invalid mediaType '${media.mediaType}' for ${media.title}")
@@ -145,7 +143,6 @@ private fun applyBackfillPlan(
             audioSeconds = media.audioSeconds,
             coverUrl = media.coverUrl,
             releaseYear = media.releaseYear,
-            activity = activity,
             createdAt = now,
             mediaType = mediaType,
             overview = media.overview,

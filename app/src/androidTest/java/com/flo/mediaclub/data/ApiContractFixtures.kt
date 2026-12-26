@@ -42,7 +42,7 @@ internal object ApiContractFixtures {
           "overview":null,
           "providerRating":8.4,
           "providerRatingCount":4821,
-          "activity":{"lastActivityAt":"2026-03-01T18:00:00Z","windowDays":7},
+          "createdAt":"2026-02-01T00:00:00Z",
           "participation":{
             "alex":{
               "progress":{"method":"PAGES","current":10,"total":320},
@@ -51,6 +51,7 @@ internal object ApiContractFixtures {
               "liked":false,
               "answers":{},
               "completedAt":null,
+              "lastReadingActivityAt":"2026-03-01T18:00:00Z",
               "hidden":false,
               "skipped":false
             },
@@ -80,7 +81,7 @@ internal object ApiContractFixtures {
           "overview":"A movie overview.",
           "providerRating":8.8,
           "providerRatingCount":31000,
-          "activity":{"lastActivityAt":"2026-02-25T18:00:00Z","windowDays":30},
+          "createdAt":"2026-02-02T00:00:00Z",
           "participation":{}
         }
       ],
@@ -342,7 +343,7 @@ internal object ApiContractFixtures {
           "releaseYear":1965,
           "mediaType":"BOOK",
           "overview":null,
-          "activity":{"lastActivityAt":"2026-03-01T18:00:00Z","windowDays":30},
+          "createdAt":"2026-02-01T00:00:00Z",
           "participation":{
             "alex":{
               "progress":{"method":"PAGES","current":10,"total":320},

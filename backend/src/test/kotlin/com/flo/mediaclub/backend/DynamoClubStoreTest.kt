@@ -2,7 +2,6 @@ package com.flo.mediaclub.backend
 
 import com.flo.mediaclub.domain.ClubPermissions
 import com.flo.mediaclub.domain.ClubPrivacy
-import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.ItemShare
 import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.Meeting
@@ -24,6 +23,7 @@ import com.flo.mediaclub.domain.Proposal
 import com.flo.mediaclub.domain.ProposalKind
 import com.flo.mediaclub.domain.Question
 import com.flo.mediaclub.domain.QuestionScope
+import com.flo.mediaclub.domain.ReadingEvent
 import com.flo.mediaclub.domain.Rsvp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -310,7 +310,6 @@ class DynamoClubStoreTest {
             id = "book-hardcover-1",
             mediaId = "hardcover:1",
             totalChapters = null,
-            activity = ItemActivity(start),
             createdAt = start,
         )
 
@@ -329,6 +328,44 @@ class DynamoClubStoreTest {
         }
         assertFalse(fake.items.containsKey("CLUB#test|BOOK#book-hardcover-2"))
         assertFalse(fake.items.containsKey("USER#maya|NOTIFICATION#$start#notification-2"))
+    }
+
+    @Test
+    fun `addBook writes starter member participation atomically`() {
+        val fake = FakeDynamoClient()
+        fake.putRaw(clubRow("test"))
+        fake.putRaw(memberRow("test", "alex"))
+        fake.putRaw(mediaRow("hardcover:101"))
+        val store = DynamoClubStore(fake.client, tableName)
+        val starter = Participation(
+            progress = Progress.Tracked(ProgressMethod.PAGES, 0, 320),
+            lastReadingActivityAt = start,
+            readingHistory = listOf(ReadingEvent(start, 0, false)),
+        )
+
+        assertTrue(
+            store.addBook(
+                clubId = "test",
+                book = BookItemRecord(
+                    id = "book-hardcover-101",
+                    mediaId = "hardcover:101",
+                    totalChapters = null,
+                    createdAt = start,
+                ),
+                memberId = "alex",
+                now = start,
+                initialParticipation = starter,
+            ),
+        )
+
+        assertTrue(fake.items.containsKey("CLUB#test|BOOK#book-hardcover-101"))
+        val row = fake.items["USER#alex|ITEM#hardcover:101"]!!
+        assertEquals("0", row["current"]?.n())
+        assertEquals("320", row["total"]?.n())
+        assertEquals(start.toString(), row["lastReadingActivityAt"]?.s())
+        assertEquals(listOf("${start.toEpochMilli()}:0:0"), row["readingHistory"]?.l()?.map { it.s() })
+        assertTrue(fake.items.containsKey("CLUB#test|MEMBER#alex"))
+        assertEquals(starter, store.loadMemberItems("alex").single().participation)
     }
 
     @Test
@@ -369,7 +406,6 @@ class DynamoClubStoreTest {
             id = "book-hardcover-1",
             mediaId = "hardcover:1",
             totalChapters = null,
-            activity = ItemActivity(start),
             createdAt = start,
         )
         assertTrue(store.addBook("test", book, NotificationWrites(fanout = listOf(event))))
@@ -463,7 +499,6 @@ class DynamoClubStoreTest {
             id = "book-hardcover-1",
             mediaId = "hardcover:1",
             totalChapters = null,
-            activity = ItemActivity(start),
             createdAt = start,
         )
         assertTrue(store.addBook("test", book, NotificationWrites(fanout = listOf(event))))
@@ -629,7 +664,7 @@ class DynamoClubStoreTest {
                 "test",
                 "book-hardcover-1",
                 mediaId = "hardcover:1",
-                lastActivityAt = "not-a-timestamp",
+                createdAt = "not-a-timestamp",
             ),
         )
         badBook.putRaw(mediaRow("hardcover:1"))
@@ -637,7 +672,7 @@ class DynamoClubStoreTest {
             DynamoClubStore(badBook.client, tableName).loadClub("test")
         }
         assertTrue(bookError.message.orEmpty().contains("Malformed BOOK row"))
-        assertTrue(bookError.message.orEmpty().contains("lastActivityAt"))
+        assertTrue(bookError.message.orEmpty().contains("createdAt"))
     }
 
     @Test
@@ -670,7 +705,6 @@ class DynamoClubStoreTest {
             id = "book-hardcover-1",
             mediaId = "hardcover:1",
             totalChapters = 10,
-            activity = ItemActivity(lastActivityAt = start),
             createdAt = start,
         )
         assertTrue(store.addBook("test", book))
@@ -924,27 +958,22 @@ class DynamoClubStoreTest {
         store.createMeeting(
             clubId = "test",
             meeting = meeting,
-            linkedBookActivity = ItemActivity(now, Duration.ofDays(7)),
             memberId = "alex",
             now = now,
         )
 
         val transaction = fake.transactRequests.single()
-        assertEquals(3, transaction.transactItems().size)
+        assertEquals(2, transaction.transactItems().size)
         val meetingRow = fake.items["CLUB#test|MEETING#meeting-1"]!!
         assertEquals("book-1", meetingRow["bookId"]?.s())
         assertEquals("ACTIVE", meetingRow["status"]?.s())
         assertEquals("1", meetingRow["version"]?.n())
-        val bookRow = fake.items["CLUB#test|BOOK#book-1"]!!
-        assertEquals(now.toString(), bookRow["lastActivityAt"]?.s())
-        assertEquals("7", bookRow["windowDays"]?.n())
         val memberRow = fake.items["CLUB#test|MEMBER#alex"]!!
         assertEquals(now.toString(), memberRow["lastWriteAt"]?.s())
 
-        // Unlinked creation writes no BOOK update.
         fake.transactRequests.clear()
         val unlinked = meeting.copy(id = "meeting-2", bookId = null)
-        store.createMeeting("test", unlinked, linkedBookActivity = null, memberId = "alex", now = now)
+        store.createMeeting("test", unlinked, memberId = "alex", now = now)
         assertEquals(2, fake.transactRequests.single().transactItems().size)
 
         // A non-active member cancels the transaction and surfaces a conflict.
@@ -962,7 +991,6 @@ class DynamoClubStoreTest {
             store.createMeeting(
                 "test",
                 meeting.copy(id = "meeting-3"),
-                linkedBookActivity = null,
                 memberId = "maya",
                 now = now,
             )
@@ -1758,7 +1786,6 @@ class DynamoClubStoreTest {
             expectedVersion = 0,
             participation = Participation(progress = Progress.Tracked(ProgressMethod.PAGES, 10, 100)),
             share = ItemShare(),
-            activity = null,
             recordWriteAt = now,
         )
 
@@ -1809,7 +1836,6 @@ class DynamoClubStoreTest {
                 expectedVersion = 0,
                 participation = Participation(progress = Progress.Tracked(ProgressMethod.PAGES, 10, 100)),
                 share = ItemShare(),
-                activity = null,
                 recordWriteAt = start.plusSeconds(300),
             )
         }
@@ -1940,6 +1966,55 @@ class DynamoClubStoreTest {
     }
 
     @Test
+    fun `participation reading activity history round trips on the member item row`() {
+        val fake = FakeDynamoClient()
+        fake.putRaw(clubRow("test"))
+        fake.putRaw(bookRow("test", "book-1", mediaId = "hardcover:1"))
+        fake.putRaw(mediaRow("hardcover:1"))
+        fake.putRaw(memberRow("test", "alex"))
+        val store = DynamoClubStore(fake.client, tableName)
+        val t1 = start.plusSeconds(60)
+        val t2 = start.plusSeconds(120)
+        val participation = Participation(
+            progress = Progress.Tracked(ProgressMethod.PAGES, 100, 100),
+            completed = true,
+            completedAt = t2,
+            lastReadingActivityAt = t2,
+            readingHistory = listOf(
+                ReadingEvent(t1, 50, false),
+                ReadingEvent(t2, 100, true),
+            ),
+        )
+
+        store.updateParticipation(
+            clubId = "test",
+            bookId = "book-1",
+            mediaId = "hardcover:1",
+            memberId = "alex",
+            expectedVersion = 0,
+            participation = participation,
+            recordWriteAt = t2,
+        )
+
+        val row = fake.items["USER#alex|ITEM#hardcover:1"]!!
+        assertEquals(t2.toString(), row["lastReadingActivityAt"]?.s())
+        assertEquals(
+            listOf(
+                "${t1.toEpochMilli()}:50:0",
+                "${t2.toEpochMilli()}:100:1",
+            ),
+            row["readingHistory"]?.l()?.map { it.s() },
+        )
+        val loaded = store.loadClub("test")!!.participations.single().participation
+        assertEquals(t2, loaded.lastReadingActivityAt)
+        assertEquals(participation.readingHistory, loaded.readingHistory)
+        assertEquals(
+            participation,
+            store.loadMemberItems("alex").single().participation,
+        )
+    }
+
+    @Test
     fun `participation answers map round trips and legacy per-club rows are ignored`() {
         val fake = FakeDynamoClient()
         fake.putRaw(clubRow("test"))
@@ -1963,7 +2038,6 @@ class DynamoClubStoreTest {
             memberId = "alex",
             expectedVersion = 0,
             participation = answered,
-            activity = ItemActivity(now, Duration.ofDays(7)),
             recordWriteAt = now,
         )
 
@@ -1973,8 +2047,6 @@ class DynamoClubStoreTest {
             row["answers"]?.m()?.mapValues { it.value.s() },
         )
         assertEquals(now.toString(), fake.items["CLUB#test|MEMBER#alex"]!!["lastWriteAt"]?.s())
-        assertEquals(now.toString(), fake.items["CLUB#test|BOOK#book-1"]!!["lastActivityAt"]?.s())
-        assertEquals("7", fake.items["CLUB#test|BOOK#book-1"]!!["windowDays"]?.n())
         val loaded = store.loadClub("test")!!.participations.single()
         assertEquals(mapOf("default-one-word-review" to "Great"), loaded.participation.answers)
 
@@ -1986,7 +2058,6 @@ class DynamoClubStoreTest {
             memberId = "alex",
             expectedVersion = 1,
             participation = answered.copy(answers = emptyMap()),
-            activity = null,
         )
         assertNull(fake.items["USER#alex|ITEM#hardcover:1"]!!["answers"])
         assertTrue(store.loadClub("test")!!.participations.single().participation.answers.isEmpty())
@@ -2042,7 +2113,6 @@ class DynamoClubStoreTest {
             memberId = "alex",
             expectedVersion = 0,
             participation = Participation(progress = progress),
-            activity = ItemActivity(start, Duration.ofDays(7)),
             recordWriteAt = start,
         )
 
@@ -2123,7 +2193,6 @@ class DynamoClubStoreTest {
             memberId = "alex",
             expectedVersion = 0,
             participation = liked,
-            activity = ItemActivity(now, Duration.ofDays(7)),
             recordWriteAt = now,
         )
 
@@ -2139,7 +2208,6 @@ class DynamoClubStoreTest {
             memberId = "alex",
             expectedVersion = 1,
             participation = liked.copy(liked = false),
-            activity = null,
         )
         assertNull(fake.items["USER#alex|ITEM#hardcover:1"]!!["liked"])
         assertFalse(store.loadClub("test")!!.participations.single().participation.liked)
@@ -2188,7 +2256,6 @@ class DynamoClubStoreTest {
                 "test",
                 "book-1",
                 mediaId = "hardcover:1",
-                lastActivityAt = start.minusSeconds(600).toString(),
             ),
         )
         fake.putRaw(
@@ -2196,7 +2263,6 @@ class DynamoClubStoreTest {
                 "other",
                 "book-2",
                 mediaId = "hardcover:1",
-                lastActivityAt = start.minusSeconds(900).toString(),
             ),
         )
         fake.putRaw(
@@ -2236,15 +2302,10 @@ class DynamoClubStoreTest {
                 progress = Progress.Tracked(ProgressMethod.PAGES, 40, 100),
             ),
             share = ItemShare(),
-            activity = ItemActivity(t1, Duration.ofDays(7)),
             recordWriteAt = t1,
         )
         assertEquals("1", fake.items["USER#alex|ITEM#hardcover:1"]!!["version"]?.n())
         assertEquals(1, fake.items.keys.count { it.startsWith("USER#alex|ITEM#") })
-        assertEquals(t1.toString(), fake.items["CLUB#test|BOOK#book-1"]!!["lastActivityAt"]?.s())
-        assertEquals("7", fake.items["CLUB#test|BOOK#book-1"]!!["windowDays"]?.n())
-        assertEquals(start.minusSeconds(900).toString(), fake.items["CLUB#other|BOOK#book-2"]!!["lastActivityAt"]?.s())
-        assertEquals("30", fake.items["CLUB#other|BOOK#book-2"]!!["windowDays"]?.n())
         assertEquals(
             Progress.Tracked(ProgressMethod.PAGES, 40, 100),
             store.loadClub("other")!!.participations.single().participation.progress,
@@ -2263,7 +2324,6 @@ class DynamoClubStoreTest {
                 completedAt = t2,
             ),
             share = ItemShare(),
-            activity = ItemActivity(t2, Duration.ofDays(7)),
             recordWriteAt = t2,
         )
         assertEquals("2", fake.items["USER#alex|ITEM#hardcover:1"]!!["version"]?.n())
@@ -2352,7 +2412,6 @@ class DynamoClubStoreTest {
                 progress = Progress.Tracked(ProgressMethod.PAGES, 10, 100),
             ),
             share = ItemShare(),
-            activity = null,
         )
         val t7 = start.plusSeconds(420)
         store.clearMemberData("alex", deletePersonally = false, now = t7, archives = emptyList())
@@ -2425,7 +2484,6 @@ class DynamoClubStoreTest {
                 completedAt = completedAt,
             ),
             share = ItemShare(),
-            activity = ItemActivity(completedAt, Duration.ofDays(7)),
             recordWriteAt = completedAt,
         )
         assertEquals(completedAt.toString(), fake.items["USER#alex|ITEM#hardcover:1"]!!["completedAt"]?.s())
@@ -2676,7 +2734,6 @@ class DynamoClubStoreTest {
         bookId: String,
         mediaId: String?,
         totalChapters: Int? = null,
-        lastActivityAt: String = start.toString(),
         createdAt: String = start.toString(),
     ): Map<String, AttributeValue> = buildMap {
         put("PK", s("CLUB#$clubId"))
@@ -2685,8 +2742,6 @@ class DynamoClubStoreTest {
         put("bookId", s(bookId))
         mediaId?.let { put("mediaId", s(it)) }
         totalChapters?.let { put("totalChapters", n(it)) }
-        put("lastActivityAt", s(lastActivityAt))
-        put("windowDays", n(30))
         put("createdAt", s(createdAt))
     }
 

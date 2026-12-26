@@ -44,6 +44,42 @@ class CompletionTest {
     }
 
     @Test
+    fun `recording reading activity caps history and updates the latest timestamp`() {
+        val first = ReadingActivity.record(
+            Participation(progress = Progress.Tracked(ProgressMethod.PAGES, 10, 100)),
+            at = firstRead,
+        )
+        val second = Completion.editProgress(
+            first,
+            Progress.Tracked(ProgressMethod.PAGES, 50, 100),
+            at = secondRead,
+        )
+        val complete = Completion.markComplete(second, thirdRead)
+
+        assertEquals(thirdRead, complete.lastReadingActivityAt)
+        assertEquals(
+            listOf(
+                ReadingEvent(firstRead, 10, false),
+                ReadingEvent(secondRead, 50, false),
+                ReadingEvent(thirdRead, 100, true),
+            ),
+            complete.readingHistory,
+        )
+
+        val cleared = Completion.clearProgress(complete, at = thirdRead.plusSeconds(60))
+        assertEquals(thirdRead.plusSeconds(60), cleared.lastReadingActivityAt)
+        assertEquals(ReadingEvent(thirdRead.plusSeconds(60), 0, false), cleared.readingHistory.last())
+    }
+
+    @Test
+    fun `completed before joining records no reading activity or history`() {
+        val complete = Completion.markCompletedBeforeJoining(Participation(skipped = true))
+
+        assertNull(complete.lastReadingActivityAt)
+        assertTrue(complete.readingHistory.isEmpty())
+    }
+
+    @Test
     fun `marking complete fills progress and records the single completion date`() {
         val complete = Completion.markComplete(halfway, thirdRead, rating = Rating.of(4.0))
 

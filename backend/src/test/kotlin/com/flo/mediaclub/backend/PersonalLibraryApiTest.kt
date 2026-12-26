@@ -1,6 +1,5 @@
 package com.flo.mediaclub.backend
 
-import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.ItemShare
 import com.flo.mediaclub.domain.Membership
 import com.flo.mediaclub.domain.MembershipStatus
@@ -122,15 +121,11 @@ class PersonalLibraryApiTest {
             ProgressDto("PAGES", 200, 304),
             book1.participation.getValue("alex").progress,
         )
-        assertEquals(start.minus(Duration.ofDays(2)).toString(), book1.activity.lastActivityAt)
-        assertEquals(30, book1.activity.windowDays)
 
         val otherAfter = decodeLibrary(
             api.send(ApiRequest("GET", "/clubs/other-club/library", headers("alex"))),
         )
         val other1 = otherAfter.books.first { it.id == "other-1" }
-        assertEquals(now.toString(), other1.activity.lastActivityAt)
-        assertEquals(7, other1.activity.windowDays)
 
         // Ratings and default answers are shared across clubs; another club's custom question answers are not.
         val question = decodeLibrary(
@@ -715,7 +710,6 @@ class PersonalLibraryApiTest {
         title = title,
         authors = listOf("Author"),
         totalPages = 300,
-        activity = ItemActivity(lastActivityAt = lastActivityAt),
         createdAt = start.minus(Duration.ofDays(30)),
     )
 

@@ -253,7 +253,6 @@ class SeriesApiTest {
     fun `rsvp and edit materialize a projected occurrence without refreshing activity`() {
         val seriesId = createSeries()
         val occ1 = occurrenceId(seriesId, "20260306")
-        val bookBefore = store.loadClub("book-club")!!.books.first { it.id == "book-2" }.activity
 
         val rsvpResponse = api.send(
             ApiRequest(
@@ -289,10 +288,6 @@ class SeriesApiTest {
         assertEquals(Instant.parse("2026-03-13T20:00:00Z").toString(), edited.startsAt)
         assertEquals("book-2", edited.bookId)
         assertEquals("maya", edited.pickerId)
-        assertEquals(
-            bookBefore,
-            store.loadClub("book-club")!!.books.first { it.id == "book-2" }.activity,
-        )
 
         // Clearing a response on a projected occurrence changes nothing and stores no row.
         val occ3 = occurrenceId(seriesId, "20260320")

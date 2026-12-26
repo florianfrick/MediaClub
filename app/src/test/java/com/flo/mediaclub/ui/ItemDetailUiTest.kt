@@ -1,7 +1,6 @@
 package com.flo.mediaclub.ui
 
 import com.flo.mediaclub.data.ClubBook
-import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.QuestionScope
 import com.flo.mediaclub.domain.Rating
@@ -35,15 +34,12 @@ class ItemDetailUiTest {
 
     @Test
     fun `linked media filter applies search only`() {
-        val now = java.time.Instant.now()
-        val activity = ItemActivity(lastActivityAt = now)
         val book = ClubBook(
             id = "book-1",
             title = "Harry Potter",
             authors = listOf("J.K. Rowling"),
             totalPages = 300,
             totalChapters = null,
-            activity = activity,
         )
         val movie = ClubBook(
             id = "movie-1",
@@ -51,7 +47,6 @@ class ItemDetailUiTest {
             authors = emptyList(),
             totalPages = null,
             totalChapters = null,
-            activity = activity,
             mediaType = MediaType.MOVIE,
         )
         val books = listOf(book, movie)

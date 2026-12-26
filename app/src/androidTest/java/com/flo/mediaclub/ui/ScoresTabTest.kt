@@ -16,7 +16,6 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import com.flo.mediaclub.data.ClubBook
 import com.flo.mediaclub.data.Member
-import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Progress
@@ -47,7 +46,6 @@ class ScoresTabTest {
         authors = listOf("Author"),
         totalPages = 300,
         totalChapters = null,
-        activity = ItemActivity(lastActivityAt = now),
         participation = buildMap {
             if (rating != null) {
                 put(

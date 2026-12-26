@@ -1,7 +1,6 @@
 package com.flo.mediaclub.ui
 
 import com.flo.mediaclub.data.ClubBook
-import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
 import org.junit.Assert.assertEquals
@@ -22,7 +21,6 @@ class BookProgressDraftTest {
         totalPages = totalPages,
         totalChapters = totalChapters,
         audioSeconds = audioSeconds,
-        activity = ItemActivity(lastActivityAt = Instant.parse("2026-01-01T00:00:00Z")),
     )
 
     @Test

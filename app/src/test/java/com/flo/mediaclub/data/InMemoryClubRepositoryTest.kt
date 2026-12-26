@@ -1,8 +1,7 @@
 package com.flo.mediaclub.data
 
-import com.flo.mediaclub.domain.ActivityWindow
-import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.MediaType
+import com.flo.mediaclub.domain.OngoingQuery
 import com.flo.mediaclub.domain.MeetingStatus
 import com.flo.mediaclub.domain.OngoingView
 import com.flo.mediaclub.domain.Outcome
@@ -73,7 +72,6 @@ class InMemoryClubRepositoryTest {
     @Test
     fun `item like and rating auto-complete incomplete books and shows`() {
         val repository = InMemoryClubRepository.seeded(Instant.now())
-        val before = repository.books.first { it.id == "book-1" }
 
         var likeFailure: Throwable? = null
         repository.setItemLiked("book-1", true) { likeFailure = it.exceptionOrNull() }
@@ -84,8 +82,7 @@ class InMemoryClubRepositoryTest {
         assertTrue(likedMine.liked)
         assertEquals(304, (likedMine.progress as Progress.Tracked).current)
         assertNotNull(likedMine.completedAt)
-        assertEquals(ActivityWindow.AFTER_ACTIVITY, liked.activity.window)
-        assertTrue(liked.activity.lastActivityAt > before.activity.lastActivityAt)
+        assertNotNull(likedMine.lastReadingActivityAt)
 
         var rateFailure: Throwable? = null
         repository.setItemRating("book-1", Rating.of(8.5)) { rateFailure = it.exceptionOrNull() }
@@ -116,18 +113,17 @@ class InMemoryClubRepositoryTest {
     @Test
     fun `completed before joining fills progress without inventing a completion date`() {
         val repository = InMemoryClubRepository.seeded(Instant.now())
-        val before = repository.books.first { it.id == "book-1" }
 
         var failure: Throwable? = null
-        repository.markCompletedBeforeJoining("book-1") { failure = it.exceptionOrNull() }
+        repository.markCompletedBeforeJoining("book-3") { failure = it.exceptionOrNull() }
         assertNull(failure)
-        val after = repository.books.first { it.id == "book-1" }
+        val after = repository.books.first { it.id == "book-3" }
         val mine = after.participationOf(repository.currentMemberId)
         assertTrue(mine.completed)
         assertNull(mine.completedAt)
-        assertEquals(Progress.Tracked(ProgressMethod.PAGES, 304, 304), mine.progress)
-        assertEquals(ActivityWindow.AFTER_ACTIVITY, after.activity.window)
-        assertTrue(after.activity.lastActivityAt > before.activity.lastActivityAt)
+        assertEquals(Progress.Untracked, mine.progress)
+        assertNull(mine.lastReadingActivityAt)
+        assertTrue(mine.readingHistory.isEmpty())
 
         var alreadyCompleted: Throwable? = null
         repository.markCompletedBeforeJoining("book-2") {
@@ -164,16 +160,40 @@ class InMemoryClubRepositoryTest {
         assertFalse(cleared.liked)
         assertTrue(cleared.answers.isEmpty())
         assertEquals(Progress.Tracked(ProgressMethod.PAGES, 10, 304), cleared.progress)
-        assertEquals(ActivityWindow.AFTER_ACTIVITY, after.activity.window)
-        assertTrue(after.activity.lastActivityAt >= before.activity.lastActivityAt)
+        assertNotNull(cleared.lastReadingActivityAt)
+        assertNotNull(before.participationOf(repository.currentMemberId).lastReadingActivityAt)
     }
 
     @Test
     fun `untouched item with only a private hide can be deleted directly with linked meetings`() {
         val now = Instant.now()
-        val repository = InMemoryClubRepository.seeded(now)
-        repository.addMedia(MediaType.MOVIE, "550") { assertTrue(it.isSuccess) }
-        repository.setHidden("movie-tmdb-550", true)
+        val movie = ClubBook(
+            id = "movie-tmdb-550",
+            mediaId = "tmdb_movie:550",
+            title = "Fight Club",
+            authors = emptyList(),
+            totalPages = null,
+            totalChapters = null,
+            mediaType = MediaType.MOVIE,
+            participation = mapOf("alex" to Participation(hidden = true)),
+        )
+        val sharedBook = ClubBook(
+            id = "book-1",
+            mediaId = "hardcover:30183",
+            title = "The Left Hand of Darkness",
+            authors = listOf("Ursula K. Le Guin"),
+            totalPages = 304,
+            totalChapters = 20,
+            participation = mapOf(
+                "alex" to Participation(progress = Progress.Tracked(ProgressMethod.PAGES, 10, 304)),
+            ),
+        )
+        val repository = InMemoryClubRepository(
+            initialMembers = listOf(Member("alex", "Alex")),
+            initialBooks = listOf(movie, sharedBook),
+            currentMemberId = "alex",
+            initialClub = Club("book-club", "Book Club", ownerId = "alex"),
+        )
         repository.createMeeting(now.plus(Duration.ofDays(1)), "movie-tmdb-550") {
             assertTrue(it.isSuccess)
         }
@@ -184,7 +204,6 @@ class InMemoryClubRepositoryTest {
         assertNull(failure)
         assertFalse(repository.books.any { it.id == "movie-tmdb-550" })
         assertFalse(repository.meetings.any { it.id == linkedId })
-        assertTrue(repository.meetings.any { it.id == "meeting-2" })
 
         var shared: Throwable? = null
         repository.deleteUntouchedItem("book-1") { shared = it.exceptionOrNull() }
@@ -193,22 +212,26 @@ class InMemoryClubRepositoryTest {
     }
 
     @Test
-    fun `rating a completed book updates it and refreshes activity`() {
+    fun `rating a completed book updates it without refreshing reading activity`() {
         val repository = InMemoryClubRepository.seeded(Instant.now())
         val before = repository.books.first { it.id == "book-2" }
+            .participationOf(repository.currentMemberId)
 
         repository.setRating("book-2", Rating.of(8.5))
 
         val after = repository.books.first { it.id == "book-2" }
         assertEquals(Rating.of(8.5), after.participationOf(repository.currentMemberId).rating)
-        assertEquals(ActivityWindow.AFTER_ACTIVITY, after.activity.window)
-        assertTrue(after.activity.lastActivityAt > before.activity.lastActivityAt)
+        assertEquals(
+            before.lastReadingActivityAt,
+            after.participationOf(repository.currentMemberId).lastReadingActivityAt,
+        )
     }
 
     @Test
     fun `hide and skip toggle without refreshing activity`() {
         val repository = InMemoryClubRepository.seeded(Instant.now())
         val before = repository.books.first { it.id == "book-1" }
+            .participationOf(repository.currentMemberId).lastReadingActivityAt
 
         repository.setHidden("book-1", true)
         repository.setSkipped("book-1", true)
@@ -218,13 +241,15 @@ class InMemoryClubRepositoryTest {
         assertTrue(mine.hidden)
         assertTrue(mine.skipped)
         assertNull(mine.displayPercent)
-        assertEquals(before.activity, after.activity)
+        assertEquals(before, mine.lastReadingActivityAt)
 
         val ongoing = OngoingView.filter(
             items = repository.books,
+            query = OngoingQuery(),
             now = Instant.now(),
-            activityOf = { it.activity },
+            activeMemberIds = setOf("alex", "maya", "sam"),
             viewerParticipationOf = { it.participationOf(repository.currentMemberId) },
+            participationOf = { book, memberId -> book.participation[memberId] },
         )
         assertFalse(ongoing.any { it.id == "book-1" })
 
@@ -256,6 +281,26 @@ class InMemoryClubRepositoryTest {
     }
 
     @Test
+    fun `adding TV and movie items auto-starts the current member at zero`() {
+        val repository = InMemoryClubRepository.seeded(Instant.now())
+        repository.addMedia(MediaType.MOVIE, "550") { assertTrue(it.isSuccess) }
+        repository.addMedia(MediaType.TV, "1396") { assertTrue(it.isSuccess) }
+
+        val movie = repository.books.single { it.id == "movie-tmdb-550" }
+            .participationOf(repository.currentMemberId)
+        assertEquals(Progress.Tracked(ProgressMethod.WATCHED, 0, 1), movie.progress)
+        assertNotNull(movie.lastReadingActivityAt)
+
+        val show = repository.books.single { it.id == "tv-tmdb-1396" }
+            .participationOf(repository.currentMemberId)
+        assertEquals(
+            Progress.SeasonEpisode(0, 0, listOf(7, 13, 13, 13, 16)),
+            show.progress,
+        )
+        assertNotNull(show.lastReadingActivityAt)
+    }
+
+    @Test
     fun `search and add book uses catalog candidate and is idempotent`() {
         val repository = InMemoryClubRepository.seeded(Instant.now())
         var results: List<BookCandidate>? = null
@@ -275,6 +320,12 @@ class InMemoryClubRepositoryTest {
         assertEquals(listOf("Frank Herbert"), added.authors)
         assertEquals(30, added.totalChapters)
         assertEquals(412, added.totalPages)
+        val starter = added.participationOf(repository.currentMemberId)
+        assertEquals(
+            Progress.Tracked(ProgressMethod.PAGES, 0, 412),
+            starter.progress,
+        )
+        assertNotNull(starter.lastReadingActivityAt)
 
         val count = repository.books.size
         repository.addBook(dune.hardcoverId, 30) { result ->
@@ -392,43 +443,38 @@ class InMemoryClubRepositoryTest {
     }
 
     @Test
-    fun `creating a linked meeting refreshes the book while unlinked and edits do not`() {
+    fun `creating and editing linked meetings leaves reading activity unchanged`() {
         val now = Instant.now()
         val repository = InMemoryClubRepository.seeded(now)
-        val book2Before = repository.books.first { it.id == "book-2" }
-        val book1Before = repository.books.first { it.id == "book-1" }
-        assertFalse(book2Before.activity.isOngoing(now))
+        val readingBefore = repository.books.associate { book ->
+            book.id to book.participationOf(repository.currentMemberId).lastReadingActivityAt
+        }
 
         var failure: Throwable? = null
         repository.createMeeting(now.plus(Duration.ofDays(1)), "book-2") {
             failure = it.exceptionOrNull()
         }
         assertNull(failure)
-        val book2After = repository.books.first { it.id == "book-2" }
-        assertEquals(ActivityWindow.AFTER_ACTIVITY, book2After.activity.window)
-        assertTrue(book2After.activity.isOngoing(now))
         val linked = repository.meetings.first { it.bookId == "book-2" }
         assertEquals(MeetingStatus.ACTIVE, linked.status)
 
         repository.createMeeting(now.plus(Duration.ofDays(2)), null) { assertTrue(it.isSuccess) }
-        assertEquals(book1Before.activity, repository.books.first { it.id == "book-1" }.activity)
         val unlinked = repository.meetings.first { it.bookId == null && it.id != "meeting-2" }
 
-        val refreshedAt = book2After.activity.lastActivityAt
         repository.updateMeeting(linked.id, now.plus(Duration.ofDays(3)), null) {
             assertTrue(it.isSuccess)
         }
         val unlinkedAfter = repository.meetings.first { it.id == linked.id }
         assertNull(unlinkedAfter.bookId)
-        assertEquals(refreshedAt, repository.books.first { it.id == "book-2" }.activity.lastActivityAt)
 
-        val book1Activity = repository.books.first { it.id == "book-1" }.activity
         repository.updateMeeting(unlinked.id, now.plus(Duration.ofDays(4)), "book-1") {
             assertTrue(it.isSuccess)
         }
         assertEquals(
-            book1Activity,
-            repository.books.first { it.id == "book-1" }.activity,
+            readingBefore,
+            repository.books.associate { book ->
+                book.id to book.participationOf(repository.currentMemberId).lastReadingActivityAt
+            },
         )
     }
 
@@ -535,13 +581,10 @@ class InMemoryClubRepositoryTest {
     @Test
     fun `like requires completion and is kept across reread for books and movies`() {
         val repository = InMemoryClubRepository.seeded(Instant.now())
-        val before = repository.books.first { it.id == "book-2" }
 
         repository.setLiked("book-2", true)
         val likedBook = repository.books.first { it.id == "book-2" }
         assertTrue(likedBook.participationOf(repository.currentMemberId).liked)
-        assertEquals(ActivityWindow.AFTER_ACTIVITY, likedBook.activity.window)
-        assertTrue(likedBook.activity.lastActivityAt >= before.activity.lastActivityAt)
 
         repository.setLiked("book-2", false)
         assertFalse(
@@ -596,7 +639,7 @@ class InMemoryClubRepositoryTest {
         val watched = movie.participationOf(repository.currentMemberId)
         assertEquals(Progress.Tracked(ProgressMethod.WATCHED, 1, 1), watched.progress)
         assertEquals(100, watched.displayPercent)
-        assertEquals(ActivityWindow.AFTER_ACTIVITY, movie.activity.window)
+        assertNotNull(watched.lastReadingActivityAt)
 
         repository.markComplete("movie-tmdb-550")
         val completed = repository.books.single { it.id == "movie-tmdb-550" }
@@ -914,7 +957,6 @@ class InMemoryClubRepositoryTest {
                 authors = listOf("Author"),
                 totalPages = 100,
                 totalChapters = 10,
-                activity = ItemActivity(lastActivityAt = Instant.now()),
                 participation = mapOf(
                     "maya" to Participation(completed = true),
                 ),
@@ -925,7 +967,6 @@ class InMemoryClubRepositoryTest {
                 authors = listOf("Author"),
                 totalPages = 100,
                 totalChapters = 10,
-                activity = ItemActivity(lastActivityAt = Instant.now()),
                 participation = mapOf(
                     "alex" to Participation(completed = true),
                     "maya" to Participation(completed = true),
@@ -957,7 +998,8 @@ class InMemoryClubRepositoryTest {
         assertEquals(QuestionScope.CLUB, initial.first().scope)
         assertEquals("Give a one word review", initial.first().prompt)
 
-        val book1Before = repository.books.first { it.id == "book-1" }.activity
+        val book1Before = repository.books.first { it.id == "book-1" }
+            .participationOf(repository.currentMemberId).lastReadingActivityAt
 
         var failure: Throwable? = null
         repository.createQuestion("What did you think?", QuestionScope.CLUB) {
@@ -978,7 +1020,11 @@ class InMemoryClubRepositoryTest {
         assertEquals(QuestionScope.ITEM, itemQuestion.scope)
         assertEquals("book-1", itemQuestion.bookId)
         assertEquals("alex", itemQuestion.createdBy)
-        assertEquals(book1Before, repository.books.first { it.id == "book-1" }.activity)
+        assertEquals(
+            book1Before,
+            repository.books.first { it.id == "book-1" }
+                .participationOf(repository.currentMemberId).lastReadingActivityAt,
+        )
 
         val applicableBook1 = Questions.applicable(repository.questions, "book-1")
         assertEquals(3, applicableBook1.size)
@@ -995,7 +1041,11 @@ class InMemoryClubRepositoryTest {
         assertEquals(clubQuestion.createdAt, updated.createdAt)
         assertEquals(QuestionScope.CLUB, updated.scope)
         assertTrue(updated.updatedAt >= clubQuestion.updatedAt)
-        assertEquals(book1Before, repository.books.first { it.id == "book-1" }.activity)
+        assertEquals(
+            book1Before,
+            repository.books.first { it.id == "book-1" }
+                .participationOf(repository.currentMemberId).lastReadingActivityAt,
+        )
 
         var defaultEdit: Throwable? = null
         repository.updateQuestion(Questions.DEFAULT_QUESTION_ID, "Changed") {
@@ -1030,17 +1080,18 @@ class InMemoryClubRepositoryTest {
     }
 
     @Test
-    fun `answers set clear and refresh activity while new questions light up completed books`() {
+    fun `answers set clear without refreshing reading activity while new questions light up completed books`() {
         val now = Instant.now()
         val repository = InMemoryClubRepository.seeded(now)
         val defaultId = Questions.DEFAULT_QUESTION_ID
         val book2Before = repository.books.first { it.id == "book-2" }
+            .participationOf(repository.currentMemberId)
 
         assertTrue(
             Questions.needsAnswer(
                 repository.questions,
                 "book-2",
-                book2Before.participationOf(repository.currentMemberId),
+                book2Before,
             ),
         )
 
@@ -1049,8 +1100,7 @@ class InMemoryClubRepositoryTest {
         val answered = afterAnswer.participationOf(repository.currentMemberId)
         assertEquals("great", answered.answers[defaultId])
         assertFalse(Questions.needsAnswer(repository.questions, "book-2", answered))
-        assertEquals(ActivityWindow.AFTER_ACTIVITY, afterAnswer.activity.window)
-        assertTrue(afterAnswer.activity.lastActivityAt > book2Before.activity.lastActivityAt)
+        assertEquals(book2Before.lastReadingActivityAt, answered.lastReadingActivityAt)
 
         // A question added later makes an already-completed book need answers again.
         var failure: Throwable? = null
@@ -1132,8 +1182,9 @@ class InMemoryClubRepositoryTest {
         assertEquals("epic", mine.answers[defaultId])
         assertEquals("The ending", mine.answers[clubQuestion.id])
         assertEquals(304, (mine.progress as Progress.Tracked).current)
-        assertEquals(ActivityWindow.AFTER_ACTIVITY, after.activity.window)
-        assertTrue(after.activity.lastActivityAt > before.activity.lastActivityAt)
+        assertNotNull(mine.lastReadingActivityAt)
+        assertNotNull(before.participationOf(repository.currentMemberId).lastReadingActivityAt)
+        assertTrue(mine.readingHistory.size >= 2)
         assertFalse(Questions.needsAnswer(repository.questions, "book-1", mine))
 
         var saveFailure: Throwable? = null
@@ -1242,7 +1293,6 @@ class InMemoryClubRepositoryTest {
                     authors = listOf("Author"),
                     totalPages = 100,
                     totalChapters = 10,
-                    activity = ItemActivity(lastActivityAt = Instant.now()),
                 ),
             ),
             currentMemberId = alex.id,
@@ -1322,7 +1372,6 @@ class InMemoryClubRepositoryTest {
             authors = emptyList(),
             totalPages = null,
             totalChapters = null,
-            activity = ItemActivity(lastActivityAt = now.minus(Duration.ofHours(1))),
             participation = mapOf(
                 "alex" to Participation(
                     progress = Progress.Tracked(ProgressMethod.WATCHED, 1, 1),
@@ -1356,7 +1405,8 @@ class InMemoryClubRepositoryTest {
             Progress.Tracked(ProgressMethod.WATCHED, 0, 1),
             unwatched.progress,
         )
-        assertTrue(repository.books.single().activity.lastActivityAt >= now)
+        assertNotNull(unwatched.lastReadingActivityAt)
+        assertTrue((unwatched.lastReadingActivityAt ?: Instant.EPOCH) >= now)
 
         var rewatchFailure: Throwable? = null
         repository.setMovieWatched(movie.id, true) { result ->
@@ -1384,7 +1434,6 @@ class InMemoryClubRepositoryTest {
             authors = emptyList(),
             totalPages = null,
             totalChapters = null,
-            activity = ItemActivity(lastActivityAt = now.minus(Duration.ofHours(1))),
             participation = mapOf(
                 "alex" to Participation(
                     progress = Progress.Tracked(ProgressMethod.WATCHED, 1, 1),
@@ -1422,7 +1471,6 @@ class InMemoryClubRepositoryTest {
             authors = emptyList(),
             totalPages = null,
             totalChapters = null,
-            activity = ItemActivity(lastActivityAt = now.minus(Duration.ofHours(1))),
             participation = mapOf(
                 "alex" to Participation(
                     progress = Progress.Tracked(ProgressMethod.WATCHED, 1, 1),
@@ -1463,7 +1511,6 @@ class InMemoryClubRepositoryTest {
             authors = emptyList(),
             totalPages = null,
             totalChapters = null,
-            activity = ItemActivity(lastActivityAt = now.minus(Duration.ofHours(1))),
             participation = mapOf(
                 "alex" to Participation(
                     progress = Progress.Tracked(ProgressMethod.WATCHED, 1, 1),
@@ -1504,7 +1551,6 @@ class InMemoryClubRepositoryTest {
             authors = emptyList(),
             totalPages = null,
             totalChapters = null,
-            activity = ItemActivity(lastActivityAt = now.minus(Duration.ofHours(1))),
             participation = mapOf(
                 "alex" to Participation(
                     progress = Progress.Tracked(ProgressMethod.WATCHED, 1, 1),

@@ -230,7 +230,7 @@ fun ItemDetailScreen(
                             }
                             if (currentParticipation.hidden) {
                                 DropdownMenuItem(
-                                    text = { Text("Mark as ongoing") },
+                                    text = { Text("Show in Club Activity") },
                                     onClick = {
                                         editMenuExpanded = false
                                         repository.setHidden(book.id, false)
@@ -238,7 +238,7 @@ fun ItemDetailScreen(
                                 )
                             } else {
                                 DropdownMenuItem(
-                                    text = { Text("Hide from Ongoing") },
+                                    text = { Text("Hide from Club Activity") },
                                     onClick = {
                                         editMenuExpanded = false
                                         repository.setHidden(book.id, true)
@@ -395,7 +395,7 @@ fun ItemDetailScreen(
                     }
                     if (currentParticipation.hidden) {
                         Text(
-                            text = "Hidden from your Ongoing view",
+                            text = "Hidden from your Club Activity view",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

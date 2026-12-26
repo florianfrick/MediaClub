@@ -2,7 +2,6 @@ package com.flo.mediaclub.backend
 
 import com.flo.mediaclub.domain.ClubPrivacy
 import com.flo.mediaclub.domain.Invite
-import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.ItemShare
 import com.flo.mediaclub.domain.ItemSharing
 import com.flo.mediaclub.domain.Meeting
@@ -74,7 +73,6 @@ class InMemoryClubStore : ClubStore {
                     audioSeconds = found.audioSeconds,
                     coverUrl = found.coverUrl,
                     releaseYear = found.releaseYear,
-                    activity = item.activity,
                     createdAt = item.createdAt,
                     mediaType = found.mediaType,
                     overview = found.overview,
@@ -247,6 +245,7 @@ class InMemoryClubStore : ClubStore {
         notificationWrites: NotificationWrites,
         memberId: String?,
         now: Instant?,
+        initialParticipation: Participation?,
     ): Boolean = synchronized(lock) {
         val clubBooks = bookItems.getOrPut(clubId) { mutableMapOf() }
         if (book.id in clubBooks) {
@@ -256,6 +255,16 @@ class InMemoryClubStore : ClubStore {
                 recordMemberWrite(clubId, memberId, requireNotNull(now) { "now is required with memberId" })
             }
             clubBooks[book.id] = book
+            if (initialParticipation != null && memberId != null) {
+                val key = memberId to book.mediaId
+                if (key !in memberItems) {
+                    memberItems[key] = MemberItemRow(
+                        participation = initialParticipation,
+                        share = ItemShare(),
+                        version = 1,
+                    )
+                }
+            }
             applyNotificationWrites(notificationWrites)
             true
         }
@@ -444,7 +453,6 @@ class InMemoryClubStore : ClubStore {
         expectedVersion: Int,
         participation: Participation,
         share: ItemShare,
-        activity: ItemActivity?,
         recordWriteAt: Instant?,
         notificationWrites: NotificationWrites,
     ) {
@@ -472,9 +480,6 @@ class InMemoryClubStore : ClubStore {
                 share = share,
                 version = expectedVersion + 1,
             )
-            if (activity != null) {
-                clubBooks[bookId] = book.copy(activity = activity)
-            }
             applyNotificationWrites(notificationWrites)
         }
     }
@@ -906,7 +911,6 @@ class InMemoryClubStore : ClubStore {
                     id = book.id,
                     mediaId = book.mediaId,
                     totalChapters = book.totalChapters,
-                    activity = book.activity,
                     createdAt = book.createdAt,
                 )
             }.toMutableMap()
@@ -931,7 +935,6 @@ class InMemoryClubStore : ClubStore {
     override fun createMeeting(
         clubId: String,
         meeting: Meeting,
-        linkedBookActivity: ItemActivity?,
         memberId: String,
         now: Instant,
         notificationWrites: NotificationWrites,
@@ -942,15 +945,6 @@ class InMemoryClubStore : ClubStore {
             val clubMeetings = meetings.getOrPut(clubId) { mutableMapOf() }
             if (meeting.id in clubMeetings) {
                 throw MeetingConflictException("Meeting ${meeting.id} already exists")
-            }
-            if (linkedBookActivity != null) {
-                val bookId = meeting.bookId
-                    ?: throw MeetingConflictException("Linked activity requires a book id")
-                val clubBooks = bookItems[clubId]
-                    ?: throw MeetingConflictException("Club $clubId not found")
-                val book = clubBooks[bookId]
-                    ?: throw MeetingConflictException("Book $bookId not found")
-                clubBooks[bookId] = book.copy(activity = linkedBookActivity)
             }
             recordMemberWrite(clubId, memberId, now)
             clubMeetings[meeting.id] = MeetingRecord(meeting = meeting, version = 1)

@@ -148,9 +148,10 @@ class MediaApiTest {
         assertEquals(listOf("Drama", "Thriller"), added.genres)
         assertEquals(8.8, added.providerRating!!, 0.0)
         assertEquals(31000, added.providerRatingCount)
-        assertEquals(30, added.activity.windowDays)
-        assertEquals(start.toString(), added.activity.lastActivityAt)
-        assertTrue(added.participation.isEmpty())
+        val starter = added.participation.getValue("alex")
+        assertEquals(ProgressDto("WATCHED", 0, 1), starter.progress)
+        assertFalse(starter.completed)
+        assertEquals(start.toString(), starter.lastReadingActivityAt)
 
         val books = library.books.filter { it.mediaType == "BOOK" }
         assertEquals(3, books.size)
@@ -176,6 +177,20 @@ class MediaApiTest {
         assertEquals(5, show.totalSeasons)
         assertEquals(62, show.totalEpisodes)
         assertEquals(listOf(7, 13, 13, 13, 16), show.seasonEpisodeCounts)
+        val starter = show.participation.getValue("maya")
+        assertEquals(start.toString(), starter.lastReadingActivityAt)
+        assertEquals(
+            ProgressDto(
+                method = "SEASON_EPISODE",
+                currentSeason = 0,
+                currentEpisode = 0,
+                totalSeasons = 5,
+                totalEpisodes = 62,
+                seasonEpisodeCounts = listOf(7, 13, 13, 13, 16),
+            ),
+            starter.progress,
+        )
+        assertNull(show.participation["alex"])
         val media = store.loadClub("book-club")!!.books.single { it.id == "tv-tmdb-1396" }
         assertEquals("tmdb_tv:1396", media.mediaId)
         assertEquals(MediaType.TV, media.mediaType)
@@ -295,8 +310,6 @@ class MediaApiTest {
         assertEquals(200, skipped.status)
         val show = decodeLibrary(skipped).books.single { it.id == "tv-tmdb-1396" }
         assertTrue(show.participation.getValue("alex").skipped)
-        assertEquals(before.activity.lastActivityAt.toString(), show.activity.lastActivityAt)
-        assertEquals(before.activity.window.toDays().toInt(), show.activity.windowDays)
 
         val movieSkipped = api.send(
             ApiRequest(
@@ -337,8 +350,6 @@ class MediaApiTest {
         assertEquals(200, watched.status)
         val library = decodeLibrary(watched)
         val movie = library.books.single { it.id == "movie-tmdb-550" }
-        assertEquals(clock.now.toString(), movie.activity.lastActivityAt)
-        assertEquals(7, movie.activity.windowDays)
         assertEquals(
             clock.now,
             store.loadClub("book-club")!!.members.first { it.id == "alex" }.membership.lastWriteAt,
@@ -437,8 +448,6 @@ class MediaApiTest {
         )
         assertEquals(200, cleared.status)
         val movie = decodeLibrary(cleared).books.single { it.id == "movie-tmdb-550" }
-        assertEquals(clearAt.toString(), movie.activity.lastActivityAt)
-        assertEquals(7, movie.activity.windowDays)
         val afterClear = movie.participation.getValue("alex")
         assertNull(afterClear.progress)
         assertFalse(afterClear.completed)
@@ -453,6 +462,48 @@ class MediaApiTest {
     }
 
     @Test
+    fun `adding a title to another club keeps existing member progress unchanged`() {
+        val first = api.send(addMedia("alex", """{"mediaType":"MOVIE","tmdbId":"550"}"""))
+        assertEquals(201, first.status)
+        assertEquals(
+            ProgressDto("WATCHED", 0, 1),
+            decodeLibrary(first).books.single { it.id == "movie-tmdb-550" }
+                .participation.getValue("alex").progress,
+        )
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    "POST",
+                    "/clubs/book-club/books/movie-tmdb-550/complete",
+                    headers("alex"),
+                ),
+            ).status,
+        )
+
+        val clubResponse = api.send(
+            ApiRequest("POST", "/clubs", headers("alex"), """{"name":"Second Club"}"""),
+        )
+        assertEquals(201, clubResponse.status)
+        val secondClub = json.decodeFromString(ClubDto.serializer(), clubResponse.body)
+        val addedAgain = api.send(
+            ApiRequest(
+                "POST",
+                "/clubs/${secondClub.id}/media",
+                headers("alex"),
+                """{"mediaType":"MOVIE","tmdbId":"550"}""",
+            ),
+        )
+        assertEquals(201, addedAgain.status)
+        val alex = decodeLibrary(addedAgain).books.single { it.id == "movie-tmdb-550" }
+            .participation.getValue("alex")
+        assertEquals(ProgressDto("WATCHED", 1, 1), alex.progress)
+        assertTrue(alex.completed)
+        assertEquals(clock.now.toString(), alex.completedAt)
+        assertEquals(1, store.loadMemberItems("alex").count { it.media.mediaId == "tmdb_movie:550" })
+    }
+
+    @Test
     fun `completing an untracked movie keeps progress untracked`() {
         api.send(addMedia("alex", """{"mediaType":"MOVIE","tmdbId":"550"}"""))
 
@@ -460,16 +511,16 @@ class MediaApiTest {
             ApiRequest(
                 "POST",
                 "/clubs/book-club/books/movie-tmdb-550/complete",
-                headers("alex"),
+                headers("maya"),
             ),
         )
 
         assertEquals(200, completed.status)
-        val alex = decodeLibrary(completed).books.single { it.id == "movie-tmdb-550" }
-            .participation.getValue("alex")
-        assertNull(alex.progress)
-        assertTrue(alex.completed)
-        assertEquals(clock.now.toString(), alex.completedAt)
+        val maya = decodeLibrary(completed).books.single { it.id == "movie-tmdb-550" }
+            .participation.getValue("maya")
+        assertNull(maya.progress)
+        assertTrue(maya.completed)
+        assertEquals(clock.now.toString(), maya.completedAt)
     }
 
     @Test

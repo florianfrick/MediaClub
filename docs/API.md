@@ -162,7 +162,7 @@ LibraryResponse = {
       "seasonEpisodeCounts": [7, 13, 13, 13, 16] | null,
       "providerRating": 8.4 | null,
       "providerRatingCount": 4821 | null,
-      "activity": { "lastActivityAt": "<instant>", "windowDays": 30 },
+      "createdAt": "<instant>",
       "participation": {
         "<memberId>": {
           "progress": {
@@ -173,6 +173,7 @@ LibraryResponse = {
           },
           "completed": false,
           "completedAt": null,
+          "lastReadingActivityAt": "<instant>" | null,
           "rating": null,
           "liked": false,
           "answers": {},
@@ -227,6 +228,7 @@ Participation = {
   "progress": Progress | null,
   "completed": false,
   "completedAt": null | "<instant>",
+  "lastReadingActivityAt": null | "<instant>",
   "rating": null,
   "liked": false,
   "answers": {},
@@ -428,11 +430,23 @@ current completion per member + item (`completed` + `completedAt`); tracking
 below 100%, clearing progress, or unwatching a movie clears the current
 completion along with its rating, like, and answers. `completedAt` is null when
 incomplete or completed before joining.
+`lastReadingActivityAt` is the time of the member's most recent reading action
+(progress update/clear or completion), or `null` when there has been none
+(including an item only marked completed before joining). It is member-owned,
+shared across clubs under the same access rules, and is the timestamp used by
+the client to
+build the Club Activity view. A compact reading-history list (newest 2,000 progress/
+completion events) is stored on the same member row for future personal
+analysis but is never included in API responses.
+`createdAt` is the club item's creation instant, used as the Archive recency
+fallback when no member has reading activity. There is no club item `activity`
+or activity-window field.
 `rating` is a number from `0.0` to `10.0` with at most one decimal place.
 `liked` is a binary heart flag (`true` = liked, `false` = default neutral, not a
 dislike); legacy rows read as `false`. Only completed media can be liked or
-rated, and both are member-owned, visible under the same access rules, and
-refresh the item activity window when set or cleared. Rating, like, and answers
+rated, and both are member-owned and visible under the same access rules.
+Setting or clearing a rating, like, or answer does not update
+`lastReadingActivityAt`. Rating, like, and answers
 belong to the current completion and are cleared when the completion is cleared.
 `hidden` is present only for the caller's own participation entry (`true`/`false`)
 and is `null` for every other member, so hiding never leaks. `skipped` is
@@ -463,16 +477,18 @@ member's item row is club-readable.
 
 ### Member-owned data
 
-Member-owned data (progress, current completion state and `completedAt`, rating,
+Member-owned data (progress, current completion state and `completedAt`,
+`lastReadingActivityAt` plus its internal capped reading history, rating,
 `liked`, `hidden`, `skipped`, answers, and the per-item `clubRevokedAt` flag)
 is stored once per user + canonical media id, outside any club. Membership is
 the permission edge: a club reads a member's row only while access is granted
 and never holds a copy. The same canonical item in multiple clubs therefore
-always shows the same progress, rating, and answers. A write through one club
-updates the single member row, refreshes only the addressed club item's
-activity window, and records the caller's `lastWriteAt` in that club; other
-clubs see the new data but their item activity windows are untouched. Adding an
-item to a club only adds the club item and never copies member data. Leaving or
+always shows the same progress, reading timestamp, rating, and answers. A write
+through one club updates the single member row and records the caller's
+`lastWriteAt` in that club; other clubs see the new data. Adding an item to a
+club creates the adder's starter member-owned row in the same transaction when
+that member has no existing row for the canonical media (it never overwrites an
+existing row or copies another member's data). Leaving or
 being kicked retains the row and club read access; rejoining never restores
 revoked access.
 
@@ -650,8 +666,9 @@ intended for the app's pre-sign-in public club view.
   `questions`), plus `meetings` and `series`. Proposals are private and omitted.
   There is no `currentMemberId`; `hidden` is `null` for every participation,
   and member data the club cannot read due to revocation is excluded. Raw
-  progress, completion dates, ratings, likes, skipped flags, answers,
-  meetings/RSVPs, and series are visible. The route performs no writes.
+  progress, completion dates, reading timestamps, ratings, likes, skipped
+  flags, answers, meetings/RSVPs, and series are visible. The route performs no
+  writes.
 
 ### POST /clubs/join
 
@@ -683,14 +700,18 @@ from that member's single member-owned row for the item's canonical `mediaId`
 and is included only while the club can read it; a member's own entry is
 included while they have not deleted their data. `hidden` is present only for
 the caller's own entry. Answers are filtered to the club's applicable
-questions.
+questions. Each item carries `createdAt` and each participation carries
+`lastReadingActivityAt`; the server returns the full library and the client
+computes Club Activity ranges (default 7 days, optional single active member) and
+hides the caller's private hidden items.
 
 ### GET /me/library
 
 Returns `PersonalLibraryResponse`: the caller's own tracked, completed, rated,
-liked, answered, hidden, or skipped items across all clubs (and items no longer
-in any club), including the current completion date in
-`participation.completedAt`.
+liked, answered, hidden, skipped, or reading-active items across all clubs (and
+items no longer in any club), including the current completion date in
+`participation.completedAt` and the latest reading timestamp in
+`participation.lastReadingActivityAt`.
 Items are sorted by title (case-insensitive) then `mediaId`. `clubRevokedAt` is
 set when the item is currently revoked from the club view only. Requires an
 authenticated identity (`401` otherwise); operates on the caller only.
@@ -790,8 +811,15 @@ Body: `{ "hardcoverId": "44767458", "totalChapters": 24? }`
   chapter total.
 - Any `ACTIVE` member may add a book. A new item returns `201`; adding the same
   book to the same club again is idempotent and returns `200` with the updated
-  library snapshot, without creating a duplicate row. Adding an item only adds
-  the club item; it never copies or creates member-owned data.
+  library snapshot, without creating a duplicate row. Adding a new club item
+  atomically creates the adder's starter member-owned participation when the
+  member has no existing row for that canonical media: `PAGES` 0/totalPages,
+  else `CHAPTERS` 0/totalChapters (including the supplied override), else
+  `AUDIO_POSITION` 0/audioSeconds, or untracked progress with a 0% reading
+  event when no positive total exists; `lastReadingActivityAt` is set to now.
+  An existing member-owned row for that media is never overwritten. The starter
+  participation is included in the returned library snapshot so the new item
+  appears in Club Activity immediately.
 - Errors: `400` invalid body/fields; `403` non-member/unknown member; `404`
   unknown club or book; `502`/`503` provider errors as above.
 
@@ -809,8 +837,15 @@ Body: `{ "mediaType": "MOVIE" | "TV", "tmdbId": "550" }`
   re-added; fresh rows are reused.
 - Any `ACTIVE` member may add a title. A new item returns `201`; adding the same
   media type and TMDB id to the same club again is idempotent and returns `200`
-  with the updated library snapshot, without creating a duplicate row. Adding
-  an item only adds the club item; it never copies or creates member-owned data.
+  with the updated library snapshot, without creating a duplicate row. Adding a
+  new club item atomically creates the adder's starter member-owned participation
+  when the member has no existing row for that canonical media: movies start
+  `WATCHED` 0/1, TV shows start `SEASON_EPISODE` 0/0 with TMDB counts or counts
+  derived from total seasons/episodes, or untracked progress with a 0% reading
+  event when no positive total exists; `lastReadingActivityAt` is set to now.
+  An existing member-owned row for that media is never overwritten. The starter
+  participation is included in the returned library snapshot so the new item
+  appears in Club Activity immediately.
 - Errors: `400` invalid body/fields; `403` non-member/unknown member; `404`
   unknown club or title; `502`/`503` provider errors as above.
 
@@ -825,10 +860,10 @@ when `totalSeasons`/`totalEpisodes` are supplied instead (uniform counts are
 built).
 
 - Writes the caller's own member-owned row for the item's canonical `mediaId`
-  (the same row is shared by every club that contains the item); updates the
-  addressed club item's activity window to 7 days and records the caller's
-  `lastWriteAt` in that club. Other clubs' item activity windows are not
-  touched.
+  (the same row is shared by every club that contains the item), records
+  `lastReadingActivityAt` and appends a compact reading-history event (percent
+  and completion flag), and records the caller's `lastWriteAt` in the
+  addressed club. Other clubs see the same member data.
 - Methods must match the item's `mediaType` (`400` otherwise): books accept
   `PAGES`, `CHAPTERS`, or `AUDIO_POSITION` (`current` and `total` in seconds),
   movies accept `WATCHED` (`total` must be 1, `current` 0 or 1), TV shows accept
@@ -838,16 +873,19 @@ built).
   `currentEpisode` 0, otherwise `currentEpisode` must be within that season's
   episode count; `currentSeason` cannot exceed total seasons.
 - Clearing resets progress to untracked (`progress: null`), ends the current
-  `completed` state, and clears `completedAt`, rating, like, and answers. It
+  `completed` state, clears `completedAt`, rating, like, and answers, and
+  records a 0% reading-history event with `lastReadingActivityAt` set to now. It
   works for all media types. Editing progress below 100% clears the same
-  completion data; tracking progress clears `skipped`.
+  completion data; tracking progress clears `skipped`. Every progress edit or
+  clear updates `lastReadingActivityAt` and appends a history event.
 - `400` invalid method/progress/mismatched media type; `404` unknown
   club/book; `409` concurrent participation change (reload and retry).
 
 ### POST /clubs/{clubId}/books/{bookId}/complete
 
 No body. Marks the caller's participation complete for any media type (fills
-tracked progress to 100%, sets the single `completedAt` to now, and clears
+tracked progress to 100%, sets the single `completedAt` to now, records a 100%
+reading-history event with `lastReadingActivityAt` set to now, and clears
 `skipped`). Untracked progress stays untracked and displays 100%. Records the
 caller's `lastWriteAt`. `409` if already completed; `404` unknown club/book;
 `409` concurrent change.
@@ -857,18 +895,20 @@ caller's `lastWriteAt`. `409` if already completed; `404` unknown club/book;
 No body. Marks the caller's participation complete when they finished the item
 before joining, for any media type: fills tracked progress to 100%, sets
 `completed`, leaves `completedAt` null (does not invent a completion date), and
-clears `skipped`. Refreshes the item activity window to 7 days, records the
-caller's `lastWriteAt`, and emits the normal completion notification. `409` if
-already completed; `404` unknown club/book; `409` concurrent change; `403`
-non-member or former member.
+clears `skipped`. Records no new reading activity (an existing
+`lastReadingActivityAt`/history is unchanged; when there was none they stay
+null/empty), records the caller's `lastWriteAt`, and emits the normal completion
+notification. `409` if already completed; `404` unknown club/book;
+`409` concurrent change; `403` non-member or former member.
 
 ### DELETE /clubs/{clubId}/books/{bookId}
 
 No body. Directly archives an untouched item only when it has no member
 club-readable data: no participation passing `ItemSharing.sharesWithClub`
-(tracked progress, completion state, rating, liked, answers, or skipped
-for a membership and share the club can read; private hide-only rows do not
-count). Only the club owner or a non-owner with `DELETE_ITEM == DIRECT` may call
+(tracked progress, completion state, reading timestamp/history, rating, liked,
+answers, or skipped for a membership and share the club can read; private
+hide-only rows do not count). Only the club owner or a non-owner with
+`DELETE_ITEM == DIRECT` may call
 it (`403` otherwise); it records the caller's `lastWriteAt` and removes stored
 linked meetings and RSVPs in the same transaction, leaving member-owned rows
 and shared catalogue rows intact. Returns `200` with the updated
@@ -881,9 +921,9 @@ unknown club/book; `403` non-member, former member, or insufficient permission.
 Body: `{ "rating": 8.5 }` or `{ "rating": null }` to clear.
 
 - Writes only the caller's own member-owned item row; the book must be currently
-  completed (`409` otherwise). Setting or clearing a rating refreshes the
-  addressed club item's activity window to 7 days and records the caller's
-  `lastWriteAt`. Other clubs containing the same item see the rating.
+  completed (`409` otherwise). Setting or clearing a rating records the caller's
+  `lastWriteAt` but does not update `lastReadingActivityAt` or reading history.
+  Other clubs containing the same item see the rating.
 - `rating` must be a JSON number from `0.0` to `10.0` with at most one decimal
   place; missing or invalid values are `400`. `404` unknown club/book; `409`
   concurrent participation change.
@@ -893,9 +933,9 @@ Body: `{ "rating": 8.5 }` or `{ "rating": null }` to clear.
 Body: `{ "liked": true }` or `{ "liked": false }` (false returns to neutral).
 
 - Writes only the caller's own participation; the item must be currently
-  completed (`409` otherwise). Setting or clearing a like refreshes the item
-  activity window to 7 days and records the caller's `lastWriteAt`. Works for
-  books, movies, and TV shows through the item id.
+  completed (`409` otherwise). Setting or clearing a like records the caller's
+  `lastWriteAt` but does not update `lastReadingActivityAt` or reading history.
+  Works for books, movies, and TV shows through the item id.
 - `liked` must be a JSON boolean; missing, null, non-boolean, or unknown keys
   are `400`. `404` unknown club/item; `409` concurrent participation change.
   `liked` is visible to the club like `rating` and is cleared with the current
@@ -905,28 +945,29 @@ Body: `{ "liked": true }` or `{ "liked": false }` (false returns to neutral).
 
 Body: `{ "hidden": true }` or `{ "hidden": false }`.
 
-- Private to the caller: removes the item only from the caller's Ongoing view;
+- Private to the caller: removes the item only from the caller's Club Activity view;
   other members' responses never reveal it (`hidden` is `null` for them).
-- Does not refresh the item activity window; records the caller's `lastWriteAt`.
-  `400` missing/non-boolean flag; `404` unknown club/book; `409` concurrent change.
+- Does not update `lastReadingActivityAt` or reading history; records the
+  caller's `lastWriteAt`. `400` missing/non-boolean flag; `404` unknown
+  club/book; `409` concurrent change.
 
 ### PUT /clubs/{clubId}/books/{bookId}/skipped
 
 Body: `{ "skipped": true }` or `{ "skipped": false }` (undo).
 
-- Visible to the club; keeps the item in Ongoing and replaces progress display
-  with "Intending to skip". Books and TV shows only; movies return `400`;
+- Visible to the club; replaces progress display with "Intending to skip"
+  on items already in Club Activity. Books and TV shows only; movies return `400`;
   completed items return `409` for `skipped: true`. Completion and tracked
-  progress updates clear `skipped`. Does not refresh the item activity window;
-  records the caller's `lastWriteAt`. `400` missing/non-boolean flag; `404`
-  unknown club/book; `409` concurrent change.
+  progress updates clear `skipped`. Does not update `lastReadingActivityAt` or
+  reading history; records the caller's `lastWriteAt`. `400` missing/non-boolean
+  flag; `404` unknown club/book; `409` concurrent change.
 
 ### POST /clubs/{clubId}/questions
 
 Body: `{ "prompt": "...", "scope": "ITEM" | "CLUB" | "MEDIA_TYPE", "bookId": "<bookId>"?, "mediaType": "BOOK" | "MOVIE" | "TV"? }`
 
 - Any `ACTIVE` member may add a question (`403` otherwise); records the
-  caller's `lastWriteAt` but does not refresh any item's activity window.
+  caller's `lastWriteAt` without updating reading activity.
   Unknown JSON keys are `400`.
 - `prompt` is trimmed and must be 1–280 characters (`400` otherwise). `scope`
   must be `ITEM`, `CLUB`, or `MEDIA_TYPE`. `CLUB` forbids both `bookId` and
@@ -948,7 +989,7 @@ Body: `{ "prompt": "..." }` only.
 - The built-in default question cannot be edited (`400`) but may be deleted
   through `DELETE_QUESTION`; an unknown or archived question is `404`. Any
   `ACTIVE` member may edit (`403` otherwise); records the caller's `lastWriteAt`
-  and does not refresh item activity. Deleting a stored or default question
+  without updating reading activity. Deleting a stored or default question
   requires a `DELETE_QUESTION` permission/proposal.
 - Returns `200` `LibraryResponse`. `401` missing identity; `404` unknown club;
   `409` concurrent change.
@@ -965,9 +1006,10 @@ Body: `{ "answers": { "<questionId>": "..." | null, ... } }`
   stored question applicable to the item (`404` unknown/deleted/archived;
   `400` not applicable). An empty `answers` object returns the current snapshot
   without writing.
-- Setting or clearing an answer refreshes the book's 7-day activity window and
-  records the caller's `lastWriteAt`. If any answer actually changes, emits one
-  `ANSWERS_UPDATED` notification per item; unchanged answers emit none.
+- Setting or clearing an answer records the caller's `lastWriteAt` but does
+  not update `lastReadingActivityAt` or reading history. If any answer actually
+  changes, emits one `ANSWERS_UPDATED` notification per item; unchanged answers
+  emit none.
 - Returns `200` `LibraryResponse`. `401` missing identity; `403` non-`ACTIVE`
   membership; `409` concurrent participation change.
 
@@ -984,10 +1026,10 @@ Body: `{ "answer": "..." }` or `{ "answer": null }` to clear.
   otherwise, including a deleted default); an `ITEM` question that belongs to
   another item or a `MEDIA_TYPE` question for another media type is `400`.
   Unknown book is `404`.
-- Setting or clearing an answer refreshes the book's 7-day activity window and
-  records the caller's `lastWriteAt`. Answers are optional, editable, clearable,
-  and are cleared when the current completion is cleared. Emits
-  `ANSWERS_UPDATED` when the answer value changes.
+- Setting or clearing an answer records the caller's `lastWriteAt` but does
+  not update `lastReadingActivityAt` or reading history. Answers are optional,
+  editable, clearable, and are cleared when the current completion is cleared.
+  Emits `ANSWERS_UPDATED` when the answer value changes.
 - Returns `200` `LibraryResponse`. `401` missing identity; `403` non-`ACTIVE`
   membership; `409` concurrent participation change.
 
@@ -1051,9 +1093,8 @@ Body: `{ "startsAt": "<ISO-8601 UTC instant>", "bookId": "<bookId>"?, "hasTime":
   midnight UTC (`00:00:00Z`) representing the calendar date (`400` otherwise).
   Unknown JSON keys are rejected with `400`. `bookId`, when non-null,
   must be a non-blank id of a book in the club (`404` otherwise).
-- If linked, the book's activity window is refreshed to 7 days at creation time
-  (reviving stale items) atomically with the meeting write. Unlinked meetings
-  reset nothing.
+- Linking a book does not change member reading activity or create a
+  reading-activity event; meetings are club-owned schedule rows only.
 - Requires an `ACTIVE` membership (`403` otherwise); records the caller's
   `lastWriteAt`. Returns `201` `MeetingsResponse`. `409` on retryable conflict.
 
@@ -1065,8 +1106,8 @@ Body: `{ "startsAt": "<ISO-8601 UTC instant>", "bookId": "<bookId>" | null, "has
   unlinks the meeting. Omitting `hasTime` or sending `null` keeps the meeting's
   current value; when `hasTime` is `false`, `startsAt` must be midnight UTC
   for one-off meetings or 00:00 in the series timezone for regular
-  occurrences (`400` otherwise). Edits never refresh or rewind item activity, including
-  when they add or change a link. Unknown keys/fields are `400`. Editing a
+  occurrences (`400` otherwise). Edits never update member reading activity,
+  including when they add or change a link. Unknown keys/fields are `400`. Editing a
   projected series occurrence materializes it; editing a stored occurrence
   overrides its `startsAt`/`bookId` while keeping its series slot and picker.
   Clearing a linked book or changing the date does not change the rotation.
@@ -1082,7 +1123,7 @@ No body.
 
 - Cancels the meeting (`CANCELED` status). Cancel is terminal and idempotent;
   the meeting stays visible and can no longer be edited or given RSVPs (`409`).
-  Does not refresh item activity. `403` non-member or inactive member; `404`
+  Does not update member reading activity. `403` non-member or inactive member; `404`
   unknown club/meeting; `409` concurrent change. Returns `200`
   `MeetingsResponse`.
 
@@ -1134,10 +1175,10 @@ Body: `{ "startDate": "2026-12-18", "frequency": "WEEKLY" | "MONTHLY"?, "localTi
   every rotation member RSVP'd `NO` (or the rotation is empty), `pickerId` is
   null, the queue does not advance, and the occurrence stays `ACTIVE`. The
   series stores its current queue (`rotationOrder`) anchored at
-  `rotationStartSlot` so the next picker is stable as time passes. No item
-  activity is refreshed. Requires an `ACTIVE` membership (`403`); records the
-  caller's `lastWriteAt`. Returns `201` `MeetingsResponse`; `409` on retryable
-  conflict.
+  `rotationStartSlot` so the next picker is stable as time passes. Series
+  creation never changes member reading activity. Requires an `ACTIVE`
+  membership (`403`); records the caller's `lastWriteAt`. Returns `201`
+  `MeetingsResponse`; `409` on retryable conflict.
 
 ### PUT /clubs/{clubId}/series/{seriesId}
 
@@ -1157,15 +1198,15 @@ Body: `{ "startDate"?: "YYYY-MM-DD", "frequency"?: "WEEKLY" | "MONTHLY", "dayOfW
   occurrences are never rewritten.
   Changing `rotation` resets the queue to the new order starting with its
   first member at the next upcoming occurrence and recomputes future pickers.
-  No item activity is refreshed.
+  No member reading activity is updated.
 - `400` invalid fields/rotation; `403` non-member/inactive; `404` unknown
   club/series; `409` concurrent change. Returns `200` `MeetingsResponse`.
 
 ### DELETE /clubs/{clubId}/series/{seriesId}
 
 - Stops the series: deletes the series row and its future stored occurrences
-  and their RSVPs; past occurrences stay until cleaned up. No item activity is
-  refreshed. Direct deletion requires the club owner or non-owner
+  and their RSVPs; past occurrences stay until cleaned up. No member reading
+  activity is updated. Direct deletion requires the club owner or non-owner
   `DELETE_SERIES == DIRECT` (`403` otherwise); one-off meeting cancellation is
   unchanged. Emits `MEETING_CANCELLED` to other active members atomically.
   `403` non-member/inactive or insufficient permission; `404` unknown

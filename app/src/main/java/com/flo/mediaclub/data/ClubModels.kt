@@ -2,7 +2,6 @@ package com.flo.mediaclub.data
 
 import com.flo.mediaclub.domain.ClubPermissions
 import com.flo.mediaclub.domain.InviteKind
-import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.MeetingStatus
 import com.flo.mediaclub.domain.Outcome
@@ -57,9 +56,10 @@ data class ClubJoinRequest(
 )
 
 /**
- * One book in the club library. The book and its activity window are
- * club-owned; [participation] is member-owned and keyed by member id. A missing
- * entry means that member has not tracked the book.
+ * One book in the club library. The book is club-owned; [participation] is
+ * member-owned and keyed by member id. A missing entry means that member has
+ * not tracked the book. [createdAt] is the fallback recency value for Archive
+ * sorting when no member has reading activity yet.
  */
 data class ClubBook(
     val id: String,
@@ -74,7 +74,7 @@ data class ClubBook(
     val audioSeconds: Int? = null,
     val coverUrl: String? = null,
     val releaseYear: Int? = null,
-    val activity: ItemActivity,
+    val createdAt: Instant = Instant.EPOCH,
     val participation: Map<String, Participation> = emptyMap(),
     val mediaType: MediaType = MediaType.BOOK,
     val overview: String? = null,

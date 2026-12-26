@@ -29,7 +29,6 @@ import com.flo.mediaclub.data.Member
 import com.flo.mediaclub.data.NotificationsRepository
 import com.flo.mediaclub.data.PersonalItem
 import com.flo.mediaclub.data.PublicClub
-import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.NotificationKind
 import com.flo.mediaclub.domain.NotificationPreferences
@@ -208,16 +207,17 @@ class DeviceMatrixVisualTest {
             authors = listOf("Frank Herbert"),
             totalPages = 412,
             totalChapters = 22,
-            activity = ItemActivity(lastActivityAt = recent),
             participation = mapOf(
                 "alex" to Participation(
                     progress = Progress.Tracked(ProgressMethod.PAGES, 180, 412),
                     rating = null,
+                    lastReadingActivityAt = recent,
                 ),
                 "maya" to Participation(
                     progress = Progress.Tracked(ProgressMethod.PAGES, 412, 412),
                     completed = true,
                     completedAt = fixedCompleted,
+                    lastReadingActivityAt = recent,
                     rating = Rating.of(8.5),
                     liked = true,
                 ),
@@ -236,12 +236,12 @@ class DeviceMatrixVisualTest {
             authors = listOf("A. Very Long Author Name", "Another Collaborating Author"),
             totalPages = 520,
             totalChapters = 34,
-            activity = ItemActivity(lastActivityAt = older),
             participation = mapOf(
                 "alex" to Participation(
                     progress = Progress.Tracked(ProgressMethod.PAGES, 52, 520),
                     rating = Rating.of(6.0),
                     liked = false,
+                    lastReadingActivityAt = older,
                 ),
             ),
             mediaType = MediaType.BOOK,
@@ -258,12 +258,12 @@ class DeviceMatrixVisualTest {
             authors = emptyList(),
             totalPages = null,
             totalChapters = null,
-            activity = ItemActivity(lastActivityAt = recent),
             participation = mapOf(
                 "alex" to Participation(
                     progress = Progress.Tracked(ProgressMethod.WATCHED, 1, 1),
                     completed = true,
                     completedAt = fixedCompleted,
+                    lastReadingActivityAt = recent,
                     rating = Rating.of(9.0),
                     liked = true,
                 ),
@@ -271,6 +271,7 @@ class DeviceMatrixVisualTest {
                     progress = Progress.Tracked(ProgressMethod.WATCHED, 1, 1),
                     completed = true,
                     completedAt = fixedCompleted,
+                    lastReadingActivityAt = recent,
                     rating = Rating.of(8.0),
                 ),
             ),
@@ -288,14 +289,15 @@ class DeviceMatrixVisualTest {
             authors = emptyList(),
             totalPages = null,
             totalChapters = null,
-            activity = ItemActivity(lastActivityAt = recent),
             participation = mapOf(
                 "alex" to Participation(
                     progress = Progress.SeasonEpisode(1, 2, listOf(12, 12, 12, 12, 12)),
                     liked = true,
+                    lastReadingActivityAt = recent,
                 ),
                 "maya" to Participation(
                     progress = Progress.SeasonEpisode(2, 4, listOf(12, 12, 12, 12, 12)),
+                    lastReadingActivityAt = older,
                 ),
             ),
             mediaType = MediaType.TV,
@@ -328,6 +330,7 @@ class DeviceMatrixVisualTest {
                         progress = Progress.Tracked(ProgressMethod.PAGES, 180, 412),
                         rating = Rating.of(8.5),
                         liked = true,
+                        lastReadingActivityAt = recent,
                     ),
                 ),
                 PersonalItem(
@@ -340,6 +343,7 @@ class DeviceMatrixVisualTest {
                         progress = Progress.Tracked(ProgressMethod.WATCHED, 1, 1),
                         completed = true,
                         completedAt = fixedCompleted,
+                        lastReadingActivityAt = recent,
                         rating = Rating.of(9.0),
                         liked = true,
                         answers = mapOf("default-one-word-review" to "Luminous"),
@@ -485,7 +489,7 @@ class DeviceMatrixVisualTest {
             ),
             MatrixShot(
                 id = "library_ongoing",
-                label = "Club library — Ongoing",
+                label = "Club library — Club Activity",
                 expectedText = "Dune",
                 content = {
                     LibraryScreen(

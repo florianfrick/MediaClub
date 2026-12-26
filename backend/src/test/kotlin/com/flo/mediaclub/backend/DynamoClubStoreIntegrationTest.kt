@@ -289,7 +289,6 @@ class DynamoClubStoreIntegrationTest {
             memberId = "alex",
             expectedVersion = 0,
             participation = participation,
-            activity = null,
         )
         store.updateParticipation(
             clubId = "conditional-club",
@@ -300,7 +299,6 @@ class DynamoClubStoreIntegrationTest {
             participation = participation.copy(
                 progress = Progress.Tracked(ProgressMethod.PAGES, 20, 100),
             ),
-            activity = null,
         )
         assertThrows(VersionConflictException::class.java) {
             store.updateParticipation(
@@ -310,7 +308,6 @@ class DynamoClubStoreIntegrationTest {
                 memberId = "alex",
                 expectedVersion = 1,
                 participation = participation,
-                activity = null,
             )
         }
         val item = rawGet("USER#alex", "ITEM#hardcover:101")

@@ -175,7 +175,7 @@ interface ClubRepository {
     )
 
     /**
-     * Hides or unhides an item from the caller's own Ongoing view. [onResult]
+     * Hides or unhides an item from the caller's own Club Activity view. [onResult]
      * reports the stored state so callers can offer an undo only after the
      * hide has actually been applied.
      */

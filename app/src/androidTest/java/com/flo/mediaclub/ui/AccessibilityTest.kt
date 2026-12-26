@@ -19,7 +19,6 @@ import com.flo.mediaclub.data.ClubNotification
 import com.flo.mediaclub.data.InMemoryClubRepository
 import com.flo.mediaclub.data.Member
 import com.flo.mediaclub.data.NotificationsRepository
-import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.NotificationKind
 import com.flo.mediaclub.domain.NotificationPreferences
@@ -70,15 +69,16 @@ class AccessibilityTest {
             authors = listOf("Frank Herbert"),
             totalPages = 412,
             totalChapters = 22,
-            activity = ItemActivity(lastActivityAt = now),
             participation = mapOf(
                 "alex" to Participation(
                     progress = Progress.Tracked(ProgressMethod.PAGES, 180, 412),
+                    lastReadingActivityAt = now,
                 ),
                 "maya" to Participation(
                     progress = Progress.Tracked(ProgressMethod.PAGES, 412, 412),
                     completed = true,
                     completedAt = now,
+                    lastReadingActivityAt = now,
                     rating = Rating.of(8.5),
                     liked = true,
                 ),

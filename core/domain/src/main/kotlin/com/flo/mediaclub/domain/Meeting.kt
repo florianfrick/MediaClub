@@ -144,23 +144,6 @@ object Meetings {
 
     /** True when the meeting accepts edits and RSVPs. */
     fun isWritable(meeting: Meeting): Boolean = meeting.status != MeetingStatus.CANCELED
-
-    /**
-     * Creation-time linked-item activity rule: creating a meeting linked to an
-     * item refreshes that item's window to seven days and revives stale items.
-     * An unlinked meeting returns null so nothing is refreshed.
-     */
-    fun activityOnCreate(
-        linkedBookId: String?,
-        current: ItemActivity,
-        now: Instant,
-    ): ItemActivity? = if (linkedBookId != null) current.refreshed(now) else null
-
-    /**
-     * Edits never refresh item activity, including adding or changing a link;
-     * the original creation-time reset (if any) stands and is never rewound.
-     */
-    fun activityOnEdit(linkedBookId: String?): ItemActivity? = null
 }
 
 /** Strict RSVP rules: only YES/NO, and clearing removes the response. */

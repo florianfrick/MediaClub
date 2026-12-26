@@ -7,7 +7,6 @@ import androidx.compose.ui.test.performClick
 import com.flo.mediaclub.data.ClubBook
 import com.flo.mediaclub.data.InMemoryClubRepository
 import com.flo.mediaclub.data.Member
-import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Progress
@@ -32,16 +31,17 @@ class LibraryArchiveTest {
             authors = listOf("Frank Herbert"),
             totalPages = 400,
             totalChapters = 20,
-            activity = ItemActivity(lastActivityAt = now),
             participation = mapOf(
                 "alex" to Participation(
                     progress = Progress.Tracked(ProgressMethod.PAGES, 400, 400),
                     completed = true,
                     completedAt = now,
+                    lastReadingActivityAt = now,
                     rating = Rating.of(8.0),
                 ),
                 "maya" to Participation(
                     progress = Progress.Tracked(ProgressMethod.PAGES, 200, 400),
+                    lastReadingActivityAt = now,
                     rating = Rating.of(6.0),
                 ),
             ),

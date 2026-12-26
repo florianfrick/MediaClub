@@ -4,12 +4,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.flo.mediaclub.domain.ActionPermission
-import com.flo.mediaclub.domain.ActivityWindow
 import com.flo.mediaclub.domain.ClubPermissions
 import com.flo.mediaclub.domain.ClubPrivacy
 import com.flo.mediaclub.domain.Completion
 import com.flo.mediaclub.domain.InviteKind
-import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.ItemSharing
 import com.flo.mediaclub.domain.ItemVisibility
 import com.flo.mediaclub.domain.Likes
@@ -23,12 +21,14 @@ import com.flo.mediaclub.domain.Outcome
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
+import com.flo.mediaclub.domain.ProgressRules
 import com.flo.mediaclub.domain.Proposal
 import com.flo.mediaclub.domain.ProposalKind
 import com.flo.mediaclub.domain.Question
 import com.flo.mediaclub.domain.QuestionScope
 import com.flo.mediaclub.domain.Questions
 import com.flo.mediaclub.domain.Rating
+import com.flo.mediaclub.domain.ReadingActivity
 import com.flo.mediaclub.domain.Ratings
 import com.flo.mediaclub.domain.Recurrence
 import com.flo.mediaclub.domain.Rsvp
@@ -165,6 +165,13 @@ class InMemoryClubRepository(
             onResult(Result.failure(IllegalArgumentException("Book not found")))
             return
         }
+        val now = Instant.now()
+        val startProgress = ProgressRules.initialProgress(
+            mediaType = MediaType.BOOK,
+            totalPages = candidate.totalPages,
+            totalChapters = totalChapters,
+            audioSeconds = candidate.audioSeconds,
+        )
         val book = ClubBook(
             id = id,
             mediaId = MediaTypes.mediaId(MediaType.BOOK, canonicalId),
@@ -175,7 +182,13 @@ class InMemoryClubRepository(
             audioSeconds = candidate.audioSeconds,
             coverUrl = candidate.coverUrl,
             releaseYear = candidate.releaseYear,
-            activity = ItemActivity(lastActivityAt = Instant.now()),
+            createdAt = now,
+            participation = mapOf(
+                currentMemberId to ReadingActivity.record(
+                    Participation(progress = startProgress ?: Progress.Untracked),
+                    at = now,
+                ),
+            ),
         )
         books = books + book
         onResult(Result.success(Unit))
@@ -229,6 +242,13 @@ class InMemoryClubRepository(
             onResult(Result.failure(IllegalArgumentException("Title not found")))
             return
         }
+        val now = Instant.now()
+        val startProgress = ProgressRules.initialProgress(
+            mediaType = mediaType,
+            seasonEpisodeCounts = candidate.seasonEpisodeCounts,
+            totalSeasons = candidate.totalSeasons,
+            totalEpisodes = candidate.totalEpisodes,
+        )
         val item = ClubBook(
             id = id,
             mediaId = MediaTypes.mediaId(mediaType, canonicalId),
@@ -238,7 +258,13 @@ class InMemoryClubRepository(
             totalChapters = null,
             coverUrl = candidate.coverUrl,
             releaseYear = candidate.releaseYear,
-            activity = ItemActivity(lastActivityAt = Instant.now()),
+            createdAt = now,
+            participation = mapOf(
+                currentMemberId to ReadingActivity.record(
+                    Participation(progress = startProgress ?: Progress.Untracked),
+                    at = now,
+                ),
+            ),
             mediaType = mediaType,
             overview = candidate.overview,
             genres = candidate.genres,
@@ -252,11 +278,11 @@ class InMemoryClubRepository(
 
     override fun updateProgress(bookId: String, progress: Progress) {
         val now = Instant.now()
-        updateCurrentMember(bookId, now) { participation ->
+        updateCurrentMember(bookId) { participation ->
             if (progress is Progress.Untracked) {
-                Completion.clearProgress(participation)
+                Completion.clearProgress(participation, now)
             } else {
-                Completion.editProgress(participation, progress)
+                Completion.editProgress(participation, progress, now)
             }
         }
     }
@@ -352,7 +378,6 @@ class InMemoryClubRepository(
                 } else {
                     item.copy(
                         participation = item.participation + (currentMemberId to completed),
-                        activity = item.activity.refreshed(now),
                     )
                 }
             }
@@ -374,7 +399,6 @@ class InMemoryClubRepository(
             onResult(Result.failure(IllegalStateException("Item is already completed")))
             return
         }
-        val now = Instant.now()
         val completed = Completion.markCompletedBeforeJoining(current)
         books = books.map { item ->
             if (item.id != bookId) {
@@ -382,7 +406,6 @@ class InMemoryClubRepository(
             } else {
                 item.copy(
                     participation = item.participation + (currentMemberId to completed),
-                    activity = item.activity.refreshed(now),
                 )
             }
         }
@@ -437,7 +460,6 @@ class InMemoryClubRepository(
             } else {
                 item.copy(
                     participation = item.participation + (currentMemberId to participation),
-                    activity = item.activity.refreshed(now),
                 )
             }
         }
@@ -475,7 +497,6 @@ class InMemoryClubRepository(
             } else {
                 item.copy(
                     participation = item.participation + (currentMemberId to participation),
-                    activity = item.activity.refreshed(now),
                 )
             }
         }
@@ -505,6 +526,7 @@ class InMemoryClubRepository(
                 Completion.editProgress(
                     participation,
                     Progress.Tracked(ProgressMethod.WATCHED, current = 0, total = 1),
+                    now,
                 )
             }
         } catch (e: IllegalArgumentException) {
@@ -517,7 +539,6 @@ class InMemoryClubRepository(
             } else {
                 item.copy(
                     participation = item.participation + (currentMemberId to participation),
-                    activity = item.activity.refreshed(now),
                 )
             }
         }
@@ -551,7 +572,6 @@ class InMemoryClubRepository(
             } else {
                 item.copy(
                     participation = item.participation + (currentMemberId to participation),
-                    activity = item.activity.refreshed(now),
                 )
             }
         }
@@ -603,7 +623,6 @@ class InMemoryClubRepository(
             } else {
                 item.copy(
                     participation = item.participation + (currentMemberId to participation),
-                    activity = item.activity.refreshed(now),
                 )
             }
         }
@@ -611,8 +630,7 @@ class InMemoryClubRepository(
     }
 
     override fun setRating(bookId: String, rating: Rating?) {
-        val now = Instant.now()
-        updateCurrentMember(bookId, now) { participation ->
+        updateCurrentMember(bookId) { participation ->
             if (!participation.completed) {
                 participation
             } else if (rating == null) {
@@ -624,8 +642,7 @@ class InMemoryClubRepository(
     }
 
     override fun setLiked(bookId: String, liked: Boolean) {
-        val now = Instant.now()
-        updateCurrentMember(bookId, now) { participation ->
+        updateCurrentMember(bookId) { participation ->
             if (!participation.completed) {
                 participation
             } else {
@@ -771,14 +788,12 @@ class InMemoryClubRepository(
             return
         }
         val updated = Questions.withAnswer(participation, question.id, normalized)
-        val now = Instant.now()
         books = books.map { item ->
             if (item.id != bookId) {
                 item
             } else {
                 item.copy(
                     participation = item.participation + (currentMemberId to updated),
-                    activity = item.activity.refreshed(now),
                 )
             }
         }
@@ -823,14 +838,12 @@ class InMemoryClubRepository(
         resolved.forEach { (question, normalized) ->
             participation = Questions.withAnswer(participation, question.id, normalized)
         }
-        val now = Instant.now()
         books = books.map { item ->
             if (item.id != bookId) {
                 item
             } else {
                 item.copy(
                     participation = item.participation + (currentMemberId to participation),
-                    activity = item.activity.refreshed(now),
                 )
             }
         }
@@ -856,7 +869,7 @@ class InMemoryClubRepository(
             onResult(Result.failure(IllegalArgumentException("Book not found")))
             return
         }
-        updateCurrentMember(bookId, now = null) { participation ->
+        updateCurrentMember(bookId) { participation ->
             ItemVisibility.setHidden(participation, hidden)
         }
         onResult(Result.success(Unit))
@@ -865,7 +878,7 @@ class InMemoryClubRepository(
     override fun setSkipped(bookId: String, skipped: Boolean) {
         val book = books.firstOrNull { it.id == bookId } ?: return
         if (!ItemVisibility.allowsSkip(book.mediaType)) return
-        updateCurrentMember(bookId, now = null) { participation ->
+        updateCurrentMember(bookId) { participation ->
             ItemVisibility.setSkipped(participation, skipped)
         }
     }
@@ -926,9 +939,7 @@ class InMemoryClubRepository(
         hasTime: Boolean,
         onResult: (Result<Unit>) -> Unit,
     ) {
-        val now = Instant.now()
-        val linkedBook = bookId?.let { id -> books.firstOrNull { it.id == id } }
-        if (bookId != null && linkedBook == null) {
+        if (bookId != null && books.none { it.id == bookId }) {
             onResult(Result.failure(IllegalArgumentException("Book not found")))
             return
         }
@@ -949,14 +960,6 @@ class InMemoryClubRepository(
         )
         storedMeetings = (storedMeetings + meeting)
             .sortedWith(compareBy({ it.startsAt }, { it.id }))
-        if (linkedBook != null) {
-            val refreshed = Meetings.activityOnCreate(bookId, linkedBook.activity, now)
-            if (refreshed != null) {
-                books = books.map { book ->
-                    if (book.id == bookId) book.copy(activity = refreshed) else book
-                }
-            }
-        }
         onResult(Result.success(Unit))
     }
 
@@ -1635,7 +1638,6 @@ class InMemoryClubRepository(
 
     private fun updateCurrentMember(
         bookId: String,
-        now: Instant?,
         transform: (Participation) -> Participation,
     ) {
         books = books.map { book ->
@@ -1645,7 +1647,6 @@ class InMemoryClubRepository(
                 val updated = transform(book.participationOf(currentMemberId))
                 book.copy(
                     participation = book.participation + (currentMemberId to updated),
-                    activity = if (now != null) book.activity.refreshed(now) else book.activity,
                 )
             }
         }
@@ -1719,13 +1720,18 @@ class InMemoryClubRepository(
                     overview = "An envoy journeys to an icy world.",
                     coverUrl = "https://covers.openlibrary.org/b/isbn/9780441478125-M.jpg",
                     genres = listOf("Science Fiction", "Classic"),
-                    activity = ItemActivity(lastActivityAt = now.minus(Duration.ofDays(2))),
                     participation = mapOf(
-                        alex.id to Participation(
-                            progress = Progress.Tracked(ProgressMethod.PAGES, 152, 304),
+                        alex.id to ReadingActivity.record(
+                            Participation(
+                                progress = Progress.Tracked(ProgressMethod.PAGES, 152, 304),
+                            ),
+                            at = now.minus(Duration.ofDays(2)),
                         ),
-                        maya.id to Participation(
-                            progress = Progress.Tracked(ProgressMethod.CHAPTERS, 5, 20),
+                        maya.id to ReadingActivity.record(
+                            Participation(
+                                progress = Progress.Tracked(ProgressMethod.CHAPTERS, 5, 20),
+                            ),
+                            at = now.minus(Duration.ofDays(1)),
                         ),
                     ),
                 ),
@@ -1742,21 +1748,26 @@ class InMemoryClubRepository(
                     overview = "A man explores an infinite house of statues and tides.",
                     coverUrl = "https://covers.openlibrary.org/b/isbn/9781635575637-M.jpg",
                     genres = listOf("Fantasy", "Mystery"),
-                    activity = ItemActivity(
-                        lastActivityAt = now.minus(Duration.ofDays(10)),
-                        window = ActivityWindow.AFTER_ACTIVITY,
-                    ),
                     participation = mapOf(
-                        alex.id to Participation(
-                            progress = Progress.Tracked(ProgressMethod.PAGES, 272, 272),
-                            completed = true,
-                            completedAt = now.minus(Duration.ofDays(12)),
+                        alex.id to ReadingActivity.record(
+                            Participation(
+                                progress = Progress.Tracked(ProgressMethod.PAGES, 272, 272),
+                                completed = true,
+                                completedAt = now.minus(Duration.ofDays(12)),
+                            ),
+                            at = now.minus(Duration.ofDays(12)),
                         ),
-                        maya.id to Participation(
-                            progress = Progress.Tracked(ProgressMethod.PAGES, 204, 272),
+                        maya.id to ReadingActivity.record(
+                            Participation(
+                                progress = Progress.Tracked(ProgressMethod.PAGES, 204, 272),
+                            ),
+                            at = now.minus(Duration.ofDays(10)),
                         ),
-                        sam.id to Participation(
-                            progress = Progress.Tracked(ProgressMethod.CHAPTERS, 40, 44),
+                        sam.id to ReadingActivity.record(
+                            Participation(
+                                progress = Progress.Tracked(ProgressMethod.CHAPTERS, 40, 44),
+                            ),
+                            at = now.minus(Duration.ofDays(9)),
                         ),
                     ),
                 ),
@@ -1774,13 +1785,12 @@ class InMemoryClubRepository(
                     overview = "A lone astronaut wakes up with amnesia.",
                     coverUrl = "https://covers.openlibrary.org/b/isbn/9780593135204-M.jpg",
                     genres = listOf("Science Fiction", "Adventure"),
-                    activity = ItemActivity(
-                        lastActivityAt = now.minus(Duration.ofDays(3)),
-                        window = ActivityWindow.AFTER_ACTIVITY,
-                    ),
                     participation = mapOf(
-                        sam.id to Participation(
-                            progress = Progress.Tracked(ProgressMethod.PAGES, 100, 496),
+                        sam.id to ReadingActivity.record(
+                            Participation(
+                                progress = Progress.Tracked(ProgressMethod.PAGES, 100, 496),
+                            ),
+                            at = now.minus(Duration.ofDays(3)),
                         ),
                     ),
                 ),

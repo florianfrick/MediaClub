@@ -3,7 +3,6 @@ package com.flo.mediaclub.backend
 import com.flo.mediaclub.domain.ClubPermissions
 import com.flo.mediaclub.domain.ClubPrivacy
 import com.flo.mediaclub.domain.Invite
-import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.ItemShare
 import com.flo.mediaclub.domain.JoinRequest
 import com.flo.mediaclub.domain.MediaType
@@ -73,7 +72,6 @@ data class BookItemRecord(
     val mediaId: String,
     /** Optional member-supplied chapter total override; auto metadata lives on [MediaRecord]. */
     val totalChapters: Int?,
-    val activity: ItemActivity,
     val createdAt: Instant,
     /** Set when an approved or direct DELETE_ITEM action archives the item; archived rows stay retained. */
     val archivedAt: Instant? = null,
@@ -92,7 +90,6 @@ data class BookRecord(
     val audioSeconds: Int? = null,
     val coverUrl: String? = null,
     val releaseYear: Int? = null,
-    val activity: ItemActivity,
     val createdAt: Instant,
     val mediaType: MediaType = MediaType.BOOK,
     val overview: String? = null,
@@ -436,6 +433,8 @@ interface ClubStore {
         notificationWrites: NotificationWrites = NotificationWrites(),
         memberId: String? = null,
         now: Instant? = null,
+        /** Optional starter member-owned participation written only when the row does not exist yet. */
+        initialParticipation: Participation? = null,
     ): Boolean
 
     /**
@@ -525,9 +524,7 @@ interface ClubStore {
     /**
      * Atomically writes [participation] to the member-owned row for
      * [memberId] + [mediaId] (expecting [expectedVersion], zero when the member
-     * has no row yet), preserving [share] flags. When [activity] is non-null the
-     * addressed club item's activity window is refreshed too; hide/skip pass
-     * null so they do not count as activity. When [recordWriteAt] is non-null
+     * has no row yet), preserving [share] flags. When [recordWriteAt] is non-null
      * the caller's club membership lastWriteAt is recorded atomically too, and
      * the whole-member `memberDeletedAt` flag is cleared on all of the caller's
      * memberships in the same transaction.
@@ -540,7 +537,6 @@ interface ClubStore {
         expectedVersion: Int,
         participation: Participation,
         share: ItemShare = ItemShare(),
-        activity: ItemActivity?,
         recordWriteAt: Instant? = null,
         notificationWrites: NotificationWrites = NotificationWrites(),
     )
@@ -674,15 +670,13 @@ interface ClubStore {
     )
 
     /**
-     * Atomically writes a new meeting, refreshes the linked book's activity
-     * window when [linkedBookActivity] is non-null, and records [now] as the
-     * caller's membership last write. Throws [MeetingConflictException] when
-     * the meeting id, linked book, or active membership row conflicts.
+     * Atomically writes a new meeting and records [now] as the caller's
+     * membership last write. Throws [MeetingConflictException] when the
+     * meeting id, linked book, or active membership row conflicts.
      */
     fun createMeeting(
         clubId: String,
         meeting: Meeting,
-        linkedBookActivity: ItemActivity?,
         memberId: String,
         now: Instant,
         notificationWrites: NotificationWrites = NotificationWrites(),

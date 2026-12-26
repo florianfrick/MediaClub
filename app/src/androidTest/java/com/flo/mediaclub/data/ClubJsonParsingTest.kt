@@ -47,13 +47,13 @@ class ClubJsonParsingTest {
         assertEquals(8.4, dune.providerRating!!, 0.0)
         assertEquals(4821, dune.providerRatingCount)
         assertNull(dune.overview)
-        assertEquals(Instant.parse("2026-03-01T18:00:00Z"), dune.activity.lastActivityAt)
-        assertEquals(java.time.Duration.ofDays(7), dune.activity.window)
+        assertEquals(Instant.parse("2026-02-01T00:00:00Z"), dune.createdAt)
 
         val alex = dune.participation.getValue("alex")
         assertEquals(Progress.Tracked(ProgressMethod.PAGES, 10, 320), alex.progress)
         assertFalse(alex.completed)
         assertNull(alex.completedAt)
+        assertEquals(Instant.parse("2026-03-01T18:00:00Z"), alex.lastReadingActivityAt)
         assertNull(alex.rating)
         assertFalse(alex.liked)
         assertTrue(alex.answers.isEmpty())
@@ -120,7 +120,7 @@ class ClubJsonParsingTest {
                   "totalSeasons":5,
                   "totalEpisodes":62,
                   "seasonEpisodeCounts":[7,13,13,13,16],
-                  "activity":{"lastActivityAt":"2026-03-01T18:00:00Z","windowDays":30},
+                  "createdAt":"2026-02-01T00:00:00Z",
                   "participation":{
                     "alex":{
                       "progress":{
@@ -152,6 +152,7 @@ class ClubJsonParsingTest {
         assertEquals(5, show.totalSeasons)
         assertEquals(62, show.totalEpisodes)
         assertEquals(listOf(7, 13, 13, 13, 16), show.seasonEpisodeCounts)
+        assertEquals(Instant.parse("2026-02-01T00:00:00Z"), show.createdAt)
         val progress = show.participation.getValue("alex").progress
         assertEquals(
             Progress.SeasonEpisode(2, 5, listOf(7, 13, 13, 13, 16)),

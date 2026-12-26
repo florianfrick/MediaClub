@@ -186,7 +186,7 @@ internal fun ItemDetailLabPrototype() {
                             DropdownMenuItem(
                                 text = {
                                     Text(
-                                        if (hidden) "Mark as ongoing" else "Hide from Ongoing",
+                                        if (hidden) "Show in Club Activity" else "Hide from Club Activity",
                                     )
                                 },
                                 onClick = {
@@ -342,7 +342,7 @@ internal fun ItemDetailLabPrototype() {
                         }
                         if (hidden) {
                             Text(
-                                text = "Hidden from your Ongoing view",
+                                text = "Hidden from your Club Activity view",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = scheme.onSurfaceVariant,
                             )

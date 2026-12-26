@@ -32,6 +32,7 @@ import com.flo.mediaclub.domain.OngoingView
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
+import com.flo.mediaclub.domain.ProgressRules
 import com.flo.mediaclub.domain.Question
 import com.flo.mediaclub.domain.QuestionScope
 import com.flo.mediaclub.domain.Questions
@@ -217,19 +218,20 @@ fun Participation.canResetProgress(): Boolean =
  * TMDB season/episode counts. Returns null when no positive metadata total
  * exists, in which case the UI falls back to the progress dialog.
  */
-fun ClubBook.startProgress(): Progress? = when (mediaType) {
-    MediaType.BOOK -> totalPages?.takeIf { it > 0 }?.let {
-        Progress.Tracked(ProgressMethod.PAGES, 0, it)
-    } ?: totalChapters?.takeIf { it > 0 }?.let {
-        Progress.Tracked(ProgressMethod.CHAPTERS, 0, it)
-    } ?: audioSeconds?.takeIf { it > 0 }?.let {
-        Progress.Tracked(ProgressMethod.AUDIO_POSITION, 0, it)
+fun ClubBook.startProgress(): Progress? =
+    if (mediaType == MediaType.MOVIE) {
+        null
+    } else {
+        ProgressRules.initialProgress(
+            mediaType = mediaType,
+            totalPages = totalPages,
+            totalChapters = totalChapters,
+            audioSeconds = audioSeconds,
+            seasonEpisodeCounts = seasonEpisodeCounts,
+            totalSeasons = totalSeasons,
+            totalEpisodes = totalEpisodes,
+        )
     }
-    MediaType.TV -> defaultSeasonEpisodeCounts()?.let {
-        Progress.SeasonEpisode(0, 0, it)
-    }
-    MediaType.MOVIE -> null
-}
 
 /** Compact label for the always-visible progress control at the top of item detail. */
 fun Participation.detailProgressLabel(): String {

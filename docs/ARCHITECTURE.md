@@ -160,7 +160,10 @@ history preserves the historical “why” for superseded choices.
   refresh cached club metadata.
   The cache is read-only UI state: all mutations still require a successful
   server response and there is no offline mutation queue or conflict handling
-  yet. Public invite previews and search results are intentionally not cached.
+  yet. The cache schema tag is `v2` (bumped for the `createdAt` /
+  `lastReadingActivityAt` library payload replacing the old item `activity`
+  window). Public invite previews and search results are intentionally not
+  cached.
 - **Build config:** API base URL, Cognito domain, client ID, redirect URI, club
   ID, dev auth mode come from Gradle properties/env. Debug defaults to the local
   dev path and can opt into Cognito; release is always Cognito, requires HTTPS,
@@ -267,19 +270,33 @@ history preserves the historical “why” for superseded choices.
   data unless personally deleted. A club never gets a copy; self-revoke/delete
   affects the owner row.
 - **Sharing/archiving:** “shares data” means row exists, club can read it, and
-  it has progress/completion/rating/liked/answers/skipped. A private hide-only
+  it has progress/completion/reading timestamp or history/rating/liked/
+  answers/skipped. A private hide-only
   row does not count. After self-revoke, personal delete, clear-all, or an
   owner-approved/direct `REVOKE_MEMBER_DATA`, archive items where the caller/target was the
   only sharing member and cascade stored linked meetings/RSVPs. `share` clears
   per-item `clubDeletedAt` and whole-member revocation flags; archived club items
   are never unarchived. Rejoining reactivates the same membership row and
   preserves revocation flags.
-- **Atomic writes:** club actions update the member item row, addressed club
-  activity window, membership `lastWriteAt`, and notifications/outbox in one
-  transaction where applicable. A member-data write after `clear PERSONAL`
+- **Atomic writes:** club actions update the member item row (including
+  `lastReadingActivityAt` and capped reading history for progress clears and
+  completions), membership `lastWriteAt`, and notifications/outbox in one
+  transaction where applicable. Progress-update/clear and completion record
+  reading activity; rating, like, answers, hide/skip, meeting scheduling, and
+  item creation never write a club-item activity window (there is none), and
+  `complete-before-joining` records no new reading event.
+  Adding a club item writes the adder's starter member-owned row (tracked 0%
+  from metadata totals, or untracked reading activity when no positive total
+  exists) in the same transaction when the member has no existing row for that
+  canonical media; an existing member item row is never overwritten. A
+  member-data write after `clear PERSONAL`
   clears `memberDeletedAt` on the caller's memberships atomically, so fresh data
   becomes club-readable; deleted rows are never restored. Whole-member
   clear-all is a single transaction (bounded by DynamoDB's 100-item limit).
+  Reading history is embedded as compact strings on the existing member item
+  row (capped at 2,000 newest events), so personal delete/clear-all needs no
+  cascade rows and the library response exposes only `lastReadingActivityAt`,
+  never history.
 
 ## Notifications, push outbox, and fan-out
 
@@ -407,10 +424,21 @@ history preserves the historical “why” for superseded choices.
   signing out (the username chooser keeps its sign-out icon).
 - **Back and library-tab memory:** back or a left-to-right edge swipe from the
   club library root (including any library tab) returns to the My Clubs home
-  screen instead of exiting the app. The selected Club Library tab (`Ongoing`,
+  screen instead of exiting the app. The selected Club Library tab (`Club Activity`,
   `Club Archive`, or `Charts`) is held in app-level `rememberSaveable` state so
   opening an item detail and swiping/going back returns to the same tab.
-- **Library cards:** Ongoing cards are flat outlined surfaces with cover and
+- **Library cards:** The Club Activity tab has a horizontally scrollable filter row
+  with two shared `MediaClubDropdownFilterPill` controls: a reading-time range
+  dropdown (`1 day`, `3 days`, default `7 days`, `1 month`, `6 months`,
+  `1 year`, `All time`) and an active-member dropdown (`All Members` by
+  default), plus `Clear filters` when either differs from its default. Club
+  Activity shows items whose latest matching active-member reading timestamp is
+  within the range, excludes the viewer's own hidden items, excludes former
+  members as participants, and sorts newest matching reading activity first;
+  items with no reading activity (including skipped-only or rated-only items)
+  are not in Club Activity, while adding an item auto-starts the adder's
+  starter member row so new items appear immediately unless the member already
+  has a row for that title. Club Activity cards are flat outlined surfaces with cover and
   title/meta/author on top and heart/rating beside the title/meta; the current
   member's progress text (`N%`, `S1 E2`, `0%`/skip, or `Start`, with
   raw/totals detail) sits below with a fixed-height progress/Questions row so
@@ -420,20 +448,20 @@ history preserves the historical “why” for superseded choices.
   stretching across the row. Movies use a clickable Watched/Unwatched text
   control with no eye icon anywhere: pressing Unwatched immediately marks
   watched; pressing Watched asks for confirmation when rating, like, or
-  answers exist, then unwatches. Ongoing cards show a Questions action for
+  answers exist, then unwatches. Club Activity cards show a Questions action for
   completed items, highlighted with the primary color when an answer is
   pending (popup contains the default plus custom questions only). Untracked books/shows **Start**
   immediately saves tracked 0% using metadata totals (pages, then chapters,
   then audio; TV season/episode counts), falling back to the dialog if no
-  positive total exists. On Ongoing cards, tapping heart or rating on an
+  positive total exists. On Club Activity cards, tapping heart or rating on an
   incomplete item opens a confirmation step instead of completing immediately;
   the rating dialog takes the rating in the same step, and confirming completes
   the item and applies the like or rating (server routes stay completed-only).
-  There is no swipe-to-hide gesture on Ongoing cards; hiding is done from the
-  item-detail cogwheel menu (“Hide from Ongoing”), and hidden items have a
-  persistent “Mark as ongoing” action in that same menu. Archive cards are denser and
+  There is no swipe-to-hide gesture on Club Activity cards; hiding is done from the
+  item-detail cogwheel menu (“Hide from Club Activity”), and hidden items have a
+  persistent “Show in Club Activity” action in that same menu. Archive cards are denser and
   show only average completion percentage and average rating below the action
-  cluster (no per-member scores/progress list) with no “Hidden from Ongoing”
+  cluster (no per-member scores/progress list) with no “Hidden from Club Activity”
   label; the Club
   Archive top bar uses the club name with inbox, a plain calendar (`event`)
   Meetings icon, and rightmost settings cog icons (no sign-out icon, no overflow
@@ -479,7 +507,9 @@ history preserves the historical “why” for superseded choices.
   scrollable row with the media-type dropdown (default `All media`), `Member:
   All`, the sort dropdown (`A-Z`, `Z-A`, `Newest first`, `Oldest first`; labels with no "Sort:" prefix;
   `ArchiveSort.TITLE_AZ`, `TITLE_ZA`, `NEWEST_FIRST`, `OLDEST_FIRST`), and
-  `Clear filters` (resets filters only) next to each other. All dropdown
+  `Clear filters` (resets filters only) next to each other. Newest/oldest sorts
+  use the latest member reading activity on the item and fall back to club
+  item `createdAt`; there is no stored club-item activity window. All dropdown
   triggers use rounded-rectangle shapes rather than full oval pills. The multi-choice
   `MediaTypeSegmentedButton` used by meeting filter and question editor and
   `MediaTypeFilterSegmentedButton` share one border color (`outline`) on active
@@ -489,7 +519,7 @@ history preserves the historical “why” for superseded choices.
   `Watched`/`Unwatched` with the existing confirm-first unwatch logic) above a
   side-by-side heart and rating row (no heart on the movie progress line). TV
   season/episode labels always put a space between counts (`S2 E5`,
-  `S2 E5 / S5 E16`) everywhere. Ongoing card member rows omit the current
+  `S2 E5 / S5 E16`) everywhere. Club Activity card member rows omit the current
   member, former (`LEFT`/`KICKED`) members, and empty members; the Club Archive
   card shows only average completion (`ClubArchive.averageCompletionPercent`,
   ignoring untracked/skipped members and rounding half-up) and average rating
@@ -521,11 +551,11 @@ history preserves the historical “why” for superseded choices.
   date/time dialog to change that meeting's date and time in place without a
   separate editor screen. The
   cogwheel menu holds "Completed before joining" when incomplete, "Hide from
-  Ongoing" when visible, "Mark as ongoing" when hidden, skip/undo skip for
+  Club Activity" when visible, "Show in Club Activity" when hidden, skip/undo skip for
   incomplete books/shows, Reset progress, Clear rating, and (for the member's
   shared data) Revoke from clubs and Delete personally; destructive revoke/delete
   actions exist only there. A
-  progress card reuses the Ongoing footer cluster: tapping the progress text
+  progress card reuses the Club Activity footer cluster: tapping the progress text
   opens update progress (movies toggle watched/unwatched), the progress label
   is vertically centered with the actions, and Watched/Unwatched click targets
   wrap their text rather than filling the remaining width. Questions sits to

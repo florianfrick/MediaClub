@@ -5,7 +5,6 @@ import com.flo.mediaclub.domain.ClubPermissions
 import com.flo.mediaclub.domain.ClubPrivacy
 import com.flo.mediaclub.domain.Invite
 import com.flo.mediaclub.domain.InviteKind
-import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.ItemShare
 import com.flo.mediaclub.domain.ItemSharing
 import com.flo.mediaclub.domain.JoinRequest
@@ -29,6 +28,7 @@ import com.flo.mediaclub.domain.Proposal
 import com.flo.mediaclub.domain.ProposalKind
 import com.flo.mediaclub.domain.Question
 import com.flo.mediaclub.domain.QuestionScope
+import com.flo.mediaclub.domain.ReadingEvent
 import com.flo.mediaclub.domain.Rating
 import com.flo.mediaclub.domain.Rsvp
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient
@@ -68,7 +68,7 @@ import java.time.ZoneId
  * - Under `PK = CLUB#<clubId>`:
  *   - `META` — club id, name, privacy
  *   - `MEMBER#<memberId>` — member id, name, membership status, lastWriteAt, access flags
- *   - `BOOK#<bookId>` — club item: `mediaId`, optional club-owned `totalChapters`, `lastActivityAt`, `windowDays`, `createdAt`, optional `archivedAt`
+ *   - `BOOK#<bookId>` — club item: `mediaId`, optional club-owned `totalChapters`, `createdAt`, optional `archivedAt`
  *   - `MEETING#<meetingId>` — club-owned meeting: `startsAt`, optional `bookId`, status, timestamps, `version`, plus `seriesId`, `occurrenceSlot`, `pickerId` for series occurrences
  *   - `RSVP#<meetingId>#<memberId>` — member-owned RSVP (`YES`/`NO`); absent row means no response
  *   - `SERIES#<seriesId>` — club-owned recurring series: `dayOfWeek`, `localTime`, `timeZone`, `rotation`, `rotationOrder`, `rotationStartSlot`, timestamps, `version`
@@ -137,7 +137,6 @@ class DynamoClubStore(
                 audioSeconds = media.audioSeconds,
                 coverUrl = media.coverUrl,
                 releaseYear = media.releaseYear,
-                activity = item.activity,
                 createdAt = item.createdAt,
                 mediaType = media.mediaType,
                 overview = media.overview,
@@ -248,6 +247,27 @@ class DynamoClubStore(
         item.string("mediaId")?.takeIf { it.isNotBlank() }
             ?: item.sk().removePrefix("ITEM#")
 
+    private fun parseReadingEvent(value: AttributeValue): ReadingEvent? {
+        val raw = value.s()?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val parts = raw.split(':')
+        if (parts.size != 3) return null
+        val millis = parts[0].toLongOrNull() ?: return null
+        val percent = parts[1].toIntOrNull()?.coerceIn(0, 100) ?: return null
+        val completed = when (parts[2]) {
+            "1", "true" -> true
+            "0", "false" -> false
+            else -> return null
+        }
+        return ReadingEvent(
+            at = Instant.ofEpochMilli(millis),
+            percent = percent,
+            completed = completed,
+        )
+    }
+
+    private fun readingEventValue(event: ReadingEvent): AttributeValue =
+        s("${event.at.toEpochMilli()}:${event.percent}:${if (event.completed) 1 else 0}")
+
     private data class ParsedMemberItem(
         val participation: Participation,
         val share: ItemShare,
@@ -287,6 +307,11 @@ class DynamoClubStore(
         val answers = item["answers"]?.m()
             ?.mapValues { (_, value) -> value.s().orEmpty() }
             .orEmpty()
+        val readingHistory = item["readingHistory"]?.l().orEmpty()
+            .mapNotNull(::parseReadingEvent)
+        val lastReadingActivityAt = item.string("lastReadingActivityAt")?.let {
+            parseInstantOrThrow("$row lastReadingActivityAt", it)
+        } ?: readingHistory.lastOrNull()?.at
         return ParsedMemberItem(
             participation = Participation(
                 progress = progress,
@@ -299,6 +324,8 @@ class DynamoClubStore(
                 answers = answers,
                 hidden = item.bool("hidden") ?: false,
                 skipped = item.bool("skipped") ?: false,
+                lastReadingActivityAt = lastReadingActivityAt,
+                readingHistory = readingHistory,
             ),
             share = ItemShare(
                 clubHiddenAt = item.string("clubDeletedAt")?.let {
@@ -1064,15 +1091,42 @@ class DynamoClubStore(
         notificationWrites: NotificationWrites,
         memberId: String?,
         now: Instant?,
+        initialParticipation: Participation?,
     ): Boolean {
         val clubPk = pk(clubId)
+        if (initialParticipation != null && memberId == null) {
+            throw IllegalArgumentException("initialParticipation requires memberId")
+        }
         val extra = notificationWriteItems(notificationWrites)
         val memberWrite = if (memberId != null) {
             memberLastWriteItem(clubPk, memberId, requireNotNull(now) { "now is required with memberId" })
         } else {
             null
         }
-        if (extra.isEmpty() && memberWrite == null) {
+        val memberItemPut = if (initialParticipation != null && memberId != null) {
+            Put.builder()
+                .tableName(tableName)
+                .item(
+                    memberItem(
+                        pk = userPk(memberId),
+                        mediaId = book.mediaId,
+                        userId = memberId,
+                        version = 1,
+                        participation = initialParticipation,
+                        share = ItemShare(),
+                    ),
+                )
+                .conditionExpression("attribute_not_exists(PK)")
+                .build()
+        } else {
+            null
+        }
+        val bookPut = Put.builder()
+            .tableName(tableName)
+            .item(bookItem(clubPk, book))
+            .conditionExpression("attribute_not_exists(PK)")
+            .build()
+        if (extra.isEmpty() && memberWrite == null && memberItemPut == null) {
             return try {
                 client.putItem(
                     PutItemRequest.builder()
@@ -1086,28 +1140,41 @@ class DynamoClubStore(
                 false
             }
         }
-        val writes = listOf(
-            TransactWriteItem.builder()
-                .put(
-                    Put.builder()
-                        .tableName(tableName)
-                        .item(bookItem(clubPk, book))
-                        .conditionExpression("attribute_not_exists(PK)")
-                        .build(),
-                )
-                .build(),
-        ) + listOfNotNull(memberWrite) + extra
+        val writes = mutableListOf(
+            TransactWriteItem.builder().put(bookPut).build(),
+        )
+        if (memberItemPut != null) {
+            writes += TransactWriteItem.builder().put(memberItemPut).build()
+        }
+        memberWrite?.let { writes += it }
+        writes += extra
         return try {
             client.transactWriteItems(
                 TransactWriteItemsRequest.builder().transactItems(writes).build(),
             )
             true
         } catch (e: TransactionCanceledException) {
-            if (e.cancellationReasons().orEmpty().any { it.code() == "ConditionalCheckFailed" }) {
-                false
-            } else {
-                throw e
+            val reasons = e.cancellationReasons().orEmpty()
+            if (reasons.getOrNull(0)?.code() == "ConditionalCheckFailed") {
+                return false
             }
+            if (
+                memberItemPut != null &&
+                reasons.getOrNull(1)?.code() == "ConditionalCheckFailed"
+            ) {
+                // Another writer created the member item row first; keep that row
+                // and retry the club-item add without the starter participation.
+                return addBook(
+                    clubId = clubId,
+                    book = book,
+                    notificationWrites = notificationWrites,
+                    memberId = memberId,
+                    now = now,
+                    initialParticipation = null,
+                )
+            }
+            if (reasons.any { it.code() == "ConditionalCheckFailed" }) return false
+            throw e
         }
     }
 
@@ -1556,7 +1623,6 @@ class DynamoClubStore(
         expectedVersion: Int,
         participation: Participation,
         share: ItemShare,
-        activity: ItemActivity?,
         recordWriteAt: Instant?,
         notificationWrites: NotificationWrites,
     ) {
@@ -1590,21 +1656,6 @@ class DynamoClubStore(
         val writes = mutableListOf(
             TransactWriteItem.builder().put(itemPut).build(),
         )
-        if (activity != null) {
-            val bookUpdate = Update.builder()
-                .tableName(tableName)
-                .key(key(clubPk, "BOOK#$bookId"))
-                .updateExpression("SET lastActivityAt = :lastActivityAt, windowDays = :windowDays")
-                .conditionExpression("attribute_exists(PK)")
-                .expressionAttributeValues(
-                    mapOf(
-                        ":lastActivityAt" to s(activity.lastActivityAt.toString()),
-                        ":windowDays" to n(activity.window.toDays().toInt().toString()),
-                    ),
-                )
-                .build()
-            writes += TransactWriteItem.builder().update(bookUpdate).build()
-        }
         if (recordWriteAt != null) {
             val flaggedClubIds = queryAll(userPk(memberId))
                 .filter { it.sk().startsWith("MEMBERSHIP#") && it.string("memberDeletedAt") != null }
@@ -1762,7 +1813,6 @@ class DynamoClubStore(
                                 id = book.id,
                                 mediaId = book.mediaId,
                                 totalChapters = book.totalChapters,
-                                activity = book.activity,
                                 createdAt = book.createdAt,
                             ),
                         ),
@@ -2320,7 +2370,6 @@ class DynamoClubStore(
     override fun createMeeting(
         clubId: String,
         meeting: Meeting,
-        linkedBookActivity: ItemActivity?,
         memberId: String,
         now: Instant,
         notificationWrites: NotificationWrites,
@@ -2348,23 +2397,6 @@ class DynamoClubStore(
                         .build(),
                 )
                 .build()
-        }
-        if (linkedBookActivity != null) {
-            val bookId = meeting.bookId
-                ?: throw MeetingConflictException("Linked activity requires a book id")
-            val bookUpdate = Update.builder()
-                .tableName(tableName)
-                .key(key(clubPk, "BOOK#$bookId"))
-                .updateExpression("SET lastActivityAt = :lastActivityAt, windowDays = :windowDays")
-                .conditionExpression("attribute_exists(PK)")
-                .expressionAttributeValues(
-                    mapOf(
-                        ":lastActivityAt" to s(linkedBookActivity.lastActivityAt.toString()),
-                        ":windowDays" to n(linkedBookActivity.window.toDays().toInt().toString()),
-                    ),
-                )
-                .build()
-            writes += TransactWriteItem.builder().update(bookUpdate).build()
         }
         writes += notificationWriteItems(notificationWrites)
         try {
@@ -2695,22 +2727,17 @@ class DynamoClubStore(
         val id = item.string("bookId")?.trim()?.takeIf { it.isNotEmpty() }
             ?: sk.removePrefix("BOOK#").takeIf { it.isNotEmpty() }
             ?: throw IllegalStateException("Malformed BOOK row $sk: missing bookId")
-        val lastActivityAt = parseInstantOrThrow(
-            "BOOK row $sk lastActivityAt",
-            item.string("lastActivityAt"),
-        )
         val createdAt = item.string("createdAt")?.let {
             parseInstantOrThrow("BOOK row $sk createdAt", it)
-        } ?: lastActivityAt
-        val windowDays = item.optionalInt("BOOK row $sk", "windowDays") ?: 30
+        } ?: parseInstantOrThrow(
+            "BOOK row $sk createdAt",
+            // Pre-release legacy rows stored lastActivityAt instead of createdAt.
+            item.string("lastActivityAt"),
+        )
         return BookItemRecord(
             id = id,
             mediaId = mediaId,
             totalChapters = item.optionalInt("BOOK row $sk", "totalChapters"),
-            activity = ItemActivity(
-                lastActivityAt = lastActivityAt,
-                window = Duration.ofDays(windowDays.toLong()),
-            ),
             createdAt = createdAt,
         )
     }
@@ -3662,8 +3689,6 @@ class DynamoClubStore(
         put("bookId", s(book.id))
         put("mediaId", s(book.mediaId))
         book.totalChapters?.let { put("totalChapters", n(it.toString())) }
-        put("lastActivityAt", s(book.activity.lastActivityAt.toString()))
-        put("windowDays", n(book.activity.window.toDays().toInt().toString()))
         put("createdAt", s(book.createdAt.toString()))
     }
 
@@ -3691,6 +3716,17 @@ class DynamoClubStore(
         }
         if (participation.skipped) {
             put("skipped", AttributeValue.builder().bool(true).build())
+        }
+        participation.lastReadingActivityAt?.let {
+            put("lastReadingActivityAt", s(it.toString()))
+        }
+        if (participation.readingHistory.isNotEmpty()) {
+            put(
+                "readingHistory",
+                AttributeValue.builder()
+                    .l(participation.readingHistory.map(::readingEventValue))
+                    .build(),
+            )
         }
         if (participation.answers.isNotEmpty()) {
             put(

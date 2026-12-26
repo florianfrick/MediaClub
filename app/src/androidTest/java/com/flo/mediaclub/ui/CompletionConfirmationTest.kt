@@ -8,7 +8,6 @@ import androidx.compose.ui.test.performClick
 import com.flo.mediaclub.data.ClubBook
 import com.flo.mediaclub.data.InMemoryClubRepository
 import com.flo.mediaclub.data.Member
-import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Progress
@@ -37,12 +36,12 @@ class CompletionConfirmationTest {
         authors = emptyList(),
         totalPages = null,
         totalChapters = null,
-        activity = ItemActivity(lastActivityAt = now),
         participation = mapOf(
             "alex" to Participation(
                 progress = Progress.Tracked(ProgressMethod.WATCHED, 1, 1),
                 completed = true,
                 completedAt = now,
+                lastReadingActivityAt = now,
                 rating = Rating.of(8.5),
                 liked = true,
                 answers = mapOf(Questions.DEFAULT_QUESTION_ID to "Twisty"),
@@ -58,12 +57,12 @@ class CompletionConfirmationTest {
         authors = listOf("Frank Herbert"),
         totalPages = 400,
         totalChapters = 20,
-        activity = ItemActivity(lastActivityAt = now),
         participation = mapOf(
             "alex" to Participation(
                 progress = Progress.Tracked(ProgressMethod.PAGES, 400, 400),
                 completed = true,
                 completedAt = now,
+                lastReadingActivityAt = now,
                 rating = Rating.of(8.5),
                 liked = true,
                 answers = mapOf(Questions.DEFAULT_QUESTION_ID to "Epic"),
@@ -79,10 +78,10 @@ class CompletionConfirmationTest {
         authors = listOf("J.R.R. Tolkien"),
         totalPages = 400,
         totalChapters = 20,
-        activity = ItemActivity(lastActivityAt = now),
         participation = mapOf(
             "alex" to Participation(
                 progress = Progress.Tracked(ProgressMethod.PAGES, 200, 400),
+                lastReadingActivityAt = now,
             ),
         ),
         mediaType = MediaType.BOOK,

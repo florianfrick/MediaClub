@@ -17,7 +17,6 @@ import androidx.compose.ui.test.performTextInput
 import com.flo.mediaclub.data.ClubBook
 import com.flo.mediaclub.data.InMemoryClubRepository
 import com.flo.mediaclub.data.Member
-import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Progress
@@ -46,12 +45,12 @@ class ProgressDialogTest {
         totalPages = totalPages,
         totalChapters = totalChapters,
         audioSeconds = audioSeconds,
-        activity = ItemActivity(lastActivityAt = now),
         participation = mapOf(
             "alex" to Participation(
                 progress = progress,
                 completed = progress.current >= progress.total,
                 completedAt = if (progress.current >= progress.total) now else null,
+                lastReadingActivityAt = now,
             ),
         ),
         mediaType = MediaType.BOOK,
@@ -69,8 +68,7 @@ class ProgressDialogTest {
         totalChapters = null,
         totalSeasons = totalSeasons,
         totalEpisodes = totalEpisodes,
-        activity = ItemActivity(lastActivityAt = now),
-        participation = mapOf("alex" to Participation()),
+        participation = mapOf("alex" to Participation(lastReadingActivityAt = now)),
         mediaType = MediaType.TV,
     )
 

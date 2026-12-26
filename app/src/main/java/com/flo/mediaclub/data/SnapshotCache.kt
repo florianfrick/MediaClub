@@ -106,6 +106,6 @@ class SharedPrefsSnapshotCache(context: Context) : SnapshotCache {
 
     companion object {
         const val PREFS_NAME = "mediaclub_cache"
-        private const val SCHEMA = "v1"
+        private const val SCHEMA = "v2"
     }
 }

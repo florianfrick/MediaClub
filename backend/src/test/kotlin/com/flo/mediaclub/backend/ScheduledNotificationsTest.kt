@@ -1,6 +1,5 @@
 package com.flo.mediaclub.backend
 
-import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.NotificationKind
 import com.flo.mediaclub.domain.NotificationPreferences
 import com.flo.mediaclub.domain.Participation
@@ -69,7 +68,6 @@ class ScheduledNotificationsTest {
                     mediaId = "hardcover:1",
                     title = "Test Book",
                     authors = listOf("Author"),
-                    activity = ItemActivity(lastActivityAt = start, window = Duration.ofDays(30)),
                     createdAt = start,
                 ),
             ),

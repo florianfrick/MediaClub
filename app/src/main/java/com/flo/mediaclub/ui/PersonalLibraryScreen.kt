@@ -363,7 +363,7 @@ private fun PersonalDataSummary(participation: Participation) {
     participation.rating?.let { labels += "★ ${formatRating(it)}" }
     if (participation.liked) labels += "Liked"
     if (OngoingView.showsIntendingToSkip(participation)) labels += "Intending to skip"
-    if (participation.hidden) labels += "Hidden from Ongoing"
+    if (participation.hidden) labels += "Hidden from Club Activity"
     if (labels.isNotEmpty()) {
         Text(
             text = labels.joinToString(" · "),

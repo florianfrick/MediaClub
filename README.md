@@ -292,7 +292,7 @@ TV season/episode with weighted percentages; completion state and date,
 ratings (0.0–10.0), binary like/heart, built-in one-word-review question,
 which is deletable through `DELETE_QUESTION` and hidden by an archived tombstone,
 plus club-wide/media-type/item custom questions with optional editable answers,
-private hide and club-visible skip (books/shows), Ongoing vs full Club Archive
+private hide and club-visible skip (books/shows), Club Activity vs full Club Archive
 with type/member/title/search filters, sorts, member progress rows, and a
 missing-answer indicator.
 

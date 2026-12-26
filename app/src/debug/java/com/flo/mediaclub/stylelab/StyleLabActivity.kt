@@ -40,7 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 
 internal enum class LabScreen(val label: String) {
-    ONGOING("Ongoing"),
+    ONGOING("Club Activity"),
     LIBRARY("Library"),
     ITEM("Item detail"),
     MEETINGS("Meetings"),

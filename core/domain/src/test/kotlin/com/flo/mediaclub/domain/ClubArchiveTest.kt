@@ -12,7 +12,8 @@ class ClubArchiveTest {
         val title: String,
         val authors: List<String> = emptyList(),
         val mediaType: MediaType = MediaType.BOOK,
-        val activity: ItemActivity = ItemActivity(Instant.parse("2026-12-01T00:00:00Z")),
+        val readingAt: Instant? = Instant.parse("2026-12-01T00:00:00Z"),
+        val createdAt: Instant = Instant.parse("2026-01-01T00:00:00Z"),
         val participation: Map<String, Participation> = emptyMap(),
     )
 
@@ -26,7 +27,8 @@ class ClubArchiveTest {
         mediaTypeOf = { it.mediaType },
         titleOf = { it.title },
         authorsOf = { it.authors },
-        activityOf = { it.activity },
+        latestReadingActivityOf = { it.readingAt },
+        createdAtOf = { it.createdAt },
         participationOf = { row, memberId -> row.participation[memberId] ?: Participation() },
     )
 
@@ -137,17 +139,18 @@ class ClubArchiveTest {
 
     @Test
     fun `recent activity sort is newest first with title and id tie-breakers`() {
-        val older = book.copy(id = "book-old", title = "Zeta", activity = ItemActivity(Instant.parse("2026-12-01T00:00:00Z")))
-        val newer = movie.copy(id = "movie-new", title = "Beta", activity = ItemActivity(Instant.parse("2026-12-10T00:00:00Z")))
-        val sameA = show.copy(id = "tv-b", title = "alpha", activity = ItemActivity(Instant.parse("2026-12-05T00:00:00Z")))
-        val sameB = show.copy(id = "tv-a", title = "Alpha", activity = ItemActivity(Instant.parse("2026-12-05T00:00:00Z")))
+        val older = book.copy(id = "book-old", title = "Zeta", readingAt = Instant.parse("2026-12-01T00:00:00Z"))
+        val newer = movie.copy(id = "movie-new", title = "Beta", readingAt = Instant.parse("2026-12-10T00:00:00Z"))
+        val sameA = show.copy(id = "tv-b", title = "alpha", readingAt = Instant.parse("2026-12-05T00:00:00Z"))
+        val sameB = show.copy(id = "tv-a", title = "Alpha", readingAt = Instant.parse("2026-12-05T00:00:00Z"))
 
         val sorted = ClubArchive.sort(
             items = listOf(older, sameB, newer, sameA),
             sort = ArchiveSort.NEWEST_FIRST,
             idOf = { it.id },
             titleOf = { it.title },
-            activityOf = { it.activity },
+            latestReadingActivityOf = { it.readingAt },
+        createdAtOf = { it.createdAt },
         )
 
         assertEquals(listOf("movie-new", "tv-a", "tv-b", "book-old"), sorted.map { it.id })
@@ -166,7 +169,8 @@ class ClubArchiveTest {
             sort = ArchiveSort.TITLE_AZ,
             idOf = { it.id },
             titleOf = { it.title },
-            activityOf = { it.activity },
+            latestReadingActivityOf = { it.readingAt },
+        createdAtOf = { it.createdAt },
         )
 
         assertEquals(listOf("a", "c", "b"), sorted.map { it.id })
@@ -185,23 +189,51 @@ class ClubArchiveTest {
             sort = ArchiveSort.TITLE_ZA,
             idOf = { it.id },
             titleOf = { it.title },
-            activityOf = { it.activity },
+            latestReadingActivityOf = { it.readingAt },
+        createdAtOf = { it.createdAt },
         )
 
         assertEquals(listOf("b", "c", "a"), sorted.map { it.id })
     }
 
     @Test
+    fun `recent sort falls back to createdAt when no member reading activity exists`() {
+        val noReading = book.copy(
+            id = "book-no-reading",
+            title = "No Reading",
+            readingAt = null,
+            createdAt = Instant.parse("2026-12-15T00:00:00Z"),
+        )
+        val readEarlier = movie.copy(
+            id = "movie-read",
+            title = "Read",
+            readingAt = Instant.parse("2026-12-10T00:00:00Z"),
+        )
+
+        val sorted = ClubArchive.sort(
+            items = listOf(readEarlier, noReading),
+            sort = ArchiveSort.NEWEST_FIRST,
+            idOf = { it.id },
+            titleOf = { it.title },
+            latestReadingActivityOf = { it.readingAt },
+            createdAtOf = { it.createdAt },
+        )
+
+        assertEquals(listOf("book-no-reading", "movie-read"), sorted.map { it.id })
+    }
+
+    @Test
     fun `oldest first sort is ascending by activity with title and id tie-breakers`() {
-        val older = book.copy(id = "book-old", title = "Zeta", activity = ItemActivity(Instant.parse("2026-12-01T00:00:00Z")))
-        val newer = movie.copy(id = "movie-new", title = "Beta", activity = ItemActivity(Instant.parse("2026-12-10T00:00:00Z")))
+        val older = book.copy(id = "book-old", title = "Zeta", readingAt = Instant.parse("2026-12-01T00:00:00Z"))
+        val newer = movie.copy(id = "movie-new", title = "Beta", readingAt = Instant.parse("2026-12-10T00:00:00Z"))
 
         val sorted = ClubArchive.sort(
             items = listOf(newer, older),
             sort = ArchiveSort.OLDEST_FIRST,
             idOf = { it.id },
             titleOf = { it.title },
-            activityOf = { it.activity },
+            latestReadingActivityOf = { it.readingAt },
+        createdAtOf = { it.createdAt },
         )
 
         assertEquals(listOf("book-old", "movie-new"), sorted.map { it.id })

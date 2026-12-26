@@ -1,6 +1,5 @@
 package com.flo.mediaclub.backend
 
-import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.Membership
 import com.flo.mediaclub.domain.MembershipStatus
@@ -90,11 +89,6 @@ class QuestionsApiTest {
         val records = store.loadClub("book-club")!!
         assertEquals(listOf(clubQuestion.id), records.questions.map { it.id })
         assertEquals(clock.now, records.members.first { it.id == "alex" }.membership.lastWriteAt)
-        assertEquals(
-            start.minus(Duration.ofDays(2)),
-            records.books.first { it.id == "book-1" }.activity.lastActivityAt,
-        )
-        assertEquals(30, records.books.first { it.id == "book-1" }.activity.window.toDays().toInt())
 
         clock.now = start.plus(Duration.ofHours(2))
         val itemResponse = createQuestion(
@@ -108,10 +102,6 @@ class QuestionsApiTest {
         assertEquals("book-1", itemQuestion.bookId)
         assertEquals("maya", itemQuestion.createdBy)
         assertEquals(clock.now, store.loadClub("book-club")!!.members.first { it.id == "maya" }.membership.lastWriteAt)
-        assertEquals(
-            start.minus(Duration.ofDays(2)),
-            store.loadClub("book-club")!!.books.first { it.id == "book-1" }.activity.lastActivityAt,
-        )
     }
 
     @Test
@@ -129,10 +119,6 @@ class QuestionsApiTest {
         assertNull(question.bookId)
         val records = store.loadClub("book-club")!!
         assertEquals(MediaType.TV, records.questions.single { it.id == question.id }.mediaType)
-        assertEquals(
-            start.minus(Duration.ofDays(2)),
-            records.books.first { it.id == "book-1" }.activity.lastActivityAt,
-        )
 
         val now = clock.now
         store.putMediaIfAbsent(
@@ -156,7 +142,6 @@ class QuestionsApiTest {
                 id = "tv-1",
                 mediaId = "tmdb_tv:1396",
                 totalChapters = null,
-                activity = ItemActivity(now),
                 createdAt = now,
             ),
         )
@@ -262,10 +247,6 @@ class QuestionsApiTest {
         assertEquals("book-1", edited.bookId)
         assertEquals("alex", edited.createdBy)
         assertEquals(clock.now, store.loadClub("book-club")!!.members.first { it.id == "maya" }.membership.lastWriteAt)
-        assertEquals(
-            start.minus(Duration.ofDays(2)),
-            store.loadClub("book-club")!!.books.first { it.id == "book-1" }.activity.lastActivityAt,
-        )
 
         assertEquals(400, updateQuestion("alex", "default-one-word-review", """{"prompt":"Changed"}""").status)
         val badBodies = listOf(
@@ -333,8 +314,6 @@ class QuestionsApiTest {
         assertNull(alexBook2.rating)
         val records = store.loadClub("book-club")!!
         val book2 = records.books.first { it.id == "book-2" }
-        assertEquals(clock.now, book2.activity.lastActivityAt)
-        assertEquals(7, book2.activity.window.toDays().toInt())
         assertEquals(clock.now, records.members.first { it.id == "alex" }.membership.lastWriteAt)
 
         // Other club members see the answer like a rating.
@@ -352,7 +331,6 @@ class QuestionsApiTest {
         assertTrue(
             cleared.books.first { it.id == "book-2" }.participation.getValue("alex").answers.isEmpty(),
         )
-        assertEquals(clock.now, store.loadClub("book-club")!!.books.first { it.id == "book-2" }.activity.lastActivityAt)
 
         assertEquals(
             200,
@@ -560,7 +538,6 @@ class QuestionsApiTest {
                     mediaId = "hardcover:seed-1",
                     title = "Book",
                     authors = listOf("Author"),
-                    activity = ItemActivity(lastActivityAt = start),
                     createdAt = start,
                 ),
             ),
@@ -609,7 +586,6 @@ class QuestionsApiTest {
                     mediaId = "hardcover:seed-1",
                     title = "Book",
                     authors = listOf("Author"),
-                    activity = ItemActivity(lastActivityAt = start),
                     createdAt = start,
                 ),
             ),

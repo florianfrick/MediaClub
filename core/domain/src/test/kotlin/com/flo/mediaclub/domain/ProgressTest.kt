@@ -381,4 +381,57 @@ class ProgressTest {
         assertFalse(ProgressRules.allows(MediaType.TV, ProgressMethod.AUDIO_POSITION))
         assertTrue(ProgressRules.allows(MediaType.TV, ProgressMethod.SEASON_EPISODE))
     }
+
+    @Test
+    fun `initial progress prefers pages then chapters then audio`() {
+        assertEquals(
+            Progress.Tracked(ProgressMethod.PAGES, 0, 320),
+            ProgressRules.initialProgress(
+                MediaType.BOOK,
+                totalPages = 320,
+                totalChapters = 12,
+                audioSeconds = 3600,
+            ),
+        )
+        assertEquals(
+            Progress.Tracked(ProgressMethod.CHAPTERS, 0, 12),
+            ProgressRules.initialProgress(
+                MediaType.BOOK,
+                totalPages = null,
+                totalChapters = 12,
+                audioSeconds = 3600,
+            ),
+        )
+        assertEquals(
+            Progress.Tracked(ProgressMethod.AUDIO_POSITION, 0, 3600),
+            ProgressRules.initialProgress(
+                MediaType.BOOK,
+                totalChapters = 0,
+                audioSeconds = 3600,
+            ),
+        )
+        assertNull(ProgressRules.initialProgress(MediaType.BOOK))
+    }
+
+    @Test
+    fun `initial progress starts movies unwatched and shows at season zero`() {
+        val counts = listOf(7, 13, 13, 13, 16)
+        assertEquals(
+            Progress.Tracked(ProgressMethod.WATCHED, 0, 1),
+            ProgressRules.initialProgress(MediaType.MOVIE),
+        )
+        assertEquals(
+            Progress.SeasonEpisode(0, 0, counts),
+            ProgressRules.initialProgress(MediaType.TV, seasonEpisodeCounts = counts),
+        )
+        assertEquals(
+            Progress.SeasonEpisode(0, 0, listOf(10, 10, 10)),
+            ProgressRules.initialProgress(
+                MediaType.TV,
+                totalSeasons = 3,
+                totalEpisodes = 30,
+            ),
+        )
+        assertNull(ProgressRules.initialProgress(MediaType.TV))
+    }
 }

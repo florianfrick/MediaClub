@@ -1,6 +1,5 @@
 package com.flo.mediaclub.backend
 
-import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.ItemShare
 import com.flo.mediaclub.domain.Membership
 import com.flo.mediaclub.domain.MembershipStatus
@@ -452,7 +451,6 @@ class PushNotificationsTest {
                 expectedVersion: Int,
                 participation: Participation,
                 share: ItemShare,
-                activity: ItemActivity?,
                 recordWriteAt: Instant?,
                 notificationWrites: NotificationWrites,
             ) {
@@ -467,7 +465,6 @@ class PushNotificationsTest {
                     expectedVersion = current.version,
                     participation = current.participation,
                     share = current.share,
-                    activity = activity,
                     recordWriteAt = recordWriteAt,
                 )
                 store.updateParticipation(
@@ -478,7 +475,6 @@ class PushNotificationsTest {
                     expectedVersion = expectedVersion,
                     participation = participation,
                     share = share,
-                    activity = activity,
                     recordWriteAt = recordWriteAt,
                     notificationWrites = notificationWrites,
                 )

@@ -37,32 +37,82 @@ object ItemVisibility {
 }
 
 /**
+ * Query for the Ongoing view: items with reading activity in [range], optionally
+ * only for one active [memberId]. The default is 7 days across all active
+ * members.
+ */
+data class OngoingQuery(
+    val range: ReadingRange = ReadingRange.SEVEN_DAYS,
+    val memberId: String? = null,
+) {
+    val isDefault: Boolean
+        get() = range == ReadingRange.SEVEN_DAYS && memberId == null
+}
+
+/**
  * Computed views over the club's full item list. Neither Ongoing nor Club
- * Library is a stored status: Ongoing is the subset whose activity window is
- * open, excluding the caller's own hidden items; Club Library is every item.
+ * Library is a stored status: Ongoing is items with a member reading timestamp
+ * inside the selected range (excluding the caller's own hidden items); Club
+ * Library is every item.
  */
 object OngoingView {
-    /** True when the item's window is open and the viewer has not hidden it. */
-    fun isVisible(
-        activity: ItemActivity,
-        viewerParticipation: Participation?,
-        now: Instant,
-    ): Boolean = activity.isOngoing(now) && viewerParticipation?.hidden != true
-
-    fun <T> filter(
-        items: List<T>,
-        now: Instant,
-        activityOf: (T) -> ItemActivity,
-        viewerParticipationOf: (T) -> Participation?,
-    ): List<T> = items.filter { item ->
-        isVisible(
-            activity = activityOf(item),
-            viewerParticipation = viewerParticipationOf(item),
-            now = now,
-        )
-    }
-
     /** Skipped incomplete items stay in Ongoing but display "Intending to skip". */
     fun showsIntendingToSkip(participation: Participation?): Boolean =
         participation?.let { it.skipped && !it.completed } == true
+
+    /**
+     * Most recent reading activity matching [query] among active members
+     * ([activeMemberIds]). A selected member must be active; former members are
+     * not shown as Ongoing participants.
+     */
+    fun <T> latestReadingAt(
+        item: T,
+        query: OngoingQuery,
+        activeMemberIds: Set<String>,
+        participationOf: (T, String) -> Participation?,
+    ): Instant? {
+        val memberIds = query.memberId?.let(::listOf) ?: activeMemberIds.toList()
+        return memberIds.asSequence()
+            .filter { it in activeMemberIds }
+            .mapNotNull { memberId ->
+                ReadingActivity.latestActivity(participationOf(item, memberId))
+            }
+            .maxOrNull()
+    }
+
+    /** True when the item has qualifying reading activity and the viewer has not hidden it. */
+    fun <T> isVisible(
+        item: T,
+        query: OngoingQuery,
+        now: Instant,
+        activeMemberIds: Set<String>,
+        viewerParticipation: Participation?,
+        participationOf: (T, String) -> Participation?,
+    ): Boolean {
+        if (viewerParticipation?.hidden == true) return false
+        val latest = latestReadingAt(item, query, activeMemberIds, participationOf) ?: return false
+        return query.range.includes(latest, now)
+    }
+
+    /**
+     * Filters to items with matching reading activity in range, excluding the
+     * viewer's hidden items, and sorts by most recent matching reading activity.
+     */
+    fun <T> filter(
+        items: List<T>,
+        query: OngoingQuery,
+        now: Instant,
+        activeMemberIds: Set<String>,
+        viewerParticipationOf: (T) -> Participation?,
+        participationOf: (T, String) -> Participation?,
+    ): List<T> = items
+        .mapNotNull { item ->
+            if (viewerParticipationOf(item)?.hidden == true) return@mapNotNull null
+            val latest = latestReadingAt(item, query, activeMemberIds, participationOf)
+                ?: return@mapNotNull null
+            if (!query.range.includes(latest, now)) return@mapNotNull null
+            item to latest
+        }
+        .sortedByDescending { it.second }
+        .map { it.first }
 }

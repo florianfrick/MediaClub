@@ -6,7 +6,6 @@ import androidx.compose.runtime.setValue
 import com.flo.mediaclub.domain.ClubPermissions
 import com.flo.mediaclub.domain.Completion
 import com.flo.mediaclub.domain.InviteKind
-import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.Likes
 import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.MeetingStatus
@@ -541,7 +540,7 @@ class HttpClubRepository(
             val now = Instant.now()
             var lastSnapshot: String? = null
             try {
-                setLocalParticipation(bookId, Completion.markComplete(current, now), now)
+                setLocalParticipation(bookId, Completion.markComplete(current, now))
                 lastSnapshot = api.request("POST", "/clubs/$clubId/books/$bookId/complete")
                 applyLibraryResponse(lastSnapshot)
                 errorMessage = null
@@ -577,7 +576,7 @@ class HttpClubRepository(
                     optimistic = Completion.markComplete(optimistic, now)
                 }
                 optimistic = Likes.set(optimistic, liked)
-                setLocalParticipation(bookId, optimistic, now)
+                setLocalParticipation(bookId, optimistic)
 
                 if (!current.completed) {
                     lastSnapshot = api.request("POST", "/clubs/$clubId/books/$bookId/complete")
@@ -625,9 +624,9 @@ class HttpClubRepository(
                     } else {
                         Ratings.set(optimistic, rating)
                     }
-                    setLocalParticipation(bookId, optimistic, now)
+                    setLocalParticipation(bookId, optimistic)
                 } else if (rating != null && current.rating != rating) {
-                    setLocalParticipation(bookId, Ratings.set(current, rating), now)
+                    setLocalParticipation(bookId, Ratings.set(current, rating))
                 }
 
                 if (completes) {
@@ -673,9 +672,9 @@ class HttpClubRepository(
                 val optimistic = if (watched) {
                     if (current.completed) current else Completion.markComplete(current, now)
                 } else {
-                    Completion.editProgress(current, nextProgress)
+                    Completion.editProgress(current, nextProgress, now)
                 }
-                setLocalParticipation(bookId, optimistic, now)
+                setLocalParticipation(bookId, optimistic)
                 if (watched && !current.completed) {
                     lastSnapshot = api.request(
                         "POST",
@@ -725,7 +724,7 @@ class HttpClubRepository(
             try {
                 val completed = if (current.completed) current else Completion.markComplete(current, now)
                 val optimistic = Likes.set(completed, liked)
-                setLocalParticipation(bookId, optimistic, now)
+                setLocalParticipation(bookId, optimistic)
                 if (!current.completed) {
                     lastSnapshot = api.request(
                         "POST",
@@ -752,7 +751,6 @@ class HttpClubRepository(
     private fun setLocalParticipation(
         bookId: String,
         updated: Participation,
-        now: Instant,
     ) {
         val memberId = currentMemberId
         books = books.map { item ->
@@ -761,7 +759,6 @@ class HttpClubRepository(
             } else {
                 item.copy(
                     participation = item.participation + (memberId to updated),
-                    activity = item.activity.refreshed(now),
                 )
             }
         }
@@ -957,7 +954,7 @@ class HttpClubRepository(
                 errorMessage = null
                 onResult(Result.success(Unit))
             } catch (e: Exception) {
-                errorMessage = e.message ?: "Could not update the Ongoing view."
+                errorMessage = e.message ?: "Could not update Club Activity."
                 onResult(Result.failure(e))
             }
         }

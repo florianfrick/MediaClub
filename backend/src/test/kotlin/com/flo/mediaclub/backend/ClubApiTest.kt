@@ -1,6 +1,5 @@
 package com.flo.mediaclub.backend
 
-import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.ItemShare
 import com.flo.mediaclub.domain.Membership
 import com.flo.mediaclub.domain.MembershipStatus
@@ -116,8 +115,6 @@ class ClubApiTest {
         assertEquals(20, first.totalChapters)
         assertEquals(8.4, first.providerRating!!, 0.0)
         assertEquals(4821, first.providerRatingCount)
-        assertEquals(start.minus(Duration.ofDays(2)).toString(), first.activity.lastActivityAt)
-        assertEquals(30, first.activity.windowDays)
         val alexFirst = first.participation.getValue("alex")
         assertEquals(ProgressDto("PAGES", 152, 304), alexFirst.progress)
         assertFalse(alexFirst.completed)
@@ -126,8 +123,6 @@ class ClubApiTest {
         assertNull(first.participation["sam"])
 
         val second = library.books[1]
-        assertEquals(7, second.activity.windowDays)
-        assertEquals(start.minus(Duration.ofDays(10)).toString(), second.activity.lastActivityAt)
         val alexSecond = second.participation.getValue("alex")
         assertEquals(ProgressDto("PAGES", 272, 272), alexSecond.progress)
         assertTrue(alexSecond.completed)
@@ -139,7 +134,6 @@ class ClubApiTest {
         )
 
         val third = library.books[2]
-        assertEquals(7, third.activity.windowDays)
         assertEquals(
             ProgressDto("PAGES", 100, 496),
             third.participation.getValue("sam").progress,
@@ -148,7 +142,7 @@ class ClubApiTest {
     }
 
     @Test
-    fun `adding a book starts a thirty day activity window`() {
+    fun `adding a book auto-starts the adder at zero percent reading activity`() {
         val response = api.send(
             ApiRequest(
                 method = "POST",
@@ -170,9 +164,11 @@ class ClubApiTest {
         assertEquals(3600, added.audioSeconds)
         assertEquals("https://example.com/cover.jpg", added.coverUrl)
         assertEquals(2024, added.releaseYear)
-        assertEquals(start.toString(), added.activity.lastActivityAt)
-        assertEquals(30, added.activity.windowDays)
-        assertTrue(added.participation.isEmpty())
+        val starter = added.participation.getValue("alex")
+        assertEquals(ProgressDto("PAGES", 0, 320), starter.progress)
+        assertFalse(starter.completed)
+        assertNull(starter.completedAt)
+        assertEquals(start.toString(), starter.lastReadingActivityAt)
 
         val fetched = decodeLibrary(api.send(getLibrary("alex")))
         assertEquals(4, fetched.books.size)
@@ -252,6 +248,25 @@ class ClubApiTest {
                 ),
             ).status,
         )
+    }
+
+    @Test
+    fun `adding a book without metadata totals records untracked reading activity`() {
+        val response = api.send(
+            ApiRequest(
+                method = "POST",
+                path = "/clubs/book-club/books",
+                headers = headers("alex"),
+                body = """{"hardcoverId":"102"}""",
+            ),
+        )
+
+        assertEquals(201, response.status)
+        val starter = decodeLibrary(response).books.single { it.id == "book-hardcover-102" }
+            .participation.getValue("alex")
+        assertNull(starter.progress)
+        assertFalse(starter.completed)
+        assertEquals(start.toString(), starter.lastReadingActivityAt)
     }
 
     @Test
@@ -535,6 +550,168 @@ class ClubApiTest {
     }
 
     @Test
+    fun `reading activity timestamps record progress and completion only`() {
+        fun alexBook1(memberId: String = "alex") =
+            decodeLibrary(api.send(getLibrary(memberId))).books.first { it.id == "book-1" }
+
+        val initial = alexBook1("sam")
+        assertNull(initial.participation["sam"])
+
+        clock.now = start.plus(Duration.ofDays(1))
+        val beforeJoining = api.send(
+            ApiRequest(
+                method = "POST",
+                path = "/clubs/book-club/books/book-1/complete-before-joining",
+                headers = headers("sam"),
+            ),
+        )
+        assertEquals(200, beforeJoining.status)
+        assertFalse(beforeJoining.body.contains("readingHistory"))
+        assertFalse(beforeJoining.body.contains("\"activity\""))
+        val beforeJoiningSam = decodeLibrary(beforeJoining).books.first { it.id == "book-1" }
+            .participation.getValue("sam")
+        assertTrue(beforeJoiningSam.completed)
+        assertNull(beforeJoiningSam.lastReadingActivityAt)
+        val freshRow = store.loadClub("book-club")!!.participations.first {
+            it.bookId == "book-1" && it.memberId == "sam"
+        }.participation
+        assertNull(freshRow.lastReadingActivityAt)
+        assertTrue(freshRow.readingHistory.isEmpty())
+
+        // Use a fresh member/item combination for a complete activity lifecycle.
+        clock.now = start.plus(Duration.ofDays(2))
+        val progressAt = clock.now
+        val progress = api.send(
+            ApiRequest(
+                method = "PUT",
+                path = "/clubs/book-club/books/book-3/progress",
+                headers = headers("maya"),
+                body = """{"method":"PAGES","current":100,"total":496}""",
+            ),
+        )
+        assertEquals(200, progress.status)
+        val afterProgress = decodeLibrary(progress).books.first { it.id == "book-3" }
+            .participation.getValue("maya")
+        assertEquals(progressAt.toString(), afterProgress.lastReadingActivityAt)
+
+        val completeAt = clock.now.plus(Duration.ofHours(1))
+        clock.now = completeAt
+        val completed = api.send(
+            ApiRequest(
+                method = "POST",
+                path = "/clubs/book-club/books/book-3/complete",
+                headers = headers("maya"),
+            ),
+        )
+        assertEquals(200, completed.status)
+        assertEquals(
+            completeAt.toString(),
+            decodeLibrary(completed).books.first { it.id == "book-3" }
+                .participation.getValue("maya").lastReadingActivityAt,
+        )
+
+        val ratingAt = completeAt.plus(Duration.ofHours(1))
+        clock.now = ratingAt
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    method = "PUT",
+                    path = "/clubs/book-club/books/book-3/rating",
+                    headers = headers("maya"),
+                    body = """{"rating":8.0}""",
+                ),
+            ).status,
+        )
+        clock.now = ratingAt.plus(Duration.ofHours(1))
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    method = "PUT",
+                    path = "/clubs/book-club/books/book-3/liked",
+                    headers = headers("maya"),
+                    body = """{"liked":true}""",
+                ),
+            ).status,
+        )
+        clock.now = ratingAt.plus(Duration.ofHours(2))
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    method = "PUT",
+                    path = "/clubs/book-club/books/book-3/answers",
+                    headers = headers("maya"),
+                    body = """{"answers":{"default-one-word-review":"Good"}}""",
+                ),
+            ).status,
+        )
+        clock.now = ratingAt.plus(Duration.ofHours(3))
+        assertEquals(
+            200,
+            api.send(
+                ApiRequest(
+                    method = "PUT",
+                    path = "/clubs/book-club/books/book-3/hidden",
+                    headers = headers("maya"),
+                    body = """{"hidden":true}""",
+                ),
+            ).status,
+        )
+        val storedAfterNonReading = store.loadClub("book-club")!!.participations.first {
+            it.bookId == "book-3" && it.memberId == "maya"
+        }.participation
+        assertEquals(completeAt, storedAfterNonReading.lastReadingActivityAt)
+        assertEquals(2, storedAfterNonReading.readingHistory.size)
+        assertEquals(100, storedAfterNonReading.readingHistory.last().percent)
+        assertTrue(storedAfterNonReading.readingHistory.last().completed)
+
+        val editAt = ratingAt.plus(Duration.ofHours(4))
+        clock.now = editAt
+        val edited = api.send(
+            ApiRequest(
+                method = "PUT",
+                path = "/clubs/book-club/books/book-3/progress",
+                headers = headers("maya"),
+                body = """{"method":"PAGES","current":50,"total":496}""",
+            ),
+        )
+        assertEquals(200, edited.status)
+        val storedAfterEdit = store.loadClub("book-club")!!.participations.first {
+            it.bookId == "book-3" && it.memberId == "maya"
+        }.participation
+        assertEquals(editAt, storedAfterEdit.lastReadingActivityAt)
+        assertEquals(3, storedAfterEdit.readingHistory.size)
+        assertEquals(10, storedAfterEdit.readingHistory.last().percent)
+        assertFalse(storedAfterEdit.readingHistory.last().completed)
+
+        val clearAt = editAt.plus(Duration.ofHours(1))
+        clock.now = clearAt
+        val cleared = api.send(
+            ApiRequest(
+                method = "PUT",
+                path = "/clubs/book-club/books/book-3/progress",
+                headers = headers("maya"),
+                body = """{"progress":null}""",
+            ),
+        )
+        assertEquals(200, cleared.status)
+        val storedAfterClear = store.loadClub("book-club")!!.participations.first {
+            it.bookId == "book-3" && it.memberId == "maya"
+        }.participation
+        assertEquals(clearAt, storedAfterClear.lastReadingActivityAt)
+        assertEquals(4, storedAfterClear.readingHistory.size)
+        assertEquals(0, storedAfterClear.readingHistory.last().percent)
+        assertFalse(storedAfterClear.readingHistory.last().completed)
+        assertEquals(
+            clearAt.toString(),
+            decodeLibrary(cleared).books.first { it.id == "book-3" }
+                .participation.getValue("maya").lastReadingActivityAt,
+        )
+    }
+
+    @Test
     fun `editing progress refreshes the activity window to seven days`() {
         clock.now = start.plus(Duration.ofDays(20))
         val response = api.send(
@@ -549,8 +726,6 @@ class ClubApiTest {
         assertEquals(200, response.status)
         val library = decodeLibrary(response)
         val book = library.books.first { it.id == "book-1" }
-        assertEquals(clock.now.toString(), book.activity.lastActivityAt)
-        assertEquals(7, book.activity.windowDays)
         val alex = book.participation.getValue("alex")
         assertEquals(ProgressDto("PAGES", 200, 304), alex.progress)
         assertFalse(alex.completed)
@@ -574,8 +749,6 @@ class ClubApiTest {
         val book = decodeLibrary(response).books.first { it.id == "book-1" }
         val alex = book.participation.getValue("alex")
         assertEquals(ProgressDto("AUDIO_POSITION", 18000, 58253), alex.progress)
-        assertEquals(7, book.activity.windowDays)
-        assertEquals(clock.now.toString(), book.activity.lastActivityAt)
     }
 
     @Test
@@ -692,8 +865,6 @@ class ClubApiTest {
         assertEquals(200, response.status)
         val library = decodeLibrary(response)
         val book = library.books.first { it.id == "book-1" }
-        assertEquals(clock.now.toString(), book.activity.lastActivityAt)
-        assertEquals(7, book.activity.windowDays)
         val alex = book.participation.getValue("alex")
         assertEquals(ProgressDto("PAGES", 304, 304), alex.progress)
         assertTrue(alex.completed)
@@ -767,8 +938,6 @@ class ClubApiTest {
         assertEquals(200, response.status)
         val library = decodeLibrary(response)
         val book = library.books.first { it.id == "book-1" }
-        assertEquals(editAt.toString(), book.activity.lastActivityAt)
-        assertEquals(7, book.activity.windowDays)
         val alex = book.participation.getValue("alex")
         assertEquals(ProgressDto("PAGES", 100, 304), alex.progress)
         assertFalse(alex.completed)
@@ -828,8 +997,6 @@ class ClubApiTest {
 
         assertEquals(200, response.status)
         val book = decodeLibrary(response).books.first { it.id == "book-1" }
-        assertEquals(clock.now.toString(), book.activity.lastActivityAt)
-        assertEquals(7, book.activity.windowDays)
         val alex = book.participation.getValue("alex")
         assertEquals(ProgressDto("PAGES", 304, 304), alex.progress)
         assertTrue(alex.completed)
@@ -881,8 +1048,6 @@ class ClubApiTest {
 
         assertEquals(200, rated.status)
         val book = decodeLibrary(rated).books.first { it.id == "book-2" }
-        assertEquals(clock.now.toString(), book.activity.lastActivityAt)
-        assertEquals(7, book.activity.windowDays)
         val alex = book.participation.getValue("alex")
         assertEquals(8.5, alex.rating!!, 0.0)
         assertTrue(alex.completed)
@@ -906,8 +1071,6 @@ class ClubApiTest {
         assertEquals(200, cleared.status)
         val afterClear = decodeLibrary(cleared).books.first { it.id == "book-2" }
         assertNull(afterClear.participation.getValue("alex").rating)
-        assertEquals(clearedAt.toString(), afterClear.activity.lastActivityAt)
-        assertEquals(7, afterClear.activity.windowDays)
     }
 
     @Test
@@ -983,8 +1146,6 @@ class ClubApiTest {
         )
         assertEquals(200, liked.status)
         val book = decodeLibrary(liked).books.first { it.id == "book-2" }
-        assertEquals(clock.now.toString(), book.activity.lastActivityAt)
-        assertEquals(7, book.activity.windowDays)
         assertTrue(book.participation.getValue("alex").liked)
         assertFalse(book.participation.getValue("maya").liked)
         assertNull(book.participation.getValue("alex").rating)
@@ -1013,8 +1174,6 @@ class ClubApiTest {
         assertEquals(200, neutral.status)
         val neutralBook = decodeLibrary(neutral).books.first { it.id == "book-2" }
         assertFalse(neutralBook.participation.getValue("alex").liked)
-        assertEquals(neutralAt.toString(), neutralBook.activity.lastActivityAt)
-        assertEquals(7, neutralBook.activity.windowDays)
 
         val likedAgain = api.send(
             ApiRequest(
@@ -1113,8 +1272,6 @@ class ClubApiTest {
         assertEquals(200, hidden.status)
         val alexBook = decodeLibrary(hidden).books.first { it.id == "book-1" }
         assertEquals(true, alexBook.participation.getValue("alex").hidden)
-        assertEquals(start.minus(Duration.ofDays(2)).toString(), alexBook.activity.lastActivityAt)
-        assertEquals(30, alexBook.activity.windowDays)
 
         val mayaView = api.send(getLibrary("maya"))
         val mayaBook = decodeLibrary(mayaView).books.first { it.id == "book-1" }
@@ -1138,8 +1295,6 @@ class ClubApiTest {
         assertEquals(200, unhidden.status)
         val restored = decodeLibrary(unhidden).books.first { it.id == "book-1" }
         assertEquals(false, restored.participation.getValue("alex").hidden)
-        assertEquals(start.minus(Duration.ofDays(2)).toString(), restored.activity.lastActivityAt)
-        assertEquals(30, restored.activity.windowDays)
 
         // Hiding works even when the member has no participation row yet.
         val samHidden = api.send(
@@ -1208,8 +1363,6 @@ class ClubApiTest {
         val alex = alexBook.participation.getValue("alex")
         assertTrue(alex.skipped)
         assertEquals(ProgressDto("PAGES", 152, 304), alex.progress)
-        assertEquals(start.minus(Duration.ofDays(2)).toString(), alexBook.activity.lastActivityAt)
-        assertEquals(30, alexBook.activity.windowDays)
 
         val mayaBook = decodeLibrary(api.send(getLibrary("maya"))).books.first { it.id == "book-1" }
         assertTrue(mayaBook.participation.getValue("alex").skipped)
@@ -1233,8 +1386,6 @@ class ClubApiTest {
         assertEquals(200, undone.status)
         val restored = decodeLibrary(undone).books.first { it.id == "book-1" }
         assertFalse(restored.participation.getValue("alex").skipped)
-        assertEquals(start.minus(Duration.ofDays(2)).toString(), restored.activity.lastActivityAt)
-        assertEquals(30, restored.activity.windowDays)
 
         listOf("""{}""", """{"skipped":null}""", """{"skipped":1}""", "not json").forEach { body ->
             val response = api.send(
@@ -1588,7 +1739,6 @@ class ClubApiTest {
                 expectedVersion: Int,
                 participation: Participation,
                 share: ItemShare,
-                activity: ItemActivity?,
                 recordWriteAt: Instant?,
                 notificationWrites: NotificationWrites,
             ) {
@@ -1603,7 +1753,6 @@ class ClubApiTest {
                     expectedVersion = current.version,
                     participation = current.participation,
                     share = current.share,
-                    activity = activity,
                     recordWriteAt = recordWriteAt,
                 )
                 store.updateParticipation(
@@ -1614,7 +1763,6 @@ class ClubApiTest {
                     expectedVersion = expectedVersion,
                     participation = participation,
                     share = share,
-                    activity = activity,
                     recordWriteAt = recordWriteAt,
                     notificationWrites = notificationWrites,
                 )
@@ -1844,7 +1992,6 @@ class ClubApiTest {
                     authors = listOf("Author"),
                     totalPages = null,
                     totalChapters = null,
-                    activity = ItemActivity(lastActivityAt = start),
                     createdAt = start,
                 ),
             ),

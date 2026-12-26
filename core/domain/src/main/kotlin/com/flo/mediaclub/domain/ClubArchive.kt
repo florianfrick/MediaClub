@@ -1,5 +1,7 @@
 package com.flo.mediaclub.domain
 
+import java.time.Instant
+
 /**
  * Club Library browsing rules: media-type sections, member and search
  * filters, and sorting. See `docs/DESIGN.md`.
@@ -31,7 +33,8 @@ object ClubArchive {
     /**
      * Applies the media-type, member, and search filters, splits into media-type
      * sections in [sectionOrder], and sorts each section. When [ArchiveQuery.mediaType]
-     * is set only that section is returned.
+     * is set only that section is returned. Newest/oldest sorting uses the most
+     * recent member reading activity, falling back to the item's creation time.
      */
     fun <T> sections(
         items: List<T>,
@@ -40,7 +43,8 @@ object ClubArchive {
         mediaTypeOf: (T) -> MediaType,
         titleOf: (T) -> String,
         authorsOf: (T) -> List<String> = { emptyList() },
-        activityOf: (T) -> ItemActivity,
+        latestReadingActivityOf: (T) -> Instant?,
+        createdAtOf: (T) -> Instant?,
         participationOf: (T, String) -> Participation,
     ): List<ArchiveSection<T>> {
         val needle = query.search.trim()
@@ -54,7 +58,16 @@ object ClubArchive {
         return types.mapNotNull { type ->
             val sectionItems = filtered
                 .filter { mediaTypeOf(it) == type }
-                .let { sort(it, query.sort, idOf, titleOf, activityOf) }
+                .let {
+                    sort(
+                        it,
+                        query.sort,
+                        idOf,
+                        titleOf,
+                        latestReadingActivityOf,
+                        createdAtOf,
+                    )
+                }
             if (sectionItems.isEmpty()) null else ArchiveSection(type, sectionItems)
         }
     }
@@ -79,25 +92,31 @@ object ClubArchive {
         sort: ArchiveSort,
         idOf: (T) -> String,
         titleOf: (T) -> String,
-        activityOf: (T) -> ItemActivity,
-    ): List<T> = when (sort) {
-        ArchiveSort.TITLE_AZ -> items.sortedWith(
-            compareBy<T> { titleOf(it).lowercase() }
-                .thenBy { idOf(it) },
-        )
-        ArchiveSort.TITLE_ZA -> items.sortedWith(
-            compareByDescending<T> { titleOf(it).lowercase() }
-                .thenBy { idOf(it) },
-        )
-        ArchiveSort.NEWEST_FIRST -> items.sortedWith(
-            compareByDescending<T> { activityOf(it).lastActivityAt }
-                .thenBy { titleOf(it).lowercase() }
-                .thenBy { idOf(it) },
-        )
-        ArchiveSort.OLDEST_FIRST -> items.sortedWith(
-            compareBy<T> { activityOf(it).lastActivityAt }
-                .thenBy { titleOf(it).lowercase() }
-                .thenBy { idOf(it) },
-        )
+        latestReadingActivityOf: (T) -> Instant?,
+        createdAtOf: (T) -> Instant?,
+    ): List<T> {
+        val recency: (T) -> Instant = { item ->
+            latestReadingActivityOf(item) ?: createdAtOf(item) ?: Instant.EPOCH
+        }
+        return when (sort) {
+            ArchiveSort.TITLE_AZ -> items.sortedWith(
+                compareBy<T> { titleOf(it).lowercase() }
+                    .thenBy { idOf(it) },
+            )
+            ArchiveSort.TITLE_ZA -> items.sortedWith(
+                compareByDescending<T> { titleOf(it).lowercase() }
+                    .thenBy { idOf(it) },
+            )
+            ArchiveSort.NEWEST_FIRST -> items.sortedWith(
+                compareByDescending<T> { recency(it) }
+                    .thenBy { titleOf(it).lowercase() }
+                    .thenBy { idOf(it) },
+            )
+            ArchiveSort.OLDEST_FIRST -> items.sortedWith(
+                compareBy<T> { recency(it) }
+                    .thenBy { titleOf(it).lowercase() }
+                    .thenBy { idOf(it) },
+            )
+        }
     }
 }

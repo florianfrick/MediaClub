@@ -64,12 +64,6 @@ data class MemberDto(
 )
 
 @Serializable
-data class ActivityDto(
-    val lastActivityAt: String,
-    val windowDays: Int,
-)
-
-@Serializable
 data class ProgressDto(
     val method: String,
     val current: Int? = null,
@@ -87,6 +81,8 @@ data class ParticipationDto(
     val completed: Boolean,
     /** ISO-8601 instant of the single current completion; null when incomplete or completed before joining. */
     val completedAt: String? = null,
+    /** Latest progress/completion action; null when none or completed before joining. */
+    val lastReadingActivityAt: String? = null,
     val rating: Double? = null,
     /** Binary heart flag: true = liked, false = default neutral. */
     val liked: Boolean = false,
@@ -138,7 +134,8 @@ data class BookDto(
     /** Provider overall rating normalized to 0.0-10.0, rounded to one decimal. */
     val providerRating: Double? = null,
     val providerRatingCount: Int? = null,
-    val activity: ActivityDto,
+    /** Club item creation instant; fallback for Archive recent-activity sorting. */
+    val createdAt: String,
     val participation: Map<String, ParticipationDto>,
 )
 

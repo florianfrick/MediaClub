@@ -77,9 +77,10 @@ import com.flo.mediaclub.domain.ArchiveQuery
 import com.flo.mediaclub.domain.ArchiveSort
 import com.flo.mediaclub.domain.ClubArchive
 import com.flo.mediaclub.domain.ClubRatingComparison
-import com.flo.mediaclub.domain.ItemSharing
 import com.flo.mediaclub.domain.MediaType
+import com.flo.mediaclub.domain.OngoingQuery
 import com.flo.mediaclub.domain.OngoingView
+import com.flo.mediaclub.domain.ReadingRange
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
@@ -131,22 +132,32 @@ fun LibraryScreen(
     var showArchiveMediaTypeMenu by remember { mutableStateOf(false) }
     var showArchiveMemberMenu by remember { mutableStateOf(false) }
     var showArchiveSortMenu by remember { mutableStateOf(false) }
+    var ongoingRange by rememberSaveable { mutableStateOf(ReadingRange.SEVEN_DAYS) }
+    var ongoingMemberId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showOngoingRangeMenu by remember { mutableStateOf(false) }
+    var showOngoingMemberMenu by remember { mutableStateOf(false) }
     val now = Instant.now()
+    val activeMembers = repository.members.filter { !it.isFormer }
+    val activeMemberIds = activeMembers.map { it.id }.toSet()
     val archiveQuery = ArchiveQuery(
         mediaType = archiveMediaType,
         memberId = archiveMemberId,
         search = archiveSearch,
         sort = archiveSort,
     )
+    val ongoingQuery = OngoingQuery(
+        range = ongoingRange,
+        memberId = ongoingMemberId?.takeIf { it in activeMemberIds },
+    )
     val ongoingBooks = if (libraryView == LibraryView.ONGOING) {
         OngoingView.filter(
             items = repository.books,
+            query = ongoingQuery,
             now = now,
-            activityOf = { it.activity },
+            activeMemberIds = activeMemberIds,
             viewerParticipationOf = { it.participationOf(repository.currentMemberId) },
-        ).sortedByDescending { book ->
-            ItemSharing.hasSharedData(book.participationOf(repository.currentMemberId))
-        }
+            participationOf = { book, memberId -> book.participation[memberId] },
+        )
     } else {
         emptyList()
     }
@@ -158,7 +169,10 @@ fun LibraryScreen(
             mediaTypeOf = { it.mediaType },
             titleOf = { it.title },
             authorsOf = { it.authors },
-            activityOf = { it.activity },
+            latestReadingActivityOf = { book ->
+                book.participation.values.mapNotNull { it.lastReadingActivityAt }.maxOrNull()
+            },
+            createdAtOf = { it.createdAt },
             participationOf = { book, memberId -> book.participationOf(memberId) },
         )
     } else {
@@ -375,7 +389,7 @@ fun LibraryScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         MediaClubFilterPill(
-                            label = "Ongoing",
+                            label = "Club Activity",
                             selected = libraryView == LibraryView.ONGOING,
                             onClick = { onLibraryViewChange(LibraryView.ONGOING) },
                         )
@@ -389,6 +403,68 @@ fun LibraryScreen(
                             selected = libraryView == LibraryView.CHARTS,
                             onClick = { onLibraryViewChange(LibraryView.CHARTS) },
                         )
+                    }
+                    if (libraryView == LibraryView.ONGOING) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            MediaClubDropdownFilterPill(
+                                label = ongoingRangeLabel(ongoingRange),
+                                selected = ongoingRange != ReadingRange.SEVEN_DAYS,
+                                expanded = showOngoingRangeMenu,
+                                onExpandedChange = { showOngoingRangeMenu = it },
+                            ) {
+                                ReadingRange.entries.forEach { option ->
+                                    DropdownMenuItem(
+                                        text = { Text(ongoingRangeLabel(option)) },
+                                        onClick = {
+                                            ongoingRange = option
+                                            showOngoingRangeMenu = false
+                                        },
+                                    )
+                                }
+                            }
+                            val selectedMemberName = activeMembers
+                                .firstOrNull { it.id == ongoingMemberId }
+                                ?.name
+                            MediaClubDropdownFilterPill(
+                                label = selectedMemberName ?: "All Members",
+                                selected = selectedMemberName != null,
+                                expanded = showOngoingMemberMenu,
+                                onExpandedChange = { showOngoingMemberMenu = it },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("All Members") },
+                                    onClick = {
+                                        ongoingMemberId = null
+                                        showOngoingMemberMenu = false
+                                    },
+                                )
+                                activeMembers.forEach { member ->
+                                    DropdownMenuItem(
+                                        text = { Text(member.name) },
+                                        onClick = {
+                                            ongoingMemberId = member.id
+                                            showOngoingMemberMenu = false
+                                        },
+                                    )
+                                }
+                            }
+                            if (ongoingRange != ReadingRange.SEVEN_DAYS || ongoingMemberId != null) {
+                                TextButton(
+                                    onClick = {
+                                        ongoingRange = ReadingRange.SEVEN_DAYS
+                                        ongoingMemberId = null
+                                    },
+                                ) {
+                                    Text("Clear filters")
+                                }
+                            }
+                        }
                     }
                     if (libraryView == LibraryView.CLUB_LIBRARY) {
                         ArchiveSearchField(
@@ -520,7 +596,10 @@ fun LibraryScreen(
                 item {
                     Text(
                         text = when {
-                            libraryView == LibraryView.ONGOING -> "No ongoing items right now."
+                            libraryView == LibraryView.ONGOING && ongoingQuery.isDefault ->
+                                "No items in Club Activity right now."
+                            libraryView == LibraryView.ONGOING ->
+                                "No items match these filters."
                             repository.books.isEmpty() -> "No items in the Club Archive yet."
                             else -> "No items match these filters."
                         },
@@ -776,6 +855,16 @@ private fun ArchiveSearchField(
             }
         },
     )
+}
+
+internal fun ongoingRangeLabel(range: ReadingRange): String = when (range) {
+    ReadingRange.ONE_DAY -> "1 day"
+    ReadingRange.THREE_DAYS -> "3 days"
+    ReadingRange.SEVEN_DAYS -> "7 days"
+    ReadingRange.ONE_MONTH -> "1 month"
+    ReadingRange.SIX_MONTHS -> "6 months"
+    ReadingRange.ONE_YEAR -> "1 year"
+    ReadingRange.ALL_TIME -> "All time"
 }
 
 internal fun archiveSortLabel(sort: ArchiveSort): String = when (sort) {

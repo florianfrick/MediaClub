@@ -1,7 +1,6 @@
 package com.flo.mediaclub.ui
 
 import com.flo.mediaclub.data.ClubBook
-import com.flo.mediaclub.domain.ItemActivity
 import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Progress
@@ -53,7 +52,6 @@ class BookUiTest {
             totalPages = 300,
             totalChapters = 20,
             audioSeconds = 3600,
-            activity = ItemActivity(Instant.EPOCH),
         )
         assertEquals(
             Progress.Tracked(ProgressMethod.PAGES, 0, 300),
