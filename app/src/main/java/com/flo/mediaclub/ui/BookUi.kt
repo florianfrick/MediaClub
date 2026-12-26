@@ -309,6 +309,35 @@ fun formatDate(instant: Instant): String =
         .withZone(ZoneId.systemDefault())
         .format(instant)
 
+/** Compact activity timestamp, e.g. `Dec. 26, 26`. */
+fun formatActivityTimestamp(
+    instant: Instant,
+    zone: ZoneId = ZoneId.systemDefault(),
+): String =
+    DateTimeFormatter.ofPattern("MMM. d, yy", Locale.getDefault())
+        .withZone(zone)
+        .format(instant)
+
+/**
+ * Most recent reading timestamp for a participation, or `before joining` when
+ * the member completed the item without a completion date or reading event.
+ */
+fun Participation.activityTimestampLabel(): String? {
+    val started = completed || when (val current = progress) {
+        Progress.Untracked -> false
+        is Progress.Tracked -> current.current > 0
+        is Progress.SeasonEpisode ->
+            current.currentSeason > 0 || current.currentEpisode > 0
+    }
+    if (!started) return null
+    val latest = lastReadingActivityAt ?: completedAt
+    return when {
+        latest != null -> formatActivityTimestamp(latest)
+        completed -> "before joining"
+        else -> null
+    }
+}
+
 /** Meeting times are stored in UTC and displayed in the device's local timezone. */
 fun formatMeetingDateTime(instant: Instant): String =
     DateTimeFormatter.ofPattern("EEE, MMM d, yyyy 'at' h:mm a", Locale.getDefault())

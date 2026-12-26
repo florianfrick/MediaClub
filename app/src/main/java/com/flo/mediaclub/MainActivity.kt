@@ -504,6 +504,9 @@ fun MediaClub(
     var showingPersonalLibrary by rememberSaveable { mutableStateOf(false) }
     var selectedPersonalMediaId by rememberSaveable { mutableStateOf("") }
     var personalLibraryView by rememberSaveable { mutableStateOf(LibraryView.ONGOING) }
+    var personalActivityOrder by rememberSaveable { mutableStateOf("") }
+    var clubActivityOrderClubId by rememberSaveable { mutableStateOf("") }
+    var clubActivityOrder by rememberSaveable { mutableStateOf("") }
     var showingHomeSettings by rememberSaveable { mutableStateOf(false) }
     var showingHomeNotificationPreferences by rememberSaveable { mutableStateOf(false) }
     var joiningInvite by remember { mutableStateOf(false) }
@@ -717,6 +720,10 @@ fun MediaClub(
                         onItemClick = { selectedPersonalMediaId = it },
                         initialView = personalLibraryView,
                         onViewChange = { personalLibraryView = it },
+                        initialActivityOrder = decodeActivityOrder(personalActivityOrder),
+                        onActivityOrderChange = {
+                            personalActivityOrder = encodeActivityOrder(it)
+                        },
                     )
                 }
             }
@@ -851,6 +858,15 @@ fun MediaClub(
                                 showingNotificationPreferences = false
                             }
                         },
+                        initialActivityOrder = if (clubActivityOrderClubId == activeClubId) {
+                            decodeActivityOrder(clubActivityOrder)
+                        } else {
+                            emptyList()
+                        },
+                        onActivityOrderChange = { order ->
+                            clubActivityOrderClubId = activeClubId
+                            clubActivityOrder = encodeActivityOrder(order)
+                        },
                     )
                 }
             }
@@ -892,6 +908,11 @@ fun MediaClub(
         )
     }
 }
+
+private fun encodeActivityOrder(order: List<String>): String = order.joinToString("\n")
+
+private fun decodeActivityOrder(raw: String): List<String> =
+    if (raw.isEmpty()) emptyList() else raw.split('\n').filter { it.isNotBlank() }
 
 @Preview(showBackground = true)
 @Composable

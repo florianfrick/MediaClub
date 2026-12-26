@@ -102,7 +102,7 @@ class CompletionConfirmationTest {
             }
         }
 
-        composeRule.onNodeWithText("Watched").performClick()
+        composeRule.onNodeWithContentDescription("Watched").performClick()
         composeRule.onNodeWithText("Clear completion?").assertIsDisplayed()
         composeRule.onNodeWithText("Cancel").performClick()
         composeRule.runOnIdle {
@@ -112,7 +112,7 @@ class CompletionConfirmationTest {
             assertTrue(participation.liked)
         }
 
-        composeRule.onNodeWithText("Watched").performClick()
+        composeRule.onNodeWithContentDescription("Watched").performClick()
         composeRule.onNodeWithText("Clear completion").performClick()
         composeRule.runOnIdle {
             val participation = repo.books.single().participationOf("alex")

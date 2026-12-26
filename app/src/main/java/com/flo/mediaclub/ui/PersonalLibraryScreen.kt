@@ -27,6 +27,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -36,8 +40,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -76,6 +82,8 @@ fun PersonalLibraryScreen(
     onItemClick: (String) -> Unit = {},
     initialView: LibraryView = LibraryView.ONGOING,
     onViewChange: (LibraryView) -> Unit = {},
+    initialActivityOrder: List<String> = emptyList(),
+    onActivityOrderChange: (List<String>) -> Unit = {},
 ) {
     var libraryView by rememberSaveable { mutableStateOf(initialView) }
     var archiveMediaType by rememberSaveable { mutableStateOf<MediaType?>(null) }
@@ -90,6 +98,10 @@ fun PersonalLibraryScreen(
     var ratingMediaId by remember { mutableStateOf<String?>(null) }
     var pendingLikeMediaId by remember { mutableStateOf<String?>(null) }
     var pendingClearAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var activityOrder by remember { mutableStateOf(initialActivityOrder) }
+    var pendingActivityOrderReset by remember { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) { repository.refresh() }
 
@@ -105,6 +117,52 @@ fun PersonalLibraryScreen(
         )
     } else {
         emptyList()
+    }
+    var lastActivityFilterKey by remember { mutableStateOf(activityRange.name) }
+    LaunchedEffect(activityRange.name) {
+        if (activityRange.name != lastActivityFilterKey) {
+            lastActivityFilterKey = activityRange.name
+            activityOrder = activityItems.map { it.mediaId }
+        }
+    }
+    LaunchedEffect(activityItems, repository.isLoading, pendingActivityOrderReset) {
+        when {
+            pendingActivityOrderReset && !repository.isLoading -> {
+                activityOrder = activityItems.map { it.mediaId }
+                pendingActivityOrderReset = false
+            }
+            activityOrder.isEmpty() && activityItems.isNotEmpty() -> {
+                activityOrder = activityItems.map { it.mediaId }
+            }
+        }
+    }
+    LaunchedEffect(activityOrder) {
+        onActivityOrderChange(activityOrder)
+    }
+    val orderedActivityItems = remember(activityItems, activityOrder) {
+        if (activityOrder.isEmpty()) {
+            activityItems
+        } else {
+            val byId = activityItems.associateBy { it.mediaId }
+            val seen = mutableSetOf<String>()
+            buildList {
+                activityOrder.forEach { id ->
+                    byId[id]?.let { item ->
+                        if (seen.add(item.mediaId)) add(item)
+                    }
+                }
+                activityItems.forEach { item ->
+                    if (seen.add(item.mediaId)) add(item)
+                }
+            }
+        }
+    }
+    val refreshWithActivityReset: () -> Unit = {
+        if (libraryView == LibraryView.ONGOING) {
+            activityOrder = activityItems.map { it.mediaId }
+            pendingActivityOrderReset = true
+        }
+        repository.refresh()
     }
     val archiveQuery = ArchiveQuery(
         mediaType = archiveMediaType,
@@ -144,24 +202,73 @@ fun PersonalLibraryScreen(
         }
     }
 
-    val toggleMovieWatched: (PersonalItem, (Result<Unit>) -> Unit) -> Unit = { item, onResult ->
-        val participation = item.participation
-        val watched = participation.completed ||
-            (participation.progress as? Progress.Tracked)?.let { it.current >= it.total } == true
-        if (watched && participation.hasCompletionDataToClear()) {
-            pendingClearAction = { repository.setMovieWatched(item.mediaId, false) }
-            onResult(Result.success(Unit))
+    val restoreMovieCompletion: (PersonalItem, Participation) -> Unit = { item, previous ->
+        if (previous.completed) {
+            val previousRating = previous.rating
+            repository.setMovieWatched(item.mediaId, true) { result ->
+                if (result.isSuccess) {
+                    if (previous.liked) {
+                        if (previousRating != null) {
+                            repository.setItemRating(item.mediaId, previousRating) {
+                                repository.setItemLiked(item.mediaId, true)
+                            }
+                        } else {
+                            repository.setItemLiked(item.mediaId, true)
+                        }
+                    } else if (previousRating != null) {
+                        repository.setItemRating(item.mediaId, previousRating)
+                    }
+                }
+            }
         } else {
-            repository.setMovieWatched(item.mediaId, !watched, onResult)
+            repository.updateProgress(item.mediaId, previous.progress)
         }
     }
+    val showUnwatchUndo: (PersonalItem, Participation) -> Unit = { item, previous ->
+        coroutineScope.launch {
+            val result = snackbarHostState.showSnackbar(
+                message = "Unwatched \"${item.title}\"",
+                actionLabel = "Undo",
+                duration = SnackbarDuration.Long,
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                restoreMovieCompletion(item, previous)
+            }
+        }
+    }
+    val toggleMovieWatched: (PersonalItem, (Result<Unit>) -> Unit, Boolean) -> Unit =
+        { item, onResult, withUndo ->
+            val participation = item.participation
+            val watched = participation.completed ||
+                (participation.progress as? Progress.Tracked)
+                    ?.let { it.current >= it.total } == true
+            if (watched && participation.hasCompletionDataToClear()) {
+                pendingClearAction = {
+                    repository.setMovieWatched(item.mediaId, false) { result ->
+                        if (result.isSuccess && withUndo) {
+                            showUnwatchUndo(item, participation)
+                        }
+                    }
+                }
+                onResult(Result.success(Unit))
+            } else if (watched) {
+                repository.setMovieWatched(item.mediaId, false) { result ->
+                    onResult(result)
+                    if (result.isSuccess && withUndo) {
+                        showUnwatchUndo(item, participation)
+                    }
+                }
+            } else {
+                repository.setMovieWatched(item.mediaId, true, onResult)
+            }
+        }
 
     val renderActivityCard: @Composable (PersonalItem) -> Unit = { item ->
         PersonalActivityCard(
             item = item,
             onClick = { onItemClick(item.mediaId) },
             onProgressClick = { openProgress(item) },
-            onMovieWatchedClick = { onResult -> toggleMovieWatched(item, onResult) },
+            onMovieWatchedClick = { onResult -> toggleMovieWatched(item, onResult, false) },
             onHeartClick = { onResult ->
                 val isMovie = item.mediaType == MediaType.MOVIE
                 val participation = item.participation
@@ -189,7 +296,7 @@ fun PersonalLibraryScreen(
             item = item,
             onClick = { onItemClick(item.mediaId) },
             onEditProgress = { openProgress(item) },
-            onToggleMovieWatched = { onResult -> toggleMovieWatched(item, onResult) },
+            onToggleMovieWatched = { onResult -> toggleMovieWatched(item, onResult, true) },
             onToggleMovieLiked = { liked, onResult ->
                 repository.setMovieLiked(item.mediaId, liked, onResult)
             },
@@ -208,6 +315,7 @@ fun PersonalLibraryScreen(
     }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
@@ -254,7 +362,7 @@ fun PersonalLibraryScreen(
     ) { innerPadding ->
         PullToRefreshBox(
             isRefreshing = repository.isLoading,
-            onRefresh = { repository.refresh() },
+            onRefresh = refreshWithActivityReset,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
@@ -415,12 +523,12 @@ fun PersonalLibraryScreen(
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.error,
                             )
-                            TextButton(onClick = { repository.refresh() }) { Text("Retry") }
+                            TextButton(onClick = refreshWithActivityReset) { Text("Retry") }
                         }
                     }
                 }
                 val visibleItems = when (libraryView) {
-                    LibraryView.ONGOING -> activityItems
+                    LibraryView.ONGOING -> orderedActivityItems
                     LibraryView.CLUB_LIBRARY -> archiveSections.flatMap { it.items }
                     LibraryView.CHARTS -> emptyList()
                 }
@@ -457,7 +565,7 @@ fun PersonalLibraryScreen(
                             renderArchiveCard(item)
                         }
                     }
-                    LibraryView.ONGOING -> items(activityItems, key = { it.mediaId }) { item ->
+                    LibraryView.ONGOING -> items(orderedActivityItems, key = { it.mediaId }) { item ->
                         renderActivityCard(item)
                     }
                     LibraryView.CHARTS -> item(key = "charts-tab") {
@@ -719,31 +827,39 @@ private fun PersonalActivityCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(
-                                enabled = !(isMovie && saving),
-                                onClick = progressClick,
-                            )
-                            .padding(vertical = 2.dp),
-                        verticalArrangement = Arrangement.spacedBy(1.dp),
-                    ) {
-                        Text(
-                            text = progressLabel,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = progressColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                    if (isMovie) {
+                        MovieWatchedIconButton(
+                            watched = watched,
+                            enabled = !saving,
+                            onClick = progressClick,
                         )
-                        progressDetail?.let { detail ->
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(
+                                    enabled = true,
+                                    onClick = progressClick,
+                                )
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                            verticalArrangement = Arrangement.spacedBy(1.dp),
+                        ) {
                             Text(
-                                text = detail,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = scheme.onSurfaceVariant,
+                                text = progressLabel,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = progressColor,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            progressDetail?.let { detail ->
+                                Text(
+                                    text = detail,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = scheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                 }

@@ -401,8 +401,9 @@ history preserves the historical “why” for superseded choices.
   `MediaClubCard`, selectable pill filters (`MediaClubFilterPill`), rounded
   rectangle dropdown triggers (shared `MediaClubDropdownFilterPill` and
   progress/method dropdowns), pill
-  actions (`MediaClubPillButton`), circular heart controls, Watched/Unwatched
-  text watch controls (no eye icon), pill rating
+  actions (`MediaClubPillButton`), circular heart controls, compact 32 dp eye
+  watch controls on Activity/archive cards (Watched/Unwatched text on item
+  detail), pill rating
   badges, `MediaClubProgressBar`, and compact `MediaClubTag` labels from
   `ui/components/MediaClubComponents.kt`. Floating action buttons are not used
   except for a single Add FAB on the club library screen (`LibraryScreen`);
@@ -475,17 +476,21 @@ history preserves the historical “why” for superseded choices.
   items with no reading activity (including skipped-only or rated-only items)
   are not in Club Activity, while adding an item auto-starts the adder's
   starter member row so new items appear immediately unless the member already
-  has a row for that title. Club Activity cards are flat outlined surfaces with cover and
+  has a row for that title. Activity ordering is frozen while items are
+  updated (the visible order is kept in screen/app state) and is re-sorted only
+  by an explicit pull-to-refresh/retry or a time-range/member filter change,
+  including across item-detail navigation; the same stable ordering applies to
+  My Library Activity. Club Activity cards are flat outlined surfaces with cover and
   title/meta/author on top and heart/rating beside the title/meta; the current
-  member's progress text (`N%`, `S1 E2`, `0%`/skip, or `Start`, with
-  raw/totals detail) sits below with a fixed-height progress/Questions row so
-  the Questions button never changes card height or shifts the progress bar.
-  Tapping progress text opens the progress dialog (movies toggle watched state
-  instead); Watched/Unwatched click targets wrap their text rather than
-  stretching across the row. Movies use a clickable Watched/Unwatched text
-  control with no eye icon anywhere: pressing Unwatched immediately marks
-  watched; pressing Watched asks for confirmation when rating, like, or
-  answers exist, then unwatches. Club Activity cards show a Questions action for
+  member's progress text (`N%`, `S1 E2`, `S1 E0` at season zero, or `Start`,
+  with raw/totals detail) sits below with a fixed-height progress/Questions
+  row so the Questions button never changes card height or shifts the progress
+  bar. Tapping progress text opens the progress dialog. Movies use the shared
+  compact 32 dp eye icon control in both Activity and archive cards: pressing
+  the muted eye marks watched; pressing the primary eye asks for confirmation
+  when rating, like, or answers exist, then unwatches. Activity progress text
+  uses the larger `titleLarge` style to match the eye icon; Activity timestamps
+  are omitted for uncompleted 0% / unstarted rows. Club Activity cards show a Questions action for
   completed items, highlighted with the primary color when an answer is
   pending (popup contains the default plus custom questions only). Untracked books/shows **Start**
   immediately saves tracked 0% using metadata totals (pages, then chapters,
@@ -551,15 +556,27 @@ history preserves the historical “why” for superseded choices.
   `MediaTypeSegmentedButton` used by meeting filter and question editor and
   `MediaTypeFilterSegmentedButton` share one border color (`outline`) on active
   and inactive segments so every segment boundary shows a vertical divider line.
-  Archive compact cards share one action cluster across all media types:
-  progress label in `titleLarge` primary on top (movies show clickable
-  `Watched`/`Unwatched` with the existing confirm-first unwatch logic) above a
-  side-by-side heart and rating row (no heart on the movie progress line). TV
-  season/episode labels always put a space between counts (`S2 E5`,
+  Archive compact cards share one action row across all media types:
+  progress label in `titleLarge` primary sits to the left of the heart and
+  rating on the same vertical level (movies use a 48 dp eye
+  icon button instead of `Watched`/`Unwatched` text in both club and personal
+  archives and Activity cards: `visibility` in primary
+  when watched, `visibility_off` muted when unwatched, with the existing
+  confirm-first unwatch logic; unwatching from a club or personal archive shows
+  a snackbar with an `Undo` action that restores watched state and its rating,
+  like, and club answers), with the larger `bodyLarge` rating text. TV season/episode labels always put a space between counts (`S2 E5`,
   `S2 E5 / S5 E16`) everywhere. Club Activity card member rows omit the current
-  member, former (`LEFT`/`KICKED`) members, and empty members; the Club Archive
-  card shows only average completion (`ClubArchive.averageCompletionPercent`,
-  ignoring untracked/skipped members and rounding half-up) and average rating
+  member, former (`LEFT`/`KICKED`) members, and empty members, and show each
+  member's most recent activity timestamp in compact form (`Dec. 26, 26`) or
+  `before joining`; member rows are one horizontal line with the member name,
+  then the fixed-width rating + filled/unfilled heart group, a middot,
+  percentage, a middot, and timestamp, with fixed-width columns keeping both
+  middots horizontally aligned across all members, items, and 1–3-character
+  percentages (the current member's own progress line also shows its activity
+  timestamp). The Club
+  Archive card shows only average completion
+  (`ClubArchive.averageCompletionPercent`, ignoring untracked/skipped members
+  and rounding half-up) and average rating
   (`ClubRatingComparison.averageRating`). Item-detail member rows retain
   former members and use progress-filled backgrounds with the current member
   first and no “(you)”. Completed member rows show their heart and rating
@@ -568,13 +585,14 @@ history preserves the historical “why” for superseded choices.
   (opening a popup of their answers). Clicking the member summary opens a
   non-modal tooltip/popup with their actual method/progress (no selected-member
   detail/reset card).
-- **Movie unwatch:** the movie card/detail Watched/Unwatched text control
-  clears the current completion along with its rating, liked, and answers,
-  then sets `WATCHED 0/1`; there is no remembered-rating placeholder or restore
-  on rewatch. Pressing Unwatched immediately sets watched; pressing Watched
+- **Movie unwatch:** the archive/Activity eye control clears the current
+  completion along with its rating, liked, and answers, then sets `WATCHED
+  0/1`; there is no remembered-rating placeholder or restore on rewatch.
+  Pressing the muted eye immediately sets watched; pressing the primary eye
   asks for confirmation before unwatching when completion data would be
-  removed. There is no eye icon anywhere. Multi-route movie actions update the
-  card optimistically once before requests and roll back on failure.
+  removed. Item detail keeps the Watched/Unwatched text control. Multi-route
+  movie actions update the card optimistically once before requests and roll
+  back on failure.
 - **Item detail:** No FAB. The top bar shows the club name by the back arrow,
   a calendar-add-on icon (plus rendered in the leading theme accent: brick red
   in light mode, sage green in dark) for Add meeting, and a cogwheel menu.
