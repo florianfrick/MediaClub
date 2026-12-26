@@ -17,7 +17,10 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.test.platform.app.InstrumentationRegistry
+import coil.Coil
+import coil.request.ImageRequest
 import com.flo.mediaclub.BuildConfig
+import com.flo.mediaclub.R
 import com.flo.mediaclub.auth.AuthUiState
 import com.flo.mediaclub.data.Club
 import com.flo.mediaclub.data.ClubBook
@@ -41,6 +44,7 @@ import com.flo.mediaclub.ui.theme.MediaClubTheme
 import java.io.File
 import java.io.FileOutputStream
 import java.time.Instant
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.fail
@@ -108,6 +112,21 @@ class DeviceMatrixVisualTest {
         )
 
         val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val imageLoader = Coil.imageLoader(context)
+        runBlocking {
+            listOf(
+                R.drawable.cover_dune,
+                R.drawable.cover_long_title,
+                R.drawable.cover_arrival,
+                R.drawable.cover_andor,
+            ).forEach { resId ->
+                imageLoader.execute(
+                    ImageRequest.Builder(context)
+                        .data("android.resource://${context.packageName}/$resId")
+                        .build(),
+                )
+            }
+        }
         val outputDir = File(context.filesDir, "device-matrix").apply {
             deleteRecursively()
             mkdirs()
@@ -139,8 +158,11 @@ class DeviceMatrixVisualTest {
                     dark = isDark
                     currentShot = shot
                     composeRule.waitForIdle()
-                    shot.prepare?.invoke()
-                    if (shot.prepare != null) composeRule.waitForIdle()
+                    if (shot.prepare != null) {
+                        shot.prepare.invoke()
+                        composeRule.waitForIdle()
+                    }
+                    Thread.sleep(80)
                     try {
                         composeRule.onAllNodesWithText(shot.expectedText, substring = true)
                             .onFirst()
@@ -199,6 +221,7 @@ class DeviceMatrixVisualTest {
         val now = Instant.now()
         val recent = now.minusSeconds(60)
         val older = now.minusSeconds(600)
+        fun cover(resId: Int) = "android.resource://com.flo.mediaclub/$resId"
 
         val dune = ClubBook(
             id = "book-hardcover-1",
@@ -207,6 +230,7 @@ class DeviceMatrixVisualTest {
             authors = listOf("Frank Herbert"),
             totalPages = 412,
             totalChapters = 22,
+            coverUrl = cover(R.drawable.cover_dune),
             participation = mapOf(
                 "alex" to Participation(
                     progress = Progress.Tracked(ProgressMethod.PAGES, 180, 412),
@@ -236,6 +260,7 @@ class DeviceMatrixVisualTest {
             authors = listOf("A. Very Long Author Name", "Another Collaborating Author"),
             totalPages = 520,
             totalChapters = 34,
+            coverUrl = cover(R.drawable.cover_long_title),
             participation = mapOf(
                 "alex" to Participation(
                     progress = Progress.Tracked(ProgressMethod.PAGES, 52, 520),
@@ -258,6 +283,7 @@ class DeviceMatrixVisualTest {
             authors = emptyList(),
             totalPages = null,
             totalChapters = null,
+            coverUrl = cover(R.drawable.cover_arrival),
             participation = mapOf(
                 "alex" to Participation(
                     progress = Progress.Tracked(ProgressMethod.WATCHED, 1, 1),
@@ -289,6 +315,7 @@ class DeviceMatrixVisualTest {
             authors = emptyList(),
             totalPages = null,
             totalChapters = null,
+            coverUrl = cover(R.drawable.cover_andor),
             participation = mapOf(
                 "alex" to Participation(
                     progress = Progress.SeasonEpisode(1, 2, listOf(12, 12, 12, 12, 12)),
@@ -324,6 +351,7 @@ class DeviceMatrixVisualTest {
                     authors = listOf("Frank Herbert"),
                     totalPages = 412,
                     totalChapters = 22,
+                    coverUrl = cover(R.drawable.cover_dune),
                     mediaType = MediaType.BOOK,
                     genres = listOf("Science Fiction", "Classics"),
                     participation = Participation(
@@ -337,6 +365,7 @@ class DeviceMatrixVisualTest {
                     mediaId = "tmdb_movie:329865",
                     title = "Arrival",
                     authors = emptyList(),
+                    coverUrl = cover(R.drawable.cover_arrival),
                     mediaType = MediaType.MOVIE,
                     genres = listOf("Science Fiction", "Drama"),
                     participation = Participation(
