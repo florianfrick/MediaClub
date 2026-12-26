@@ -45,11 +45,11 @@ interface NotificationsRepository {
 
     fun setNotificationKindEnabled(kind: NotificationKind, enabled: Boolean)
 
-    /** Registers this device's FCM token for the current member. */
-    fun registerDeviceToken(token: String)
+    /** Registers this device's Firebase Installation ID (FID) for the current member. */
+    fun registerDeviceToken(fid: String)
 
-    /** Removes this device's FCM token; [onDone] runs after the attempt succeeds or fails. */
-    fun unregisterDeviceToken(token: String, onDone: () -> Unit = {})
+    /** Removes this device's FID; [onDone] runs after the attempt succeeds or fails. */
+    fun unregisterDeviceToken(fid: String, onDone: () -> Unit = {})
 
     /** Marks one notification read; [notificationId] is the notification's id. */
     fun markRead(notificationId: String)

@@ -253,10 +253,10 @@ private fun CognitoGate(
     LaunchedEffect(state) {
         if (state == AuthUiState.SignedOut) {
             snapshotCache.clear()
-            if (PushTokenStore.get(activity) != null) {
-                PushTokenStore.invalidate(activity)
+            if (PushRegistrationStore.get(activity) != null) {
+                PushRegistrationStore.invalidate(activity)
             } else {
-                PushTokenStore.retryPendingInvalidation(activity)
+                PushRegistrationStore.retryPendingInvalidation(activity)
             }
         }
     }
@@ -297,12 +297,12 @@ private fun CognitoGate(
                 },
                 onSignOut = {
                     snapshotCache.clear()
-                    val pushToken = PushTokenStore.get(activity)
-                    // Invalidate FCM immediately so a slow/failed server removal
-                    // cannot leave this signed-out device receiving pushes.
-                    PushTokenStore.invalidate(activity)
-                    if (pushToken != null) {
-                        notificationsRepository.unregisterDeviceToken(pushToken) {
+                    val pushFid = PushRegistrationStore.get(activity)
+                    // Invalidate and unregister FCM locally immediately so a slow or
+                    // failed server removal cannot leave this signed-out device receiving pushes.
+                    PushRegistrationStore.invalidate(activity)
+                    if (pushFid != null) {
+                        notificationsRepository.unregisterDeviceToken(pushFid) {
                             authManager.signOut(activity)
                         }
                     } else {
@@ -381,15 +381,14 @@ private fun PublicInviteGate(
     }
 }
 
-/** Registers the current FCM token and forwards token rotations while signed in. */
-@Suppress("DEPRECATION")
+/** Registers the current Firebase Installation ID (FID) and forwards FID changes while signed in. */
 @Composable
 private fun PushRegistrationEffect(repository: NotificationsRepository) {
     val context = LocalContext.current
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { }
-    val handler = remember(repository) { { token: String -> repository.registerDeviceToken(token) } }
+    val handler = remember(repository) { { fid: String -> repository.registerDeviceToken(fid) } }
     DisposableEffect(repository) {
         PushRegistrationBridge.attach(handler)
         onDispose { PushRegistrationBridge.detach(handler) }
@@ -401,15 +400,12 @@ private fun PushRegistrationEffect(repository: NotificationsRepository) {
         }
     }
     LaunchedEffect(repository) {
-        PushTokenStore.get(context)?.let { repository.registerDeviceToken(it) }
-        runCatching { FirebaseMessaging.getInstance().token }
-            .getOrNull()
-            ?.addOnSuccessListener { token ->
-                if (token.isNotBlank()) {
-                    PushTokenStore.save(context, token)
-                    repository.registerDeviceToken(token)
-                }
-            }
+        PushRegistrationStore.get(context)?.let { repository.registerDeviceToken(it) }
+        runCatching {
+            val messaging = FirebaseMessaging.getInstance()
+            messaging.setAutoInitEnabled(true)
+            messaging.register()
+        }
     }
 }
 

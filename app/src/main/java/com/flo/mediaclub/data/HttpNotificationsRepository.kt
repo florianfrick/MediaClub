@@ -79,23 +79,23 @@ class HttpNotificationsRepository(
         }
     }
 
-    override fun registerDeviceToken(token: String) {
-        val clean = token.trim().takeIf { it.isNotEmpty() } ?: return
+    override fun registerDeviceToken(fid: String) {
+        val clean = fid.trim().takeIf { it.isNotEmpty() } ?: return
         scope.launch {
             try {
                 val body = JSONObject()
-                    .put("token", clean)
+                    .put("fid", clean)
                     .put("platform", "ANDROID")
                     .toString()
                 api.request("POST", "/notifications/device-tokens", body)
             } catch (e: Exception) {
-                // Token registration retries on the next app launch.
+                // FID registration retries on the next app launch.
             }
         }
     }
 
-    override fun unregisterDeviceToken(token: String, onDone: () -> Unit) {
-        val clean = token.trim().takeIf { it.isNotEmpty() }
+    override fun unregisterDeviceToken(fid: String, onDone: () -> Unit) {
+        val clean = fid.trim().takeIf { it.isNotEmpty() }
         if (clean == null) {
             onDone()
             return
@@ -103,7 +103,7 @@ class HttpNotificationsRepository(
         scope.launch {
             val request = launch {
                 try {
-                    val body = JSONObject().put("token", clean).toString()
+                    val body = JSONObject().put("fid", clean).toString()
                     api.request("POST", "/notifications/device-tokens/remove", body)
                 } catch (e: Exception) {
                     // Best-effort on sign-out; sign-out must still complete.

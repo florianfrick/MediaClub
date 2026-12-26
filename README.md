@@ -141,6 +141,7 @@ username/email aliases, and public PKCE Android client
 are configured by a deploy-time custom resource. A scheduled Java 21 Lambda
 `mediaclub-push-outbox` (EventBridge every minute) delivers FCM push via
 Firebase HTTP v1 using the Firebase service-account JSON in SSM SecureString,
+targeting registered Firebase Installation IDs (FIDs);
 and `mediaclub-scheduled-notifications` (EventBridge every 15 minutes) runs the
 reminder/picker/follow-up sweep (see `docs/ARCHITECTURE.md`).
 
@@ -310,8 +311,9 @@ Notifications include in-app inbox/read state, per-kind preferences and defaults
 (completion, intending to skip, all meetings, and actionable join-request /
 proposal notices), atomic notification/outbox writes, one `ANSWERS_UPDATED`
 notification per item for changed answer batches, large-club chunked fan-out,
-and a scheduled FCM HTTP v1 push worker with retries/backoff, partial-delivery
-tracking, dead-letter rows, invalid-token cleanup, and SNS-wired alarms; a
+and a scheduled FCM HTTP v1 push worker targeting Firebase Installation IDs
+(FIDs) with retries/backoff, partial-delivery tracking, dead-letter rows,
+invalid-FID cleanup, and SNS-wired alarms; a
 separate 15-minute sweep handles meeting reminders, picker turns, and
 post-completion follow-ups (`docs/ARCHITECTURE.md`). The app also ships a
 read-only local snapshot cache for the clubs list, club library, default and
@@ -319,8 +321,8 @@ last-viewed-range meetings, proposals, join requests, personal library,
 notifications inbox, and notification preferences.
 
 Not yet implemented or still open: targeted invite-received notifications
-(deferred), push RSVP action buttons (deferred), Firebase Installation ID
-registration, optional goal-date-specific meeting UI, queued offline mutations,
+(deferred), push RSVP action buttons (deferred), optional goal-date-specific
+meeting UI, queued offline mutations,
 conflict handling and sync status (the read-only local snapshot cache covers
 the main reading screens), UI polish, iOS client, Apple sign-in enablement, and
 Play Store listing/upload setup (signed APK release signing is in place; see

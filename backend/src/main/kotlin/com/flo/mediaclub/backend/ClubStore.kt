@@ -142,7 +142,7 @@ data class NotificationRecord(
     val dedupeKey: String? = null,
 )
 
-/** One registered push device token for a member. */
+/** One registered push device Firebase Installation ID (FID) for a member. */
 data class DeviceTokenRecord(
     val userId: String,
     val token: String,
@@ -573,13 +573,13 @@ interface ClubStore {
         outbox: PushOutboxRecord,
     ): Boolean
 
-    /** Registered push tokens for [userId]. */
+    /** Registered push FIDs for [userId]. */
     fun loadDeviceTokens(userId: String): List<DeviceTokenRecord>
 
-    /** Registers [token] for [userId]; a token previously owned by another user moves to [userId]. */
+    /** Registers an FID for [userId]; an FID previously owned by another user moves to [userId]. */
     fun registerDeviceToken(userId: String, token: String, platform: String, now: Instant)
 
-    /** Removes [token] from [userId]'s devices (and the global owner row when owned by [userId]). */
+    /** Removes an FID from [userId]'s devices (and the global owner row when owned by [userId]). */
     fun unregisterDeviceToken(userId: String, token: String)
 
     /** Pending push outbox rows. */

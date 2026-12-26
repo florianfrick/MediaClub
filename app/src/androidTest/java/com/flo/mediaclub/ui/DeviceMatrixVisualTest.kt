@@ -87,8 +87,8 @@ class DeviceMatrixVisualTest {
         override fun refresh() = Unit
         override fun refreshPreferences() = Unit
         override fun setNotificationKindEnabled(kind: NotificationKind, enabled: Boolean) = Unit
-        override fun registerDeviceToken(token: String) = Unit
-        override fun unregisterDeviceToken(token: String, onDone: () -> Unit) = onDone()
+        override fun registerDeviceToken(fid: String) = Unit
+        override fun unregisterDeviceToken(fid: String, onDone: () -> Unit) = onDone()
         override fun markRead(notificationId: String) {
             notifications = notifications.map { if (it.id == notificationId) it.copy(read = true) else it }
         }

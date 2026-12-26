@@ -750,20 +750,20 @@ class ClubApi(
 
     private fun registerDeviceToken(request: ApiRequest, userId: String): ApiResponse {
         val payload = decodeDeviceTokenRequest(request) ?: return error(400, "Invalid device token payload")
-        val token = payload.token?.trim()?.takeIf { it.isNotEmpty() }
-            ?: return error(400, "token is required")
-        if (token.length > 2048) return error(400, "token is too long")
+        val fid = payload.fid?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return error(400, "fid is required")
+        if (fid.length > 2048) return error(400, "fid is too long")
         val platform = payload.platform?.trim()?.uppercase()?.takeIf { it.isNotEmpty() } ?: "ANDROID"
         if (platform != "ANDROID") return error(400, "platform must be ANDROID")
-        store.registerDeviceToken(userId, token, platform, Instant.now(clock))
+        store.registerDeviceToken(userId, fid, platform, Instant.now(clock))
         return ok(json.encodeToString(DeviceTokenResponse.serializer(), DeviceTokenResponse(registered = true)))
     }
 
     private fun unregisterDeviceToken(request: ApiRequest, userId: String): ApiResponse {
         val payload = decodeDeviceTokenRequest(request) ?: return error(400, "Invalid device token payload")
-        val token = payload.token?.trim()?.takeIf { it.isNotEmpty() }
-            ?: return error(400, "token is required")
-        store.unregisterDeviceToken(userId, token)
+        val fid = payload.fid?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return error(400, "fid is required")
+        store.unregisterDeviceToken(userId, fid)
         return ok(json.encodeToString(DeviceTokenResponse.serializer(), DeviceTokenResponse(registered = false)))
     }
 

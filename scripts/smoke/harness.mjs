@@ -272,12 +272,12 @@ export class SmokeHarness {
     return response.body;
   }
 
-  async registerDeviceToken({ as = "alex", token = `smoke-${this.runId}-device` } = {}) {
+  async registerDeviceToken({ as = "alex", fid = `smoke-${this.runId}-device` } = {}) {
     const response = await this.request("POST", "/notifications/device-tokens", {
       as,
-      body: { token, platform: "ANDROID" },
+      body: { fid, platform: "ANDROID" },
     });
-    this.trackDeviceToken(token);
+    this.trackDeviceToken(fid);
     return response;
   }
 

@@ -106,7 +106,7 @@ Harness helpers:
 | `h.check(condition, label)` / `h.equal(actual, expected, label)` | Assertions with readable smoke output |
 | `h.createClub({ as, name, privacy, memberName })` | `POST /clubs` with defaults and automatic club tracking |
 | `h.createInvite(clubId, { as, memberName, kind = "INVITE" })` | `POST /clubs/{id}/invites` (`REQUEST` or `INVITE`) with automatic invite tracking |
-| `h.registerDeviceToken({ as, token })` | Register an Android device token and track it for cleanup |
+| `h.registerDeviceToken({ as, fid })` | Register an Android Firebase Installation ID (FID) and track it for cleanup |
 | `h.user(alias)` | The generated fake user id for an alias (`smoke-<runId>-<alias>`) |
 | `h.trackClub(id)`, `h.trackInvite(code)`, `h.trackDeviceToken(token)` | Register resources created via raw requests for cleanup |
 | `h.trackMediaIfNew(mediaId)` | Call before adding a title: schedules `MEDIA#<mediaId>` cleanup only if it was absent |

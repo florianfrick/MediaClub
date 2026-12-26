@@ -2477,25 +2477,25 @@ class ClubApiTest {
     }
 
     @Test
-    fun `device token endpoints register and remove tokens`() {
+    fun `device registration endpoints register and remove FIDs`() {
         val registered = api.send(
             ApiRequest(
                 "POST",
                 "/notifications/device-tokens",
                 headers("alex"),
-                """{"token":"  token-a  ","platform":"ANDROID"}""",
+                """{"fid":"  fid-a  ","platform":"ANDROID"}""",
             ),
         )
         assertEquals(200, registered.status)
         assertEquals(
-            listOf("token-a"),
+            listOf("fid-a"),
             store.loadDeviceTokens("alex").map { it.token },
         )
 
         assertEquals(
             400,
             api.send(
-                ApiRequest("POST", "/notifications/device-tokens", headers("alex"), """{"token":""}"""),
+                ApiRequest("POST", "/notifications/device-tokens", headers("alex"), """{"fid":""}"""),
             ).status,
         )
         assertEquals(
@@ -2505,7 +2505,18 @@ class ClubApiTest {
                     "POST",
                     "/notifications/device-tokens",
                     headers("alex"),
-                    """{"token":"token-a","platform":"IOS"}""",
+                    """{"fid":"fid-a","platform":"IOS"}""",
+                ),
+            ).status,
+        )
+        assertEquals(
+            400,
+            api.send(
+                ApiRequest(
+                    "POST",
+                    "/notifications/device-tokens",
+                    headers("alex"),
+                    """{"token":"fid-a","platform":"ANDROID"}""",
                 ),
             ).status,
         )
@@ -2515,7 +2526,7 @@ class ClubApiTest {
                 "POST",
                 "/notifications/device-tokens/remove",
                 headers("alex"),
-                """{"token":"token-a"}""",
+                """{"fid":"fid-a"}""",
             ),
         )
         assertEquals(200, removed.status)

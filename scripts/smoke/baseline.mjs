@@ -332,7 +332,7 @@ export default {
     const deviceToken = `smoke-${h.runId}-device`;
     response = await h.request("POST", "/notifications/device-tokens/remove", {
       as: maya,
-      body: { token: deviceToken },
+      body: { fid: deviceToken },
     });
     h.expectStatus(response, 200, "remove device token");
     h.equal(response.body.registered, false, "device token removal is acknowledged");

@@ -54,8 +54,8 @@ class AccessibilityTest {
                 },
             )
         }
-        override fun registerDeviceToken(token: String) = Unit
-        override fun unregisterDeviceToken(token: String, onDone: () -> Unit) = onDone()
+        override fun registerDeviceToken(fid: String) = Unit
+        override fun unregisterDeviceToken(fid: String, onDone: () -> Unit) = onDone()
         override fun markRead(notificationId: String) = Unit
         override fun markAllRead() = Unit
         override fun markItemRead(clubId: String, bookId: String) = Unit

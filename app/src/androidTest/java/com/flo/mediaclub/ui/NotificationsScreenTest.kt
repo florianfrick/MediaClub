@@ -40,9 +40,9 @@ class NotificationsScreenTest {
 
         override fun setNotificationKindEnabled(kind: NotificationKind, enabled: Boolean) = Unit
 
-        override fun registerDeviceToken(token: String) = Unit
+        override fun registerDeviceToken(fid: String) = Unit
 
-        override fun unregisterDeviceToken(token: String, onDone: () -> Unit) = onDone()
+        override fun unregisterDeviceToken(fid: String, onDone: () -> Unit) = onDone()
 
         override fun markRead(notificationId: String) {
             markReadCalls += notificationId

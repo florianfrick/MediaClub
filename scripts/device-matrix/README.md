@@ -284,7 +284,7 @@ automated blank/brightness heuristics and are always viewable under **All**.
   against the deployed stack on a Chrome-capable emulator or real device with
   the `mediaclub-test` user; Google federation, push/FCM, and the remaining
   device checks stay manual as well.
-- **Push/notifications**: FCM token registration, Android 13+ permission
+- **Push/notifications**: FCM FID registration, Android 13+ permission
   prompt, foreground/background notification delivery, payload routing.
 - **OEM/system UX**: Samsung/Xiaomi/Pixel skins, gesture nav, display cutouts,
   edge-to-edge insets, multi-window/foldable transitions, manual TalkBack/

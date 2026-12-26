@@ -12,15 +12,16 @@ import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 
 /**
- * Keeps the latest FCM token cached for registration, and shows foreground
- * notification messages locally (background messages are shown by the system).
+ * Keeps the latest Firebase Installation ID (FID) cached for registration, and
+ * shows foreground notification messages locally (background messages are shown
+ * by the system).
  */
 class MediaClubMessagingService : FirebaseMessagingService() {
-    @Suppress("OVERRIDE_DEPRECATION")
-    override fun onNewToken(token: String) {
-        if (token.isNotBlank()) {
-            PushTokenStore.save(applicationContext, token)
-            PushRegistrationBridge.notifyTokenChanged(token)
+    override fun onRegistered(installationId: String) {
+        val fid = installationId.trim()
+        if (fid.isNotEmpty()) {
+            PushRegistrationStore.save(applicationContext, fid)
+            PushRegistrationBridge.notifyRegistered(fid)
         }
     }
 

@@ -493,22 +493,22 @@ class PushNotificationsTest {
     }
 
     @Test
-    fun `device token registration moves ownership to the newest member`() {
+    fun `device FID registration moves ownership to the newest member`() {
         val (store, _, api) = setup()
-        fun register(userId: String, token: String) = api.handle(
+        fun register(userId: String, fid: String) = api.handle(
             ApiRequest(
                 method = "POST",
                 path = "/notifications/device-tokens",
-                body = """{"token":"$token","platform":"ANDROID"}""",
+                body = """{"fid":"$fid","platform":"ANDROID"}""",
                 authenticatedUserId = userId,
             ),
         )
 
-        assertEquals(200, register("alex", "shared-token").status)
-        assertEquals(200, register("maya", "shared-token").status)
+        assertEquals(200, register("alex", "shared-fid").status)
+        assertEquals(200, register("maya", "shared-fid").status)
 
         assertTrue(store.loadDeviceTokens("alex").isEmpty())
-        assertEquals(listOf("shared-token"), store.loadDeviceTokens("maya").map { it.token })
+        assertEquals(listOf("shared-fid"), store.loadDeviceTokens("maya").map { it.token })
     }
 
     @Test
@@ -606,6 +606,13 @@ class PushNotificationsTest {
                 """{"error":{"code":400,"message":"The registration token is not a valid FCM registration token","status":"INVALID_ARGUMENT","details":[{"@type":"type.googleapis.com/google.firebase.fcm.v1.FcmError","errorCode":"INVALID_ARGUMENT"}]}}""",
             ),
         )
+        assertEquals(
+            PushSendResult.InvalidToken,
+            classifyFcmResponse(
+                400,
+                """{"error":{"code":400,"message":"The fid is not a valid FCM registration ID","status":"INVALID_ARGUMENT"}}""",
+            ),
+        )
 
         val invalidArgument = classifyFcmResponse(
             400,
@@ -619,6 +626,23 @@ class PushNotificationsTest {
         assertTrue(badRequest is PushSendResult.Retryable)
         assertTrue(classifyFcmResponse(401, "unauthorized") is PushSendResult.Retryable)
         assertTrue(classifyFcmResponse(500, "server error") is PushSendResult.Retryable)
+    }
+
+    @Test
+    fun `fcm payload targets the registered FID instead of the deprecated token field`() {
+        val body = fcmMessageBody(
+            PushMessage(
+                token = "fid-123",
+                title = "Title",
+                body = "Body",
+                data = mapOf("kind" to "COMPLETED"),
+            ),
+        )
+        val message = Json.parseToJsonElement(body).jsonObject.getValue("message").jsonObject
+        assertEquals("fid-123", message.getValue("fid").jsonPrimitive.content)
+        assertFalse(message.containsKey("token"))
+        assertEquals("mediaclub", message.getValue("android").jsonObject
+            .getValue("notification").jsonObject.getValue("channel_id").jsonPrimitive.content)
     }
 
     @Test

@@ -31,12 +31,12 @@ history preserves the historical “why” for superseded choices.
   - `PK = USER#<userId>`: `MEMBERSHIP#<clubId>`, `ITEM#<mediaId>`,
     `NOTIFICATION#<createdAt>#<id>` (or
     `NOTIFICATION#SCHEDULED#<dedupeKey>` for scheduled system notifications),
-    `NOTIFICATION_PREFS`, `DEVICE#<token>`.
+    `NOTIFICATION_PREFS`, `DEVICE#<fid>`.
   - `PK = INVITE#<code>`, `SK = META`.
   - `PK = OUTBOX`, `SK = PUSH#<eligibleEpochMillisPadded>#<outboxId>`;
     `PK = PUSH_FAILURE`, `SK = FAILED#<outboxId>`.
   - `PK = NOTIFICATION_FANOUT`, `SK = FANOUT#<id>`;
-    `PK = DEVICE#<token>`, `SK = META` (device-token owner).
+    `PK = DEVICE#<fid>`, `SK = META` (device FID owner).
   - `PK = CLUB_INDEX`, `SK = CLUB#<clubId>`: club registry row written and
     deleted with the club `META` row in the same transaction, so the scheduled
     sweep lists clubs with one query instead of a table scan.
@@ -284,8 +284,8 @@ history preserves the historical “why” for superseded choices.
 ## Notifications, push outbox, and fan-out
 
 - **Rows:** notification rows live per user (`NOTIFICATION#`), preferences per
-  user (`NOTIFICATION_PREFS`), device tokens per user (`DEVICE#`) plus a global
-  owner row (`DEVICE#<token>/META`) so a token moves to the newest signed-in
+  user (`NOTIFICATION_PREFS`), device FIDs per user (`DEVICE#`) plus a global
+  owner row (`DEVICE#<fid>/META`) so a FID moves to the newest signed-in
   member. Notification rows store ids/kinds/times/optional item or meeting ids;
   names/titles/meeting times are resolved when read, not copied (a non-member
   join requester's name resolves from the club's `JOIN_REQUEST#<userId>` row).
@@ -318,14 +318,15 @@ history preserves the historical “why” for superseded choices.
 - **Outbox delivery:** `mediaclub-push-outbox` runs every minute (60-second
   timeout), expands fan-out chunks and loads due rows from the key range
   (no sweep work, keeping transactional push latency at one minute), sends
-  FCM HTTP v1 using a
-  service-account OAuth2 JWT from SSM (no Firebase Admin SDK dependency), and
+  FCM HTTP v1 using a service-account OAuth2 JWT from SSM (no Firebase Admin
+  SDK dependency), targeting registered Firebase Installation IDs (the `fid`
+  field instead of the deprecated registration-token field), and
   tracks `deliveredTokens` across multiple devices to avoid re-sending after
   partial failure. Bounded concurrency 4. Retry transient failures with
   exponential backoff up to 5 attempts; fifth failure records a
   `PUSH_FAILURE` dead-letter row, emits a CloudWatch EMF `PermanentFailures`
-  metric, and deletes the outbox row. Remove invalid tokens for FCM
-  404/UNREGISTERED and invalid-registration-token 400s; other payload/config 400s
+  metric, and deletes the outbox row. Remove invalid FIDs for FCM
+  404/UNREGISTERED and invalid-FID 400s; other payload/config 400s
   stay retryable. Worker errors log and rethrow so Lambda errors/SNS alarms see
   them. `alertsTopic` (`mediaclub-alerts`) wires both alarms; optional
   `alertEmail` adds an email subscription.
@@ -334,14 +335,17 @@ history preserves the historical “why” for superseded choices.
   Disabled preference kinds create neither inbox nor outbox rows. The app
   creates the notification channel, uses a dedicated white status icon, asks
   notification permission once on Android 13+ (then shows system status/settings
-  in preferences), registers FCM tokens on launch/sign-in, hands rotations from
-  the messaging service into the active UI, shows foreground notifications
-  locally, and routes taps to the matching club/item/meetings screen while
-  marking read. Meeting reminders, picker-turn notifications, and post-completion
-  follow-ups are personal inbox/push messages with their own preference kinds. Sign-out unregisters the token within a bounded wait, deletes
-  local FCM state, and retries a pending local token deletion on later signed-out
-  launches if needed. Legacy FCM token APIs remain until a server-side FID
-  migration is planned.
+  in preferences), enables FID registration via
+  `firebase_messaging_installation_id_enabled`, uploads the FID from
+  `FirebaseMessagingService.onRegistered` on launch/sign-in/rotation, hands
+  registrations from the messaging service into the active UI, shows foreground
+  notifications locally, and routes taps to the matching club/item/meetings
+  screen while marking read. Meeting reminders, picker-turn notifications, and
+  post-completion follow-ups are personal inbox/push messages with their own
+  preference kinds. Sign-out clears the cached FID, disables FCM auto-init and
+  unregisters the FID locally within a bounded wait, removes the server
+  registration, and retries a pending local unregistration on later signed-out
+  launches if needed; legacy FCM registration-token APIs are no longer used.
 
 ## Client/UI conventions worth preserving
 

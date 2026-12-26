@@ -113,10 +113,13 @@ internal fun classifyFcmResponse(statusCode: Int, responseBody: String): PushSen
     statusCode in 200..299 -> PushSendResult.Sent
     statusCode == 404 || responseBody.contains("UNREGISTERED") -> PushSendResult.InvalidToken
     statusCode == 400 &&
-        responseBody.contains("registration token", ignoreCase = true) &&
+        (
+            responseBody.contains("registration token", ignoreCase = true) ||
+                responseBody.contains("fid", ignoreCase = true)
+            ) &&
         (
             responseBody.contains("not a valid", ignoreCase = true) ||
-                responseBody.contains("invalid registration token", ignoreCase = true)
+                responseBody.contains("invalid", ignoreCase = true)
             ) -> PushSendResult.InvalidToken
     else -> PushSendResult.Retryable("FCM HTTP $statusCode: ${responseBody.take(300)}")
 }
@@ -124,6 +127,28 @@ internal fun classifyFcmResponse(statusCode: Int, responseBody: String): PushSen
 interface PushSender {
     fun send(message: PushMessage): PushSendResult
 }
+
+/** FCM HTTP v1 send payload targeting the registered Firebase Installation ID. */
+internal fun fcmMessageBody(message: PushMessage): String = buildJsonObject {
+    putJsonObject("message") {
+        put("fid", message.token)
+        putJsonObject("notification") {
+            put("title", message.title)
+            put("body", message.body)
+        }
+        putJsonObject("android") {
+            put("priority", "HIGH")
+            putJsonObject("notification") {
+                put("channel_id", "mediaclub")
+            }
+        }
+        if (message.data.isNotEmpty()) {
+            putJsonObject("data") {
+                message.data.forEach { (key, value) -> put(key, value) }
+            }
+        }
+    }
+}.toString()
 
 /** Sends FCM HTTP v1 messages using OAuth2 JWT auth from the Firebase service account. */
 class FcmPushSender(
@@ -140,26 +165,7 @@ class FcmPushSender(
         return try {
             val account = credentials()
             val accessToken = accessToken(account)
-            val body = buildJsonObject {
-                putJsonObject("message") {
-                    put("token", message.token)
-                    putJsonObject("notification") {
-                        put("title", message.title)
-                        put("body", message.body)
-                    }
-                    putJsonObject("android") {
-                        put("priority", "HIGH")
-                        putJsonObject("notification") {
-                            put("channel_id", "mediaclub")
-                        }
-                    }
-                    if (message.data.isNotEmpty()) {
-                        putJsonObject("data") {
-                            message.data.forEach { (key, value) -> put(key, value) }
-                        }
-                    }
-                }
-            }.toString()
+            val body = fcmMessageBody(message)
             val request = HttpRequest.newBuilder()
                 .uri(URI.create("https://fcm.googleapis.com/v1/projects/${account.projectId}/messages:send"))
                 .timeout(Duration.ofSeconds(15))

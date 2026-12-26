@@ -52,6 +52,11 @@
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_icon"
             android:resource="@drawable/ic_stat_notification" />
+        <!-- Register with FCM using Firebase Installation IDs (FIDs) instead of
+             deprecated registration tokens. -->
+        <meta-data
+            android:name="firebase_messaging_installation_id_enabled"
+            android:value="true" />
 
         <!-- AppAuth redirect receiver for the OAuth2 PKCE callback deep link. -->
         <activity

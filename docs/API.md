@@ -44,8 +44,8 @@ rules are in `docs/DESIGN.md`; technical and deployment invariants are in
 | PUT | `/notifications/{notificationId}/read` | 200 | Updated `NotificationsResponse` |
 | POST | `/notifications/read-all` | 200 | Updated `NotificationsResponse` |
 | POST | `/notifications/read-item` | 200 | Updated `NotificationsResponse` (body `{"clubId","bookId"}`) |
-| POST | `/notifications/device-tokens` | 200 | `{"registered":true}` (body `{"token","platform":"ANDROID"}`) |
-| POST | `/notifications/device-tokens/remove` | 200 | `{"registered":false}` (body `{"token"}`) |
+| POST | `/notifications/device-tokens` | 200 | `{"registered":true}` (body `{"fid","platform":"ANDROID"}`) |
+| POST | `/notifications/device-tokens/remove` | 200 | `{"registered":false}` (body `{"fid"}`) |
 | PUT | `/clubs/{clubId}/privacy` | 200 | `Club` (owner only) |
 | PUT | `/clubs/{clubId}/permissions` | 200 | `Club` (owner only) |
 | PUT | `/clubs/{clubId}/owner` | 200 | `Club` (owner only; body `{"ownerId":"<userId>"}`) |
@@ -607,15 +607,17 @@ Body: `{ "enabledKinds": [NotificationKind, ...] }` (required; complete set).
 
 ### POST /notifications/device-tokens
 
-Body: `{ "token": "<FCM token>", "platform": "ANDROID" }` (platform optional,
-defaults to `ANDROID`; only `ANDROID` is accepted now). Token is trimmed, must
-be non-blank and at most 2048 characters (`400` otherwise). Registers the token
-for the caller; a token previously owned by another member moves to the caller
+Body: `{ "fid": "<Firebase Installation ID>", "platform": "ANDROID" }` (platform optional,
+defaults to `ANDROID`; only `ANDROID` is accepted now). The registration target is
+the Firebase Installation ID (FID) reported by `FirebaseMessagingService.onRegistered`;
+legacy FCM registration tokens are not accepted. `fid` is trimmed, must be
+non-blank and at most 2048 characters (`400` otherwise). Registers the FID
+for the caller; a FID previously owned by another member moves to the caller
 on a shared device. Returns `200` `DeviceTokenRegistration`.
 
 ### POST /notifications/device-tokens/remove
 
-Body: `{ "token": "<FCM token>" }`. Removes the token from the caller and, if
+Body: `{ "fid": "<Firebase Installation ID>" }`. Removes the FID from the caller and, if
 owned by the caller, its global owner row. Idempotent; returns `200`
 `DeviceTokenRegistration` with `registered: false`.
 

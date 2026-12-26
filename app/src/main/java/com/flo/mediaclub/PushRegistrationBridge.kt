@@ -1,9 +1,9 @@
 package com.flo.mediaclub
 
 /**
- * Lets [MediaClubMessagingService] hand a rotated FCM token to the active
- * signed-in UI immediately; otherwise the cached token is registered on the
- * next app launch.
+ * Lets [MediaClubMessagingService] hand a registered or rotated Firebase
+ * Installation ID (FID) to the active signed-in UI immediately; otherwise the
+ * cached FID is registered on the next app launch.
  */
 object PushRegistrationBridge {
     @Volatile
@@ -19,8 +19,8 @@ object PushRegistrationBridge {
         }
     }
 
-    fun notifyTokenChanged(token: String) {
-        val clean = token.trim().takeIf { it.isNotEmpty() } ?: return
+    fun notifyRegistered(fid: String) {
+        val clean = fid.trim().takeIf { it.isNotEmpty() } ?: return
         handler?.invoke(clean)
     }
 }

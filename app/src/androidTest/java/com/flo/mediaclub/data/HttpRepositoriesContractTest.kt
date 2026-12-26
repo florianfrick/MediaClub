@@ -867,21 +867,21 @@ class HttpRepositoriesContractTest {
                 repository.preferences,
             )
 
-            repository.registerDeviceToken(" fcm-token ")
+            repository.registerDeviceToken(" fid-value ")
             val registerBody = waitForRequest(server) {
                 it.method == "POST" && it.path == "/notifications/device-tokens"
             }.bodyJson()
-            assertEquals("fcm-token", registerBody.getString("token"))
+            assertEquals("fid-value", registerBody.getString("fid"))
             assertEquals("ANDROID", registerBody.getString("platform"))
 
             val unregisterLatch = CountDownLatch(1)
-            repository.unregisterDeviceToken("fcm-token") { unregisterLatch.countDown() }
+            repository.unregisterDeviceToken("fid-value") { unregisterLatch.countDown() }
             assertTrue(unregisterLatch.await(5, TimeUnit.SECONDS))
             assertEquals(
-                "fcm-token",
+                "fid-value",
                 waitForRequest(server) {
                     it.method == "POST" && it.path == "/notifications/device-tokens/remove"
-                }.bodyJson().getString("token"),
+                }.bodyJson().getString("fid"),
             )
         }
     }
