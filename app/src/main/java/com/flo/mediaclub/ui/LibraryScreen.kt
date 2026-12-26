@@ -40,6 +40,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -370,19 +371,20 @@ fun LibraryScreen(
             }
         },
     ) { innerPadding ->
-        LazyColumn(
+        PullToRefreshBox(
+            isRefreshing = repository.isLoading,
+            onRefresh = { repository.refresh() },
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
+        ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 88.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Library",
-                        style = MaterialTheme.typography.titleLarge,
-                    )
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -633,6 +635,7 @@ fun LibraryScreen(
                 }
             }
         }
+        }
     }
 
     if (showAddMedia) {
@@ -818,10 +821,11 @@ internal fun ownProgressLabel(participation: Participation): String {
 }
 
 @Composable
-private fun ArchiveSearchField(
+internal fun ArchiveSearchField(
     value: String,
     onValueChange: (String) -> Unit,
     modifier: Modifier = Modifier,
+    placeholder: String = "Search titles or authors",
 ) {
     val scheme = MaterialTheme.colorScheme
     BasicTextField(
@@ -846,7 +850,7 @@ private fun ArchiveSearchField(
             ) {
                 if (value.isEmpty()) {
                     Text(
-                        text = "Search titles or authors",
+                        text = placeholder,
                         style = MaterialTheme.typography.bodyMedium,
                         color = scheme.onSurfaceVariant,
                     )
@@ -902,7 +906,7 @@ internal fun cardProgressDetail(
 }
 
 @Composable
-private fun ArchiveCardActions(
+internal fun ArchiveCardActions(
     isMovie: Boolean,
     participation: Participation,
     onEditProgress: () -> Unit,
@@ -1519,7 +1523,7 @@ private fun OngoingItemCard(
     }
 }
 
-private fun archiveSectionLabel(mediaType: MediaType): String = when (mediaType) {
+internal fun archiveSectionLabel(mediaType: MediaType): String = when (mediaType) {
     MediaType.BOOK -> "Books"
     MediaType.MOVIE -> "Movies"
     MediaType.TV -> "TV shows"

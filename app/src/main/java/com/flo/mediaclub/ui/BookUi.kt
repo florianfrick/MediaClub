@@ -27,6 +27,7 @@ import com.flo.mediaclub.data.BookCandidate
 import com.flo.mediaclub.data.ClubBook
 import com.flo.mediaclub.data.ClubRepository
 import com.flo.mediaclub.data.MediaCandidate
+import com.flo.mediaclub.data.PersonalItem
 import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.OngoingView
 import com.flo.mediaclub.domain.Participation
@@ -102,6 +103,63 @@ fun mediaTypeLabel(mediaType: MediaType): String = when (mediaType) {
     MediaType.MOVIE -> "Movie"
     MediaType.TV -> "TV show"
 }
+
+/** Synthetic member id used by the personal library's single-viewer models. */
+const val PERSONAL_MEMBER_ID = "me"
+
+/** Provider overall rating on the 0-10 scale with its provider source count. */
+fun providerRatingLabel(
+    mediaType: MediaType,
+    value: Double?,
+    count: Int?,
+): String? {
+    val valid = value?.takeIf { it.isFinite() && it in 0.0..10.0 } ?: return null
+    val normalized = formatRating(valid)
+    val formattedCount = count?.takeIf { it > 0 }?.let {
+        String.format(Locale.US, "%,d", it)
+    }
+    return when (mediaType) {
+        MediaType.BOOK -> listOfNotNull(
+            normalized,
+            formattedCount?.let { "$it Hardcover ratings" },
+        ).joinToString(" · ")
+        MediaType.MOVIE, MediaType.TV -> listOfNotNull(
+            normalized,
+            formattedCount?.let { "$it TMDB votes" },
+        ).joinToString(" · ")
+    }
+}
+
+/** Label used on item pages and add-media search results. */
+fun generalRatingLabel(
+    mediaType: MediaType,
+    value: Double?,
+    count: Int?,
+): String? = providerRatingLabel(mediaType, value, count)?.let { "General rating: $it" }
+
+/** Maps one personal-library item onto the shared club card/detail model for a single viewer. */
+fun PersonalItem.toClubBook(memberId: String = PERSONAL_MEMBER_ID): ClubBook = ClubBook(
+    id = mediaId,
+    mediaId = mediaId,
+    title = title,
+    authors = authors,
+    totalPages = totalPages,
+    totalChapters = totalChapters,
+    chapterStartPages = chapterStartPages,
+    audioSeconds = audioSeconds,
+    coverUrl = coverUrl,
+    releaseYear = releaseYear,
+    createdAt = createdAt ?: Instant.EPOCH,
+    participation = mapOf(memberId to participation),
+    mediaType = mediaType,
+    overview = overview,
+    genres = genres,
+    totalSeasons = totalSeasons,
+    totalEpisodes = totalEpisodes,
+    seasonEpisodeCounts = seasonEpisodeCounts,
+    providerRating = providerRating,
+    providerRatingCount = providerRatingCount,
+)
 
 const val TMDB_ATTRIBUTION =
     "This product uses the TMDB API but is not endorsed or certified by TMDB."

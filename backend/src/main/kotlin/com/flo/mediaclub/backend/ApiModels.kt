@@ -148,6 +148,9 @@ data class BookSearchResultDto(
     val audioSeconds: Int? = null,
     val coverUrl: String? = null,
     val releaseYear: Int? = null,
+    /** Provider overall rating normalized to 0.0-10.0, or null when unavailable. */
+    val providerRating: Double? = null,
+    val providerRatingCount: Int? = null,
 )
 
 @Serializable
@@ -163,6 +166,9 @@ data class MediaSearchResultDto(
     val overview: String? = null,
     val coverUrl: String? = null,
     val releaseYear: Int? = null,
+    /** Provider overall rating normalized to 0.0-10.0, or null when unavailable. */
+    val providerRating: Double? = null,
+    val providerRatingCount: Int? = null,
 )
 
 @Serializable
@@ -213,6 +219,11 @@ data class PersonalItemDto(
     val totalSeasons: Int? = null,
     val totalEpisodes: Int? = null,
     val seasonEpisodeCounts: List<Int>? = null,
+    /** Provider overall rating normalized to 0.0-10.0, or null when unavailable. */
+    val providerRating: Double? = null,
+    val providerRatingCount: Int? = null,
+    /** When the member first added/started this item; fallback for personal archive recency. */
+    val createdAt: String? = null,
     val participation: ParticipationDto,
     /** Set when the member revoked this item from the club view only. */
     val clubRevokedAt: String? = null,

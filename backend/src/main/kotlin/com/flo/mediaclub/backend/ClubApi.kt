@@ -154,6 +154,15 @@ class ClubApi(
             is Route.RevokePersonalItem -> revokePersonalItem(request, route.mediaId, userId)
             is Route.SharePersonalItem -> sharePersonalItem(route.mediaId, userId)
             is Route.ClearPersonalData -> clearPersonalData(request, userId)
+            is Route.AddPersonalBook -> addPersonalBook(request, userId)
+            is Route.AddPersonalMedia -> addPersonalMedia(request, userId)
+            is Route.UpdatePersonalProgress ->
+                updatePersonalProgress(request, route.mediaId, userId)
+            is Route.CompletePersonalItem -> completePersonalItem(route.mediaId, userId)
+            is Route.UpdatePersonalRating -> updatePersonalRating(request, route.mediaId, userId)
+            is Route.SetPersonalLiked -> setPersonalLiked(request, route.mediaId, userId)
+            is Route.SetPersonalHidden -> setPersonalHidden(request, route.mediaId, userId)
+            is Route.SetPersonalSkipped -> setPersonalSkipped(request, route.mediaId, userId)
             is Route.GetLibrary -> withClub(route.clubId, userId) { records ->
                 ok(encodeSnapshot(records, userId))
             }
@@ -284,13 +293,16 @@ class ClubApi(
         val response = PersonalLibraryResponse(
             currentMemberId = userId,
             items = visible.map { record ->
+                val totalChapters = record.totalChaptersOverride ?: record.media.totalChapters
                 PersonalItemDto(
                     mediaId = record.media.mediaId,
                     title = record.media.title,
                     authors = record.media.authors,
                     totalPages = record.media.totalPages,
-                    totalChapters = record.media.totalChapters,
-                    chapterStartPages = record.media.chapterStartPages,
+                    totalChapters = totalChapters,
+                    chapterStartPages = record.media.chapterStartPages
+                        .takeIf { starts -> starts.isNotEmpty() && starts.size == totalChapters }
+                        .orEmpty(),
                     audioSeconds = record.media.audioSeconds,
                     coverUrl = record.media.coverUrl,
                     releaseYear = record.media.releaseYear,
@@ -300,6 +312,9 @@ class ClubApi(
                     totalSeasons = record.media.totalSeasons,
                     totalEpisodes = record.media.totalEpisodes,
                     seasonEpisodeCounts = record.media.seasonEpisodeCounts,
+                    providerRating = record.media.providerRating,
+                    providerRatingCount = record.media.providerRatingCount,
+                    createdAt = record.createdAt?.toString(),
                     participation = record.participation.toDto(
                         hidden = record.participation.hidden,
                     ),
@@ -378,6 +393,442 @@ class ClubApi(
         } catch (e: MemberDataConflictException) {
             error(409, "Member data changed concurrently; reload and retry")
         }
+    }
+
+    private sealed interface ResolvedMedia {
+        data class Ok(val media: MediaRecord) : ResolvedMedia
+        data class Failure(val response: ApiResponse) : ResolvedMedia
+    }
+
+    /** Reuses the shared book catalogue row or fetches Hardcover + best-effort chapter metadata. */
+    private fun resolveBookMedia(hardcoverId: String, now: Instant): ResolvedMedia {
+        val mediaId = "hardcover:$hardcoverId"
+        store.findMedia(mediaId)?.let { return ResolvedMedia.Ok(it) }
+        val metadata = try {
+            metadataProvider.fetchBook(hardcoverId)
+        } catch (e: MetadataUnavailableException) {
+            return ResolvedMedia.Failure(error(503, e.message ?: "Book metadata is unavailable"))
+        } catch (e: MetadataUpstreamException) {
+            return ResolvedMedia.Failure(
+                error(502, e.message ?: "Book metadata provider returned an error"),
+            )
+        } ?: return ResolvedMedia.Failure(error(404, "Book not found"))
+        val chapterMetadata = try {
+            chapterMetadataProvider.fetch(
+                isbn13 = metadata.isbn13,
+                isbn10 = metadata.isbn10,
+                totalPages = metadata.totalPages,
+                title = metadata.title,
+                authors = metadata.authors,
+            )
+        } catch (e: Exception) {
+            // Chapter lookup is best-effort and must never fail adding a book.
+            null
+        }
+        return ResolvedMedia.Ok(
+            store.putMediaIfAbsent(
+                MediaRecord(
+                    provider = metadata.provider,
+                    providerId = metadata.providerId,
+                    title = metadata.title,
+                    authors = metadata.authors,
+                    totalPages = metadata.totalPages,
+                    audioSeconds = metadata.audioSeconds,
+                    coverUrl = metadata.coverUrl,
+                    releaseYear = metadata.releaseYear,
+                    fetchedAt = now,
+                    overview = metadata.description,
+                    totalChapters = chapterMetadata?.totalChapters,
+                    chapterStartPages = chapterMetadata?.chapterStartPages.orEmpty(),
+                    genres = metadata.genres,
+                    providerRatingTenths = metadata.providerRatingTenths,
+                    providerRatingCount = metadata.providerRatingCount,
+                ),
+            ),
+        )
+    }
+
+    /** Reuses fresh TMDB metadata or refreshes stale/missing rows within the six-month cache limit. */
+    private fun resolveTmdbMedia(
+        mediaType: MediaType,
+        tmdbId: String,
+        now: Instant,
+    ): ResolvedMedia {
+        val mediaId = MediaTypes.mediaId(mediaType, tmdbId)
+        val existingMedia = store.findMedia(mediaId)
+        if (existingMedia != null && !MediaCache.isStale(existingMedia.fetchedAt, now)) {
+            return ResolvedMedia.Ok(existingMedia)
+        }
+        val metadata = try {
+            tmdbMetadataProvider.fetch(mediaType, tmdbId)
+        } catch (e: MetadataUnavailableException) {
+            return ResolvedMedia.Failure(error(503, e.message ?: "TMDB metadata is unavailable"))
+        } catch (e: MetadataUpstreamException) {
+            return ResolvedMedia.Failure(
+                error(502, e.message ?: "TMDB metadata provider returned an error"),
+            )
+        } ?: return ResolvedMedia.Failure(error(404, "Title not found"))
+        val fetched = MediaRecord(
+            provider = metadata.provider,
+            providerId = metadata.providerId,
+            title = metadata.title,
+            authors = emptyList(),
+            totalPages = null,
+            audioSeconds = null,
+            coverUrl = metadata.coverUrl,
+            releaseYear = metadata.releaseYear,
+            fetchedAt = now,
+            mediaType = metadata.mediaType,
+            overview = metadata.overview,
+            genres = metadata.genres,
+            totalSeasons = metadata.totalSeasons,
+            totalEpisodes = metadata.totalEpisodes,
+            seasonEpisodeCounts = metadata.seasonEpisodeCounts,
+            providerRatingTenths = metadata.providerRatingTenths,
+            providerRatingCount = metadata.providerRatingCount,
+        )
+        val stored = store.putMediaIfAbsent(fetched)
+        return if (MediaCache.isStale(stored.fetchedAt, now)) {
+            // TMDB metadata may be cached for at most six months; refresh stale rows.
+            store.replaceMedia(fetched)
+            ResolvedMedia.Ok(fetched)
+        } else {
+            ResolvedMedia.Ok(stored)
+        }
+    }
+
+    private fun addPersonalBook(request: ApiRequest, userId: String): ApiResponse {
+        val body = request.body?.takeIf { it.isNotBlank() }
+            ?: return error(400, "Request body is required")
+        val payload = try {
+            json.decodeFromString(AddBookRequest.serializer(), body)
+        } catch (e: SerializationException) {
+            return error(400, "Invalid book payload")
+        }
+        val trimmedId = payload.hardcoverId?.trim().orEmpty()
+        when {
+            trimmedId.isEmpty() -> return error(400, "hardcoverId is required")
+            payload.totalChapters != null && payload.totalChapters <= 0 ->
+                return error(400, "Total chapters must be positive")
+        }
+        val hardcoverId = trimmedId.toIntOrNull()?.toString() ?: trimmedId
+        val mediaId = "hardcover:$hardcoverId"
+        if (store.loadMemberItems(userId).any { it.media.mediaId == mediaId }) {
+            return ok(encodePersonalLibrary(store.loadMemberItems(userId), userId))
+        }
+        val now = Instant.now(clock)
+        val media = when (val resolved = resolveBookMedia(hardcoverId, now)) {
+            is ResolvedMedia.Failure -> return resolved.response
+            is ResolvedMedia.Ok -> resolved.media
+        }
+        val startProgress = ProgressRules.initialProgress(
+            mediaType = MediaType.BOOK,
+            totalPages = media.totalPages,
+            totalChapters = payload.totalChapters ?: media.totalChapters,
+            audioSeconds = media.audioSeconds,
+        )
+        val starter = autoStartParticipation(
+            userId = userId,
+            mediaId = media.mediaId,
+            progress = startProgress,
+            now = now,
+        ) ?: return ok(encodePersonalLibrary(store.loadMemberItems(userId), userId))
+        return try {
+            store.upsertMemberItem(
+                userId = userId,
+                mediaId = media.mediaId,
+                expectedVersion = 0,
+                participation = starter,
+                share = ItemShare(),
+                now = now,
+                totalChaptersOverride = payload.totalChapters,
+            )
+            ok(encodePersonalLibrary(store.loadMemberItems(userId), userId), status = 201)
+        } catch (e: MemberDataConflictException) {
+            ok(encodePersonalLibrary(store.loadMemberItems(userId), userId))
+        }
+    }
+
+    private fun addPersonalMedia(request: ApiRequest, userId: String): ApiResponse {
+        val body = request.body?.takeIf { it.isNotBlank() }
+            ?: return error(400, "Request body is required")
+        val payload = try {
+            json.decodeFromString(AddMediaRequest.serializer(), body)
+        } catch (e: SerializationException) {
+            return error(400, "Invalid media payload")
+        }
+        val mediaType = when (MediaTypes.parse(payload.mediaType)) {
+            MediaType.MOVIE -> MediaType.MOVIE
+            MediaType.TV -> MediaType.TV
+            else -> return error(400, "mediaType must be MOVIE or TV")
+        }
+        val tmdbId = try {
+            MediaTypes.normalizeProviderId(mediaType, payload.tmdbId.orEmpty())
+        } catch (e: IllegalArgumentException) {
+            return error(400, e.message ?: "Invalid TMDB id")
+        }
+        val mediaId = MediaTypes.mediaId(mediaType, tmdbId)
+        if (store.loadMemberItems(userId).any { it.media.mediaId == mediaId }) {
+            return ok(encodePersonalLibrary(store.loadMemberItems(userId), userId))
+        }
+        val now = Instant.now(clock)
+        val media = when (val resolved = resolveTmdbMedia(mediaType, tmdbId, now)) {
+            is ResolvedMedia.Failure -> return resolved.response
+            is ResolvedMedia.Ok -> resolved.media
+        }
+        val startProgress = ProgressRules.initialProgress(
+            mediaType = mediaType,
+            seasonEpisodeCounts = media.seasonEpisodeCounts,
+            totalSeasons = media.totalSeasons,
+            totalEpisodes = media.totalEpisodes,
+        )
+        val starter = autoStartParticipation(
+            userId = userId,
+            mediaId = media.mediaId,
+            progress = startProgress,
+            now = now,
+        ) ?: return ok(encodePersonalLibrary(store.loadMemberItems(userId), userId))
+        return try {
+            store.upsertMemberItem(
+                userId = userId,
+                mediaId = media.mediaId,
+                expectedVersion = 0,
+                participation = starter,
+                share = ItemShare(),
+                now = now,
+            )
+            ok(encodePersonalLibrary(store.loadMemberItems(userId), userId), status = 201)
+        } catch (e: MemberDataConflictException) {
+            ok(encodePersonalLibrary(store.loadMemberItems(userId), userId))
+        }
+    }
+
+    private fun findPersonalItem(userId: String, rawMediaId: String): MemberItemRecord? {
+        val mediaId = decodePathSegment(rawMediaId)
+        return store.loadMemberItems(userId).firstOrNull { it.media.mediaId == mediaId }
+    }
+
+    private fun writePersonalItem(
+        userId: String,
+        item: MemberItemRecord,
+        participation: Participation,
+        now: Instant,
+    ): ApiResponse = try {
+        store.upsertMemberItem(
+            userId = userId,
+            mediaId = item.media.mediaId,
+            expectedVersion = item.version,
+            participation = participation,
+            share = item.share,
+            now = now,
+        )
+        ok(encodePersonalLibrary(store.loadMemberItems(userId), userId))
+    } catch (e: MemberDataConflictException) {
+        error(409, "Member data changed concurrently; reload and retry")
+    } catch (e: VersionConflictException) {
+        error(409, "Participation changed concurrently; reload and retry")
+    }
+
+    private fun updatePersonalProgress(
+        request: ApiRequest,
+        rawMediaId: String,
+        userId: String,
+    ): ApiResponse {
+        val item = findPersonalItem(userId, rawMediaId) ?: return error(404, "Item not found")
+        val body = request.body?.takeIf { it.isNotBlank() }
+            ?: return error(400, "Request body is required")
+        val element = try {
+            json.parseToJsonElement(body)
+        } catch (e: SerializationException) {
+            return error(400, "Invalid progress payload")
+        }
+        val obj = element as? JsonObject ?: return error(400, "Invalid progress payload")
+        val progressKeys = setOf(
+            "method",
+            "current",
+            "total",
+            "currentSeason",
+            "currentEpisode",
+            "totalSeasons",
+            "totalEpisodes",
+            "seasonEpisodeCounts",
+        )
+        val clear = (obj.keys == setOf("progress") && obj["progress"] is JsonNull) ||
+            (obj.keys.isNotEmpty() && obj.keys.all { it in progressKeys } &&
+                obj.values.all { it is JsonNull })
+        val now = Instant.now(clock)
+        if (clear) {
+            val updated = Completion.clearProgress(item.participation, now)
+            return writePersonalItem(userId, item, updated, now)
+        }
+        val payload = try {
+            json.decodeFromString(ProgressRequest.serializer(), body)
+        } catch (e: SerializationException) {
+            return error(400, "Invalid progress payload")
+        }
+        val method = when (payload.method) {
+            ProgressMethod.PAGES.name -> ProgressMethod.PAGES
+            ProgressMethod.CHAPTERS.name -> ProgressMethod.CHAPTERS
+            ProgressMethod.AUDIO_POSITION.name -> ProgressMethod.AUDIO_POSITION
+            ProgressMethod.WATCHED.name -> ProgressMethod.WATCHED
+            ProgressMethod.SEASON_EPISODE.name -> ProgressMethod.SEASON_EPISODE
+            else -> return error(
+                400,
+                "Method must be PAGES, CHAPTERS, AUDIO_POSITION, WATCHED, or SEASON_EPISODE",
+            )
+        }
+        if (!ProgressRules.allows(item.media.mediaType, method)) {
+            return error(400, "Method $method is not valid for ${item.media.mediaType} items")
+        }
+        val progress = if (method == ProgressMethod.SEASON_EPISODE) {
+            val counts = try {
+                when {
+                    payload.seasonEpisodeCounts != null -> payload.seasonEpisodeCounts
+                    payload.totalSeasons != null || payload.totalEpisodes != null -> {
+                        val totalSeasons = payload.totalSeasons
+                            ?: return error(400, "Total seasons is required with total episodes")
+                        val totalEpisodes = payload.totalEpisodes
+                            ?: return error(400, "Total episodes is required with total seasons")
+                        Progress.SeasonEpisode.countsFor(totalSeasons, totalEpisodes)
+                    }
+                    item.media.seasonEpisodeCounts != null -> item.media.seasonEpisodeCounts
+                    else -> return error(400, "Season episode counts are required")
+                }
+            } catch (e: IllegalArgumentException) {
+                return error(400, e.message ?: "Invalid season episode counts")
+            }
+            val currentSeason = payload.currentSeason
+                ?: return error(400, "Current season is required")
+            val currentEpisode = payload.currentEpisode
+                ?: return error(400, "Current episode is required")
+            try {
+                Progress.SeasonEpisode(currentSeason, currentEpisode, counts)
+            } catch (e: IllegalArgumentException) {
+                return error(400, e.message ?: "Invalid progress")
+            }
+        } else {
+            val current = payload.current ?: return error(400, "Current is required")
+            val total = payload.total ?: return error(400, "Total is required")
+            try {
+                Progress.Tracked(method, current, total)
+            } catch (e: IllegalArgumentException) {
+                return error(400, e.message ?: "Invalid progress")
+            }
+        }
+        val updated = Completion.editProgress(item.participation, progress, now)
+        return writePersonalItem(userId, item, updated, now)
+    }
+
+    private fun completePersonalItem(rawMediaId: String, userId: String): ApiResponse {
+        val item = findPersonalItem(userId, rawMediaId) ?: return error(404, "Item not found")
+        if (item.participation.completed) return error(409, "Item is already completed")
+        val now = Instant.now(clock)
+        val updated = Completion.markComplete(item.participation, now)
+        return writePersonalItem(userId, item, updated, now)
+    }
+
+    private fun updatePersonalRating(
+        request: ApiRequest,
+        rawMediaId: String,
+        userId: String,
+    ): ApiResponse {
+        val body = request.body?.takeIf { it.isNotBlank() }
+            ?: return error(400, "Request body is required")
+        val element = try {
+            val obj = json.parseToJsonElement(body).jsonObject
+            if (obj.keys != setOf("rating")) return error(400, "Invalid rating payload")
+            obj.getValue("rating")
+        } catch (e: Exception) {
+            return error(400, "Invalid rating payload")
+        }
+        val rating: Rating? = when {
+            element is JsonNull -> null
+            element is JsonPrimitive && !element.isString -> try {
+                Rating.of(element.double)
+            } catch (e: IllegalArgumentException) {
+                return error(400, e.message ?: "Invalid rating")
+            }
+            else -> return error(400, "Rating must be a number between 0.0 and 10.0")
+        }
+        val item = findPersonalItem(userId, rawMediaId) ?: return error(404, "Item not found")
+        val current = item.participation
+        if (!current.completed) return error(409, "Only completed items can be rated")
+        val updated = if (rating == null) Ratings.clear(current) else Ratings.set(current, rating)
+        val now = Instant.now(clock)
+        return writePersonalItem(userId, item, updated, now)
+    }
+
+    private fun setPersonalLiked(
+        request: ApiRequest,
+        rawMediaId: String,
+        userId: String,
+    ): ApiResponse {
+        val body = request.body?.takeIf { it.isNotBlank() }
+            ?: return error(400, "Request body is required")
+        val element = try {
+            val obj = json.parseToJsonElement(body).jsonObject
+            if (obj.keys != setOf("liked")) return error(400, "Invalid liked payload")
+            obj.getValue("liked")
+        } catch (e: Exception) {
+            return error(400, "Invalid liked payload")
+        }
+        val liked = when {
+            element is JsonPrimitive && !element.isString &&
+                (element.content == "true" || element.content == "false") ->
+                element.content == "true"
+            else -> return error(400, "Liked must be true or false")
+        }
+        val item = findPersonalItem(userId, rawMediaId) ?: return error(404, "Item not found")
+        val current = item.participation
+        if (!current.completed) return error(409, "Only completed items can be liked")
+        val updated = Likes.set(current, liked)
+        val now = Instant.now(clock)
+        return writePersonalItem(userId, item, updated, now)
+    }
+
+    private fun setPersonalHidden(
+        request: ApiRequest,
+        rawMediaId: String,
+        userId: String,
+    ): ApiResponse {
+        val body = request.body?.takeIf { it.isNotBlank() }
+            ?: return error(400, "Request body is required")
+        val payload = try {
+            json.decodeFromString(HiddenRequest.serializer(), body)
+        } catch (e: SerializationException) {
+            return error(400, "Invalid hidden payload")
+        }
+        val hidden = payload.hidden ?: return error(400, "Hidden flag is required")
+        val item = findPersonalItem(userId, rawMediaId) ?: return error(404, "Item not found")
+        val updated = ItemVisibility.setHidden(item.participation, hidden)
+        val now = Instant.now(clock)
+        return writePersonalItem(userId, item, updated, now)
+    }
+
+    private fun setPersonalSkipped(
+        request: ApiRequest,
+        rawMediaId: String,
+        userId: String,
+    ): ApiResponse {
+        val body = request.body?.takeIf { it.isNotBlank() }
+            ?: return error(400, "Request body is required")
+        val payload = try {
+            json.decodeFromString(SkippedRequest.serializer(), body)
+        } catch (e: SerializationException) {
+            return error(400, "Invalid skipped payload")
+        }
+        val skipped = payload.skipped ?: return error(400, "Skipped flag is required")
+        val item = findPersonalItem(userId, rawMediaId) ?: return error(404, "Item not found")
+        if (!ItemVisibility.allowsSkip(item.media.mediaType)) {
+            return error(400, "Movies cannot be skipped")
+        }
+        val current = item.participation
+        if (skipped && current.completed) {
+            return error(409, "Completed items cannot be marked as intending to skip")
+        }
+        val updated = ItemVisibility.setSkipped(current, skipped)
+        val now = Instant.now(clock)
+        return writePersonalItem(userId, item, updated, now)
     }
 
     /**
@@ -1342,6 +1793,8 @@ class ClubApi(
                     audioSeconds = book.audioSeconds,
                     coverUrl = book.coverUrl,
                     releaseYear = book.releaseYear,
+                    providerRating = book.providerRatingTenths?.let { it / 10.0 },
+                    providerRatingCount = book.providerRatingCount,
                 )
             },
         )
@@ -1373,6 +1826,8 @@ class ClubApi(
                     overview = item.overview,
                     coverUrl = item.coverUrl,
                     releaseYear = item.releaseYear,
+                    providerRating = item.providerRatingTenths?.let { it / 10.0 },
+                    providerRatingCount = item.providerRatingCount,
                 )
             },
         )
@@ -3728,6 +4183,14 @@ class ClubApi(
         data class RevokePersonalItem(val mediaId: String) : Route
         data class SharePersonalItem(val mediaId: String) : Route
         data object ClearPersonalData : Route
+        data object AddPersonalBook : Route
+        data object AddPersonalMedia : Route
+        data class UpdatePersonalProgress(val mediaId: String) : Route
+        data class CompletePersonalItem(val mediaId: String) : Route
+        data class UpdatePersonalRating(val mediaId: String) : Route
+        data class SetPersonalLiked(val mediaId: String) : Route
+        data class SetPersonalHidden(val mediaId: String) : Route
+        data class SetPersonalSkipped(val mediaId: String) : Route
         data class GetLibrary(val clubId: String) : Route
         data object SearchBooks : Route
         data object SearchMedia : Route
@@ -3814,6 +4277,28 @@ class ClubApi(
                     segments[3] == "share" -> SharePersonalItem(segments[2])
                 method == "POST" && segments.size == 2 && segments[0] == "me" && segments[1] == "clear" ->
                     ClearPersonalData
+                method == "POST" && segments.size == 2 && segments[0] == "me" && segments[1] == "books" ->
+                    AddPersonalBook
+                method == "POST" && segments.size == 2 && segments[0] == "me" && segments[1] == "media" ->
+                    AddPersonalMedia
+                method == "PUT" && segments.size == 4 && segments[0] == "me" &&
+                    segments[1] == "items" && segments[3] == "progress" ->
+                    UpdatePersonalProgress(segments[2])
+                method == "POST" && segments.size == 4 && segments[0] == "me" &&
+                    segments[1] == "items" && segments[3] == "complete" ->
+                    CompletePersonalItem(segments[2])
+                method == "PUT" && segments.size == 4 && segments[0] == "me" &&
+                    segments[1] == "items" && segments[3] == "rating" ->
+                    UpdatePersonalRating(segments[2])
+                method == "PUT" && segments.size == 4 && segments[0] == "me" &&
+                    segments[1] == "items" && segments[3] == "liked" ->
+                    SetPersonalLiked(segments[2])
+                method == "PUT" && segments.size == 4 && segments[0] == "me" &&
+                    segments[1] == "items" && segments[3] == "hidden" ->
+                    SetPersonalHidden(segments[2])
+                method == "PUT" && segments.size == 4 && segments[0] == "me" &&
+                    segments[1] == "items" && segments[3] == "skipped" ->
+                    SetPersonalSkipped(segments[2])
                 method == "GET" && segments.size == 2 && segments[0] == "books" && segments[1] == "search" ->
                     SearchBooks
                 method == "GET" && segments.size == 2 && segments[0] == "media" && segments[1] == "search" ->

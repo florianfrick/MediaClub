@@ -254,6 +254,8 @@ class HttpClubRepository(
                         audioSeconds = item.optNullableInt("audioSeconds"),
                         coverUrl = item.optNullableString("coverUrl"),
                         releaseYear = item.optNullableInt("releaseYear"),
+                        providerRating = item.optNullableDouble("providerRating"),
+                        providerRatingCount = item.optNullableInt("providerRatingCount"),
                     )
                 }
                 errorMessage = null
@@ -314,6 +316,8 @@ class HttpClubRepository(
                         coverUrl = item.optNullableString("coverUrl"),
                         releaseYear = item.optNullableInt("releaseYear"),
                         genres = item.optJSONArray("genres").toStringList(),
+                        providerRating = item.optNullableDouble("providerRating"),
+                        providerRatingCount = item.optNullableInt("providerRatingCount"),
                     )
                 }
                 errorMessage = null

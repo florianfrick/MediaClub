@@ -539,6 +539,17 @@ private fun BookCandidateResultCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            generalRatingLabel(
+                mediaType = MediaType.BOOK,
+                value = candidate.providerRating,
+                count = candidate.providerRatingCount,
+            )?.let { rating ->
+                Text(
+                    text = rating,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
         }
     }
 }
@@ -577,6 +588,17 @@ private fun MediaCandidateResultCard(
                     text = meta,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            generalRatingLabel(
+                mediaType = candidate.mediaType,
+                value = candidate.providerRating,
+                count = candidate.providerRatingCount,
+            )?.let { rating ->
+                Text(
+                    text = rating,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
                 )
             }
             candidate.overview?.takeIf { it.isNotBlank() }?.let { overview ->

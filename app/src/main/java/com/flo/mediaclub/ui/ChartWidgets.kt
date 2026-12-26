@@ -259,10 +259,16 @@ internal fun MostDivisiveItemsChart(items: List<ChartItem>) {
 }
 
 @Composable
-internal fun ClubVsProviderChart(items: List<ChartItem>) {
+internal fun ClubVsProviderChart(items: List<ChartItem>, personal: Boolean = false) {
     val rows = remember(items) { ClubCharts.clubVsProvider(items) }
     if (rows.isEmpty()) {
-        ChartEmptyCard("Need items with both a club rating and a general rating.")
+        ChartEmptyCard(
+            if (personal) {
+                "Need items with both your rating and a general rating."
+            } else {
+                "Need items with both a club rating and a general rating."
+            },
+        )
         return
     }
     val shown = remember(rows) {
@@ -321,7 +327,11 @@ internal fun ClubVsProviderChart(items: List<ChartItem>) {
             }
             if (rows.size > shown.size) {
                 Text(
-                    text = "Showing the 5 biggest club favorites and 5 biggest public favorites.",
+                    text = if (personal) {
+                        "Showing your 5 biggest favorites and 5 biggest public favorites."
+                    } else {
+                        "Showing the 5 biggest club favorites and 5 biggest public favorites."
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = scheme.onSurfaceVariant,
                 )
@@ -331,11 +341,21 @@ internal fun ClubVsProviderChart(items: List<ChartItem>) {
 }
 
 @Composable
-internal fun MemberVsPublicChart(items: List<ChartItem>, members: List<Member>) {
+internal fun MemberVsPublicChart(
+    items: List<ChartItem>,
+    members: List<Member>,
+    personal: Boolean = false,
+) {
     val memberIds = remember(members) { members.map { it.id } }
     val rows = remember(items, memberIds) { ClubCharts.memberVsPublic(items, memberIds) }
     if (rows.isEmpty()) {
-        ChartEmptyCard("Need items rated by club members that also have a general rating.")
+        ChartEmptyCard(
+            if (personal) {
+                "Need items you rated that also have a general rating."
+            } else {
+                "Need items rated by club members that also have a general rating."
+            },
+        )
         return
     }
     val nameById = remember(members) { members.associate { it.id to it.name } }
@@ -531,10 +551,16 @@ internal fun ClubPulseTimelineChart(items: List<ChartItem>) {
 }
 
 @Composable
-internal fun GenreComparisonChart(items: List<ChartItem>) {
+internal fun GenreComparisonChart(items: List<ChartItem>, personal: Boolean = false) {
     val rows = remember(items) { ClubCharts.ratingDumbbells(items) }
     if (rows.isEmpty()) {
-        ChartEmptyCard("Need items with both a club rating and a general rating.")
+        ChartEmptyCard(
+            if (personal) {
+                "Need items with both your rating and a general rating."
+            } else {
+                "Need items with both a club rating and a general rating."
+            },
+        )
         return
     }
     val scheme = MaterialTheme.colorScheme
@@ -579,7 +605,7 @@ internal fun GenreComparisonChart(items: List<ChartItem>) {
                             .background(scheme.primary),
                     )
                     Text(
-                        text = "Club average",
+                        text = if (personal) "Your average" else "Club average",
                         style = MaterialTheme.typography.labelSmall,
                         color = scheme.onSurfaceVariant,
                     )

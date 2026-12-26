@@ -133,6 +133,11 @@ data class PersonalItem(
     val participation: Participation = Participation(),
     /** Set when the member revoked this item from the club view only. */
     val clubRevokedAt: Instant? = null,
+    /** Provider overall rating normalized to 0.0-10.0, or null when unavailable. */
+    val providerRating: Double? = null,
+    val providerRatingCount: Int? = null,
+    /** When the member first added/started this item; fallback for personal archive recency. */
+    val createdAt: Instant? = null,
 )
 
 /** One Hardcover search candidate returned by `GET /books/search`. */
@@ -144,6 +149,9 @@ data class BookCandidate(
     val audioSeconds: Int? = null,
     val coverUrl: String? = null,
     val releaseYear: Int? = null,
+    /** Provider overall rating normalized to 0.0-10.0, or null when unavailable. */
+    val providerRating: Double? = null,
+    val providerRatingCount: Int? = null,
 )
 
 /** One TMDB search candidate returned by `GET /media/search`. */
@@ -158,6 +166,9 @@ data class MediaCandidate(
     val totalSeasons: Int? = null,
     val totalEpisodes: Int? = null,
     val seasonEpisodeCounts: List<Int>? = null,
+    /** Provider overall rating normalized to 0.0-10.0, or null when unavailable. */
+    val providerRating: Double? = null,
+    val providerRatingCount: Int? = null,
 )
 
 /**

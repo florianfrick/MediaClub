@@ -163,6 +163,11 @@ class HardcoverClient(
                 }
                 .orEmpty(),
         )
+        val providerRating = MetadataRatings.normalize(
+            value = document.doubleOrNull("rating"),
+            count = document.intOrNull("ratings_count"),
+            maxValue = 5.0,
+        )
         return BookMetadata(
             provider = MediaRecord.PROVIDER_HARDCOVER,
             providerId = id,
@@ -174,6 +179,8 @@ class HardcoverClient(
             releaseYear = document.intOrNull("release_year"),
             description = document.stringOrNull("description")?.trim()?.takeIf { it.isNotEmpty() },
             genres = genres,
+            providerRatingTenths = providerRating?.tenths,
+            providerRatingCount = providerRating?.count,
         )
     }
 

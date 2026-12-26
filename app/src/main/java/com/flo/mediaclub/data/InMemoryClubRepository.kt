@@ -182,6 +182,8 @@ class InMemoryClubRepository(
             audioSeconds = candidate.audioSeconds,
             coverUrl = candidate.coverUrl,
             releaseYear = candidate.releaseYear,
+            providerRating = candidate.providerRating,
+            providerRatingCount = candidate.providerRatingCount,
             createdAt = now,
             participation = mapOf(
                 currentMemberId to ReadingActivity.record(
@@ -271,6 +273,8 @@ class InMemoryClubRepository(
             totalSeasons = candidate.totalSeasons,
             totalEpisodes = candidate.totalEpisodes,
             seasonEpisodeCounts = candidate.seasonEpisodeCounts,
+            providerRating = candidate.providerRating,
+            providerRatingCount = candidate.providerRatingCount,
         )
         books = books + item
         onResult(Result.success(Unit))
@@ -1661,6 +1665,8 @@ class InMemoryClubRepository(
                 totalPages = 374,
                 audioSeconds = 40020,
                 releaseYear = 2008,
+                providerRating = 8.4,
+                providerRatingCount = 69000,
             ),
             BookCandidate(
                 hardcoverId = "44767458",
@@ -1669,6 +1675,8 @@ class InMemoryClubRepository(
                 totalPages = 412,
                 audioSeconds = 75600,
                 releaseYear = 1965,
+                providerRating = 8.4,
+                providerRatingCount = 12345,
             ),
             BookCandidate(
                 hardcoverId = "30183",
@@ -1676,6 +1684,8 @@ class InMemoryClubRepository(
                 authors = listOf("Ursula K. Le Guin"),
                 totalPages = 304,
                 releaseYear = 1969,
+                providerRating = 8.4,
+                providerRatingCount = 4821,
             ),
         )
 
@@ -1687,6 +1697,8 @@ class InMemoryClubRepository(
                 overview = "A ticking-time-bomb insomniac and a slippery soap salesman.",
                 releaseYear = 1999,
                 genres = listOf("Drama"),
+                providerRating = 8.4,
+                providerRatingCount = 30000,
             ),
             MediaCandidate(
                 tmdbId = "1396",
@@ -1698,6 +1710,8 @@ class InMemoryClubRepository(
                 totalSeasons = 5,
                 totalEpisodes = 62,
                 seasonEpisodeCounts = listOf(7, 13, 13, 13, 16),
+                providerRating = 9.5,
+                providerRatingCount = 15000,
             ),
         )
 

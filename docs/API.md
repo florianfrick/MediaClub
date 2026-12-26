@@ -58,6 +58,14 @@ rules are in `docs/DESIGN.md`; technical and deployment invariants are in
 | POST | `/me/items/{mediaId}/revoke` | 200 | Updated `PersonalLibraryResponse` (body `{ "scope": "CLUB" \| "PERSONAL" }`) |
 | POST | `/me/items/{mediaId}/share` | 200 | Updated `PersonalLibraryResponse` |
 | POST | `/me/clear` | 200 | Updated `PersonalLibraryResponse` (body `{ "scope": "CLUB" \| "PERSONAL" }`) |
+| POST | `/me/books` | 201/200 | Updated `PersonalLibraryResponse` (201 new personal item, 200 already tracked) |
+| POST | `/me/media` | 201/200 | Updated `PersonalLibraryResponse` (201 new personal item, 200 already tracked) |
+| PUT | `/me/items/{mediaId}/progress` | 200 | Updated `PersonalLibraryResponse` |
+| POST | `/me/items/{mediaId}/complete` | 200 | Updated `PersonalLibraryResponse` |
+| PUT | `/me/items/{mediaId}/rating` | 200 | Updated `PersonalLibraryResponse` |
+| PUT | `/me/items/{mediaId}/liked` | 200 | Updated `PersonalLibraryResponse` |
+| PUT | `/me/items/{mediaId}/hidden` | 200 | Updated `PersonalLibraryResponse` |
+| PUT | `/me/items/{mediaId}/skipped` | 200 | Updated `PersonalLibraryResponse` |
 | GET | `/clubs/{clubId}/library` | 200 | `LibraryResponse` |
 | GET | `/books/search?q=<query>` | 200 | `{ "results": [BookCandidate] }` |
 | GET | `/media/search?mediaType=MOVIE\|TV&q=<query>` | 200 | `{ "results": [MediaCandidate] }` |
@@ -218,6 +226,9 @@ PersonalLibraryResponse = {
       "totalSeasons": 5 | null,
       "totalEpisodes": 62 | null,
       "seasonEpisodeCounts": [7, 13, 13, 13, 16] | null,
+      "providerRating": 8.4 | null,
+      "providerRatingCount": 4821 | null,
+      "createdAt": "<instant>" | null,
       "participation": Participation,
       "clubRevokedAt": "<instant>" | null
     }
@@ -255,7 +266,9 @@ BookCandidate = {
   "totalPages": 412,
   "audioSeconds": 75600,
   "coverUrl": "https://...",
-  "releaseYear": 1965
+  "releaseYear": 1965,
+  "providerRating": 8.4 | null,
+  "providerRatingCount": 4821 | null
 }
 
 MediaCandidate = {
@@ -264,7 +277,9 @@ MediaCandidate = {
   "title": "...",
   "overview": "..." | null,
   "coverUrl": "https://image.tmdb.org/t/p/w500/..." | null,
-  "releaseYear": 1999 | null
+  "releaseYear": 1999 | null,
+  "providerRating": 7.9 | null,
+  "providerRatingCount": 5432 | null
 }
 
 Series = {
@@ -479,8 +494,10 @@ member's item row is club-readable.
 
 Member-owned data (progress, current completion state and `completedAt`,
 `lastReadingActivityAt` plus its internal capped reading history, rating,
-`liked`, `hidden`, `skipped`, answers, and the per-item `clubRevokedAt` flag)
-is stored once per user + canonical media id, outside any club. Membership is
+`liked`, `hidden`, `skipped`, answers, the per-item `clubRevokedAt` flag, the
+first-tracked `createdAt` used as a personal archive recency fallback, and an
+optional personal book `totalChaptersOverride`) is stored once per user +
+canonical media id, outside any club. Membership is
 the permission edge: a club reads a member's row only while access is granted
 and never holds a copy. The same canonical item in multiple clubs therefore
 always shows the same progress, reading timestamp, rating, and answers. A write
@@ -711,10 +728,42 @@ Returns `PersonalLibraryResponse`: the caller's own tracked, completed, rated,
 liked, answered, hidden, skipped, or reading-active items across all clubs (and
 items no longer in any club), including the current completion date in
 `participation.completedAt` and the latest reading timestamp in
-`participation.lastReadingActivityAt`.
+`participation.lastReadingActivityAt`. Each item carries the shared provider
+rating (`providerRating`/`providerRatingCount`), the member's first-tracked
+`createdAt`, and any personal book chapter-count override in `totalChapters`.
 Items are sorted by title (case-insensitive) then `mediaId`. `clubRevokedAt` is
 set when the item is currently revoked from the club view only. Requires an
 authenticated identity (`401` otherwise); operates on the caller only.
+
+### POST /me/books and POST /me/media
+
+Personal-library equivalents of the club add routes, with the same provider
+lookup, cache, validation, and deterministic media ids. `POST /me/books` accepts
+`{ "hardcoverId": "...", "totalChapters": 24? }`; `POST /me/media` accepts
+`{ "mediaType": "MOVIE" | "TV", "tmdbId": "550" }`. A new personal item returns
+`201` with the updated `PersonalLibraryResponse`; adding a canonical media title
+the member already tracks is idempotent and returns `200`, without overwriting
+the existing member row or calling the provider when the catalogue/media row is
+usable. New items get the same starter participation as club adds (tracked 0%
+from metadata, or untracked reading activity) with a reading timestamp so they
+appear in the personal Activity view immediately. Provider errors match the
+club add routes (`404`, `502`, `503`).
+
+### PUT /me/items/{mediaId}/progress, POST /me/items/{mediaId}/complete, PUT /me/items/{mediaId}/rating, PUT /me/items/{mediaId}/liked, PUT /me/items/{mediaId}/hidden, PUT /me/items/{mediaId}/skipped
+
+Personal member-data mutations addressed by canonical `mediaId` (e.g.
+`hardcover:1`, `tmdb_movie:550`; URL-encoded colons are accepted). Bodies,
+validation, and domain rules match the corresponding club item routes
+(progress shape per media type, `complete` has no body, rating/liked/hidden/
+skipped JSON flags, completed-only rating/like, books/shows-only skipping).
+Each writes the caller's single member-owned row (the same row clubs read),
+preserves the item's per-item sharing flags, clears whole-member
+`memberDeletedAt` flags on the caller's memberships so fresh data becomes
+club-readable, and returns `200` with the updated `PersonalLibraryResponse`.
+They do not emit club notifications. Unknown item for the caller is `404`;
+invalid payloads/rules are `400`; a concurrent change is `409`. Deleting a
+personal item uses `POST /me/items/{mediaId}/revoke` with
+`scope: "PERSONAL"`; bulk club-clear/personal-delete uses `POST /me/clear`.
 
 ### POST /me/items/{mediaId}/revoke
 
@@ -765,7 +814,8 @@ key is `400`).
 Query: `q=<title or author>` (URL-encoded).
 
 - `q` is required and trimmed; blank is `400`. Returns up to 10 Hardcover
-  candidates as `{ "results": [BookCandidate] }` (possibly empty).
+  candidates as `{ "results": [BookCandidate] }` (possibly empty), including
+  the provider overall rating normalized to 0–10 and its count when present.
 - Requires an authenticated identity (`401` otherwise); does not require club
   membership.
 - Provider unavailable/rate-limited/not configured: `503`. Invalid provider
@@ -777,7 +827,9 @@ Query: `mediaType=MOVIE|TV` and `q=<title>` (URL-encoded).
 
 - `mediaType` is required and must be `MOVIE` or `TV` (`400` otherwise; books
   use `/books/search`). `q` is required and trimmed; blank is `400`. Returns up
-  to 10 TMDB candidates as `{ "results": [MediaCandidate] }` (possibly empty).
+  to 10 TMDB candidates as `{ "results": [MediaCandidate] }` (possibly empty),
+  including the provider overall rating normalized to 0–10 and its count when
+  present.
 - Requires an authenticated identity (`401` otherwise); does not require club
   membership.
 - Provider unavailable/rate-limited/not configured: `503`. Invalid provider

@@ -69,6 +69,7 @@ import com.flo.mediaclub.ui.LibraryView
 import com.flo.mediaclub.ui.MeetingsScreen
 import com.flo.mediaclub.ui.NotificationPreferencesScreen
 import com.flo.mediaclub.ui.NotificationsScreen
+import com.flo.mediaclub.ui.PersonalItemDetailScreen
 import com.flo.mediaclub.ui.PersonalLibraryScreen
 import com.flo.mediaclub.ui.PublicClubScreen
 import com.flo.mediaclub.ui.SignInScreen
@@ -501,6 +502,8 @@ fun MediaClub(
     var departedClubId by rememberSaveable { mutableStateOf("") }
     var showingClubList by rememberSaveable { mutableStateOf(false) }
     var showingPersonalLibrary by rememberSaveable { mutableStateOf(false) }
+    var selectedPersonalMediaId by rememberSaveable { mutableStateOf("") }
+    var personalLibraryView by rememberSaveable { mutableStateOf(LibraryView.ONGOING) }
     var showingHomeSettings by rememberSaveable { mutableStateOf(false) }
     var showingHomeNotificationPreferences by rememberSaveable { mutableStateOf(false) }
     var joiningInvite by remember { mutableStateOf(false) }
@@ -528,6 +531,7 @@ fun MediaClub(
     }
     val closePersonalLibrary = {
         showingPersonalLibrary = false
+        selectedPersonalMediaId = ""
         showingHomeSettings = false
         showingHomeNotificationPreferences = false
         activeRepository?.refresh()
@@ -573,6 +577,7 @@ fun MediaClub(
                     showingNotifications = false
                     showingNotificationPreferences = false
                     showingPersonalLibrary = false
+                    selectedPersonalMediaId = ""
                     showingHomeSettings = false
                     showingHomeNotificationPreferences = false
                 } else {
@@ -602,6 +607,7 @@ fun MediaClub(
         showingNotifications = false
         showingNotificationPreferences = false
         showingPersonalLibrary = false
+        selectedPersonalMediaId = ""
         showingHomeSettings = false
         showingHomeNotificationPreferences = false
         openedClubId = target.clubId
@@ -616,7 +622,16 @@ fun MediaClub(
         onNotificationConsumed?.invoke()
     }
 
-    BackHandler(enabled = showingPersonalLibrary) {
+    BackHandler(
+        enabled = showingPersonalLibrary && selectedPersonalMediaId.isNotEmpty() &&
+            !showingHomeSettings && !showingHomeNotificationPreferences,
+    ) {
+        selectedPersonalMediaId = ""
+    }
+    BackHandler(
+        enabled = showingPersonalLibrary && selectedPersonalMediaId.isEmpty() &&
+            !showingHomeSettings && !showingHomeNotificationPreferences,
+    ) {
         closePersonalLibrary()
     }
     BackHandler(enabled = !showingPersonalLibrary && selectedBookId.isNotEmpty()) {
@@ -684,6 +699,14 @@ fun MediaClub(
                         },
                         darkMode = darkMode,
                         onDarkModeChange = onDarkModeChange,
+                        personalLibrary = personalLibraryRepository,
+                    )
+                }
+                selectedPersonalMediaId.isNotEmpty() -> {
+                    PersonalItemDetailScreen(
+                        repository = personalLibraryRepository,
+                        mediaId = selectedPersonalMediaId,
+                        onBack = { selectedPersonalMediaId = "" },
                     )
                 }
                 else -> {
@@ -691,6 +714,9 @@ fun MediaClub(
                         repository = personalLibraryRepository,
                         onBack = closePersonalLibrary,
                         onSettings = { showingHomeSettings = true },
+                        onItemClick = { selectedPersonalMediaId = it },
+                        initialView = personalLibraryView,
+                        onViewChange = { personalLibraryView = it },
                     )
                 }
             }
@@ -711,6 +737,7 @@ fun MediaClub(
                         },
                         darkMode = darkMode,
                         onDarkModeChange = onDarkModeChange,
+                        personalLibrary = personalLibraryRepository,
                     )
                 }
                 else -> {

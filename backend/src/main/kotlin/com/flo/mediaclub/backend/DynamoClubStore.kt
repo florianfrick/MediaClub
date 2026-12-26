@@ -272,6 +272,8 @@ class DynamoClubStore(
         val participation: Participation,
         val share: ItemShare,
         val version: Int,
+        val createdAt: Instant? = null,
+        val totalChaptersOverride: Int? = null,
     )
 
     private fun parseMemberItem(
@@ -336,6 +338,10 @@ class DynamoClubStore(
                 },
             ),
             version = item.int("version") ?: 0,
+            createdAt = item.string("createdAt")?.let {
+                parseInstantOrThrow("$row createdAt", it)
+            },
+            totalChaptersOverride = item.int("totalChaptersOverride"),
         )
     }
 
@@ -353,8 +359,91 @@ class DynamoClubStore(
                 participation = parsed.participation,
                 share = parsed.share,
                 version = parsed.version,
+                createdAt = parsed.createdAt,
+                totalChaptersOverride = parsed.totalChaptersOverride,
             )
         }.sortedWith(compareBy({ it.media.title.lowercase() }, { it.media.mediaId }))
+    }
+
+    override fun upsertMemberItem(
+        userId: String,
+        mediaId: String,
+        expectedVersion: Int,
+        participation: Participation,
+        share: ItemShare,
+        now: Instant,
+        totalChaptersOverride: Int?,
+    ) {
+        val userRows = queryAll(userPk(userId))
+        val existing = userRows.firstOrNull { it.sk() == "ITEM#$mediaId" }
+        val existingParsed = existing?.let(::parseMemberItem)
+        val itemPut = Put.builder()
+            .tableName(tableName)
+            .item(
+                memberItem(
+                    pk = userPk(userId),
+                    mediaId = mediaId,
+                    userId = userId,
+                    version = expectedVersion + 1,
+                    participation = participation,
+                    share = share,
+                    createdAt = existingParsed?.createdAt ?: now,
+                    totalChaptersOverride = if (totalChaptersOverride != null) {
+                        totalChaptersOverride
+                    } else {
+                        existingParsed?.totalChaptersOverride
+                    },
+                ),
+            )
+            .conditionExpression(
+                if (expectedVersion == 0) {
+                    "attribute_not_exists(PK)"
+                } else {
+                    "attribute_exists(PK) AND #version = :expectedVersion"
+                },
+            )
+            .apply {
+                if (expectedVersion != 0) {
+                    expressionAttributeNames(mapOf("#version" to "version"))
+                    expressionAttributeValues(
+                        mapOf(":expectedVersion" to n(expectedVersion.toString())),
+                    )
+                }
+            }
+            .build()
+        val writes = mutableListOf(TransactWriteItem.builder().put(itemPut).build())
+        val seen = mutableSetOf<String>()
+        userRows
+            .filter { it.sk().startsWith("MEMBERSHIP#") && it.string("memberDeletedAt") != null }
+            .mapNotNull { item ->
+                item.string("clubId")?.takeIf { it.isNotBlank() }
+                    ?: item.sk().removePrefix("MEMBERSHIP#").takeIf { it.isNotBlank() }
+            }
+            .distinct()
+            .forEach { clubId ->
+                val clubPk = pk(clubId)
+                listOf(
+                    clubPk to "MEMBER#$userId",
+                    userPk(userId) to "MEMBERSHIP#$clubId",
+                ).forEach { (partition, sortKey) ->
+                    if (!seen.add("$partition|$sortKey")) return@forEach
+                    val update = Update.builder()
+                        .tableName(tableName)
+                        .key(key(partition, sortKey))
+                        .updateExpression("SET lastWriteAt = :now REMOVE memberDeletedAt")
+                        .conditionExpression("attribute_exists(PK)")
+                        .expressionAttributeValues(mapOf(":now" to s(now.toString())))
+                        .build()
+                    writes += TransactWriteItem.builder().update(update).build()
+                }
+            }
+        try {
+            client.transactWriteItems(
+                TransactWriteItemsRequest.builder().transactItems(writes).build(),
+            )
+        } catch (e: TransactionCanceledException) {
+            throw MemberDataConflictException("Member data changed concurrently", e)
+        }
     }
 
     override fun loadNotifications(userId: String): List<NotificationRecord> =
@@ -659,6 +748,8 @@ class DynamoClubStore(
                     version = parsed.version + 1,
                     participation = parsed.participation,
                     share = share,
+                    createdAt = parsed.createdAt,
+                    totalChaptersOverride = parsed.totalChaptersOverride,
                 ),
             )
             .conditionExpression("attribute_exists(PK) AND #version = :expectedVersion")
@@ -1114,6 +1205,7 @@ class DynamoClubStore(
                         version = 1,
                         participation = initialParticipation,
                         share = ItemShare(),
+                        createdAt = book.createdAt,
                     ),
                 )
                 .conditionExpression("attribute_not_exists(PK)")
@@ -1628,6 +1720,14 @@ class DynamoClubStore(
     ) {
         val clubPk = pk(clubId)
         val userPartition = userPk(memberId)
+        val existingItem = client.getItem(
+            GetItemRequest.builder()
+                .tableName(tableName)
+                .key(key(userPartition, "ITEM#$mediaId"))
+                .consistentRead(true)
+                .build(),
+        ).item().orEmpty()
+        val existingParsed = if (existingItem.isEmpty()) null else parseMemberItem(existingItem)
         val itemPut = Put.builder()
             .tableName(tableName)
             .item(
@@ -1638,6 +1738,8 @@ class DynamoClubStore(
                     version = expectedVersion + 1,
                     participation = participation,
                     share = share,
+                    createdAt = existingParsed?.createdAt ?: recordWriteAt,
+                    totalChaptersOverride = existingParsed?.totalChaptersOverride,
                 ),
             )
             .conditionExpression(
@@ -3699,12 +3801,16 @@ class DynamoClubStore(
         version: Int,
         participation: Participation,
         share: ItemShare,
+        createdAt: Instant? = null,
+        totalChaptersOverride: Int? = null,
     ): Map<String, AttributeValue> = buildMap {
         put("PK", s(pk))
         put("SK", s("ITEM#$mediaId"))
         put("entity", s("MEMBER_ITEM"))
         put("userId", s(userId))
         put("mediaId", s(mediaId))
+        createdAt?.let { put("createdAt", s(it.toString())) }
+        totalChaptersOverride?.let { put("totalChaptersOverride", n(it.toString())) }
         put("completed", AttributeValue.builder().bool(participation.completed).build())
         participation.completedAt?.let { put("completedAt", s(it.toString())) }
         participation.rating?.let { put("ratingTenths", n(it.tenths.toString())) }

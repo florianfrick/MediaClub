@@ -1,5 +1,6 @@
 package com.flo.mediaclub.data
 
+import com.flo.mediaclub.domain.MediaType
 import com.flo.mediaclub.domain.Participation
 import com.flo.mediaclub.domain.Progress
 import com.flo.mediaclub.domain.ProgressMethod
@@ -89,6 +90,59 @@ class InMemoryPersonalLibraryRepositoryTest {
             clock = { now },
         )
         assertEquals(listOf("hardcover:44767458"), repository.items.map { it.mediaId })
+    }
+
+    @Test
+    fun `personal library can add track complete and rate media`() {
+        val repository = InMemoryPersonalLibraryRepository(clock = { now })
+
+        repository.addBook("44767458", 22) { assertTrue(it.isSuccess) }
+        val added = repository.items.single()
+        assertEquals("hardcover:44767458", added.mediaId)
+        assertEquals(22, added.totalChapters)
+        assertEquals(now, added.createdAt)
+        assertEquals(8.4, added.providerRating ?: 0.0, 0.0)
+        assertEquals(
+            Progress.Tracked(ProgressMethod.PAGES, 0, 412),
+            added.participation.progress,
+        )
+
+        var failure: Throwable? = null
+        repository.setItemRating(added.mediaId, Rating.of(8.5)) { failure = it.exceptionOrNull() }
+        assertNull(failure)
+        val rated = repository.items.single()
+        assertTrue(rated.participation.completed)
+        assertEquals(Rating.of(8.5), rated.participation.rating)
+
+        repository.setItemLiked(added.mediaId, true) { assertTrue(it.isSuccess) }
+        assertTrue(repository.items.single().participation.liked)
+
+        repository.addMedia(MediaType.MOVIE, "550") { assertTrue(it.isSuccess) }
+        val movie = repository.items.first { it.mediaId == "tmdb_movie:550" }
+        repository.setSkipped(movie.mediaId, true) { assertTrue(it.isFailure) }
+        repository.setMovieWatched(movie.mediaId, true) { assertTrue(it.isSuccess) }
+        val watched = repository.items.first { it.mediaId == "tmdb_movie:550" }
+        assertTrue(watched.participation.completed)
+    }
+
+    @Test
+    fun `personal skip applies to books and progress updates record activity`() {
+        val repository = InMemoryPersonalLibraryRepository(
+            initialItems = listOf(dune),
+            clock = { now },
+        )
+        repository.setSkipped(dune.mediaId, true) { assertTrue(it.isSuccess) }
+        assertTrue(repository.items.single().participation.skipped)
+        var failure: Throwable? = null
+        repository.updateProgress(
+            dune.mediaId,
+            Progress.Tracked(ProgressMethod.PAGES, 50, 412),
+        ) { failure = it.exceptionOrNull() }
+        assertNull(failure)
+        val updated = repository.items.single().participation
+        assertEquals(50, (updated.progress as Progress.Tracked).current)
+        assertEquals(now, updated.lastReadingActivityAt)
+        assertTrue(!updated.skipped)
     }
 
     @Test

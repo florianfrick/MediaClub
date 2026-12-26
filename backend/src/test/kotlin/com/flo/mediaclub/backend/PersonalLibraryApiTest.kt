@@ -680,6 +680,112 @@ class PersonalLibraryApiTest {
         )
     }
 
+    @Test
+    fun `personal writes update the shared member row and are visible to clubs`() {
+        val now = start.plusSeconds(600)
+        clock.now = now
+        val response = api.send(
+            ApiRequest(
+                "PUT",
+                "/me/items/hardcover%3Aseed-1/progress",
+                headers("alex"),
+                """{"method":"PAGES","current":220,"total":304}""",
+            ),
+        )
+        assertEquals(200, response.status)
+        val personal = decodePersonalLibrary(response)
+        val item = personal.items.first { it.mediaId == "hardcover:seed-1" }
+        assertEquals(ProgressDto("PAGES", 220, 304), item.participation.progress)
+        assertEquals(now.toString(), item.participation.lastReadingActivityAt)
+
+        val club = decodeLibrary(api.send(ApiRequest("GET", "/clubs/book-club/library", headers("alex"))))
+        val alex = club.books.first { it.id == "book-1" }.participation.getValue("alex")
+        assertEquals(ProgressDto("PAGES", 220, 304), alex.progress)
+        assertEquals(now.toString(), alex.lastReadingActivityAt)
+
+        val completed = api.send(
+            ApiRequest("POST", "/me/items/hardcover%3Aseed-1/complete", headers("alex")),
+        )
+        assertEquals(200, completed.status)
+        val rated = api.send(
+            ApiRequest(
+                "PUT",
+                "/me/items/hardcover%3Aseed-1/rating",
+                headers("alex"),
+                """{"rating":9.0}""",
+            ),
+        )
+        assertEquals(200, rated.status)
+        val liked = api.send(
+            ApiRequest(
+                "PUT",
+                "/me/items/hardcover%3Aseed-1/liked",
+                headers("alex"),
+                """{"liked":true}""",
+            ),
+        )
+        assertEquals(200, liked.status)
+        val updated = decodePersonalLibrary(liked).items.first { it.mediaId == "hardcover:seed-1" }
+        assertTrue(updated.participation.completed)
+        assertEquals(9.0, updated.participation.rating!!, 0.0)
+        assertTrue(updated.participation.liked)
+        assertEquals(now.toString(), updated.participation.completedAt)
+
+        val skipped = api.send(
+            ApiRequest(
+                "PUT",
+                "/me/items/hardcover%3Aseed-1/skipped",
+                headers("alex"),
+                """{"skipped":true}""",
+            ),
+        )
+        assertEquals(409, skipped.status)
+    }
+
+    @Test
+    fun `personal library adds a book with provider rating and starter progress`() {
+        val provider = object : BookMetadataProvider {
+            override fun search(query: String): List<BookMetadata> = emptyList()
+
+            override fun fetchBook(providerId: String): BookMetadata? =
+                if (providerId == "999") {
+                    BookMetadata(
+                        providerId = "999",
+                        title = "Personal Only",
+                        authors = listOf("Solo Author"),
+                        totalPages = 200,
+                        providerRatingTenths = 84,
+                        providerRatingCount = 321,
+                    )
+                } else {
+                    null
+                }
+        }
+        val personalApi = ClubApi(store, clock, metadataProvider = provider)
+        val added = personalApi.send(
+            ApiRequest(
+                "POST",
+                "/me/books",
+                headers("zoe"),
+                """{"hardcoverId":"999"}""",
+            ),
+        )
+        assertEquals(201, added.status)
+        val item = decodePersonalLibrary(added).items.single()
+        assertEquals("hardcover:999", item.mediaId)
+        assertEquals(8.4, item.providerRating!!, 0.0)
+        assertEquals(321, item.providerRatingCount)
+        assertEquals(start.toString(), item.createdAt)
+        assertEquals(ProgressDto("PAGES", 0, 200), item.participation.progress)
+        assertEquals(start.toString(), item.participation.lastReadingActivityAt)
+
+        val duplicate = personalApi.send(
+            ApiRequest("POST", "/me/books", headers("zoe"), """{"hardcoverId":"999"}"""),
+        )
+        assertEquals(200, duplicate.status)
+        assertEquals(1, store.loadMemberItems("zoe").size)
+    }
+
     private fun seedOtherClub(
         books: List<BookRecord>,
         members: List<String>,

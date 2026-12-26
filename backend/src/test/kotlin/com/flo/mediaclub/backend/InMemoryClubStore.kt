@@ -50,6 +50,8 @@ class InMemoryClubStore : ClubStore {
         val participation: Participation,
         val share: ItemShare,
         val version: Int,
+        val createdAt: Instant? = null,
+        val totalChaptersOverride: Int? = null,
     )
 
     override fun loadClub(clubId: String): ClubRecords? = synchronized(lock) {
@@ -262,6 +264,7 @@ class InMemoryClubStore : ClubStore {
                         participation = initialParticipation,
                         share = ItemShare(),
                         version = 1,
+                        createdAt = now ?: book.createdAt,
                     )
                 }
             }
@@ -479,8 +482,39 @@ class InMemoryClubStore : ClubStore {
                 participation = participation,
                 share = share,
                 version = expectedVersion + 1,
+                createdAt = existing?.createdAt ?: recordWriteAt,
+                totalChaptersOverride = existing?.totalChaptersOverride,
             )
             applyNotificationWrites(notificationWrites)
+        }
+    }
+
+    override fun upsertMemberItem(
+        userId: String,
+        mediaId: String,
+        expectedVersion: Int,
+        participation: Participation,
+        share: ItemShare,
+        now: Instant,
+        totalChaptersOverride: Int?,
+    ) {
+        synchronized(lock) {
+            val key = userId to mediaId
+            val existing = memberItems[key]
+            val currentVersion = existing?.version ?: 0
+            if (currentVersion != expectedVersion) {
+                throw MemberDataConflictException(
+                    "Expected version $expectedVersion but found $currentVersion",
+                )
+            }
+            memberItems[key] = MemberItemRow(
+                participation = participation,
+                share = share,
+                version = expectedVersion + 1,
+                createdAt = existing?.createdAt ?: now,
+                totalChaptersOverride = totalChaptersOverride ?: existing?.totalChaptersOverride,
+            )
+            clearMemberDeletedFlags(userId, now)
         }
     }
 
@@ -494,6 +528,8 @@ class InMemoryClubStore : ClubStore {
                     participation = row.participation,
                     share = row.share,
                     version = row.version,
+                    createdAt = row.createdAt,
+                    totalChaptersOverride = row.totalChaptersOverride,
                 )
             }
             .sortedWith(compareBy({ it.media.title.lowercase() }, { it.media.mediaId }))
@@ -924,6 +960,7 @@ class InMemoryClubStore : ClubStore {
                     share = record.share,
                     version = record.version,
                 )
+                // Seed rows are explicitly provided fixtures; creation time stays unknown.
             }
             membershipIndex.values.forEach { entries -> entries.remove(clubId) }
             members.forEach { member ->

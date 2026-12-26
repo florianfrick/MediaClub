@@ -122,6 +122,10 @@ data class MemberItemRecord(
     val participation: Participation,
     val share: ItemShare,
     val version: Int,
+    /** When the member first added or started this item, used as a recency fallback. */
+    val createdAt: Instant? = null,
+    /** Optional personal chapter-count override for books. */
+    val totalChaptersOverride: Int? = null,
 )
 
 /** One per-recipient in-app notification/activity row. */
@@ -540,6 +544,26 @@ interface ClubStore {
         recordWriteAt: Instant? = null,
         notificationWrites: NotificationWrites = NotificationWrites(),
     )
+
+    /**
+     * Writes a member-owned item row addressed only by user + canonical media id
+     * (no club context), used by the personal library. Expects [expectedVersion]
+     * (zero when the row does not exist yet), preserves the row's creation
+     * timestamp and chapter override unless supplied, clears whole-member
+     * `memberDeletedAt` flags so fresh data becomes club-readable again, and
+     * throws [MemberDataConflictException] on a concurrent version race.
+     */
+    fun upsertMemberItem(
+        userId: String,
+        mediaId: String,
+        expectedVersion: Int,
+        participation: Participation,
+        share: ItemShare = ItemShare(),
+        now: Instant,
+        totalChaptersOverride: Int? = null,
+    ) {
+        throw UnsupportedOperationException("Personal member-item writes are not supported")
+    }
 
     /** All member-owned item rows for [userId], including revoked-from-club rows. */
     fun loadMemberItems(userId: String): List<MemberItemRecord>

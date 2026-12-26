@@ -370,6 +370,17 @@ fun ItemDetailScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    generalRatingLabel(
+                        mediaType = book.mediaType,
+                        value = book.providerRating,
+                        count = book.providerRatingCount,
+                    )?.let { rating ->
+                        Text(
+                            text = rating,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                     if (book.genres.isNotEmpty()) {
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -788,7 +799,7 @@ fun ItemDetailScreen(
 }
 
 @Composable
-private fun ItemProgressCard(
+internal fun ItemProgressCard(
     isMovie: Boolean,
     completed: Boolean,
     watched: Boolean,
@@ -806,6 +817,7 @@ private fun ItemProgressCard(
     onQuestionsClick: () -> Unit,
     onUpdateProgress: () -> Unit,
     onToggleCompletion: () -> Unit,
+    showQuestions: Boolean = true,
 ) {
     val scheme = MaterialTheme.colorScheme
     val completionLabel = when {
@@ -854,12 +866,14 @@ private fun ItemProgressCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                MediaClubPillButton(
-                    label = "Questions",
-                    primary = questionsPending,
-                    enabled = !saving,
-                    onClick = onQuestionsClick,
-                )
+                if (showQuestions) {
+                    MediaClubPillButton(
+                        label = "Questions",
+                        primary = questionsPending,
+                        enabled = !saving,
+                        onClick = onQuestionsClick,
+                    )
+                }
                 MediaClubHeartButton(
                     liked = liked,
                     enabled = !saving,

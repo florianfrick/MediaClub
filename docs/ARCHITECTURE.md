@@ -28,8 +28,9 @@ history preserves the historical “why” for superseded choices.
     `JOIN_REQUEST#<userId>` (one row per user + club; versioned status
     `PENDING`/`APPROVED`/`REJECTED`, requested/decided timestamps, decider).
   - `PK = MEDIA#<provider>:<providerId>`, `SK = META`: shared catalogue row.
-  - `PK = USER#<userId>`: `MEMBERSHIP#<clubId>`, `ITEM#<mediaId>`,
-    `NOTIFICATION#<createdAt>#<id>` (or
+  - `PK = USER#<userId>`: `MEMBERSHIP#<clubId>`, `ITEM#<mediaId>` (including
+    its first-tracked `createdAt` and optional personal book
+    `totalChaptersOverride`), `NOTIFICATION#<createdAt>#<id>` (or
     `NOTIFICATION#SCHEDULED#<dedupeKey>` for scheduled system notifications),
     `NOTIFICATION_PREFS`, `DEVICE#<fid>`.
   - `PK = INVITE#<code>`, `SK = META`.
@@ -278,6 +279,19 @@ history preserves the historical “why” for superseded choices.
   per-item `clubDeletedAt` and whole-member revocation flags; archived club items
   are never unarchived. Rejoining reactivates the same membership row and
   preserves revocation flags.
+- **Personal library routes:** `GET /me/library` plus `POST /me/books`,
+  `POST /me/media`, `PUT /me/items/{mediaId}/progress`,
+  `POST /me/items/{mediaId}/complete`, `PUT /me/items/{mediaId}/rating`,
+  `PUT /me/items/{mediaId}/liked`, `PUT /me/items/{mediaId}/hidden`, and
+  `PUT /me/items/{mediaId}/skipped` use the same member-owned row and
+  validation/domain rules as club actions, without a club context or
+  notifications. `ClubStore.upsertMemberItem` writes the row conditionally,
+  preserves its `createdAt` and chapter override, clears whole-member
+  `memberDeletedAt` flags so fresh data becomes club-readable, and throws
+  `MemberDataConflictException` on version races. Personal search reuses the
+  same `/books/search` and `/media/search` routes, whose candidates now include
+  `providerRating`/`providerRatingCount`; personal responses also include the
+  shared provider rating and `createdAt`.
 - **Atomic writes:** club actions update the member item row (including
   `lastReadingActivityAt` and capped reading history for progress clears and
   completions), membership `lastWriteAt`, and notifications/outbox in one
@@ -416,17 +430,40 @@ history preserves the historical “why” for superseded choices.
   top right (no sign-out icon); a full-width My Library card sits at the top,
   followed by a My Clubs heading, create/join controls, and club cards. My
   Library also has the settings cog at the top right (no sign-out icon). Home
-  settings has a Dark mode switch card above the Notifications card and shows
-  the TMDB logo/attribution at the bottom; the Notifications card opens
-  notification preferences directly; club-
-  specific notification overrides are not implemented. Sign out is an icon in
-  the top right of settings screens and always asks for confirmation before
-  signing out (the username chooser keeps its sign-out icon).
+  settings has a Dark mode switch card above the Notifications card, a Personal
+  library data card with confirmation-gated “Clear from clubs” and “Delete
+  all” actions (bulk clear/delete live only here, not in My Library),
+  and shows the TMDB logo/attribution at the bottom; the Notifications card
+  opens notification preferences directly; club-specific notification overrides
+  are not implemented. Sign out is an icon in the top right of settings screens
+  and always asks for confirmation before signing out (the username chooser
+  keeps its sign-out icon).
 - **Back and library-tab memory:** back or a left-to-right edge swipe from the
   club library root (including any library tab) returns to the My Clubs home
   screen instead of exiting the app. The selected Club Library tab (`Club Activity`,
-  `Club Archive`, or `Charts`) is held in app-level `rememberSaveable` state so
-  opening an item detail and swiping/going back returns to the same tab.
+  `Club Archive`, or `Charts`) and the selected My Library tab (`Activity`,
+  `Archive`, or `Charts`) are held in app-level `rememberSaveable` state so
+  opening an item detail and swiping/going back returns to the same tab. Both
+  My Library and club library screens use Material 3 pull-to-refresh
+  (`PullToRefreshBox`) to call the repository refresh across all their tabs.
+  The redundant in-page “Library” heading was removed above the tab pills on
+  both activity/archive/charts views.
+- **My Library:** the personal library is a full media library with its own
+  Activity, Archive, and Charts tabs, Add FAB/full-screen add-media flow,
+  progress/completion/rating/like/skip/hide actions, own recent-activity range
+  filter, full archive search/media-type/sort filters, and personal Charts that
+  compare the viewer (“You”) with the provider’s general rating (ratings
+  scatter, You vs public, Your rating vs public, Your timeline, Genre
+  comparison; member-pair/divisive charts are omitted for one viewer). It has
+  no members, meetings, permissions, or questions. Personal cards/items open a
+  dedicated personal item page with the shared progress/rating/like/complete
+  controls (no Questions control); its cog menu holds hide/skip/reset/clear
+  rating plus single-item “Revoke from clubs”/“Share with clubs again” and
+  “Delete personally” confirmation actions, so revoke/delete no longer live on
+  library cards. The personal chart/item models map onto the club card/chart
+  models for a single `me` viewer. General/provider ratings appear on item
+  pages and add-media search result cards via the shared
+  `providerRatingLabel`/`generalRatingLabel` helpers.
 - **Library cards:** The Club Activity tab has a horizontally scrollable filter row
   with two shared `MediaClubDropdownFilterPill` controls: a reading-time range
   dropdown (`1 day`, `3 days`, default `7 days`, `1 month`, `6 months`,
@@ -588,10 +625,12 @@ history preserves the historical “why” for superseded choices.
   the item and saves the answers; on a completed item it is “Save”. The rating dialog keeps
   the 0.0–10.0 text input and adds 5 interactive stars with half-star options
   that auto-fill the input (5 stars = 10.0, half star = 1.0) while still
-  allowing one-decimal manual entry. The hero shows title, author/meta, genres,
-  and the missing-answer dot (the default question while present plus
-  applicable custom questions are included in Questions); description is a
-  two-line card with Show more. The current member's detail section shows the completion state and
+  allowing one-decimal manual entry. The hero shows title, author/meta, the
+  provider general rating when available, genres, and the missing-answer dot
+  (the default question while present plus applicable custom questions are
+  included in Questions); description is a two-line card with Show more. Add
+  media search result cards also show the provider general rating when the
+  search result includes one. The current member's detail section shows the completion state and
   single completion date (no history list). Clearing completion via reset,
   progress below 100%, or unwatch confirms first when rating/like/answers exist.
   Missing-answer dots appear on completed items with unanswered applicable

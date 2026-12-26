@@ -44,4 +44,18 @@ class AddMediaDialogTest {
             assertEquals(TOTAL_CHAPTERS_ERROR, result.exceptionOrNull()?.message)
         }
     }
+
+    @Test
+    fun `provider general rating label includes source count and hides missing ratings`() {
+        assertEquals(
+            "General rating: 8.4 · 4,821 Hardcover ratings",
+            generalRatingLabel(MediaType.BOOK, 8.4, 4821),
+        )
+        assertEquals(
+            "General rating: 7.9 · 5,432 TMDB votes",
+            generalRatingLabel(MediaType.MOVIE, 7.9, 5432),
+        )
+        assertNull(generalRatingLabel(MediaType.TV, null, 100))
+        assertNull(generalRatingLabel(MediaType.BOOK, 11.0, 100))
+    }
 }
