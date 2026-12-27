@@ -1,10 +1,10 @@
 {
   "name": "mediaclub-demo",
-  "description": "~70s Media Club v1.9 demo using real account data in Mcwee's Frisbee Team. Steps use device coordinates (1440x3120 emulator) for fast, consistent timing; hold/wait/scroll durations can be tuned freely. Step comments label each section.",
+  "description": "~90s Media Club v1.10 demo using real account data in Mcwee's Frisbee Team. Steps use device coordinates (1440x3120 emulator) for fast, consistent timing; hold/wait/scroll durations can be tuned freely. Step comments label each section.",
   "device": "emulator-5554",
   "package": "com.flo.mediaclub",
   "activity": ".MainActivity",
-  "output": "screenshots/mediaclub-demo-v1.9.mp4",
+  "output": "screenshots/mediaclub-demo-v1.10.mp4",
   "record": {
     "size": "1080x2340",
     "bitRate": "8M",
@@ -24,58 +24,63 @@
   "settleBeforeRecordingMs": 900,
   "steps": [
     {
-      "comment": "Home — personal library card, Mcwee's Frisbee Team, version v1.9",
+      "comment": "Home — personal library card, Mcwee's Frisbee Team, version v1.10",
       "hold": 3200
     },
     {
       "comment": "Open Mcwee's Frisbee Team",
-      "tapAt": [400, 1157],
-      "wait": 1100
+      "tapAt": [600, 1200],
+      "wait": 1000
     },
     {
-      "comment": "Club Activity — renamed tab with new time-range filters (default 7 days)",
-      "hold": 1600
+      "comment": "Ensure Club Activity tab is selected",
+      "tapAt": [232, 508],
+      "wait": 600
+    },
+    {
+      "comment": "Club Activity — compact cards with cover art, progress, heart, rating, and recent timestamps",
+      "hold": 1800
     },
     {
       "comment": "Open time-range filter",
-      "tapAt": [190, 818],
+      "tapAt": [190, 704],
       "wait": 650
     },
     {
       "comment": "Club Activity time ranges: 1 day through all time",
-      "hold": 1700
+      "hold": 1600
     },
     {
       "comment": "Close filter without changing default",
-      "tapAt": [200, 1350],
+      "tapAt": [900, 1200],
       "wait": 500
     },
     {
       "comment": "Open Club Archive",
-      "tapAt": [610, 622],
+      "tapAt": [613, 508],
       "wait": 900
     },
     {
-      "comment": "Club Archive — search, filters, sort, and books with real ratings",
-      "hold": 2400
+      "comment": "Club Archive — search, filters, sort, and books with real ratings and cover art",
+      "hold": 2000
     },
     {
       "comment": "Open media-type filter",
-      "tapAt": [200, 1000],
+      "tapAt": [219, 886],
       "wait": 600
     },
     {
       "comment": "Media-type choices",
-      "hold": 1400
+      "hold": 1300
     },
     {
       "comment": "Filter archive to Movies",
-      "tapAt": [200, 1532],
-      "wait": 800
+      "tapAt": [180, 1418],
+      "wait": 900
     },
     {
-      "comment": "Movies — 422 real titles with club ratings and watch status",
-      "hold": 1800
+      "comment": "Movies — 423 real titles with cover art, club ratings, and watch status",
+      "hold": 1700
     },
     {
       "comment": "Scroll movie archive",
@@ -88,35 +93,35 @@
     },
     {
       "comment": "Scroll back to filters",
-      "swipe": [720, 1250, 720, 2400, 700],
-      "wait": 450
+      "swipe": [720, 1250, 720, 2350, 700],
+      "wait": 1200
     },
     {
       "comment": "Clear the movie filter",
-      "tapAt": [1300, 1000],
-      "wait": 700
-    },
-    {
-      "comment": "Back to the All media archive",
-      "hold": 800
-    },
-    {
-      "comment": "Open Do Androids Dream of Electric Sheep? detail",
-      "tapAt": [600, 2250],
+      "tapAt": [1310, 886],
       "wait": 900
     },
     {
-      "comment": "Item detail — cover, metadata, completed progress, rating, and genres",
-      "hold": 2700
+      "comment": "Back to the All media archive",
+      "hold": 900
     },
     {
-      "comment": "Scroll to description and member ratings",
-      "swipe": [720, 2300, 720, 1000, 700],
-      "wait": 550
+      "comment": "Open Do Androids Dream of Electric Sheep? detail",
+      "tapAt": [600, 2600],
+      "wait": 1000
     },
     {
-      "comment": "Description and member scores (Florian 9.5, Aaron 9.0)",
-      "hold": 2600
+      "comment": "Item detail — cover, general rating, metadata, completed progress, and rating",
+      "hold": 2200
+    },
+    {
+      "comment": "Scroll to show compact member progress rows",
+      "swipe": [720, 2550, 720, 2050, 600],
+      "wait": 500
+    },
+    {
+      "comment": "Compact member rows and description — Florian 9.5, Aaron 9.0, club members",
+      "hold": 1900
     },
     {
       "comment": "Back to Club Archive",
@@ -125,21 +130,26 @@
     },
     {
       "comment": "Open Charts tab",
-      "tapAt": [933, 622],
+      "tapAt": [933, 508],
       "wait": 950
     },
     {
       "comment": "Charts — 82 comparable club vs general ratings for real titles",
-      "hold": 2500
+      "hold": 2000
     },
     {
-      "comment": "Tap a chart point",
-      "tapAt": [1188, 1731],
+      "comment": "Tap a chart point (The Last Airbender)",
+      "tapAt": [920, 1693],
       "wait": 750
     },
     {
-      "comment": "Selected title card with ratings and member scores",
-      "hold": 1900
+      "comment": "Scroll selected title card into view",
+      "swipe": [720, 2500, 720, 1800, 600],
+      "wait": 500
+    },
+    {
+      "comment": "Selected title card — club average 6.5, general 4.6, and member scores",
+      "hold": 2200
     },
     {
       "comment": "Open Meetings",
@@ -147,7 +157,7 @@
       "wait": 900
     },
     {
-      "comment": "Meetings — month calendar, selected-day agenda, and regular meetings",
+      "comment": "Meetings — month calendar with selected-day agenda",
       "hold": 1700
     },
     {
@@ -162,7 +172,7 @@
     },
     {
       "comment": "Notifications inbox — real club activity",
-      "hold": 2400
+      "hold": 2200
     },
     {
       "comment": "Scroll notifications",
@@ -180,7 +190,7 @@
     },
     {
       "comment": "Notification preferences — per-activity toggles and device notification status",
-      "hold": 2200
+      "hold": 2000
     },
     {
       "comment": "Back to Notifications",
@@ -188,7 +198,7 @@
       "wait": 650
     },
     {
-      "comment": "Back to library",
+      "comment": "Back to Charts",
       "tapAt": [98, 256],
       "wait": 700
     },
@@ -207,8 +217,8 @@
       "wait": 850
     },
     {
-      "comment": "Settings — Carbon Forest dark mode, notifications, and TMDB attribution",
-      "hold": 2200
+      "comment": "Settings — Carbon Forest dark mode, notifications, personal library data controls, and TMDB attribution",
+      "hold": 2000
     },
     {
       "comment": "Back to home",
@@ -216,36 +226,107 @@
       "wait": 700
     },
     {
-      "comment": "Open personal library",
+      "comment": "Open My Library",
       "tapAt": [400, 540],
       "wait": 900
     },
     {
-      "comment": "My Library — personal data ownership, completion history, ratings, and answers",
-      "hold": 2400
+      "comment": "Ensure personal Activity tab is selected",
+      "tapAt": [180, 508],
+      "wait": 600
     },
     {
-      "comment": "Scroll personal library",
-      "swipe": [720, 2350, 720, 1100, 900],
-      "wait": 550
+      "comment": "My Library Activity — personal progress, recent activity, and time filter",
+      "hold": 2000
     },
     {
-      "comment": "More personal library items",
-      "hold": 1800
+      "comment": "Open Add media",
+      "tapAt": [1286, 2882],
+      "wait": 900
     },
     {
-      "comment": "Scroll further",
-      "swipe": [720, 2350, 720, 1100, 900],
+      "comment": "Add media — Book, Movie, and TV show search",
+      "hold": 1200
+    },
+    {
+      "comment": "Focus search field",
+      "tapAt": [700, 648],
+      "wait": 400
+    },
+    {
+      "comment": "Type a search query",
+      "inputText": "Dune",
       "wait": 500
     },
     {
-      "comment": "More watched and completed titles",
-      "hold": 1500
+      "comment": "Run the search",
+      "tapAt": [1120, 648],
+      "wait": 1800
     },
     {
-      "comment": "Return home",
+      "comment": "Hide keyboard to show results",
+      "back": true,
+      "wait": 600
+    },
+    {
+      "comment": "Add-media search results — general provider ratings shown inline (Dune 8.7, 7,494 Hardcover ratings)",
+      "hold": 2200
+    },
+    {
+      "comment": "Close Add media without adding",
       "tapAt": [98, 256],
+      "wait": 700
+    },
+    {
+      "comment": "Open personal Archive",
+      "tapAt": [460, 508],
+      "wait": 800
+    },
+    {
+      "comment": "My Library Archive — personal progress, ratings, search, filters, and sort",
+      "hold": 1800
+    },
+    {
+      "comment": "Scroll personal archive",
+      "swipe": [720, 2400, 720, 1200, 800],
+      "wait": 450
+    },
+    {
+      "comment": "More personal library titles with progress and ratings",
+      "hold": 1700
+    },
+    {
+      "comment": "Scroll back to tabs",
+      "swipe": [720, 1200, 720, 2400, 700],
+      "wait": 450
+    },
+    {
+      "comment": "Open personal Charts",
+      "tapAt": [700, 508],
       "wait": 900
+    },
+    {
+      "comment": "Personal Charts — 25 comparable items, your rating vs general rating",
+      "hold": 2000
+    },
+    {
+      "comment": "Tap a chart point (Abraham Lincoln: Vampire Hunter)",
+      "tapAt": [873, 1625],
+      "wait": 700
+    },
+    {
+      "comment": "Scroll selected title card into view",
+      "swipe": [720, 2500, 720, 1800, 600],
+      "wait": 500
+    },
+    {
+      "comment": "Selected card — your rating 6.0 vs general rating 5.8",
+      "hold": 2200
+    },
+    {
+      "comment": "Back to home",
+      "tapAt": [98, 256],
+      "wait": 800
     },
     {
       "comment": "Outro on home screen",
